@@ -27,7 +27,9 @@ import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -82,6 +84,9 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
+    /** La lectura que abre la pantalla. Va antes de `init`, que ya la usa. */
+    private var lectura: Job? = null
+
     init {
         reload()
         viewModelScope.launch {
@@ -111,8 +116,9 @@ class ReservationDetailViewModel @Inject constructor(
 
     fun reload() {
         _state.update { it.copy(isLoading = true, error = null, errorSinRed = false) }
-        viewModelScope.launch {
+        lectura = viewModelScope.launch {
             val r = repository.fetchOne(reservationId)
+            ensureActive() // la hoja de cancelar puso la suya en su lugar
             // Codex A3 #10: el aviso que dejó una hoja que se cerró a media escritura también se lee al ABRIR la ficha.
             val aviso = if (r.isSuccess) repository.tomarAviso(reservationId) else null
             _state.update {
@@ -133,6 +139,21 @@ class ReservationDetailViewModel @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * hz:0e9fdf20:D4: la hoja de cancelar no confirma nada sin decir qué pasa con lo que ya pagó. Por eso lee la reserva con el plazo corto
+     * (5 s) y no espera la lectura general (30 s). Si no se pudo, la reserva se queda en null y la hoja deja reintentar.
+     */
+    fun leerParaCancelar() {
+        if (_state.value.reservation != null) return
+        lectura?.cancel()
+        _state.update { it.copy(isLoading = true, error = null, errorSinRed = false) }
+        lectura = viewModelScope.launch {
+            val r = repository.releer(reservationId)
+            ensureActive()
+            _state.update { it.conLaMasNueva(r.getOrNull()).copy(isLoading = false) }
         }
     }
 

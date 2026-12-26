@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,14 +37,19 @@ fun CancelReservationSheet(
     viewModel: ReservationDetailViewModel = hiltViewModel(),
 ) {
     var reason by remember { mutableStateOf("") }
+    var elegido by remember { mutableStateOf<DestinoDelDeposito?>(null) }
     val state by viewModel.state.collectAsState()
 
+    LaunchedEffect(viewModel) { viewModel.leerParaCancelar() }
     LaunchedEffect(state.justCompletedAction) {
         if (state.justCompletedAction == ReservationAction.CANCEL) onDismiss()
     }
     // D6 · B (Codex A2 #3 y #4): si la reserva ya no se puede cancelar (otra recepción la canceló, o ya llegó), el botón se apaga y
     // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
     val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
+    // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
+    val r = state.reservation
+    val dinero = depositoAlCancelar(r?.depositDecision, elegido)
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
         Column(
@@ -64,6 +70,14 @@ fun CancelReservationSheet(
                     color = MaterialTheme.colorScheme.error,
                 )
                 Spacer(Modifier.padding(8.dp))
+                when {
+                    r != null -> DepositoAlCancelar(r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede)
+                    state.isLoading -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
+                    else -> {
+                        Text("No pudimos leer la reserva.", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(onClick = viewModel::leerParaCancelar, shape = RoundedCornerShape(50)) { Text("Reintentar") }
+                    }
+                }
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
@@ -88,10 +102,10 @@ fun CancelReservationSheet(
                 onClick = {
                     viewModel.runAction(
                         ReservationAction.CANCEL,
-                        ReservationRepository.ActionPayload.Cancel(reason.takeIf { it.isNotBlank() }),
+                        ReservationRepository.ActionPayload.Cancel(reason.takeIf { it.isNotBlank() }, dinero.deposit?.name),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede,
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),

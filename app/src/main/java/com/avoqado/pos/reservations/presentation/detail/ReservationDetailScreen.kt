@@ -123,6 +123,10 @@ fun ReservationDetailScreen(
 
     // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
     LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
+    /** hz:0e9fdf20:D4: «No se presentó» con dinero de por medio pregunta antes qué se hace con él. */
+    var marcandoQueNoVino by remember { mutableStateOf(false) }
+    val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
+    LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
 
     Scaffold(
         topBar = {
@@ -133,13 +137,15 @@ fun ReservationDetailScreen(
         },
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            state.reservation?.let {
+            state.reservation?.let { r ->
                 ActionBar(
                     state = state,
                     onConfirm = { viewModel.runAction(ReservationAction.CONFIRM) },
                     onCheckIn = { viewModel.runAction(ReservationAction.CHECK_IN) },
                     onComplete = { viewModel.runAction(ReservationAction.COMPLETE) },
-                    onNoShow = { viewModel.runAction(ReservationAction.NO_SHOW) },
+                    onNoShow = {
+                        if (r.depositDecision?.noShowOptions.isNullOrEmpty()) viewModel.runAction(ReservationAction.NO_SHOW) else marcandoQueNoVino = true
+                    },
                     onReschedule = onReschedule,
                     onEdit = onEdit,
                     onCancel = onCancel,
@@ -193,7 +199,8 @@ fun ReservationDetailScreen(
                         }
                         PreguntaDelAnticipoPanel(
                             state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt),
-                            onDecidir = viewModel::decidirDeposito, onContestar = { viewModel.contestarAnticipo(it) },
+                            onDecidir = viewModel::decidirDeposito,
+                            onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it) }, onContestar = { viewModel.contestarAnticipo(it) },
                         )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -274,6 +281,12 @@ fun ReservationDetailScreen(
                 PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, fullWidth = true)
             },
         ) {}
+    }
+    state.reservation?.takeIf { marcandoQueNoVino }?.let { r ->
+        NoSePresentoDialog(r, "No se presentó", state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit ->
+            val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = false) }
+            viewModel.runAction(ReservationAction.NO_SHOW, payload)
+        }
     }
     cobrando?.let { (id, saldo) ->
         cobroDeLaCuenta(id, saldo) { pagada ->

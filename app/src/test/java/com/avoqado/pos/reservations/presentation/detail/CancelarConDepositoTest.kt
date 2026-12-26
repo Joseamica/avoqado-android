@@ -1,0 +1,434 @@
+package com.avoqado.pos.reservations.presentation.detail
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.PendingReservationActionDao
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ReservationRepository.ActionPayload
+import com.avoqado.pos.reservations.data.model.CancelReservationRequest
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.KEEP
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.REFUND
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.NO_VINO
+import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.net.SocketTimeoutException
+
+/** hz:0e9fdf20:D4 · cancelar y marcar «No se presentó» preguntan qué se hace con lo que el cliente ya pagó en línea. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE) // medidas de texto reales
+@Config(sdk = [34], application = Application::class, qualifiers = "w800dp-h1600dp")
+class CancelarConDepositoTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val todo = ReservationsCapability(true, true, true, true)
+    private val cita = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
+        status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
+        duration = 60, guestName = "Ana López", createdAt = "...", updatedAt = "2026-04-29T16:00:00.000Z",
+        depositAmount = "300", depositStatus = DepositStatus.PAID,
+    )
+    private fun decide(onCancel: String?, vararg opciones: String) = DecisionDelDeposito("300", onCancel = onCancel, cancelOptions = opciones.toList())
+    private val seDevuelve = cita.copy(depositDecision = decide("REFUND"))
+    private val pregunta = cita.copy(depositDecision = decide("ASK", "REFUND", "KEEP"))
+    private val alNoVenir = cita.copy(
+        depositDecision = DecisionDelDeposito("300", listOf("NOT_CHARGED", "NO_SHOW"), "ASK", listOf("REFUND", "KEEP"), listOf("REFUND", "KEEP")),
+    )
+
+    private val queHacemos = "¿Qué hacemos con sus \$300.00?"
+    private val seLeDevuelven = "Se le devuelven \$300.00 a su tarjeta."
+    private val DEVOLVER = "Se le devuelven"
+    private val QUEDARSELOS = "El negocio se los queda"
+    private val CONFIRMAR = "Confirmar cancelación"
+    private val NO_SE_PRESENTO = "No se presentó"
+    private val NO_PUDIMOS = "No pudimos leer la reserva."
+
+    private fun sale(texto: String) = rule.onNodeWithText(texto).assertExists()
+    private fun noSale(texto: String) = rule.onNodeWithText(texto).assertDoesNotExist()
+    private fun boton(texto: String) = rule.onNode(hasText(texto) and hasClickAction())
+    private fun nadaMarcado(cuantos: Int) {
+        rule.onAllNodes(isSelectable()).assertCountEquals(cuantos)
+        repeat(cuantos) { rule.onAllNodes(isSelectable())[it].assertIsNotSelected() }
+    }
+
+    // MARK: - La hoja de cancelar, con su modelo y su repositorio de verdad
+
+    private val api = mockk<ReservationApi>()
+    private val red = mockk<ConnectivityMonitor>(relaxed = true) {
+        every { isConnected } returns MutableStateFlow(true)
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { isOnline() } returns true
+    }
+    private var abierta by mutableStateOf(true)
+    private val mandados = mutableListOf<CancelReservationRequest>()
+    private val cancelada = cita.copy(status = ReservationStatus.CANCELLED, updatedAt = "2026-04-29T16:01:00.000Z")
+
+    /** [leida]: lo que contesta la lectura corta. La general (30 s) nunca contesta: la hoja no la espera. */
+    private fun hoja(leida: Reservation, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }) {
+        coEvery { api.releer("r1") } returns Result.success(leida)
+        coEvery { api.cancel("r1", capture(mandados), any()) } coAnswers { contesta() }
+        pintarLaHoja()
+    }
+
+    private fun pintarLaHoja() {
+        coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
+        val vm = ReservationDetailViewModel(
+            ReservationRepository(api, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red),
+            { todo }, mockk<SecureStorage>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+        )
+        rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet(onDismiss = { abierta = false }, viewModel = vm) } }
+        rule.waitForIdle()
+    }
+
+    private fun confirmar() {
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+    }
+
+    @Test fun `P1 si se devuelve sin preguntar lo dice, y eso es lo que manda`() {
+        hoja(seDevuelve)
+        sale(seLeDevuelven)
+        rule.onAllNodes(isSelectable()).assertCountEquals(0)
+        noSale(queHacemos)
+        confirmar()
+        assertEquals(listOf(CancelReservationRequest(null, "REFUND")), mandados)
+        assertEquals("salió bien: se cierra", false, abierta)
+    }
+
+    @Test fun `P1 si pregunta no deja confirmar hasta elegir, y dos toques son un envio`() {
+        val respuesta = CompletableDeferred<Result<Reservation?>>()
+        hoja(pregunta) { respuesta.await() }
+        sale(queHacemos)
+        noSale(seLeDevuelven)
+        nadaMarcado(2)
+        boton(CONFIRMAR).assertIsNotEnabled().performClick()
+        assertTrue(mandados.isEmpty())
+
+        rule.onNodeWithText("Motivo (opcional)").performTextInput("Ya no puede")
+        boton(QUEDARSELOS).performScrollTo().performClick()
+        boton(CONFIRMAR).assertIsEnabled()
+        confirmar()
+        boton(GUARDANDO).assertIsNotEnabled().performClick()
+        boton(DEVOLVER).assertIsNotEnabled()
+        assertEquals(listOf(CancelReservationRequest("Ya no puede", "KEEP")), mandados)
+        respuesta.complete(Result.success(cancelada.copy(depositStatus = DepositStatus.FORFEITED)))
+        rule.waitForIdle()
+        assertEquals(false, abierta)
+    }
+
+    @Test fun `si solo hay respuestas desconocidas se cancela sin mandar ninguna`() {
+        hoja(cita.copy(depositDecision = decide("ASK", "UNA_NUEVA")))
+        noSale(queHacemos)
+        noSale(seLeDevuelven)
+        boton(CONFIRMAR).assertIsEnabled()
+        confirmar()
+        assertEquals(listOf(CancelReservationRequest(null, null)), mandados)
+    }
+
+    /** Con un SERVIDOR sin D4, o sin dinero de por medio. */
+    @Test fun `sin nada que decidir es la hoja y la llamada de siempre`() {
+        hoja(cita)
+        noSale(queHacemos)
+        noSale(seLeDevuelven)
+        noSale("Cargando…")
+        confirmar()
+        assertEquals(listOf(CancelReservationRequest(null, null)), mandados)
+        assertEquals(false, abierta)
+    }
+
+    @Test fun `P1 eligio quedarselos y al releer solo queda devolver - se le vuelve a preguntar`() {
+        hoja(pregunta) { Result.failure(ReservationApiException(409, "Esto cambió. Revisa la reserva.")) }
+        coEvery { api.get("r1", any(), any()) } returns Result.success(seDevuelve.copy(updatedAt = "2026-04-29T16:02:00.000Z"))
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+
+        sale("Esto cambió. Revisa la reserva.")
+        sale(queHacemos)
+        nadaMarcado(1)
+        noSale(QUEDARSELOS)
+        boton(CONFIRMAR).assertIsNotEnabled()
+        boton(DEVOLVER).performClick()
+        confirmar()
+        assertEquals(listOf("KEEP", "REFUND"), mandados.map { it.deposit })
+    }
+
+    @Test fun `P1 mientras lee no se puede confirmar, y si no se pudo leer lo dice y deja reintentar`() {
+        val lectura = CompletableDeferred<Result<Reservation>>()
+        coEvery { api.releer("r1") } coAnswers { lectura.await() }
+        coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(null)
+        pintarLaHoja()
+        sale("Cargando…")
+        noSale(NO_PUDIMOS)
+        boton(CONFIRMAR).assertIsNotEnabled().performClick()
+
+        lectura.complete(Result.failure(SocketTimeoutException("timeout")))
+        rule.waitForIdle()
+        noSale("Cargando…")
+        sale(NO_PUDIMOS)
+        boton(CONFIRMAR).assertIsNotEnabled().performClick()
+        assertTrue(mandados.isEmpty())
+
+        coEvery { api.releer("r1") } returns Result.success(seDevuelve)
+        boton("Reintentar").performClick()
+        rule.waitForIdle()
+        noSale(NO_PUDIMOS)
+        sale(seLeDevuelven)
+        boton(CONFIRMAR).assertIsEnabled()
+    }
+
+    @Test fun `P1 se cancelo pero no se guardo que hacer con su dinero - la hoja lo dice y no se cierra`() {
+        hoja(pregunta) { Result.success(cancelada) }
+        boton(DEVOLVER).performClick()
+        confirmar()
+        assertEquals(true, abierta)
+        sale("Reserva cancelada. No se guardó qué hacer con su dinero. Revisa la reserva.")
+        boton(CONFIRMAR).assertIsNotEnabled()
+    }
+
+    @Test fun `que se manda al cancelar y al no venir`() {
+        assertEquals(QueSeManda(), depositoAlCancelar(null, null))
+        assertEquals(QueSeManda(), depositoAlCancelar(decide(null), KEEP))
+        assertEquals(QueSeManda(), depositoAlCancelar(decide("UNO_NUEVO"), null))
+        assertEquals(QueSeManda(REFUND), depositoAlCancelar(decide("REFUND"), null))
+        assertEquals(QueSeManda(null, falta = true, listOf(REFUND)), depositoAlCancelar(decide("REFUND"), KEEP))
+        assertEquals(QueSeManda(REFUND, falta = false, listOf(REFUND)), depositoAlCancelar(decide("REFUND"), REFUND))
+        assertEquals(QueSeManda(null, falta = true, listOf(REFUND, KEEP)), depositoAlCancelar(pregunta.depositDecision, null))
+        assertEquals(QueSeManda(KEEP, falta = false, listOf(REFUND, KEEP)), depositoAlCancelar(pregunta.depositDecision, KEEP))
+
+        assertEquals(QueSeManda(), depositoAlNoVenir(null, null, puedeCancelar = true))
+        assertEquals("sin permiso no se decide", QueSeManda(), depositoAlNoVenir(alNoVenir.depositDecision, KEEP, puedeCancelar = false))
+        assertEquals(QueSeManda(null, falta = true, listOf(REFUND, KEEP)), depositoAlNoVenir(alNoVenir.depositDecision, null, puedeCancelar = true))
+        assertEquals(QueSeManda(KEEP, falta = false, listOf(REFUND, KEEP)), depositoAlNoVenir(alNoVenir.depositDecision, KEEP, puedeCancelar = true))
+        assertEquals(QueSeManda(), depositoAlNoVenir(DecisionDelDeposito(noShowOptions = listOf("UNO_NUEVO")), null, puedeCancelar = true))
+    }
+
+    // MARK: - «No se presentó» y «No vino», en la ficha
+
+    private val estado = MutableStateFlow(ReservationDetailUiState(isLoading = false, reservation = cita, capability = todo))
+    private val enLinea = MutableStateFlow(true)
+    private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
+    private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
+    private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { state } returns estado
+        every { isOnline } returns enLinea
+        every { undo } returns siLlego
+    }
+
+    private fun ficha(r: Reservation, c: ReservationsCapability = todo) {
+        estado.update { it.copy(reservation = r, capability = c) }
+        rule.setContent {
+            AvoqadoTheme {
+                ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
+            }
+        }
+    }
+
+    private fun cambia(r: Reservation) {
+        estado.update { it.copy(reservation = r) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.waitForIdle()
+    }
+
+    private fun enVentana(texto: String) = hasText(texto) and hasAnyAncestor(isDialog())
+    private fun botonDeLaVentana(texto: String) = rule.onNode(enVentana(texto) and hasClickAction())
+    private fun sinVentana() = rule.onNode(isDialog()).assertDoesNotExist()
+
+    @Test fun `sin dinero de por medio No se presento se marca con un toque, como hoy`() {
+        ficha(cita)
+        boton(NO_SE_PRESENTO).performClick()
+        sinVentana()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW) }
+    }
+
+    @Test fun `P1 con dinero No se presento pregunta antes, y manda lo elegido una vez`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.onNode(enVentana("¿Confirmas que el cliente no se presentó?")).assertExists()
+        rule.onNode(enVentana(queHacemos)).assertExists()
+        nadaMarcado(2)
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
+
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        sinVentana()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false)) }
+    }
+
+    @Test fun `P1 No vino usa la misma ventana, y sin dinero que decidir la de siempre`() {
+        ficha(alNoVenir)
+        boton(NO_VINO.texto).performScrollTo().performClick()
+        nadaMarcado(2)
+        botonDeLaVentana(NO_VINO.texto).assertIsNotEnabled()
+        botonDeLaVentana(DEVOLVER).performClick()
+        botonDeLaVentana(NO_VINO.texto).performClick()
+        rule.waitForIdle()
+        sinVentana()
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, REFUND) }
+
+        cambia(alNoVenir.copy(depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
+        boton(NO_VINO.texto).performScrollTo().performClick()
+        rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
+        botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
+    }
+
+    @Test fun `P1 sin permiso de cancelar se marca y su dinero queda sin decidir`() {
+        ficha(alNoVenir, todo.copy(canCancel = false))
+        boton(NO_SE_PRESENTO).performClick()
+        rule.onNode(enVentana("Sus \$300.00 quedan sin decidir: pide a un gerente que conteste en la reserva.")).assertExists()
+        rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
+        rule.onAllNodes(isSelectable()).assertCountEquals(0)
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled().performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, null) }
+    }
+
+    @Test fun `P1 abrir, marcar, cerrar y abrir - nada marcado`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        botonDeLaVentana(DEVOLVER).performClick()
+        rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick() // la ficha tiene la suya
+        rule.waitForIdle()
+        sinVentana()
+        boton(NO_SE_PRESENTO).performClick()
+        nadaMarcado(2)
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+    }
+
+    @Test fun `P1 con la ventana abierta otro aparato marca la llegada - se cierra y no reaparece`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.onNode(isDialog()).assertExists()
+        cambia(alNoVenir.copy(status = ReservationStatus.CHECKED_IN))
+        sinVentana()
+        cambia(alNoVenir) // allá deshicieron la llegada
+        sinVentana()
+    }
+
+    @Test fun `sin red la ventana lo dice y no deja marcar`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        enLinea.value = false
+        rule.waitForIdle()
+        rule.onNode(enVentana("Sin conexión: para marcar «No se presentó» necesitas internet. Inténtalo cuando regrese.")).assertExists()
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
+    }
+
+    // MARK: - Cabe
+
+    /** Se ve entero: ni la pantalla ni lo que se desliza le quitan un pedazo. */
+    private fun SemanticsNodeInteraction.seVeEntero(que: String) {
+        val nodo = fetchSemanticsNode()
+        val visto = nodo.boundsInRoot
+        val raiz = nodo.layoutInfo.coordinates.findRootCoordinates().size
+        assertEquals("$que: alto", nodo.size.height.toFloat(), visto.height, 1f)
+        assertEquals("$que: ancho", nodo.size.width.toFloat(), visto.width, 1f)
+        assertTrue("$que se sale: $visto de $raiz", visto.top >= -1 && visto.left >= -1 && visto.bottom <= raiz.height + 1 && visto.right <= raiz.width + 1)
+    }
+
+    /** `hasVisualOverflow` no sirve (ver `BotonesDeLaCitaPantallaTest`). Puede bajar de renglón, pero no partir una palabra ni perder alto. */
+    private fun textoCompleto(texto: String, dentroDe: SemanticsMatcher) {
+        val medidas = mutableListOf<TextLayoutResult>()
+        rule.onNode(hasText(texto) and dentroDe, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
+        val m = medidas.single()
+        assertTrue("«$texto» sale cortado", m.size.width >= m.multiParagraph.intrinsics.minIntrinsicWidth && m.size.height >= m.multiParagraph.height - 1)
+    }
+
+    private fun cabe(boton: String, dentroDe: SemanticsMatcher, botonFijo: Boolean) {
+        val alBoton = rule.onNode(hasText(boton) and hasClickAction() and dentroDe)
+        if (botonFijo) alBoton.seVeEntero(boton) // a la vista sin deslizar
+        mapOf(DEVOLVER to "A su tarjeta. No se puede deshacer", QUEDARSELOS to "No tiene correo: avísale tú").forEach { (texto, detalle) ->
+            val renglon = rule.onNode(hasText(texto) and isSelectable() and dentroDe)
+            renglon.performScrollTo()
+            renglon.seVeEntero(texto)
+            textoCompleto(texto, dentroDe)
+            textoCompleto(detalle, dentroDe)
+        }
+        if (!botonFijo) alBoton.performScrollTo()
+        alBoton.seVeEntero(boton)
+        textoCompleto(boton, dentroDe and hasAnyAncestor(hasClickAction())) // el título de la ventana dice lo mismo
+    }
+
+    private val enCualquiera = SemanticsMatcher("en la pantalla") { true }
+
+    private fun cabeLaHoja() { hoja(pregunta); cabe(CONFIRMAR, enCualquiera, botonFijo = true) }
+    private fun cabeLaVentana() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        cabe(NO_SE_PRESENTO, hasAnyAncestor(isDialog()), botonFijo = true)
+    }
+    private fun cabeLaFicha() {
+        ficha(cita.copy(status = ReservationStatus.NO_SHOW, depositDecision = DecisionDelDeposito("300", listOf("REFUND", "KEEP", "NOT_CHARGED"))))
+        cabe("Guardar respuesta", enCualquiera, botonFijo = false)
+    }
+
+    @Test @Config(qualifiers = "w1005dp-h552dp-land") fun `cabe la hoja en la PC`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaHoja() }
+    @Test @Config(qualifiers = "w1005dp-h552dp-land") fun `cabe la ventana en la PC`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaVentana() }
+    @Test @Config(qualifiers = "w1005dp-h552dp-land") fun `cabe la ficha en la PC`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaFicha() }
+    @Test @Config(qualifiers = "w360dp-h640dp") fun `cabe la hoja en un telefono`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaHoja() }
+    @Test @Config(qualifiers = "w360dp-h640dp") fun `cabe la ventana en un telefono`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaVentana() }
+    @Test @Config(qualifiers = "w360dp-h640dp") fun `cabe la ficha en un telefono`() { RuntimeEnvironment.setFontScale(1.3f); cabeLaFicha() }
+    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la hoja acostada`() = cabeLaHoja()
+    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la ventana acostada`() = cabeLaVentana()
+    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la ficha acostada`() = cabeLaFicha()
+}

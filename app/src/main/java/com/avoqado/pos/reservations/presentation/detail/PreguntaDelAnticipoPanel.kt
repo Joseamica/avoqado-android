@@ -84,6 +84,8 @@ internal fun PreguntaDelAnticipoPanel(
     hora: String,
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
+    /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
+    onNoVino: (DestinoDelDeposito?) -> Unit = {},
     onContestar: (RespuestaDelAnticipo) -> Unit,
 ) {
     val r = state.reservation ?: return
@@ -117,7 +119,7 @@ internal fun PreguntaDelAnticipoPanel(
         }
         RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> if (sinRegreso.isEmpty()) null else "${renglon(cual)}.$sinRegreso"
         RespuestaDelAnticipo.TODO -> "$seLeRegresa. Sólo si ya pagó completo.$sinRegreso"
-        RespuestaDelAnticipo.NO_VINO -> "¿Confirmas que el cliente no se presentó?"
+        RespuestaDelAnticipo.NO_VINO -> NO_SE_PRESENTO_PREGUNTA
     }
 
     /** Con lo que decía al tocar: si la ficha se repinta, la ventana abierta no cambia de texto. */
@@ -194,14 +196,18 @@ internal fun PreguntaDelAnticipoPanel(
     }
 
     porConfirmar?.let { (cual, antes) ->
-        AvoqadoDialog(
-            title = cual.texto,
-            description = antes,
-            onDismiss = { porConfirmar = null },
-            actionButton = {
-                // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                PrimaryButton(text = cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, enabled = isOnline, fullWidth = true)
-            },
-        ) {}
+        if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
+            NoSePresentoDialog(r, cual.texto, state.capability.canCancel, isOnline, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
+        } else {
+            AvoqadoDialog(
+                title = cual.texto,
+                description = antes,
+                onDismiss = { porConfirmar = null },
+                actionButton = {
+                    // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
+                    PrimaryButton(text = cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, enabled = isOnline, fullWidth = true)
+                },
+            ) {}
+        }
     }
 }

@@ -5,21 +5,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 
 /** Lo que se contesta en «¿Qué hacemos con sus $300.00?», en el orden en que sale. Se llaman como los espera el SERVIDOR. */
@@ -85,3 +96,92 @@ internal fun DestinoDelDepositoOpciones(
         }
     }
 }
+
+/** Lo que viaja con la acción. [falta]: se pregunta ([opciones]) y nadie ha contestado algo que todavía se pueda. */
+internal data class QueSeManda(
+    val deposit: DestinoDelDeposito? = null,
+    val falta: Boolean = false,
+    val opciones: List<DestinoDelDeposito> = emptyList(),
+)
+
+/**
+ * hz:0e9fdf20:D4: qué viaja al cancelar, según lo que está pintado: si la hoja dijo «Se le devuelven», eso se manda, aunque el SERVIDOR ya
+ * fuera a preguntar. Si ya había contestado y al releer sólo queda devolverle, se le vuelve a preguntar: pudo elegir otra cosa.
+ */
+internal fun depositoAlCancelar(d: DecisionDelDeposito?, elegido: DestinoDelDeposito?): QueSeManda = when (d?.onCancel) {
+    "ASK" -> queSeManda(d.cancelOptions.destinos(), elegido)
+    "REFUND" -> if (elegido == null) QueSeManda(DestinoDelDeposito.REFUND) else queSeManda(listOf(DestinoDelDeposito.REFUND), elegido)
+    else -> QueSeManda()
+}
+
+/** Lo mismo al marcar «No se presentó» o contestar «No vino». Quien no puede cancelar la marca igual, y su dinero queda sin decidir. */
+internal fun depositoAlNoVenir(d: DecisionDelDeposito?, elegido: DestinoDelDeposito?, puedeCancelar: Boolean): QueSeManda =
+    queSeManda(if (puedeCancelar) d?.noShowOptions.orEmpty().destinos() else emptyList(), elegido)
+
+/** Si no queda ninguna que esta caja conozca no falta nada: se manda sin respuesta, y el botón no se apaga para siempre. */
+private fun queSeManda(opciones: List<DestinoDelDeposito>, elegido: DestinoDelDeposito?): QueSeManda {
+    val deposit = elegido?.takeIf { it in opciones }
+    return QueSeManda(deposit, falta = deposit == null && opciones.isNotEmpty(), opciones)
+}
+
+@Composable
+private fun QueHacemosConSuDinero(
+    r: Reservation, opciones: List<DestinoDelDeposito>, elegido: DestinoDelDeposito?, onElegir: (DestinoDelDeposito) -> Unit, enabled: Boolean,
+) {
+    Text(r.queHacemosConSuDinero, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    DestinoDelDepositoOpciones(r, opciones, elegido, onElegir, enabled)
+}
+
+/** Nada, «Se le devuelven $300.00 a su tarjeta.» o la pregunta. También la usa la clase. */
+@Composable
+internal fun DepositoAlCancelar(r: Reservation, elegido: DestinoDelDeposito?, onElegir: (DestinoDelDeposito) -> Unit, enabled: Boolean) {
+    val dinero = depositoAlCancelar(r.depositDecision, elegido)
+    if (dinero == QueSeManda()) return
+    Column(Modifier.padding(bottom = AvoqadoTheme.spacing.md)) {
+        if (dinero.opciones.isNotEmpty()) {
+            QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir, enabled)
+        } else {
+            Text(
+                r.montoQueSePregunta?.let { "Se le devuelven $it a su tarjeta." } ?: "Se le devuelve su dinero a su tarjeta.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+/** «No se presentó» y «No vino» cuando hay dinero que decidir: [titulo] es el botón que se tocó. Se cierra al tocar; lo que sigue se ve en la ficha. */
+@Composable
+internal fun NoSePresentoDialog(
+    r: Reservation,
+    titulo: String,
+    puedeCancelar: Boolean,
+    isOnline: Boolean,
+    onDismiss: () -> Unit,
+    onMarcar: (DestinoDelDeposito?) -> Unit,
+) {
+    var elegido by remember(r.depositDecision) { mutableStateOf<DestinoDelDeposito?>(null) }
+    val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
+    AvoqadoDialog(
+        title = titulo,
+        description = NO_SE_PRESENTO_PREGUNTA,
+        onDismiss = onDismiss,
+        actionButton = {
+            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = isOnline && !dinero.falta, fullWidth = true)
+        },
+    ) {
+        // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (dinero.opciones.isNotEmpty()) {
+                QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
+            } else if (!puedeCancelar) {
+                Text(
+                    (r.montoQueSePregunta?.let { "Sus $it quedan" } ?: "Su dinero queda") + " sin decidir: pide a un gerente que conteste en la reserva.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (!isOnline) Text(ReservationRepository.mensajeSinRed(ReservationAction.NO_SHOW), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+internal const val NO_SE_PRESENTO_PREGUNTA = "¿Confirmas que el cliente no se presentó?"
