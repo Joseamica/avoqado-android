@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.core.data.lan.LanHubService
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
@@ -342,7 +343,7 @@ internal class TabletaDePrueba {
     }
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
-    fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
+    fun planoDeMesas(hub: LanHubService = mockk(relaxed = true)) = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, hub,
         FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), RoleManager(storage), mockk<ApiFuenteDeVersiones>(relaxed = true),
         mockk(relaxed = true), efectivoEnColaDeCobros = colaDeCobros, draftStore = borradores).also { pantallas += it }
 

@@ -63,6 +63,8 @@ internal class HojaDeCuenta {
     var abierta by mutableStateOf(false)
     var nombre by mutableStateOf("")
     var comensales by mutableIntStateOf(2)
+    /** hz:0dc01bdd:D3: cómo se entrega (`FULFILLMENT_OPTIONS`). */
+    var tipo by mutableStateOf("DINE_IN")
 
     /** La cuenta ya se abrió y falta entrar a ella: lo hace la pantalla que esté viva, no la que estaba al tocar «Abrir». */
     var porEntrar by mutableStateOf(false)

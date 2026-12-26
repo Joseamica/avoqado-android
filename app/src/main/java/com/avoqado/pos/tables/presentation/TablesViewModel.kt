@@ -735,7 +735,7 @@ class TablesViewModel @Inject constructor(
      * Permisos 4e-5 (hz:1c2e2347:D7): sin `tables:update`, antes de elegir ficha un gerente pone su PIN, atado a la cuenta de esta hoja.
      * Si cancela, la hoja sigue con lo escrito.
      */
-    fun abrirCuenta(nombre: String, comensales: Int, onReady: () -> Unit = {}) {
+    fun abrirCuenta(nombre: String, comensales: Int, tipo: String = "DINE_IN", onReady: () -> Unit = {}) {
         val limpio = nombre.trim().take(MAX_NOMBRE_DE_CUENTA)
         val vId = venueId ?: return
         if (limpio.isEmpty() || _actionState.value is TableActionState.Working) return

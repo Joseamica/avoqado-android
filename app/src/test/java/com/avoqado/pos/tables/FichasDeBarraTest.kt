@@ -193,6 +193,10 @@ class FichasDeBarraTest {
     private val conRed = MutableStateFlow(true)
     private val payloads = mutableListOf<JsonObject>()
     private val tipos = mutableListOf<String>()
+    /** Lo que pasa justo al escribir cada fila de la cola, por su tipo. */
+    private var alEncolar: (String) -> Unit = {}
+    /** Quién usa la tableta. */
+    private var persona = "mesero-A"
     /** Lo que contesta el Hub por mesa (por omisión, isla). */
     private var hubDice: (String) -> LeaseOutcome = { LeaseOutcome.NoHub }
     /** `tables:update` de quien opera (por omisión, sí). */
@@ -205,10 +209,12 @@ class FichasDeBarraTest {
         every { repo.idVigente(any(), any()) } answers { secondArg() }
         every { roles.canUpdateTables } answers { puedeMesas }
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            alEncolar(secondArg()); "i1"
+        }
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } answers { hubDice(firstArg<Apertura>().tableId) }
-        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
+        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue; every { it.userId } answers { persona } }
         val monitor = mockk<ConnectivityMonitor>(relaxed = true).also {
             every { it.isConnected } returns conRed
             every { it.isServerReachable } returns conRed
@@ -218,12 +224,14 @@ class FichasDeBarraTest {
             mockk(relaxed = true), connectivityMonitor = monitor).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
 
-    private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2): Int {
+    private var ultimoEstado: TableActionState? = null
+    private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2, tipo: String = "DINE_IN"): Int {
         val subject = vm()
         var listas = 0
         try {
-            subject.abrirCuenta(nombre, comensales) { listas++ }
+            subject.abrirCuenta(nombre, comensales, tipo) { listas++ }
             advanceUntilIdle()
+            ultimoEstado = subject.actionState.value
         } finally { subject.viewModelScope.cancel() }
         return listas
     }
@@ -300,6 +308,54 @@ class FichasDeBarraTest {
         conRed.value = false
         assertEquals(1, abrirCuenta())
         assertEquals("Juan", payloads.single()["customerName"]!!.jsonPrimitive.content)
+    }
+
+    // MARK: - hz:0dc01bdd:D3 · «Ana llamó, pasa por su pedido»
+
+    /** Codex r1 #1: el tipo no puede ir por otro camino que la apertura: el SERVIDOR todavía no conoce la cuenta. */
+    @Test fun `D3 la cuenta de Ana para Recoger deja su tipo en la cola justo detras de su apertura, con red y sin red`() = runTest {
+        listOf(true, false).forEach { red ->
+            conRed.value = red
+            mesas.value = listOf(ficha(1)); tipos.clear(); payloads.clear(); sesion.clear()
+            assertEquals(1, abrirCuenta("Ana", 0, "PICKUP"))
+            assertEquals("con red = $red", listOf("OPEN_TABLE", "UPDATE_DETAILS"), tipos)
+            val (apertura, detalle) = payloads
+            assertEquals(apertura["localOrderId"], detalle["localOrderId"])
+            assertEquals(sesion.current()!!.localOrderId, detalle["localOrderId"]!!.jsonPrimitive.content)
+            assertEquals("PICKUP", detalle["orderType"]!!.jsonPrimitive.content)
+            assertEquals("sólo el tipo: lo demás de la cuenta no cambia", setOf("localOrderId", "orderType"), detalle.keys)
+        }
+        coVerify(exactly = 0) { repo.updateOrderDetails(any(), any(), any()) }
+    }
+
+    @Test fun `D3 en el local no manda nada de mas`() = runTest {
+        mesas.value = listOf(ficha(1))
+        assertEquals(1, abrirCuenta("Ana", 2, "DINE_IN"))
+        assertEquals(listOf("OPEN_TABLE"), tipos)
+    }
+
+    /** Desde la pantalla ya nadie lo pondría: el MESERO está en otra cuenta. */
+    @Test fun `D3 si se entra a otra cuenta mientras se guarda la apertura, el tipo de Ana igual queda en la cola`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "OPEN_TABLE") sesion.start(TableSession.Active("m1", "1", "Salón", "o-9", "ORD-9", 1, 0, TableSession.Mode.ORDERING)) }
+        assertEquals("no se navega", 0, abrirCuenta("Ana", 0, "PICKUP"))
+        assertEquals(listOf("OPEN_TABLE", "UPDATE_DETAILS"), tipos)
+    }
+
+    /** La apertura ya quedó guardada: decir «No se pudo guardar la mesa» haría que el MESERO la abriera otra vez. */
+    @Test fun `D3 si el tipo no se puede guardar la cuenta de Ana abre igual`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "UPDATE_DETAILS") throw java.io.IOException("disco lleno") }
+        assertEquals(1, abrirCuenta("Ana", 0, "PICKUP"))
+        assertEquals("Ana", sesion.current()!!.etiqueta)
+        assertEquals(TableActionState.Idle, ultimoEstado)
+    }
+
+    @Test fun `D3 si entra otra persona justo entonces, el tipo no sube a su nombre`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "OPEN_TABLE") persona = "mesero-B" }
+        abrirCuenta("Ana", 0, "PICKUP")
+        assertEquals(listOf("OPEN_TABLE"), tipos)
     }
 
     @Test fun `un nombre vacío no abre nada`() = runTest {
