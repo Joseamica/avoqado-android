@@ -1392,6 +1392,7 @@ private fun HistoryContent(
                     textoSinConteo = cerrada.estado.textoSinConteo,
                     conteoNoGuardado = cerrada.estado.conteoNoGuardado,
                     sinConfirmar = cerrada.estado.porConfirmar,
+                    noRegistrada = cerrada.estado.noRegistrada,
                     onClick = { onSessionTap(cerrada.caja) },
                 )
             }
@@ -1409,6 +1410,8 @@ private fun ClosedSessionCard(
     conteoNoGuardado: String? = null,
     /** D2: su cierre sigue en la cola (cerrado sin internet). */
     sinConfirmar: Boolean = false,
+    /** hz:ae1ef5f1:D7: el SERVIDOR no conoce esta caja: lo dice en lugar de la diferencia. */
+    noRegistrada: Boolean = false,
     onClick: () -> Unit = {},
 ) {
     val closedAtMillis = session.closedAt ?: session.openedAt
@@ -1491,8 +1494,19 @@ private fun ClosedSessionCard(
                 )
             }
 
+            if (noRegistrada) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.CAJA_NO_REGISTRADA,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End,
+                )
+            }
+
             // Over/short
-            val overShort = if (session.actualAmountCents == null) 0 else session.overShortCents ?: 0
+            val overShort = if (session.actualAmountCents == null || noRegistrada) 0 else session.overShortCents ?: 0
             if (overShort != 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 // D2 (Codex r1 #4): un cierre que no ha subido no acusa sobrante ni faltante (faltan los cobros de otras tablets).

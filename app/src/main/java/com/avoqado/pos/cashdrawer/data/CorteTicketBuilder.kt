@@ -68,15 +68,22 @@ object CorteTicketBuilder {
         "ciérrala otra vez.",
     )
 
-    /** hz:ae1ef5f1:D7: se abrió y se cerró sin internet con otra caja ya abierta. No se pide nada: ese corte no va a llegar al SERVIDOR. */
+    /**
+     * hz:ae1ef5f1:D7: se abrió y se cerró sin internet con otra caja ya abierta. No se pide nada: ese corte no va a llegar al SERVIDOR.
+     * Tampoco se enseña su diferencia: al volver la red sus ventas pasan a la otra caja y la cuenta contra este conteo ya no dice nada.
+     */
     const val AVISO_CAJA_NO_REGISTRADA =
-        "Esta caja nunca quedó registrada: el negocio ya tenía otra abierta. Este corte sólo está en este aparato."
+        "Esta caja nunca quedó registrada: el negocio ya tenía otra abierta, y ahí cuentan sus ventas en efectivo. Este corte sólo está en este aparato."
+
+    /** Lo mismo en la tarjeta del Historial, donde iría la diferencia. */
+    const val CAJA_NO_REGISTRADA = "Nunca quedó registrada"
 
     val TICKET_CAJA_NO_REGISTRADA = listOf(
         "ESTA CAJA NUNCA QUEDÓ",
         "REGISTRADA: el negocio ya tenía",
-        "otra abierta. Este corte sólo",
-        "está en este aparato.",
+        "otra abierta, y ahí cuentan sus",
+        "ventas en efectivo. Este corte",
+        "sólo está en este aparato.",
     )
 
     /**
@@ -581,8 +588,11 @@ object CorteTicketBuilder {
                 p.setBold(true)
             }
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
-            if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
-            else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
+            when {
+                noRegistrada -> Unit // hz:ae1ef5f1:D7: sin diferencia ([AVISO_CAJA_NO_REGISTRADA])
+                sinConfirmar && diff != 0 -> p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
+                else -> p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
+            }
             p.setBold(false)
             // Cierre con fondo (D6): dos renglones de registro leídos de la nota; el papel nunca da órdenes.
             CierreConFondo.cuentaDeLaNota(session.closingNote)?.let {

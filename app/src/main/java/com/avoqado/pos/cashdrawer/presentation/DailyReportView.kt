@@ -527,7 +527,8 @@ fun DailyReportView(
                             differenceCents > 0 -> Success
                             else -> Error
                         }
-                        ReportRow(
+                        // hz:ae1ef5f1:D7: la de una caja que nunca se registró no se enseña: sus ventas ya cuentan en la otra.
+                        if (!noRegistrada) ReportRow(
                             label = diffLabel,
                             value = if (sinConfirmar && differenceCents != 0) (if (differenceCents > 0) "+" else "-") +
                                 formatCurrency(abs(differenceCents)) else formatCurrency(abs(differenceCents)),

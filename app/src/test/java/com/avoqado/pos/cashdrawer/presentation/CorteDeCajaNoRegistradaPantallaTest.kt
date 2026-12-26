@@ -75,7 +75,8 @@ class CorteDeCajaNoRegistradaPantallaTest {
     private fun diceQueNuncaQuedoRegistrada() {
         esperar(CorteTicketBuilder.AVISO_CAJA_NO_REGISTRADA)
         esperar(CierreConFondo.NO_RETIRES_NO_REGISTRADA)
-        esperar("Diferencia por confirmar")
+        esperar("Conteo real")
+        noSale("Diferencia") // sus ventas ya cuentan en la otra caja: aquí no hay nada que confirmar
         noSale("Sin conexión: este corte")
         noSale("Faltante")
     }
@@ -102,13 +103,14 @@ class CorteDeCajaNoRegistradaPantallaTest {
         vm.printCorte(local, tenders = emptyList(), venueName = "Un negocio")
         hasta("salga el papel") { papeles.isNotEmpty() }
         assertTrue(papeles.single(), papeles.single().contains("REGISTRADA: el negocio ya")) // sin acentos: la impresora elige su tabla
-        assertFalse(papeles.single().contains("Faltante"))
+        assertFalse(papeles.single().contains("Faltante") || papeles.single().contains("Dif. por confirmar"))
 
         rule.runOnIdle { vm.clearPrintCorteResult() }
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() } // sale del corte
         hasta("salga la lista") { rule.onAllNodes(hasText(CashDrawerSection.HISTORY.label)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText(CashDrawerSection.HISTORY.label).performClick()
-        esperar("Diferencia por confirmar: -")
+        esperar(CorteTicketBuilder.CAJA_NO_REGISTRADA)
+        noSale("Diferencia")
         noSale("Faltante")
     }
 }

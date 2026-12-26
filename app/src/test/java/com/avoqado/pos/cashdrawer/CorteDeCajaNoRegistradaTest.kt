@@ -151,7 +151,9 @@ class CorteDeCajaNoRegistradaTest {
         }
         assertFalse(t.contains("SIN CONEXIÓN"))
         assertFalse(t.contains("Faltante"))
-        assertTrue(t.contains(CorteTicketBuilder.ETIQUETA_POR_CONFIRMAR_TICKET))
+        // Sus ventas ya cuentan en la otra caja: contra este conteo no hay diferencia que confirmar.
+        assertFalse(t.contains(CorteTicketBuilder.ETIQUETA_POR_CONFIRMAR_TICKET) || t.contains("Diferencia"))
+        assertTrue("el conteo sí", t.contains("Conteo real"))
     }
 
     /** Su cierre se marcó sin mandarse: el servidor no lo rechazó. Un conteo que no se guardó sigue mandando sobre los dos. */
