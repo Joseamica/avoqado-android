@@ -777,6 +777,10 @@ const val VALES_VENTA_CAMBIO_AL_LEER = "La venta cambió mientras se leía el va
 const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
 
+/** hz:f240839f:D14: la cuenta de una mesa que se está cobrando no se deja para después ni se guarda: abriría otra cuenta por lo mismo. */
+const val CUENTA_DE_MESA_NO_SE_GUARDA =
+    "Esta es la cuenta de una mesa: no se puede guardar ni dejar para pagar después. Cóbrala aquí o regresa a «Mesas»."
+
 /** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
 fun ventaGuardadaAlCambiarDePersona(total: String, sucursal: String? = null) =
     "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»" +

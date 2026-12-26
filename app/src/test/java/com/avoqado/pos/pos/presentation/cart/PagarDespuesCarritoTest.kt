@@ -99,6 +99,7 @@ class PagarDespuesCarritoTest {
         repository: OrderRepository = ordenes,
         terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
         semilla: ClassCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+        mesa: com.avoqado.pos.tables.data.TableSession = com.avoqado.pos.tables.data.TableSession(),
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -112,7 +113,7 @@ class PagarDespuesCarritoTest {
         validateReferralUseCase = mockk(relaxed = true),
         captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
-        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        tableSession = mesa,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = vales,
         walletScanRepository = mockk(relaxed = true),
@@ -242,6 +243,81 @@ class PagarDespuesCarritoTest {
         vm.setSelectedCustomer("cli-1", "Ana")
         vm.applyOrderDiscount(Discount(id = "d", name = "Descuento", value = 100.0))
         responde(201, creada(0.0))
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+    }
+
+    // ---- hz:f240839f:D14: una cuenta sólo con «Otro importe» ----
+
+    /** El SERVIDOR acepta un renglón sin producto con nombre y precio; el freno era de la app. */
+    @Test
+    fun `D14 solo con Otro importe la cuenta se crea por ese importe`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        val renglon = JSONObject(enviados.single()).getJSONArray("items").getJSONObject(0)
+        assertEquals("Compostura", renglon.getString("name"))
+        assertEquals(5_000, renglon.getInt("unitPrice"))
+        assertTrue("sin producto", renglon.isNull("productId"))
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue(fila.filas.value.isEmpty())
+    }
+
+    @Test
+    fun `D14 solo con Otro importe y sin red queda en la fila y lo dice`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        sinRed()
+
+        assertEquals(ResultadoPagarDespues.Aviso(pagarDespuesGuardadaSinRed("Ana")), vm.createPayLaterOrder("cli-1"))
+        assertEquals(PayLaterRow.Estado.PENDIENTE, fila.filas.value.single().estado)
+        assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    private fun mesaEnCobro(modo: com.avoqado.pos.tables.data.TableSession.Mode = com.avoqado.pos.tables.data.TableSession.Mode.PAYING) =
+        com.avoqado.pos.tables.data.TableSession().apply {
+            start(com.avoqado.pos.tables.data.TableSession.Active(tableId = "t5", tableNumber = "5", areaName = null, orderId = "orden-mesa",
+                orderNumber = "ORD-5", version = 1, totalCents = 45_000, mode = modo))
+        }
+
+    /** 🔴 DINERO: el renglón «Cuenta Mesa 5» no es una venta nueva; diferirlo abría otra cuenta por lo que la mesa ya debe. */
+    @Test
+    fun `D14 la cuenta de una mesa en cobro no se deja para despues, ni con otro producto encima`() = runTest {
+        val vm = createViewModel(mesa = mesaEnCobro())
+        vm.consumePendingTableCobrar()
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(450.0))
+        assertEquals(45_000, vm.cartState.value.totalCents)
+
+        assertEquals(ResultadoPagarDespues.Error(CUENTA_DE_MESA_NO_SE_GUARDA), vm.createPayLaterOrder("cli-1"))
+        vm.addProduct(cafe)
+        assertEquals(ResultadoPagarDespues.Error(CUENTA_DE_MESA_NO_SE_GUARDA), vm.createPayLaterOrder("cli-1"))
+        assertTrue("no sale nada", enviados.isEmpty())
+        assertTrue("no se guarda nada", fila.filas.value.isEmpty())
+    }
+
+    /** La otra puerta: la copia de «Cuenta Mesa 5» se restauraba como una venta suelta y se podía cobrar o diferir aparte. */
+    @Test
+    fun `D14 la cuenta de una mesa en cobro no se guarda como carrito`() = runTest {
+        val vm = createViewModel(mesa = mesaEnCobro())
+        vm.consumePendingTableCobrar()
+
+        assertFalse(vm.saveCurrentCart())
+        assertTrue(guardados.savedCarts.value.isEmpty())
+        assertEquals("la cuenta sigue en Cobrar", 45_000, vm.cartState.value.totalCents)
+    }
+
+    /** Con una mesa abierta PIDIENDO, el mostrador sigue vendiendo: su venta sí se deja para después. */
+    @Test
+    fun `D14 con una mesa pidiendo la venta de mostrador si se deja para despues`() = runTest {
+        val vm = createViewModel(mesa = mesaEnCobro(com.avoqado.pos.tables.data.TableSession.Mode.ORDERING))
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
 
         assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
     }
