@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -36,15 +37,14 @@ import com.avoqado.pos.reservations.presentation.components.displayLabel
 @Composable
 fun CancelReservationSheet(
     onDismiss: () -> Unit,
+    formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
 ) {
     var reason by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsState()
     val r = state.reservation
-    // Si la reagendan con la hoja abierta se vuelve a elegir, y se manda la hora de cuando se abrió: la hoja no la enseña, así que lo dice el
-    // SERVIDOR al rechazarla. Ya con ese aviso a la vista, el siguiente intento lleva la nueva.
+    // Si la reagendan con la hoja abierta se vuelve a elegir.
     var elegido by remember(r?.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
-    val hora = remember(r == null, r?.startsAt.takeIf { state.error != null }) { r?.startsAt }
 
     LaunchedEffect(viewModel) { viewModel.leerParaCancelar() }
     LaunchedEffect(state.justCompletedAction) {
@@ -69,6 +69,7 @@ fun CancelReservationSheet(
             // (hz:94a235df:D15).
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
+                r?.let { Text(formatter.cuando(it), style = MaterialTheme.typography.bodyMedium) }
                 Text(
                     "Esta acción no se puede deshacer.",
                     style = MaterialTheme.typography.bodySmall,
@@ -114,7 +115,7 @@ fun CancelReservationSheet(
                     viewModel.runAction(
                         ReservationAction.CANCEL,
                         ReservationRepository.ActionPayload.Cancel(
-                            reason.takeIf { it.isNotBlank() }, dinero.deposit?.name, hora.takeIf { dinero.deposit != null },
+                            reason.takeIf { it.isNotBlank() }, dinero.deposit?.name, r?.startsAt.takeIf { dinero.deposit != null },
                         ),
                     )
                 },

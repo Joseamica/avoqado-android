@@ -80,12 +80,11 @@ internal fun PreguntaDelAnticipoPanel(
     isOnline: Boolean,
     /** Otra cosa de esta cita va en camino fuera de [ReservationDetailUiState.pendingAction] («Sí llegó»). */
     ocupada: Boolean,
-    /** La hora de su cita, como la dice la ficha. */
-    hora: String,
+    formatter: VenueDateTimeFormatter,
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
-    /** «No vino» con lo que se hace con su dinero (null, sin decidir) y la hora de la cita que se decidió. */
-    onNoVino: (DestinoDelDeposito?, String) -> Unit = { _, _ -> },
+    /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
+    onNoVino: (DestinoDelDeposito?) -> Unit = {},
     onContestar: (RespuestaDelAnticipo) -> Unit,
 ) {
     val r = state.reservation ?: return
@@ -117,7 +116,7 @@ internal fun PreguntaDelAnticipoPanel(
     fun confirmacion(cual: RespuestaDelAnticipo): String? = when (cual) {
         RespuestaDelAnticipo.TODAVIA_NO -> {
             val falta = VenueDateTimeFormatter.parseIso(r.startsAt)?.let { it.toEpochMilli() - ahora() } ?: 0
-            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su cita es a las $hora" else null
+            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su cita es a las ${formatter.formatTime(r.startsAt)}" else null
         }
         RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> if (sinRegreso.isEmpty()) null else "${renglon(cual)}.$sinRegreso"
         RespuestaDelAnticipo.TODO -> "$seLeRegresa. Sólo si ya pagó completo.$sinRegreso"
@@ -127,7 +126,7 @@ internal fun PreguntaDelAnticipoPanel(
     /** Con lo que decía al tocar: si la ficha se repinta, la ventana abierta no cambia de texto. */
     var porConfirmar by remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     // Con la ventana abierta, otro aparato contestó o movió la cita: lo que decía ya no es cierto.
-    LaunchedEffect(posibles, sinRegreso) { porConfirmar = null }
+    LaunchedEffect(posibles, sinRegreso, r.startsAt) { porConfirmar = null }
     var siVino by remember(r.id, r.status) { mutableStateOf(false) }
     val decidiendo = destinos.isNotEmpty() && !(siVino && posibles.isNotEmpty())
     // Lo que se VE: el segundo toque de «Sí vino» no cae en «Todavía no le cobramos», que ahí marca la llegada sin confirmar.
@@ -199,7 +198,7 @@ internal fun PreguntaDelAnticipoPanel(
 
     porConfirmar?.let { (cual, antes) ->
         if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
-            NoSePresentoDialog(r, cual.texto, state.capability.canCancel, isOnline, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
+            NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
         } else {
             AvoqadoDialog(
                 title = cual.texto,

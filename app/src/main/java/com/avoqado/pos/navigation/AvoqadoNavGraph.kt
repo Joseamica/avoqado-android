@@ -968,6 +968,7 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
                         onDismiss = { navController.popBackStack() },
+                        formatter = formatter,
                     )
                 }
                 composable(
@@ -1321,6 +1322,7 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
                         onDismiss = { navController.popBackStack() },
+                        formatter = formatter,
                     )
                 }
                 composable(

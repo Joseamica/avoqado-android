@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -44,6 +45,9 @@ internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDepos
 /** Pagó en línea y nadie ha dicho qué se hace con eso. */
 internal val Reservation.dineroSinDecidir: Boolean
     get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
+
+/** Como lo dice la ficha: «26 de dic, 2026 · 06:00 – 06:30». */
+internal fun VenueDateTimeFormatter.cuando(r: Reservation) = "${formatDate(r.startsAt)} · ${formatTime(r.startsAt)} – ${formatTime(r.endsAt)}"
 
 internal val Reservation.palabra: String get() = palabraDelAnticipo(pagadoAlReservar = depositRequestedAt == null)
 internal val Reservation.palabraConMayuscula: String get() = palabra.replaceFirstChar(Char::uppercase)
@@ -159,25 +163,25 @@ internal fun DepositoAlCancelar(r: Reservation, elegido: DestinoDelDeposito?, on
 internal fun NoSePresentoDialog(
     r: Reservation,
     titulo: String,
+    formatter: VenueDateTimeFormatter,
     puedeCancelar: Boolean,
     isOnline: Boolean,
     onDismiss: () -> Unit,
-    onMarcar: (DestinoDelDeposito?, String) -> Unit,
+    onMarcar: (DestinoDelDeposito?) -> Unit,
 ) {
     var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
-    // La de cuando se abrió y no la de ahora: la ventana no la enseña, y si la movieron es el SERVIDOR quien lo dice.
-    val hora = remember { r.startsAt }
     val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,
         onDismiss = onDismiss,
         actionButton = {
-            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit, hora) }, enabled = isOnline && !dinero.falta, fullWidth = true)
+            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = isOnline && !dinero.falta, fullWidth = true)
         },
     ) {
         // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(formatter.cuando(r), style = MaterialTheme.typography.bodyMedium)
             if (dinero.opciones.isNotEmpty()) {
                 QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
             } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {

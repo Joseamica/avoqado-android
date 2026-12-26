@@ -204,7 +204,7 @@ class PreguntaDelAnticipoPanelTest {
         val contestadas = mutableListOf<RespuestaDelAnticipo>()
         rule.setContent {
             AvoqadoTheme {
-                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, hora = "10:00", ahora = { ahora.toEpochMilli() }) { contestadas += it }
+                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, formatter = VenueDateTimeFormatter(reloj), ahora = { ahora.toEpochMilli() }) { contestadas += it }
             }
         }
         ahora = empieza.minusSeconds(60 * 60)
@@ -227,7 +227,7 @@ class PreguntaDelAnticipoPanelTest {
         assertEquals(3, contestadas.size)
     }
 
-    @Test fun `en la ficha la hora de su cita sale como en su renglon, y la ventana abierta no cambia de texto`() {
+    @Test fun `P1 la ventana dice la hora de su cita como en su renglon, y si la mueven se cierra`() {
         val en2Horas = cita.copy(status = PENDING, startsAt = Instant.now().plusSeconds(2 * 3600).toString())
         val dice = "Se marca su llegada ahora y se abre su cuenta. Su cita es a las ${VenueDateTimeFormatter(reloj).formatTime(en2Horas.startsAt)}"
         pintar(en2Horas)
@@ -235,9 +235,8 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNodeWithText(dice).assertExists()
 
         ficha(en2Horas.copy(startsAt = Instant.now().plusSeconds(5 * 3600).toString()))
-        rule.onNodeWithText(dice).assertExists()
-        enLaVentana(TODAVIA_NO.texto).performClick()
-        verify(exactly = 1) { vm.contestarAnticipo(TODAVIA_NO) }
+        rule.onNode(isDialog()).assertDoesNotExist()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
     }
 
     @Test fun `lo que ya no tiene regreso se confirma y lo dice`() {

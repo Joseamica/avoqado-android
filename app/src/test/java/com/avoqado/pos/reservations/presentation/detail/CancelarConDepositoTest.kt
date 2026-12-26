@@ -77,6 +77,7 @@ class CancelarConDepositoTest {
     @get:Rule val rule = createComposeRule()
 
     private val todo = ReservationsCapability(true, true, true, true)
+    private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val cita = Reservation(
         id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
         status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
@@ -90,6 +91,11 @@ class CancelarConDepositoTest {
     private val alNoVenir = cita.copy(
         depositDecision = DecisionDelDeposito("300", listOf("NOT_CHARGED", "NO_SHOW"), "ASK", listOf("REFUND", "KEEP"), listOf("REFUND", "KEEP")),
     )
+
+    /** Como la dice la ficha: la fecha y las horas. */
+    private val dia = VenueDateTimeFormatter(reloj).formatDate(cita.startsAt)
+    private val A_LAS_DIEZ = "$dia · 10:00 – 11:00"
+    private val A_LAS_DOCE = "$dia · 12:00 – 13:00"
 
     private val queHacemos = "¿Qué hacemos con sus \$300.00?"
     private val seLeDevuelven = "Se le devuelven \$300.00 a su tarjeta."
@@ -133,7 +139,7 @@ class CancelarConDepositoTest {
             { todo }, mockk<SecureStorage>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
         )
-        rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet(onDismiss = { abierta = false }, viewModel = vm) } }
+        rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet({ abierta = false }, VenueDateTimeFormatter(reloj), vm) } }
         rule.waitForIdle()
         return vm
     }
@@ -145,6 +151,7 @@ class CancelarConDepositoTest {
 
     @Test fun `P1 si se devuelve sin preguntar lo dice, y eso es lo que manda`() {
         hoja(seDevuelve)
+        sale(A_LAS_DIEZ)
         sale(seLeDevuelven)
         rule.onAllNodes(isSelectable()).assertCountEquals(0)
         noSale(queHacemos)
@@ -221,6 +228,8 @@ class CancelarConDepositoTest {
         boton(QUEDARSELOS).performClick()
         confirmar()
         sale(CAMBIO_DE_HORA)
+        sale(A_LAS_DOCE)
+        noSale(A_LAS_DIEZ)
         nadaMarcado(2)
         boton(CONFIRMAR).assertIsNotEnabled()
         assertEquals("no se repite solo", 1, mandados.size)
@@ -231,23 +240,24 @@ class CancelarConDepositoTest {
         assertEquals(false, abierta)
     }
 
-    /** La hoja no enseña la hora: si cambió sin que nadie se lo dijera, tiene que rechazarla el SERVIDOR. */
-    @Test fun `P1 se relee sola con otra hora - se borra lo elegido y se manda la que se vio`() {
-        val vm = hoja(pregunta) { if (mandados.size == 1) Result.failure(yaCambioDeHora) else Result.success(null) }
+    @Test fun `P1 se relee sola con otra hora - la dice, borra lo elegido y manda esa`() {
+        val vm = hoja(pregunta)
         boton(QUEDARSELOS).performClick()
         coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
         vm.refrescar()
         rule.waitForIdle()
+        sale(A_LAS_DOCE)
+        noSale(A_LAS_DIEZ)
         nadaMarcado(2)
+        boton(CONFIRMAR).assertIsNotEnabled()
         boton(QUEDARSELOS).performClick()
         confirmar()
-        sale(CAMBIO_DE_HORA)
-        confirmar()
-        assertEquals(listOf(cita.startsAt, LAS_DOCE), mandados.map { it.expectedStartsAt })
+        assertEquals(listOf(CancelReservationRequest(null, "KEEP", LAS_DOCE)), mandados)
+        assertEquals(false, abierta)
     }
 
     @Test fun `si ya no se puede cancelar la hoja dice por que`() {
-        rule.setContent { AvoqadoTheme { CancelReservationSheet(onDismiss = {}, viewModel = vm) } }
+        rule.setContent { AvoqadoTheme { CancelReservationSheet({}, VenueDateTimeFormatter(reloj), vm) } }
         val textos = mapOf(
             ReservationStatus.CHECKED_IN to "El cliente ya llegó: esta reserva ya no se puede cancelar.",
             ReservationStatus.CANCELLED to "Esta reserva ya está cancelada.",
@@ -339,7 +349,6 @@ class CancelarConDepositoTest {
     private val estado = MutableStateFlow(ReservationDetailUiState(isLoading = false, reservation = cita, capability = todo))
     private val enLinea = MutableStateFlow(true)
     private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
-    private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
         every { state } returns estado
         every { isOnline } returns enLinea
@@ -377,6 +386,7 @@ class CancelarConDepositoTest {
         ficha(alNoVenir)
         boton(NO_SE_PRESENTO).performClick()
         rule.onNode(enVentana("¿Confirmas que el cliente no se presentó?")).assertExists()
+        rule.onNode(enVentana(A_LAS_DIEZ)).assertExists()
         rule.onNode(enVentana(queHacemos)).assertExists()
         nadaMarcado(2)
         botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
@@ -388,38 +398,38 @@ class CancelarConDepositoTest {
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false, cita.startsAt)) }
     }
 
-    /** Quedarse con el dinero de una cita que movieron: la ventana no enseña la hora, así que se manda la que se vio y la rechaza el SERVIDOR. */
-    @Test fun `P1 la reagendan con la ventana abierta - se borra lo elegido y se manda la hora de cuando se abrio`() {
+    @Test fun `P1 la reagendan con la ventana abierta - dice la hora nueva, borra lo elegido y manda esa`() {
         ficha(alNoVenir)
-        fun quedarselos() {
-            botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
-            botonDeLaVentana(QUEDARSELOS).performClick()
-            botonDeLaVentana(NO_SE_PRESENTO).performClick()
-            rule.waitForIdle()
-            sinVentana()
-        }
         boton(NO_SE_PRESENTO).performClick()
         botonDeLaVentana(QUEDARSELOS).performClick()
         cambia(alNoVenir.aLasDoce())
+        rule.onNode(enVentana(A_LAS_DOCE)).assertExists()
+        rule.onNode(enVentana(A_LAS_DIEZ)).assertDoesNotExist()
         nadaMarcado(2)
-        quedarselos()
-        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
-
-        boton(NO_SE_PRESENTO).performClick()
-        quedarselos()
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        sinVentana()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, LAS_DOCE)) }
     }
 
     @Test fun `P1 No vino usa la misma ventana, y sin dinero que decidir la de siempre`() {
         ficha(alNoVenir)
         boton(NO_VINO.texto).performScrollTo().performClick()
+        rule.onNode(enVentana(A_LAS_DIEZ)).assertExists()
         nadaMarcado(2)
+        cambia(alNoVenir.aLasDoce()) // la movieron: se cierra, como las otras respuestas de la caja
+        sinVentana()
+
+        boton(NO_VINO.texto).performScrollTo().performClick()
+        rule.onNode(enVentana(A_LAS_DOCE)).assertExists()
         botonDeLaVentana(NO_VINO.texto).assertIsNotEnabled()
         botonDeLaVentana(DEVOLVER).performClick()
         botonDeLaVentana(NO_VINO.texto).performClick()
         rule.waitForIdle()
         sinVentana()
-        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, REFUND, cita.startsAt) }
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, REFUND, LAS_DOCE) }
 
         cambia(alNoVenir.copy(depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
         boton(NO_VINO.texto).performScrollTo().performClick()
@@ -499,11 +509,18 @@ class CancelarConDepositoTest {
 
     private val enCualquiera = SemanticsMatcher("en la pantalla") { true }
 
-    private fun cabeLaHoja() { hoja(pregunta); cabe(CONFIRMAR, enCualquiera, botonFijo = true) }
+    /** Sin deslizar: lo que se decide es de esa hora. */
+    private fun seVeLaHora(dentroDe: SemanticsMatcher) {
+        rule.onNode(hasText(A_LAS_DIEZ) and dentroDe).seVeEntero(A_LAS_DIEZ)
+        rule.textoCompleto(A_LAS_DIEZ, dentroDe)
+    }
+
+    private fun cabeLaHoja() { hoja(pregunta); seVeLaHora(enCualquiera); cabe(CONFIRMAR, enCualquiera, botonFijo = true) }
     private fun cabeLaVentana() {
         ficha(alNoVenir)
         boton(NO_SE_PRESENTO).performClick()
         rule.waitForIdle()
+        seVeLaHora(hasAnyAncestor(isDialog()))
         cabe(NO_SE_PRESENTO, hasAnyAncestor(isDialog()), botonFijo = true)
     }
     private fun cabeLaFicha() {
