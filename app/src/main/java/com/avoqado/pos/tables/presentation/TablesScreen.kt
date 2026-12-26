@@ -166,7 +166,7 @@ internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
  * D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3). hz:dcc82294:D6: tampoco lo que
  * el SERVIDOR no aceptó con la mesa ya cerrada, que llega solo y dice de qué mesa es y por qué.
  */
-internal fun duracionDelRojoEnElPlano(pista: String?, mensaje: String): Long = if (pista != null || mensaje.length > 30) maxOf(6_000L, tiempoDeLeer(mensaje)) else 2_200L
+internal fun duracionDelRojoEnElPlano(pista: String?, mensaje: String): Long = if (pista != null || mensaje.length > 30) maxOf(6_000L, tiempoDeLeer(mensaje + pista.orEmpty())) else 2_200L
 
 /** hz:dcc82294:D6: en el plano se pueden juntar los avisos de varias cuentas. */
 internal fun tiempoDeLeer(mensaje: String): Long = mensaje.length * 60L

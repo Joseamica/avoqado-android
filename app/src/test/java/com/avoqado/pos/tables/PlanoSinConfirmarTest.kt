@@ -259,6 +259,23 @@ class PlanoSinConfirmarTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** hz:dcc82294:D6 (auditoría r5 #8): iban en un solo mensaje, y al subir el cambio se quitaba completo. */
+    @Test fun `la apertura rechazada va sola - que suba un cambio de otra mesa no se la lleva`() = runTest {
+        val apertura = requireNotNull(com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»")))
+        every { repository.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(apertura, null)
+        session.avisos.dejar(com.avoqado.pos.tables.data.AvisosDeMesa.Aviso("Mesa 1: se aplicará", com.avoqado.pos.tables.data.AvisosDeMesa.Tipo.EN_LA_COLA, venue, "o1", null, "fila-1"))
+        session.avisos.dejar(com.avoqado.pos.tables.data.AvisosDeMesa.Aviso("Mesa 2: ya está pagada", com.avoqado.pos.tables.data.AvisosDeMesa.Tipo.RECHAZO, venue, "o2"))
+        val subject = vm()
+        try {
+            subject.startPolling(); runCurrent(); subject.stopPolling()
+            session.avisos.seResolvio("fila-1")
+            subject.startPolling(); runCurrent(); subject.stopPolling()
+            assertEquals(apertura.first to apertura.second, subject.actionMessage.value to subject.actionHint.value)
+            subject.consumeActionMessage()
+            assertEquals("Mesa 2: ya está pagada", subject.actionMessage.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `r5 2 - otro aviso mientras se recarga sale rojo, luego el gris, luego un fallo real en rojo`() = runTest {
         val retenido = CompletableDeferred<Unit>()
         coEvery { repository.refresh(any()) } coAnswers { retenido.await(); Result.success(emptyList()) }

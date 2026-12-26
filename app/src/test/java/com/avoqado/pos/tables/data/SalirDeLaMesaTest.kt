@@ -51,15 +51,18 @@ class SalirDeLaMesaTest {
         var peticiones = 0
         var contesta: suspend () -> Unit = {}
         private suspend fun atiende() { peticiones++; contesta() }
+        /** Lo que pasa mientras se lee la cola, y en cuanto una fila quedó escrita (con su id). */
+        var alLeerLaCola: () -> Unit = {}
+        var alEncolar: (String) -> Unit = {}
 
         private val outbox = mockk<SyncOutbox>(relaxed = true).also { o ->
             every { o.deviceId } returns "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
             coEvery { o.trabajoEnCamino(any(), any()) } returns false
             coEvery { o.separacionEnCamino(any(), any()) } returns false
             coEvery { o.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-            coEvery { o.filasSinResolverDeLaOrden(any(), any()) } answers { enCola.toList() }
+            coEvery { o.filasSinResolverDeLaOrden(any(), any()) } answers { alLeerLaCola(); enCola.toList() }
             coEvery { o.anotarHechoEnLinea(any(), any(), any()) } returns Unit
-            coEvery { o.enqueue(venue, any(), any(), any()) } answers { encolados += secondArg<String>() to thirdArg<JsonObject>(); arg(3) }
+            coEvery { o.enqueue(venue, any(), any(), any()) } answers { encolados += secondArg<String>() to thirdArg<JsonObject>(); alEncolar(arg(3)); arg(3) }
         }
         val repo = TableServiceRepository(
             api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true).also { dao -> coEvery { dao.get(any()) } returns null }), outbox, sesion, mockk(relaxed = true),
@@ -198,6 +201,39 @@ class SalirDeLaMesaTest {
             val m = Mundo()
             assertTrue(a.intent, tocaYSale(m, a, porMesas = false) { throw sinRespuesta })
             assertEquals(a.intent, enLaCola, m.avisos())
+        }
+    }
+
+    /** Auditoría r5 #3: lo que se guarda se arma leyendo el disco, y la fila lleva a quien esté al escribirla. */
+    @Test fun `entra otra persona mientras se arma lo que se guarda - no se guarda a su nombre`() = runTest {
+        val m = Mundo()
+        m.sesion.sincronizarContexto("ana", venue)
+        val cortesia = Accion("COMP_ORDER", "") { r, v, o -> r.compWholeOrder(v, o, "Cumpleaños", listOf("i1")) }
+        tocaYSale(m, cortesia) { m.alLeerLaCola = { m.sesion.sincronizarContexto("beto", venue) }; throw sinRespuesta }
+        assertTrue(m.encolados.isEmpty())
+        assertEquals(noSeSabe, m.avisos())
+    }
+
+    /** Al entrar otra persona se guarda primero su nombre, que es el que lleva la fila; la sesión de mesas se entera un instante después. */
+    @Test fun `ya se guardó el nombre de otra persona y Mesas todavía no se entera - tampoco se guarda`() = runTest {
+        for (a in todas) {
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            every { m.disco.userId } returns "ana"
+            tocaYSale(m, a) { every { m.disco.userId } returns "beto"; throw sinRespuesta }
+            assertTrue(a.intent, m.encolados.isEmpty())
+            assertEquals(a.intent, noSeSabe, m.avisos())
+        }
+    }
+
+    /** Auditoría r5 #5: encolar despierta el envío; con la red de vuelta, la fila sube antes de que exista su aviso. */
+    @Test fun `sube en cuanto se guarda - no queda dicho que falta`() = runTest {
+        for (a in todas) {
+            val m = Mundo()
+            m.alEncolar = m.sesion.avisos::seResolvio
+            tocaYSale(m, a) { throw sinRespuesta }
+            assertEquals(a.intent, 1, m.encolados.size)
+            assertTrue(a.intent, m.avisos().isEmpty())
         }
     }
 

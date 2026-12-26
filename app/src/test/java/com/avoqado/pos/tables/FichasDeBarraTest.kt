@@ -800,6 +800,7 @@ class FichasDeBarraTest {
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         try {
+            subject.selectTable("m3") // su hoja, abierta
             subject.anularCuenta(foto, "Error")
             advanceUntilIdle()
             assertEquals(TableActionState.Error(TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), subject.actionState.value)
@@ -1117,17 +1118,20 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
-    /** hz:dcc82294:D6 (auditoría r1 #6): se toman una vez; el de la apertura rechazada pisaba a los otros dos. */
-    @Test fun `los avisos que llegan juntos al plano se leen juntos`() = runTest {
+    /** hz:dcc82294:D6 (auditoría r1 #6 y r5 #8): el de la apertura rechazada pisaba a los otros dos. Va solo, con su «qué hacer»; los otros, después. */
+    @Test fun `la apertura rechazada se lee sola y lo demás, junto, en cuanto se quita`() = runTest {
         val apertura = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))!!
         every { repo.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(apertura, null)
-        avisa("Mesa 7: No se pudo mover la cuenta", AvisosDeMesa.Tipo.RECHAZO); avisa("Mesa 9: Se aplicará al sincronizar")
+        avisa("Mesa 9: Se aplicará al sincronizar"); avisa("Mesa 7: No se pudo mover la cuenta", AvisosDeMesa.Tipo.RECHAZO)
         val subject = vm()
         try {
             subject.startPolling()
-            assertEquals("No se pudo abrir «Mesa 5»\nMesa 7: No se pudo mover la cuenta\nMesa 9: Se aplicará al sincronizar", subject.actionMessage.value)
-            assertTrue(subject.actionIsError.value)
+            assertEquals(apertura.first, subject.actionMessage.value)
             assertEquals(apertura.second, subject.actionHint.value)
+            subject.consumeActionMessage()
+            assertEquals("Mesa 7: No se pudo mover la cuenta\nMesa 9: Se aplicará al sincronizar", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertNull(subject.actionHint.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

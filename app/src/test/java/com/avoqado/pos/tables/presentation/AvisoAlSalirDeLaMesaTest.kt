@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
@@ -202,6 +203,27 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         assertNull(mesa.actionMessage.value)
     }
 
+    /** En WINDOWS, minimizar no detiene el plano ni la mesa: el gris se quedaba y al restaurar decía que faltaba algo que ya subió. */
+    @Test fun `ya subió con la ventana minimizada - al restaurarla no se dice que falta`() = runTest {
+        val mesa = mesa4EnPantalla()
+        coEvery { tablet.api.assignOrder(SUCURSAL, any(), any()) } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
+        mesa.assignWaiter("ana", "Ana")
+        dicho(mesa, SE_APLICARA_AL_SINCRONIZAR)
+        val plano = tablet.planoDeMesas()
+        plano.startPolling(); runCurrent()
+        assertEquals("Mesa 4: $SE_APLICARA_AL_SINCRONIZAR", plano.actionMessage.value)
+        try {
+            VentanaALaVista.publicar(false); runCurrent()
+            tablet.sincronizar { _, _ -> SyncAck("", "ACKED") }
+            esperarHasta("subir") { tablet.sesion.avisos.lista.value.isEmpty() }
+            assertEquals("con la ventana minimizada nadie lo mira", SE_APLICARA_AL_SINCRONIZAR, mesa.actionMessage.value)
+        } finally { VentanaALaVista.publicar(true) }
+        runCurrent()
+        assertNull(mesa.actionMessage.value)
+        assertNull(plano.actionMessage.value)
+        plano.stopPolling()
+    }
+
     // MARK: - Otra sucursal
 
     @Test fun `en otra sucursal no se dice - espera a que regrese a la suya`() = runTest {
@@ -227,6 +249,20 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         plano.bulkAsignar(tablet.repo.tables.value, "ana") { ok, fallaron, _ -> plano.showError("$ok asignadas, $fallaron falló"); listo = true }
         esperarHasta("asignar") { listo }
         assertEquals(listOf("0 asignadas, 1 falló"), leer(plano))
+    }
+
+    /** Auditoría r5 #1: el resumen decía sólo el primer motivo y los dos avisos se daban por leídos. */
+    @Test fun `un lote falla por dos razones distintas - se leen las dos, cada una con su mesa`() = runTest {
+        tablet.plano = planoConMesa4() + mesa5
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        coEvery { tablet.api.assignOrder(SUCURSAL, any(), any()) } answers { if (secondArg<String>() == "o5") no("Tiene un cobro en curso") else no() }
+        val plano = tablet.planoDeMesas()
+        plano.startPolling(); runCurrent()
+        plano.bulkAsignar(tablet.repo.tables.value, "ana") { _, fallaron, porQue -> plano.showError("$fallaron fallaron", porQue) }
+        dicho(plano, "2 fallaron")
+        assertEquals("Mesa 4: $motivo\nMesa 5: Tiene un cobro en curso", plano.actionHint.value)
+        assertEquals(listOf("2 fallaron"), leer(plano))
+        assertTrue(tablet.sesion.avisos.lista.value.isEmpty())
     }
 
     /** Mientras el lote sigue, lo suyo es suyo: otro mensaje no lo da por dicho y la mesa que se abre no lo repite. */
@@ -286,24 +322,53 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         for (hoja in Hoja.entries) {
             tablet.plano = planoConMesa4() + mesa5
             tablet.repo.refresh(SUCURSAL).getOrThrow()
-            val puerta = CompletableDeferred<Unit>()
-            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers { puerta.await(); no() }
+            val (pedida, puerta) = List(2) { CompletableDeferred<Unit>() }
+            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers { pedida.complete(Unit); puerta.await(); no() }
             val plano = tablet.planoDeMesas()
             plano.startPolling(); runCurrent()
             plano.selectTable("m4")
             plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
-            esperarHasta("pedir") { plano.actionState.value is TableActionState.Working }
+            esperarHasta("pedir $hoja") { pedida.isCompleted }
+            assertEquals("$hoja", TableActionState.Working, plano.actionState.value)
             when (hoja) {
                 Hoja.ABIERTA -> Unit
                 Hoja.CERRADA -> plano.selectTable(null)
                 Hoja.DE_OTRA_MESA -> plano.selectTable("m5")
-                Hoja.SIN_ESA_CUENTA -> { tablet.plano = planoConMesa4(*emptyArray()) + mesa5; tablet.repo.refresh(SUCURSAL).getOrThrow() }
+                // La relee la app al fallar. Aquí no: esperar con el plano a la vista deja correr el reloj de la prueba, y con él su consulta de cada 10 s.
+                Hoja.SIN_ESA_CUENTA -> tablet.plano = planoConMesa4(*emptyArray()) + mesa5
             }
             puerta.complete(Unit)
             esperarHasta("contestar $hoja") { plano.actionState.value is TableActionState.Error || plano.actionMessage.value != null }
             if (hoja == Hoja.ABIERTA) { assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message); assertTrue(leer(plano).isEmpty()) }
             else { assertEquals("$hoja", TableActionState.Idle, plano.actionState.value); assertEquals("$hoja", listOf(noSePudo), leer(plano)) }
             plano.viewModelScope.cancel()
+        }
+    }
+
+    /** Auditoría r5 #2: la respuesta de la 4 cerraba la hoja de la 5, o le borraba su motivo. */
+    @Test fun `cancelar dos desde el plano - la respuesta de una no toca la hoja de la otra`() = runTest {
+        for (la4 in listOf<() -> SimpleSuccessResponse>({ SimpleSuccessResponse(true) }, { no("Tiene un cobro en curso") })) {
+            tablet.plano = planoConMesa4() + mesa5
+            tablet.repo.refresh(SUCURSAL).getOrThrow()
+            val puerta = CompletableDeferred<Unit>()
+            var contesto4 = false
+            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers {
+                if (secondArg<String>() == "o5") no()
+                puerta.await(); contesto4 = true; la4()
+            }
+            val plano = tablet.planoDeMesas()
+            plano.startPolling(); runCurrent()
+            plano.selectTable("m4")
+            plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
+            esperarHasta("pedir la 4") { plano.actionState.value is TableActionState.Working }
+            plano.selectTable("m5")
+            plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
+            esperarHasta("el no de la 5") { plano.actionState.value is TableActionState.Error }
+            puerta.complete(Unit)
+            esperarHasta("lo de la 4") { contesto4 && plano.actionMessage.value != null }
+            assertEquals("m5", plano.selectedTableId.value)
+            assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message)
+            plano.stopPolling(); plano.viewModelScope.cancel()
         }
     }
 }

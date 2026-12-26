@@ -85,6 +85,12 @@ class TableServiceRepository @Inject constructor(
     }
 
     /**
+     * hz:dcc82294:D6: la sesión de mesas y la persona guardada. Las dos: al entrar otra persona se guarda primero su nombre, que es el que la
+     * cola le pone a la fila, y la sesión de mesas se entera un instante después.
+     */
+    private fun quienToca(): Pair<Long, String?> = tableSession.contextoActual() to secureStorage.userId
+
+    /**
      * Offline-first Corte B2: si la acción falló POR RED, se vuelve intent
      * (write-ahead al outbox) y la UI sigue como si hubiera funcionado —
      * offline es estado normal, no error. Los rechazos de NEGOCIO del server
@@ -98,16 +104,18 @@ class TableServiceRepository @Inject constructor(
         id: String = java.util.UUID.randomUUID().toString(),
         /** hz:14c40593:D4: separar guarda la cuenta nueva junto con su fila ([guardarSeparacion]). */
         encolar: suspend (kotlinx.serialization.json.JsonObject) -> Unit = { syncOutbox.enqueue(venueId, type, it, id = id) },
-        /** hz:dcc82294:D6: quién y en qué sucursal lo tocó ([TableSession.contextoActual]). Si ya es otro, no se guarda: subiría a su nombre. */
-        quien: Long? = null,
+        /** hz:dcc82294:D6: quién y en qué sucursal lo tocó ([quienToca]). Si ya es otro, no se guarda: subiría a su nombre. */
+        quien: Pair<Long, String?>? = null,
         payload: suspend kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
-        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar() || (quien != null && tableSession.contextoActual() != quien)) throw e
+        fun yaEsOtro() = quien != null && quienToca() != quien
+        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar() || yaEsOtro()) throw e
         val intent = kotlinx.serialization.json.buildJsonObject { payload() }
         if (type !in NO_CAMBIAN_EL_IMPORTE && "deshacerSeparacion" !in intent)
             (intent["localOrderId"] as? kotlinx.serialization.json.JsonPrimitive)?.let { importePorSincronizar(venueId, it.content) }
+        if (yaEsOtro()) throw e // armarlo lee el disco: en esa espera también pudo entrar otra persona (hz:dcc82294:D6)
         encolar(intent)
         quedoEnLaFila(id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
@@ -1133,7 +1141,7 @@ class TableServiceRepository @Inject constructor(
     private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
         // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local.
         val eraLocal = esIdLocal(orderId)
-        val quien = tableSession.contextoActual()
+        val quien = quienToca()
         // Como [mandarDescuento]: si ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leerla no se manda (podría ser el segundo).
         try {
             syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId))
@@ -1148,8 +1156,7 @@ class TableServiceRepository @Inject constructor(
             Aplicado.AHORA
         }
         // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre (como [mandarDescuento]).
-        val sinCola = tableSession.contextoActual() != quien
-        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
+        val resultado = enLinea.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque, quien = quien) {
             putOrderRef(orderId, eraLocal)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
             visto?.let { cobro ->
@@ -1465,8 +1472,8 @@ class TableServiceRepository @Inject constructor(
      */
     private suspend fun <T> aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String,
         enCamino: String = com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO, siNo: String,
-        envio: suspend (quien: Long, eraLocal: Boolean) -> Result<T>): Result<T> {
-        val quien = tableSession.contextoActual()
+        envio: suspend (quien: Pair<Long, String?>, eraLocal: Boolean) -> Result<T>): Result<T> {
+        val quien = quienToca()
         val eraLocal = esIdLocal(orderId)
         val mesa = _tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
             ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) + ": " } }.orEmpty()
@@ -1504,6 +1511,7 @@ class TableServiceRepository @Inject constructor(
     private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {
         val eraLocal = esIdLocal(orderId)
+        val quien = quienToca()
         // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
         // la cola no se manda (podría ser el segundo).
         try {
@@ -1511,7 +1519,6 @@ class TableServiceRepository @Inject constructor(
                 ?.let { quedoEnLaFila(it.key); return Result.success(Aplicado.AL_SINCRONIZAR) }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
-        val quien = tableSession.contextoActual()
         // Una cuenta abierta sin red todavía no existe en el SERVIDOR: directo a la cola, detrás de su apertura (como el manual). Mandada con
         // su id local, el SERVIDOR contesta 403 y el mesero leía «No tienes permiso» (auditoría r3 #1).
         val enLinea: Result<Aplicado> = if (eraLocal) Result.failure(java.io.IOException("Cuenta abierta sin red: va detrás de su apertura en la cola")) else runCatching {
@@ -1525,8 +1532,7 @@ class TableServiceRepository @Inject constructor(
             Aplicado.AHORA
         }
         // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre.
-        val sinCola = pideAprobacion || tableSession.contextoActual() != quien
-        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque) {
+        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque, quien = quien) {
             putOrderRef(orderId, eraLocal)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
             // Viaja también VACÍA (con la cuenta sin leer, el SERVIDOR no regala lo que la caja no veía); con más del tope no viaja: la

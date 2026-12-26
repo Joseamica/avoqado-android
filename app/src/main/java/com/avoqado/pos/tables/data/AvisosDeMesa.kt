@@ -32,14 +32,21 @@ class AvisosDeMesa {
     private val _cambios = MutableStateFlow(0)
     val cambios: StateFlow<Int> = _cambios.asStateFlow()
 
+    /** Las últimas filas que ya se resolvieron: la cola puede subir una antes de que quien la encoló alcance a dejar su aviso. */
+    private val resueltas = MutableStateFlow<List<String>>(emptyList())
+
     fun dejar(aviso: Aviso) {
         _lista.update { it + aviso }
+        if (aviso.fila in resueltas.value) return quitar(listOf(aviso)) // después de ponerlo: así ningún orden con [seResolvio] lo deja
         _cambios.update { it + 1 }
         aviso.de?.invokeOnCompletion { _cambios.update { it + 1 } }
     }
     fun quitar(cuales: Collection<Aviso>) { if (cuales.isNotEmpty()) _lista.update { it - cuales.toSet() } }
     /** Esa [fila] ya subió, se rechazó (queda en «Operaciones por revisar») o se quitó: «Se aplicará al sincronizar» dejó de ser cierto. */
-    fun seResolvio(fila: String) = quitar(_lista.value.filter { it.fila == fila })
+    fun seResolvio(fila: String) {
+        resueltas.update { (it + fila).takeLast(200) } // ponytail: bastan las recientes; entre encolar y dejar el aviso pasan milisegundos
+        quitar(_lista.value.filter { it.fila == fila })
+    }
 }
 
 /** Lo que alguien toca en una cuenta. Lo que se diga desde aquí dice los avisos que ESTE gesto dejó, y los de nadie más ([LectorDeAvisos]). */

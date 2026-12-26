@@ -1114,6 +1114,9 @@ class TableOrderViewModel @Inject constructor(
         poner(falta.texto, error = falta.esRechazo, sinRed = !falta.esRechazo, dice = falta.avisos)
     }
 
+    /** La pantalla vuelve a verse: lo que decía ya se leyó en otra, o ya subió (hz:dcc82294:D6). */
+    private fun quitarLoQueSobra() { if (lector.yaSobra()) { borrarMensaje(); decirLoPendiente() } }
+
     /** El mensaje de la pantalla. [dice] = los avisos que se leen en él: los del gesto que habla, si habla uno. */
     private fun poner(texto: String, error: Boolean = false, sinRed: Boolean = false, hint: String? = null,
         dice: Set<com.avoqado.pos.tables.data.AvisosDeMesa.Aviso> = lector.mios()) {
@@ -1568,8 +1571,7 @@ class TableOrderViewModel @Inject constructor(
      * Mismas guardas que la relectura al volver la red: nada en vuelo, ni provisional, ni con el cobro abierto (el cobro relee solo).
      */
     fun vigilarCambiosDeOtrosAparatos() {
-        // La pantalla vuelve a verse: lo que decía ya se leyó en otra, o ya subió (hz:dcc82294:D6).
-        if (lector.yaSobra()) { borrarMensaje(); decirLoPendiente() }
+        quitarLoQueSobra()
         if (vigiaDeOtrosAparatos?.isActive == true) return
         vigiaDeOtrosAparatos = viewModelScope.launch {
             while (isActive) {
@@ -2270,6 +2272,7 @@ class TableOrderViewModel @Inject constructor(
 
     init { // después de declarar todo lo que pinta [poner]
         viewModelScope.launch { tableSession.avisos.cambios.collect { decirLoPendiente() } }
+        viewModelScope.launch { com.avoqado.pos.onlineorders.data.VentanaALaVista.aLaVista.collect { if (it) quitarLoQueSobra() } } // WINDOWS
     }
 
     fun showBlockedReason(motivo: String) {

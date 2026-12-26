@@ -200,6 +200,16 @@ class HojaDeLaMesaConAbonosTest {
             "durationMs = if (mensaje.length > 60) 6000L else 1600L").forEach { assertTrue(it, source.contains(it)) }
     }
 
+    @Test fun `no se puede cancelar y la hoja ya se cerró - lo dice el plano`() = runTest {
+        val subject = vm()
+        coEvery { cola.efectivoDelPedido("o1") } returns EfectivoDelPedido.EN_COLA
+        try {
+            subject.anularCuenta(mesa, "Error"); advanceUntilIdle()
+            assertEquals(TableActionState.Idle, subject.actionState.value)
+            assertEquals(CUENTA_CON_PAGOS_SIN_CANCELAR to true, subject.actionMessage.value to subject.actionIsError.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     // H59: con la respuesta del pago perdida, el efectivo espera en la cola de cobros y con red la cancelación saldría antes que él.
     @Test fun `desde el plano, con efectivo en la cola de cobros la cuenta no se cancela y se dice por que`() = runTest {
         coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
@@ -207,6 +217,7 @@ class HojaDeLaMesaConAbonosTest {
         coEvery { cola.efectivoDelPedido("o1") } returns EfectivoDelPedido.EN_COLA
         var lote: Triple<Int, Int, String?>? = null
         try {
+            subject.selectTable(mesa.id) // su hoja, abierta
             subject.anularCuenta(mesa, "Error"); advanceUntilIdle()
             assertEquals(TableActionState.Error(CUENTA_CON_PAGOS_SIN_CANCELAR), subject.actionState.value)
             subject.bulkAnular(listOf(mesa), "Error") { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }; advanceUntilIdle()
