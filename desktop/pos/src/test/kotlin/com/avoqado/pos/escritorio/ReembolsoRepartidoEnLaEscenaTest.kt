@@ -76,6 +76,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
     @Volatile private var alAbrir: Pair<Int, String> = 200 to "{}"
     @Volatile private var esperaAlAbrir: CountDownLatch? = null
     @Volatile private var esperaAlReembolsar: CountDownLatch? = null
+    /** La pregunta que ya descuenta lo que volvió de la terminal. */
+    @Volatile private var esperaAlDescontar: CountDownLatch? = null
     private val hecho = 201 to """{"success":true,"data":{"refundId":"r","amount":800.0,"remainingRefundable":0.0,"status":"COMPLETED"}}"""
 
     private val servidor: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
@@ -84,7 +86,11 @@ class ReembolsoRepartidoEnLaEscenaTest {
                 val cuerpo = it.requestBody.readBytes().decodeToString()
                 val ruta = it.requestURI.path
                 val contesta = when {
-                    ruta.endsWith("/preview") -> vistaPrevia.also { preguntas += cuerpo }
+                    ruta.endsWith("/preview") -> {
+                        preguntas += cuerpo
+                        if ("covers" in cuerpo) esperaAlDescontar?.await(20, TimeUnit.SECONDS)
+                        vistaPrevia
+                    }
                     ruta.endsWith("/terminals/online") -> 200 to """{"success":true,"terminals":[{"terminalId":"t1","name":"Caja"}]}"""
                     ruta.endsWith("/refund-request") -> { aLaTerminal += cuerpo; esperaAlAbrir?.await(20, TimeUnit.SECONDS); alAbrir }
                     else -> { enviados += cuerpo; esperaAlReembolsar?.await(20, TimeUnit.SECONDS); if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
@@ -189,6 +195,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
         waitForIdle()
         assertTrue(hay("Selecciona los productos a reembolsar"), "sigue en productos")
     }
+
+    private fun ComposeUiTest.sePuedeAbrirUna() = onAllNodes(hasText("Abrir en la terminal") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     private fun campo(cuerpo: String, nombre: String) = Regex(""""$nombre":("[^"]*"|\[[^]]*]|[^,}]+)""").find(cuerpo)?.groupValues?.get(1)
 
@@ -401,7 +409,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
             vistaPrevia = dosTarjetas("RETURNED", "OPEN")
             esperar("Ya se reembolsaron $500.00 de la tarjeta •••• 4242")
             hasta("la venta se relee: a ese cobro ya no le queda") { rechazos == 1 }
-            onNodeWithText("Abrir en la terminal").performScrollTo().assertIsEnabled().performClick()
+            hasta("se sabe si hace falta la otra") { sePuedeAbrirUna() }
+            onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
             hasta("salen las dos, una por una") { aLaTerminal.map { campo(it, "paymentId") } == listOf("\"venta\"", "\"segunda\"") }
             vistaPrevia = todoDevuelto
             esperar("Ya se reembolsó toda la venta")
@@ -451,6 +460,43 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar productos").assertIsNotEnabled()
             assertTrue(enviados.isEmpty())
         }
+
+    @Test fun `P1 vuelta la primera, la segunda no se abre hasta saber si todavia hace falta`() {
+        vistaPrevia = dosTarjetas("OPEN", "OPEN")
+        val suelta = CountDownLatch(1).also { esperaAlDescontar = it }
+        pantalla(alto = 900, operacion = conDosTarjetas) {
+            escoger()
+            esperar("Abre una tarjeta a la vez")
+            onAllNodesWithText("Abrir en la terminal")[0].performScrollTo().performClick()
+            esperar("Primero que terminen la que ya mandaste a la terminal.")
+            vistaPrevia = dosTarjetas("RETURNED", "OPEN")
+            esperar("Ya se reembolsaron $500.00 de la tarjeta •••• 4242")
+            hasta("pregunta cuánto falta") { preguntas.any { "covers" in it } }
+            // Lo que se ve es del cálculo anterior: con la primera descontada, la segunda puede sobrar y saldría dinero de más.
+            onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
+            assertTrue(hay("Calculando de qué cobro sale"))
+            suelta.countDown()
+            hasta("todavía hace falta") { sePuedeAbrirUna() }
+            assertEquals(1, aLaTerminal.size)
+        }
+    }
+
+    @Test fun `P1 si rechazan la pregunta con una tarjeta en la terminal lo dice, y sigue preguntando`() {
+        vistaPrevia = faltaTarjeta("OPEN")
+        pantalla(alto = 900) {
+            escoger()
+            esperar("$500.00 se pagaron con la tarjeta •••• 4242")
+            hasta("se puede abrir") { sePuedeAbrirUna() }
+            onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+            esperar("Falta que confirmen el reembolso en la terminal")
+            vistaPrevia = 400 to """{"success":false,"message":"No se pudo leer la cuenta."}"""
+            esperar("No se pudo leer la cuenta. Esto se termina en la terminal: ya puedes cerrar esta pantalla.")
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            vistaPrevia = soloEfectivo
+            esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
+            hasta("se puede terminar") { onAllNodes(hasText("Reembolsar $300.00") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
 
     /** La terminal devolvió y la hoja ya lo sabe; lo que contesta después «Abrir» no la regresa a «falta que confirmen». */
     private fun contestaTarde(antes: Pair<Int, String>?, tarde: Pair<Int, String>) {

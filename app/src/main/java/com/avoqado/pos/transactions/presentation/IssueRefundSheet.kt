@@ -358,7 +358,7 @@ fun IssueRefundSheet(
                 }
                 if (todo || volvieron.isNotEmpty()) releerVenta()
             }
-            val nadaPorVenir = vista == null || !vista.esperaALaTerminal && porVolver().isEmpty()
+            val nadaPorVenir = vista?.esperaALaTerminal != true && porVolver().isEmpty()
             if (!sinRespuesta && nadaPorVenir) break
             // Sin red, sin SERVIDOR o esperando a la terminal: vuelve a preguntar solo. Fuera del reloj de la pantalla: con una espera
             // siempre pendiente ahí, las pruebas de escena nunca la ven quieta y no terminan.
@@ -400,7 +400,9 @@ fun IssueRefundSheet(
     fun abierta(pago: String) = aperturas[pago]?.estado == EnLaTerminal.ABIERTA
     fun pudoLlegar(pago: String) = aperturas[pago]?.estado == EnLaTerminal.PUDO_LLEGAR
     fun hayOtraEnLaTerminal(pago: String) = porVolver().any { it != pago }
-    fun sePuedeAbrir(pago: String) = enCamino == null && !abierta(pago) && !hayOtraEnLaTerminal(pago)
+    // Sólo con el cálculo al día: cuando una vuelve, la siguiente puede ya no hacer falta y saldría dinero de más.
+    fun sePuedeAbrir(pago: String) = enCamino == null && !abierta(pago) && !hayOtraEnLaTerminal(pago) &&
+        (pedidoDeReparto == null || vistaDelReparto != null)
     val todoDevuelto = vistaDelReparto?.reason == "ALL_RETURNED"
     val esteVolvio = todoDevuelto || aperturas[transaction.id]?.estado == EnLaTerminal.VOLVIO
     // Lo que va en camino no se cambia: ni lo que viaja en el reembolso que salió, ni qué se devuelve con una tarjeta en la terminal.
@@ -539,13 +541,18 @@ fun IssueRefundSheet(
     val restockParaEnvio = restockableItems.mapNotNull { it.id }.filter { restockItemIds.contains(it) }
     val partesParaEnvio = partes?.map { it.paraEnvio(conPropina = propinaArticulosCents != null) }
     val cubiertas = pedidoDeReparto?.covers.orEmpty()
-    val faltaDelReparto = if (pedidoDeReparto == null) {
+    val esperaALaTerminal = porVolver().firstOrNull()
+    val rechazoDelReparto = (repartoVigente as? Reparto.Fallo)?.mensaje
+    val faltaDelReparto = when {
         // Sin reparto que preguntar, la hoja no se entera de cuándo vuelve la tarjeta: lo que sigue es allá.
-        porVolver().firstOrNull()?.let { if (abierta(it)) SIGUE_EN_LA_TERMINAL else REVISA_LA_TERMINAL }
-    } else
-        faltaPorLaTerminal(tarjetas, hayPartes = partes != null || cabeEnEsteCobro, contesto = ::fuePorEsto, porVolver = porVolver().isNotEmpty())
+        pedidoDeReparto == null -> esperaALaTerminal?.let { if (abierta(it)) SIGUE_EN_LA_TERMINAL else REVISA_LA_TERMINAL }
+        // La consulta sigue, pero si el SERVIDOR la rechaza no se promete que «aquí se ve solo».
+        esperaALaTerminal != null && rechazoDelReparto != null -> "${rechazoDelReparto.trimEnd('.')}. $SIGUE_EN_LA_TERMINAL"
+        // Mientras se recalcula tampoco se pide abrir otra: puede ya no hacer falta.
+        else -> faltaPorLaTerminal(tarjetas, hayPartes = partes != null || cabeEnEsteCobro || vistaDelReparto == null, contesto = ::fuePorEsto, porVolver = esperaALaTerminal != null)
             // Con algo ya reembolsado en la terminal no hay «como siempre»: hasta saber cuánto falta, no se confirma.
             ?: faltaPorElReparto(repartoVigente, cabeEnEsteCobro && cubiertas.isEmpty()) { avisoDeProductosSobreElTope(importeDeLaLista, topeDeProductos) }
+    }
     val canSubmit = puedeEnviar() && !(soloCompleto && enTerminal) && (enCamino != null || reason != null &&
         bloqueo == null &&
         faltaSaldo == null &&
@@ -884,6 +891,7 @@ fun IssueRefundSheet(
                         },
                         abierta = { abierta(it.paymentId) },
                         otraSinVolver = { hayOtraEnLaTerminal(it.paymentId) },
+                        sePuedeAbrir = { sePuedeAbrir(it.paymentId) },
                         faltanCents = vistaDelReparto?.missingCents ?: 0,
                         onAbrir = { tarjetaPorAbrir = it.paymentId; abrirEnTerminal() },
                         abriendo = tarjetaPorAbrir.takeIf { enviandoATerminal },
@@ -1398,6 +1406,7 @@ private fun TarjetasDeLaTerminal(
     onContestar: (TerminalCard, Boolean) -> Unit,
     abierta: (TerminalCard) -> Boolean,
     otraSinVolver: (TerminalCard) -> Boolean,
+    sePuedeAbrir: (TerminalCard) -> Boolean,
     faltanCents: Int,
     onAbrir: (TerminalCard) -> Unit,
     /** El cobro que se está abriendo ahora. */
@@ -1450,7 +1459,7 @@ private fun TarjetasDeLaTerminal(
                     PrimaryButton(
                         text = if (abriendo == tarjeta.paymentId) "Abriendo…" else "Abrir en la terminal",
                         onClick = { onAbrir(tarjeta) },
-                        enabled = enabled && !otraSinVolver(tarjeta),
+                        enabled = enabled && sePuedeAbrir(tarjeta),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
