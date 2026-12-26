@@ -1132,6 +1132,8 @@ fun CheckoutScreen(
                                 savedCartError = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
                             } else if (cartViewModel.hayVentaAMedias()) {
                                 savedCartError = com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA
+                            } else if (cartViewModel.traeLaCuentaDeUnaMesa()) {
+                                savedCartError = com.avoqado.pos.pos.presentation.cart.CUENTA_DE_MESA_NO_SE_GUARDA
                             } else if (!cartState.isEmpty && cartState.items.none { it.locked }) {
                                 savedCartError = "No se pudo guardar el carrito. Sigue aquí; intenta de nuevo."
                             }
@@ -1690,6 +1692,8 @@ fun CheckoutScreen(
                     savedCartError = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
                 } else if (cartViewModel.hayVentaAMedias()) {
                     savedCartError = com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA
+                } else if (cartViewModel.traeLaCuentaDeUnaMesa()) {
+                    savedCartError = com.avoqado.pos.pos.presentation.cart.CUENTA_DE_MESA_NO_SE_GUARDA
                 } else if (!cartState.isEmpty && cartState.items.none { it.locked }) {
                     savedCartError = "No se pudo guardar el carrito. Sigue aquí; intenta de nuevo."
                 }

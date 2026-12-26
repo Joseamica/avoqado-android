@@ -256,6 +256,23 @@ class CarritosGuardadosPorSucursalTest {
         assertEquals(1, carritos.savedCarts.value.size)
     }
 
+    /** hz:f240839f:D14: antes la copia se llevaba también la cuenta de la mesa y se podía cobrar dos veces. */
+    @Test
+    fun `P1 la cuenta de una mesa con otro producto encima no se copia y el aviso dice por que`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
+        cart.consumePendingTableCobrar()
+        cart.addCustomAmount(name = "A", amountCents = 5000)
+
+        assertEquals(
+            com.avoqado.pos.pos.presentation.cart.ventaNoGuardadaAlCambiarDePersona(
+                "$500.00", "Traía la cuenta de una mesa, que sigue en «Mesas»: vuelve a capturar lo demás.",
+            ),
+            cart.guardarAlEntrarOtraPersona(),
+        )
+        assertTrue(carritos.savedCarts.value.isEmpty())
+    }
+
     private fun mesaCobrandose() = com.avoqado.pos.tables.data.TableSession().apply {
         start(
             com.avoqado.pos.tables.data.TableSession.Active(

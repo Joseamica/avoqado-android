@@ -654,9 +654,6 @@ data class CartState(
         get() = desgloseDelCombo?.totalCents ?: (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
 
-    /** Lleva productos (los de una promoción también). Sólo con «Otro importe» no: el SERVIDOR no abre una cuenta sin productos. */
-    val conProductos: Boolean get() = items.any { it.type is CartItemType.ProductItem }
-
     /**
      * D10 (27-oct, founder «Sí, gris en esos casos»): por qué «Por producto» sale en gris, o null si se puede. En estas dos
      * ventas la tablet no puede saber el reparto exacto del SERVIDOR (Codex D10 r2): una promoción guarda sus piezas
@@ -1230,8 +1227,7 @@ class CartViewModel @Inject constructor(
         if (venta.isEmpty) return null
         // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
         // Tras un abono su renglón dice «Saldo pendiente»; el de una venta de mostrador a medias va ligado a su orden (hayVentaAMedias).
-        if (cobrandoUnaMesa() && !hayVentaAMedias() &&
-            venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" || it.name == "Saldo pendiente" }) return null
+        if (cobrandoUnaMesa() && !hayVentaAMedias() && venta.items.all(::esRenglonDeLaMesa)) return null
         val total = venta.totalDisplay
         // hz:77a30fe8:D8: sin sucursal, la sesión se cerró sola: quien tiene varias puede volver a entrar a otra, así que se dice cuál es.
         val sucursal = if (secureStorage.venueId != null) null
@@ -1244,6 +1240,7 @@ class CartViewModel @Inject constructor(
                 ?: bloqueoDeEntrega()
                 ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
                 ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+                ?: "Traía la cuenta de una mesa, que sigue en «Mesas»: vuelve a capturar lo demás.".takeIf { traeLaCuentaDeUnaMesa(venta) }
                 ?: "Se estaba dejando para pagar después: revisa en «Cuentas» si quedó.".takeIf { _pagarDespuesEnCurso.value != null }
                 // Los renglones de vale no se guardan: el vale sigue apartado y se vuelve a escanear.
                 ?: "Trae vales: vuelve a escanearlos.".takeIf { venta.items.any { it.locked } }
@@ -3258,6 +3255,7 @@ class CartViewModel @Inject constructor(
         if (vaciarBloqueadoPorAbono()) return false
         // Tablero D3 (Codex r9): guardar soltaba el vínculo y, al restaurarlo, el saldo se cobraba dentro de otra venta.
         if (hayVentaAMedias()) return false
+        if (traeLaCuentaDeUnaMesa(state)) return false
 
         val cartName = name ?: "Carrito ${
             com.avoqado.pos.core.util.VenueTimeZone.now()
@@ -4294,6 +4292,15 @@ class CartViewModel @Inject constructor(
      */
     private fun cobrandoUnaMesa(): Boolean = tableSession.current()?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
 
+    /**
+     * 🔴 DINERO (hz:f240839f:D14). El carrito trae el renglón que [consumePendingTableCobrar] siembra por la cuenta de la mesa (o lo que
+     * falta de ella tras un abono). No es una venta nueva: guardarlo o dejarlo para después abriría otra cuenta por lo que la mesa ya debe.
+     */
+    fun traeLaCuentaDeUnaMesa(venta: CartState = _cartState.value): Boolean = cobrandoUnaMesa() &&
+        venta.items.any(::esRenglonDeLaMesa)
+
+    private fun esRenglonDeLaMesa(item: CartItem) = item.name == "Cuenta ${tableSession.current()?.etiqueta}" || item.name == "Saldo pendiente"
+
     /** El PIN del gerente que ya trae el carrito es de ESTE cliente y ESTE descuento. */
     private fun autorizadoPara(e: CartState, clienteId: String, discountId: String): Boolean =
         e.autorizacionDelDescuento?.let { it.customerId == clienteId && it.discountId == discountId } == true
@@ -5105,8 +5112,7 @@ class CartViewModel @Inject constructor(
         val cliente = _selectedCustomer.value?.id
         val sinFila = (venta.pendingStampRewardId != null && venta.premioAplica) || venta.couponCode != null || venta.pideAprobacionDeGerente
         return com.avoqado.pos.pos.presentation.cart.motivoSinUsarPuntos(
-            // Un vale o un paquete solos pasan, para que `noSeDifiere` diga SU razón (hz:f240839f:D12).
-            conProductos = venta.conProductos || venta.items.any { it.type is CartItemType.CreditPack || it.areaTicketLineId != null },
+            conProductos = !venta.isEmpty,
             clienteId = cliente,
             puedeCanjear = puedeCanjearPuntos(),
             puedeCrear = com.avoqado.pos.core.domain.RoleManager(secureStorage).hasVenuePermission("orders:create"),
@@ -5169,6 +5175,7 @@ class CartViewModel @Inject constructor(
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.
         hayVentaAMedias() -> VENTA_A_MEDIAS_NO_SE_GUARDA
+        traeLaCuentaDeUnaMesa(venta) -> CUENTA_DE_MESA_NO_SE_GUARDA
         // D1 por otra puerta: un vale se cobra por su apartado; diferido se iba como importe libre y el vale quedaba sin pagar.
         venta.items.any { it.areaTicketLineId != null } -> VALES_NO_PAGAR_DESPUES
         // Codex r2 (ajeno incluido): el cuerpo pierde el `packId` y el paquete nunca se entregaba al saldar.
@@ -5237,9 +5244,6 @@ class CartViewModel @Inject constructor(
             // ligada, quitarle la clase dejaría la cuenta de la cita sin ella.
             val request = venta.copy(reservationId = venta.reservationId.takeIf { venta.productoDeLaCita != null })
                 .pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
-            if (!OrderRepository.hasProductItems(request)) {
-                return ResultadoPagarDespues.Error("No hay productos válidos para crear la orden")
-            }
             // El carrito ya enseñó el total con el premio: la cuenta que queda abierta tiene que ser ésa (se canjea al crearla).
             val premio = venta.pendingStampRewardId?.takeIf { venta.premioAplica }
             // D5: el cupón, igual que el premio, sólo se aplica con el SERVIDOR enfrente: nunca a la fila de reenvío.
