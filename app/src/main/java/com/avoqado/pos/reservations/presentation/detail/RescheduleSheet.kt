@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,7 +63,9 @@ fun RescheduleSheet(
     // Mientras no se toque nada es el horario de la reserva (null si aún no llega); lo elegido no lo pisa una recarga.
     var elegido by remember { mutableStateOf<Horario?>(null) }
     val horario = elegido ?: reservation?.horario(venueTimezone)
-    val isValid = horario != null && horario.minutos > 0
+    val isValid = horario != null && horario.minutos in 1..horario.tope
+    // `null` mientras se sabe: el «Fin» espera apagado, para no ofrecer un cambio que el SERVIDOR ignoraría.
+    val duracionFija by produceState<Boolean?>(null, reservation?.id) { value = reservation?.let { viewModel.duracionFija(it) } }
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
     val cambio = horario != reservation?.horario(venueTimezone)
 
@@ -213,17 +216,26 @@ fun RescheduleSheet(
                 }
                 OutlinedButton(
                     onClick = { pickingTime = TimeSlot.END },
-                    enabled = horario != null,
+                    enabled = horario != null && duracionFija == false,
                     modifier = Modifier.weight(1f),
                 ) {
                     val otroDia = horario != null && horario.fin.toLocalDate() > horario.inicio.toLocalDate()
                     Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}${if (otroDia) " (día siguiente)" else ""}")
                 }
             }
+            if (horario != null && duracionFija == true) {
+                Spacer(Modifier.padding(4.dp))
+                Text(
+                    "Al reagendar, la ${viewModel.cosa} dura lo mismo: ${enHoras(horario.minutos)}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (horario != null && !isValid) {
                 Spacer(Modifier.padding(4.dp))
                 Text(
-                    "La hora de fin debe ser posterior a la hora de inicio",
+                    if (horario.minutos <= 0) "La hora de fin debe ser posterior a la hora de inicio"
+                    else "La ${viewModel.cosa} puede durar hasta ${enHoras(horario.tope)}",
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -243,6 +255,9 @@ fun RescheduleSheet(
         }
     }
 }
+
+private fun enHoras(minutos: Long): String =
+    listOfNotNull("${minutos / 60} h".takeIf { minutos >= 60 }, "${minutos % 60} min".takeIf { minutos % 60 > 0 }).joinToString(" ")
 
 private enum class TimeSlot { START, END }
 

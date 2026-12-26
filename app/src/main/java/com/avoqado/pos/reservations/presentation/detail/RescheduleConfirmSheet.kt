@@ -80,7 +80,11 @@ fun RescheduleConfirmSheet(
     sePuede: Boolean = true,
 ) {
     // nafc2b18: «push» ya avisa por WhatsApp o correo; sin teléfono ni correo viene marcado «Sin notificación».
-    var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
+    // hz:b0318b41:D8: el aviso sólo dice cuándo empieza; si eso no cambia, el cliente recibiría un «cambio» a la misma hora.
+    val mismoInicio = remember { ZonedDateTime.parse(reservation.startsAt).toInstant() == newStarts.toInstant() }
+    var selected by remember {
+        mutableStateOf(if (mismoInicio) RescheduleNotificationChannel.none else CanalDeAviso.porOmision(reservation))
+    }
     var message by remember { mutableStateOf("") }
     val customerName = reservation.displayName
     val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: "Reserva"
@@ -171,6 +175,7 @@ fun RescheduleConfirmSheet(
                         title = queEs,
                         datetime = formatSlot(
                             VenueTimeZone.at(ZonedDateTime.parse(reservation.startsAt).toInstant(), venueZone.id),
+                            VenueTimeZone.at(ZonedDateTime.parse(reservation.endsAt).toInstant(), venueZone.id),
                         ),
                         textColor = MaterialTheme.colorScheme.onSurface,
                     )
@@ -180,7 +185,7 @@ fun RescheduleConfirmSheet(
                         pillColor = SUCCESS_GREEN.copy(alpha = 0.15f),
                         pillTextColor = SUCCESS_GREEN,
                         title = queEs,
-                        datetime = formatSlot(newStarts),
+                        datetime = formatSlot(newStarts, newEnds),
                         textColor = SUCCESS_GREEN,
                     )
 
@@ -334,8 +339,9 @@ private fun ChannelSelector(
     }
 }
 
-private fun formatSlot(zdt: ZonedDateTime): String {
-    val day = zdt.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
-    val time = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
-    return "$day, $time"
+private fun formatSlot(inicio: ZonedDateTime, fin: ZonedDateTime): String {
+    val day = inicio.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
+    val hora = DateTimeFormatter.ofPattern("HH:mm")
+    val otroDia = if (fin.toLocalDate() > inicio.toLocalDate()) " (día siguiente)" else ""
+    return "$day, ${inicio.format(hora)} a ${fin.format(hora)}$otroDia"
 }

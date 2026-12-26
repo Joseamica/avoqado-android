@@ -20,6 +20,7 @@ import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -66,6 +67,58 @@ class ReagendarConSuHoraTest {
     private fun abrir(reserva: Reservation? = sabado) {
         reserva?.let(::llega)
         rule.setContent { AvoqadoTheme { RescheduleSheet(ZoneId.of("America/Mexico_City"), onDismiss = {}, viewModel = vm) } }
+    }
+
+    /** hz:b0318b41:D8: el SERVIDOR conserva la duración; «Fin» se aceptaba y no pasaba nada. */
+    @Test
+    fun `por profesionista el fin no se elige, se dice cuanto dura, y se mueve con el inicio`() {
+        coEvery { vm.duracionFija(any()) } returns true
+        every { vm.cosa } returns "cita"
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        rule.onNodeWithText("Al reagendar, la cita dura lo mismo: 1 h 30 min.").assertExists()
+
+        eligeHora("Inicio", 7)
+        assertDice(26, "19:00", "20:30")
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNodeWithText("20:00 a 21:30", substring = true).assertExists()
+        rule.onNodeWithText("19:00 a 20:30", substring = true).assertExists()
+    }
+
+    @Test
+    fun `mientras no se sabe si la duracion es fija, el fin espera apagado`() {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        coEvery { vm.duracionFija(any()) } coAnswers { respuesta.await() }
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        rule.onNodeWithText("dura lo mismo", substring = true).assertDoesNotExist()
+        respuesta.complete(false)
+        rule.waitForIdle()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
+    }
+
+    @Test
+    fun `mas de lo que acepta el SERVIDOR no deja continuar y dice cuanto cabe`() {
+        abrir(sabado.copy(startsAt = "2026-12-26T14:00:00.000Z", endsAt = "2026-12-26T15:00:00.000Z")) // 08:00 a 09:00
+        eligeHora("Inicio", 1)
+        eligeHora("Fin", 11) // 01:00 a 11:00
+        rule.onNodeWithText("La reserva puede durar hasta 8 h").assertExists()
+        rule.onNodeWithText("Continuar").assertIsNotEnabled()
+    }
+
+    /** El aviso sólo dice cuándo empieza: con el mismo inicio, el cliente recibía un «cambio» a la misma hora. */
+    @Test
+    fun `si solo cambia el fin no viene marcado avisarle al cliente`() {
+        val conTelefono = sabado.copy(guestPhone = "5555555555")
+        abrir(conTelefono)
+        eligeHora("Fin", 10)
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNodeWithText("Sin notificación").assertExists()
+        rule.onNode(hasText("Cancelar") and hasClickAction()).performClick()
+
+        eligeHora("Inicio", 7)
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNodeWithText("WhatsApp o correo (el que tenga)").assertExists()
     }
 
     private fun assertDice(dia: Int, inicio: String, fin: String) {

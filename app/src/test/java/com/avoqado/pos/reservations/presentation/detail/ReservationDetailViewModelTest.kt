@@ -19,7 +19,9 @@ import com.avoqado.pos.reservations.data.model.NoShowCorrectionRef
 import com.avoqado.pos.reservations.data.model.ProductLite
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationSchedulingContract
 import com.avoqado.pos.reservations.data.model.ReservationServiceLite
+import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
@@ -123,6 +125,28 @@ class ReservationDetailViewModelTest {
         connectivity = connectivity,
         modo = mockk { every { currentMode } returns modo },
     ) }
+
+    /** hz:b0318b41:D8: la misma regla del SERVIDOR (`isAppointmentReservation && isStaffAware`). */
+    @Test
+    fun `la duracion es fija solo en la cita de un servicio donde se agenda por profesionista`() = runTest(dispatcher) {
+        val cita = stub(productId = "corte")
+        fun conAjustes(ajustes: Result<ReservationSettingsContract>, tipo: String? = "APPOINTMENTS_SERVICE") = buildVm(
+            mockk(relaxed = true) { coEvery { reservationSettings() } returns ajustes },
+            productsRepository = mockk(relaxed = true) {
+                every { products } returns MutableStateFlow(
+                    listOfNotNull(tipo?.let { com.avoqado.pos.pos.data.model.Product(id = "corte", name = "Corte", type = it) }),
+                )
+            },
+        )
+        val porPersonal = Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff")))
+        assertTrue(conAjustes(porPersonal).duracionFija(cita))
+        assertTrue("sin catálogo mandan los Ajustes", conAjustes(porPersonal, tipo = null).duracionFija(cita))
+        assertFalse("un evento no es una cita", conAjustes(porPersonal, tipo = "EVENT").duracionFija(cita))
+        assertFalse("por cupo sí se puede cambiar", conAjustes(Result.success(ReservationSettingsContract())).duracionFija(cita))
+        assertFalse("sin Ajustes no se afirma", conAjustes(Result.failure(Exception("sin red"))).duracionFija(cita))
+        assertFalse("el lugar de una clase", conAjustes(porPersonal).duracionFija(cita.copy(classSessionId = "clase")))
+        assertFalse("una mesa sin servicio", conAjustes(porPersonal).duracionFija(cita.copy(productId = null)))
+    }
 
     /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */
     @Test
