@@ -258,7 +258,7 @@ fun ReservationDetailScreen(
                                 InfoRow("Estado", estadoDelAnticipo(r))
                                 if (r.depositRefundable) {
                                     Text(
-                                        "Para devolverlo: en el panel, desde su cita, con «Devolver ${r.palabra}».",
+                                        "Para devolverlo: en el panel, desde su ${viewModel.cosa}, con «Devolver ${r.palabra}».",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }

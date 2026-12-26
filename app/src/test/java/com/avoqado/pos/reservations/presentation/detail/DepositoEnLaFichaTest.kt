@@ -91,6 +91,7 @@ class DepositoEnLaFichaTest {
     private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
     private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { cosa } returns "cita"
         every { state } returns estado
         every { isOnline } returns enLinea
         every { undo } returns siLlego
