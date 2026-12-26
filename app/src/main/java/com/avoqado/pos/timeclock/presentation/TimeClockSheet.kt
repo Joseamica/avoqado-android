@@ -142,7 +142,7 @@ fun TimeClockSheet(
      * Toda checada sale de aquí. Con la firma de la persona se guarda en la caja antes de mandarla (hz:45c542ef:D4). El acuse dice la hora
      * del toque, que es la que se registra, aunque el SERVIDOR tarde en contestar.
      */
-    fun mandar(dicho: (hora: String, r: ChecadaRegistrada) -> String, como: suspend (StaffData) -> Result<ChecadaRegistrada>) {
+    fun registrar(dicho: (hora: String, r: ChecadaRegistrada) -> String, como: suspend (StaffData) -> Result<ChecadaRegistrada>) {
         val staff = checador.staffData
         if (isLoading || staff == null) return
         val hora = horaActual()
