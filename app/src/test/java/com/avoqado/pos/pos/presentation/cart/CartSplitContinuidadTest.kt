@@ -131,6 +131,40 @@ class CartSplitContinuidadTest {
         assertEquals("order-parte-1", vm.resolvePendingSplitOrderForCharge())
     }
 
+    // ── hz:0dc01bdd:D1: el tipo de pedido es de ESTA venta ───────────────────────
+
+    @Test
+    fun `lo que falta por cobrar sigue siendo Recoger`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(refresco); vm.setOrderType("PICKUP")
+
+        vm.aplicarCobroConfirmado(splitType = "CUSTOMAMOUNT", paidItemIds = emptySet(), remainingBalanceCents = 1000)
+
+        assertEquals("PICKUP", vm.cartState.value.orderType)
+    }
+
+    @Test
+    fun `por producto con un saldo que no cuadra con los renglones tambien sigue siendo Recoger`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(refresco); vm.addCustomAmount(name = "Pan", amountCents = 2000); vm.setOrderType("PICKUP")
+        val pagado = vm.cartState.value.items.first { it.name == "Refresco" }.id
+
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(pagado), remainingBalanceCents = 1500, saldoDelServidor = true)
+
+        assertEquals("PICKUP", vm.cartState.value.orderType)
+    }
+
+    @Test
+    fun `cobrada por producto hasta vaciarse, la venta siguiente no hereda Recoger`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(refresco); vm.setOrderType("PICKUP")
+
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = vm.cartState.value.items.map { it.id }.toSet(), remainingBalanceCents = 0)
+
+        assertTrue(vm.cartState.value.isEmpty)
+        assertEquals("DINE_IN", vm.cartState.value.orderType)
+    }
+
     // ── hz:08ce1314:D1: «Partes iguales» recuerda cuántas personas faltan ─────────
 
     private fun CartViewModel.cobrarParte(saldo: Int, faltan: Int?, tipo: String = "EQUALPARTS") =

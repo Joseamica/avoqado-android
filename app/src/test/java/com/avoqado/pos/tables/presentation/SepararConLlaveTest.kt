@@ -135,6 +135,14 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         coVerify(exactly = 0) { api.splitOrder(any(), any(), any()) } // por HTTP sólo caben ids del SERVIDOR
     }
 
+    /** hz:0dc01bdd:D1: el SERVIDOR aplica primero el cambio y la separada nace con él; aquí tiene que decir lo mismo antes de que suba. */
+    @Test fun `la cuenta separada sin internet se lleva el tipo que sigue por subir`() = runTest {
+        abrirMesa4()
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","orderType":"TAKEOUT"}""")
+        tablet.repo.splitOrder(SUCURSAL, "o1", listOf(REFRESCO), "k1").getOrThrow()
+        assertEquals("TAKEOUT", tablet.borradores.load(SUCURSAL, "k1").cachedCheck?.orderType)
+    }
+
     @Test fun `una mesa abierta sin internet se separa con su id local`() = runTest {
         abrirSinRed()
         tablet.encolar("ADD_ITEMS", """{"localOrderId":"local-1","items":[]}""", id = "r1")

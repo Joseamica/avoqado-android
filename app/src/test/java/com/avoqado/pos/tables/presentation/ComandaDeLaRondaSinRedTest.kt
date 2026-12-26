@@ -173,6 +173,21 @@ class ComandaDeLaRondaSinRedTest {
         assertEquals(listOf("Mesa 5" to "Mesa 5"), loQueLeyoLaCocina())
     }
 
+    /** Codex r1 de D3 (#3): el rechazo puede llegar después, por la cola. La cuenta sigue «En el local» y la siguiente ronda no puede decir otra cosa. */
+    @Test fun `D1 si la cola rechaza el tipo, la siguiente ronda ya no lo dice`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
+            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        val mesa = vm()
+        mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
+
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null // lo rechazado ya no cuenta
+        acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        assertEquals(listOf("Mesa 5" to "Mesa 5"), loQueLeyoLaCocina())
+    }
+
     /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */
     @Test fun `D24 al enviar el renglon sin categoria la toma del catalogo para su estacion`() = runTest {
         val mesa = vm()
