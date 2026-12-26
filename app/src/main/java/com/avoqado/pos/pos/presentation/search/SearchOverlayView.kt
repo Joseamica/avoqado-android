@@ -77,13 +77,14 @@ fun SearchOverlayView(
     teclasDeLaHoja: ((android.view.KeyEvent) -> Boolean)? = null,
     /** Lo que ya lleva la venta, cuando el buscador la tapa (teléfono): la pistola agrega sin cerrarlo y así se ve que entró. */
     llevas: String? = null,
+    /** El cursor del campo: Cobrar lo pasa para regresarlo con F3 en WINDOWS (hz:f240839f:D5). Mesas no. */
+    focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     val query by viewModel.searchQuery.collectAsState()
     // La búsqueda se calcula fuera del hilo principal: puede ir un paso atrás del campo (ver `Busqueda`).
     val busqueda by viewModel.busqueda.collectAsState()
     val results = busqueda.resultadosPara(query)
     val consultaPintada = query   // la consulta de ESTA lista, congelada al pintarla
-    val focusRequester = remember { FocusRequester() }
     var abierta by remember { mutableStateOf<String?>(null) }
     var cierresAlAbrir by remember { mutableIntStateOf(0) }   // D6: los cierres que ya había al tocarla
     // Windows: el renglón marcado con las flechas. Cada letra nueva (también la pistola) la quita: Enter sin marca sigue su camino.

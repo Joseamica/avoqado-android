@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Con «Buscar» abierto en Cobrar, F3 regresa el cursor sin borrar lo escrito (WINDOWS, hz:f240839f:D5).** Un clic en el carrito (por ejemplo, en
+  «Agregar descuento») se llevaba el cursor: al volver ya no se podía escribir y F3 no hacía nada. Con el cobro, un panel o una hoja encima, F3 sigue
+  sin hacer nada. iOS: no aplica (es una tecla de la PC).
 - **La pantalla del PIN ya no se puede quitar de encima de la caja (WINDOWS, hz:f240839f:D3).** Con la caja bloqueada, Win+M y un clic en la barra
   de tareas regresaban sólo la caja: se veía la venta y el mouse servía sin PIN. Ahora el candado va pegado a la caja: se minimiza, se mueve y regresa
   con ella. Y si lo mandan solo al otro monitor, la caja se tapa por dentro: no se ve ni se toca la venta. iOS: no aplica (es la ventana del candado de la PC).
