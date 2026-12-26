@@ -1236,8 +1236,8 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (hz:427d8cf9:D1). Con una parte ya cobrada, la orden del SERVIDOR lleva sus precios y su descuento, y nadie se los vuelve a
      * decir: un 10 % puesto aquí cobraba $180 de un saldo de $200 y la venta quedaba debiendo $20. El precio de lo que falta ya no se
      * mueve, ni para abajo ni para arriba (quitarlo trababa el siguiente cobro). Un carrito vacío no tiene precio que cuidar: al pagar
-     * todo «Por producto» se suelta a la clienta y SU descuento no puede pasar a la venta siguiente (el puesto a mano sí pasa hoy:
-     * hz:427d8cf9:D3).
+     * todo «Por producto» la venta termina y ningún descuento, ni el de la clienta ni el puesto a mano, pasa a la siguiente
+     * (hz:427d8cf9:D3).
      */
     internal fun precioYaDecidido(): Boolean = hayVentaAMedias() && !_cartState.value.isEmpty
 
@@ -3502,8 +3502,9 @@ class CartViewModel @Inject constructor(
                 paidItemIds.filterNot { id -> deVales.any { it.id == id } }.forEach { removeItem(it) }
                 // 🔴 El servidor dice que ya no se debe nada: lo que quede en el carrito ya es parte de esa
                 // orden PAGADA (pasa con un premio mayor que la parte cobrada). Dejarlo permitía cobrarlo
-                // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2).
-                if (remainingBalanceCents <= 0 && !_cartState.value.isEmpty) clearCart()
+                // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2). hz:427d8cf9:D3: y aunque ya no quede renglón, lo
+                // demás de la venta (descuento, cupón, nota, marca de tarjeta) tampoco pasa a la siguiente.
+                if (remainingBalanceCents <= 0) clearCart()
                 if (comandaMandada) _cartState.update { it.copy(items = it.items.map { linea -> linea.copy(piezasEnCocina = linea.quantity, notaEnCocina = linea.itemNote) }) }
                 // D7 (27-oct): el SERVIDOR confirmó un saldo que no es lo que valen los renglones que quedan (otra caja
                 // abonó, la terminal quitó un descuento) o ya no queda renglón: el carrito enseña ESE saldo, en la misma
@@ -3533,8 +3534,8 @@ class CartViewModel @Inject constructor(
         val ventaTerminada = remainingBalanceCents <= 0 && _cartState.value.isEmpty
         if (ventaTerminada) {
             if (_cartState.value.identidadDeVenta == identidadOriginal) {
-                // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien
-                // entró, como una venta nueva; el vendedor conservado era de la venta que ya terminó (pagada por producto).
+                // Sólo si el vaciado de arriba se negó (`bloqueoDeEntrega`). hz:83064746:D5: la venta siguiente es otra también para la
+                // tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien entró; el vendedor conservado era de la venta que terminó.
                 val (id, nombre) = vendedorDeLaSesion()
                 _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
             }
