@@ -192,13 +192,14 @@ class ReservationDetailViewModel @Inject constructor(
 
     /**
      * hz:b0318b41:D8 · En una cita de un negocio que agenda por profesionista, el SERVIDOR conserva la duración al reagendar (a propósito:
-     * `fixedDuration: 'staff-aware-appointments'`) e ignora el fin que se le mande. Si no se pudieron leer los Ajustes, no se afirma.
+     * `fixedDuration: 'staff-aware-appointments'`) e ignora el fin que se le mande. Si no se pudieron leer los Ajustes,
+     * también es `true`: con el «Fin» apagado la cita sí dura lo mismo, y encendido se prometía un fin que podía no guardarse.
      */
     suspend fun duracionFija(r: Reservation): Boolean {
         if (r.productId == null || !r.noEsDeClase) return false
         val tipo = productsRepository.products.value.firstOrNull { it.id == r.productId }?.type
         if (tipo != null && tipo != "APPOINTMENTS_SERVICE") return false
-        return repository.reservationSettings().getOrNull()?.isStaffAware == true
+        return repository.reservationSettings().getOrNull()?.isStaffAware != false
     }
 
     fun runAction(action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
