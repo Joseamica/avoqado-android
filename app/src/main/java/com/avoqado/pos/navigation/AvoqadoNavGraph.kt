@@ -18,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
@@ -115,6 +116,8 @@ interface FormatterEntryPoint {
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
+    fun vigilanteDeAvisos(): com.avoqado.pos.notifications.data.VigilanteDeAvisos
+    fun avisosDelPersonal(): com.avoqado.pos.notifications.data.NotificationsRepository
     fun impresionDePedidoEnLinea(): com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
     /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
     fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
@@ -599,6 +602,35 @@ private fun MainScaffold(
     fun cobrandoEn(ruta: String?) = PestanaDeLaBarra.cobrandoEnCobrar(
         cobroDeCobrarAbierto || com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
+    // hz:9a208117:D1: el número de «Alertas» y la franja de una reserva de mesa en línea.
+    val vigilanteDeAvisos = remember { entryPoint.vigilanteDeAvisos() }
+    val notificacionesSinLeer by vigilanteDeAvisos.sinLeer.collectAsState()
+    val avisoDeMesa by vigilanteDeAvisos.deMesa.collectAsState()
+    val alcanceDeAvisos = rememberCoroutineScope()
+    val enNotificaciones = pestanaDeLaRuta == MainTab.NOTIFICATIONS
+    // Quien ya está viendo la lista no necesita la franja.
+    LaunchedEffect(enNotificaciones, avisoDeMesa?.id) { if (enNotificaciones) vigilanteDeAvisos.entendido() }
+    val franjaDeReservaDeMesa: @Composable () -> Unit = {
+        val ventanasAbiertas by com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.collectAsState()
+        val ventaAMedias = carritoVivo?.cartState?.collectAsState()?.value?.isEmpty == false
+        val tecladoAbierto = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        com.avoqado.pos.notifications.presentation.FranjaDeReservaDeMesa(
+            aviso = avisoDeMesa,
+            libre = enRaizDePestana && !enNotificaciones && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto &&
+                !(ventaAMedias && pestanaDeLaRuta == MainTab.CHECKOUT),
+            cobrando = isPaying || isExchanging || cobrandoEnCobrar,
+            onVer = { aviso ->
+                alcanceDeAvisos.launch { entryPoint.avisosDelPersonal().markAsRead(aviso.id) }
+                val destino = com.avoqado.pos.notifications.presentation.decidirDestino(aviso, almacenDeTarjetas.venueId, almacenDeTarjetas.venuesList)
+                if (destino is com.avoqado.pos.notifications.presentation.DestinoDelAviso.Reserva) {
+                    navController.navigate("reservations/${destino.id}") { launchSingleTop = true }
+                } else {
+                    navigateToTab(MainTab.NOTIFICATIONS)
+                }
+            },
+            onEntendido = vigilanteDeAvisos::entendido,
+        )
+    }
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
         // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
@@ -666,6 +698,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
+                    franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
@@ -692,6 +725,7 @@ private fun MainScaffold(
                     onUserTap = { showSwitchUser = true },
                     pendingPaymentCount = pendingPaymentCount,
                     pendingSalesCount = pendingSalesCount,
+                    notificacionesSinLeer = notificacionesSinLeer,
                 )
             },
         ) { innerPadding ->
@@ -994,6 +1028,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
+                    franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
@@ -1032,8 +1067,10 @@ private fun MainScaffold(
                                             Icon(icon, contentDescription = tab.label)
                                         }
                                     }
-                                    tab == MainTab.NOTIFICATIONS -> {
-                                        Icon(icon, contentDescription = tab.label)
+                                    tab == MainTab.NOTIFICATIONS && notificacionesSinLeer > 0 -> {
+                                        BadgedBox(badge = { Badge { Text(com.avoqado.pos.notifications.data.textoDeSinLeer(notificacionesSinLeer)) } }) {
+                                            Icon(icon, contentDescription = tab.label)
+                                        }
                                     }
                                     else -> {
                                         Icon(icon, contentDescription = tab.label)
