@@ -1,0 +1,107 @@
+package com.avoqado.pos.bloqueo
+
+import android.os.SystemClock
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.avoqado.escritorio.ConfiguracionDeAndroid
+import com.avoqado.escritorio.Escritorio
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.escritorio.BancoDeEscritorio
+import com.avoqado.pos.escritorio.RaizDeEscritorio
+import com.avoqado.pos.pos.presentation.checkout.CuentaDelAtajo
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * hz:f240839f:D6: la cuenta de «Usar puntos» es otra ventana y sus toques no llegaban al reloj del bloqueo: la caja se bloqueaba con la cajera
+ * usándola. Usarla cuenta como usar la caja; dejarla sola, no: ahí la caja sí se bloquea.
+ */
+@OptIn(ExperimentalTestApi::class)
+class CuentaDelAtajoYElBloqueoTest {
+    private val banco = BancoDeEscritorio("Avoqado POS cuenta del atajo")
+    private lateinit var candado: CandadoDePantalla
+    private var cerrada = 0
+
+    @AfterTest fun soltar() = banco.soltar()
+
+    /** El reloj va a mano, como en `AvisoDeComandaEnElPlanoRealTest`: la mesa trae uno de 30 s y con `autoAdvance` la prueba no acaba nunca. */
+    private fun ComposeUiTest.cuadros() { mainClock.advanceTimeBy(500); waitForIdle() }
+
+    private fun ComposeUiTest.cuentaAbierta() {
+        mainClock.autoAdvance = false
+        banco.preparar()
+        Escritorio.inyector.getInstance(SecureStorage::class.java)
+            .saveLogin("ana", "ana@prueba.mx", "Ana", "López", "venue-a", "Local", "local", "OWNER", "a", "r")
+        candado = Escritorio.inyector.getInstance(CandadoDePantalla::class.java)
+        setContent {
+            CompositionLocalProvider(
+                LocalViewModelStoreOwner provides RaizDeEscritorio, LocalLifecycleOwner provides RaizDeEscritorio, LocalEsEscritorio provides true,
+            ) {
+                ConfiguracionDeAndroid(1280.dp, 800.dp) {
+                    AvoqadoTheme(darkTheme = false) {
+                        CuentaDelAtajo("o1", "Lupita", "#ORD-1", cobrada = false, onCobrada = {}, cobroIniciado = false, onCobroIniciado = {},
+                            onCerrar = { cerrada++ })
+                    }
+                }
+            }
+        }
+        // Sin red se queda quieta en «Reintentar»: se espera a verlo, con tope.
+        val quieta = hasText("Reintentar")
+        for (i in 1..200) { cuadros(); if (onAllNodes(quieta).fetchSemanticsNodes().isNotEmpty()) break; Thread.sleep(50) }
+        onAllNodes(quieta).onFirst().assertExists()
+    }
+
+    private fun <T> campo(de: Any, nombre: String, usar: java.lang.reflect.Field.() -> T): T =
+        de.javaClass.getDeclaredField(nombre).apply { isAccessible = true }.usar()
+
+    /** Más de un minuto sin que nadie toque la caja y, con eso, lo que decide el candado cada segundo si el bloqueo está a 1 min. */
+    private fun trasUnMinuto(hacer: () -> Unit): Boolean {
+        val reloj = campo(candado, "reposo") { get(candado) as RelojDelReposo }
+        campo(reloj, "desde") { set(reloj, SystemClock.elapsedRealtime() - 61_000) }
+        hacer()
+        return reloj.tic(enReposo(SenalesDeReposo(true, PantallaDelPos.ventanasAbiertas.value, false, false, 0, false)), minutos = 1)
+    }
+
+    @Test fun `sin tocar la cuenta la caja si se bloquea`() = runDesktopComposeUiTest(1280, 800) {
+        cuentaAbierta()
+        assertTrue(trasUnMinuto { cuadros() })
+    }
+
+    @Test fun `un clic, la rueda y una tecla en la cuenta reinician el reloj`() = runDesktopComposeUiTest(1280, 800) {
+        cuentaAbierta()
+        val ventana = onNode(isDialog())
+        assertFalse(trasUnMinuto { ventana.performMouseInput { click(topCenter) }; cuadros() }, "un clic")
+        assertFalse(trasUnMinuto { ventana.performMouseInput { scroll(120f) }; cuadros() }, "la rueda")
+        onAllNodes(hasText("Reintentar") and hasClickAction()).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        assertFalse(trasUnMinuto { ventana.performKeyInput { pressKey(Key.DirectionDown) }; cuadros() }, "una tecla")
+    }
+
+    @Test fun `oir el uso no se queda con el clic`() = runDesktopComposeUiTest(1280, 800) {
+        cuentaAbierta()
+        onAllNodes(hasClickAction()).onFirst().performClick() // la flecha «←» de la cuenta
+        cuadros()
+        assertEquals(1, cerrada)
+    }
+}
