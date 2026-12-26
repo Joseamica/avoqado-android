@@ -2255,7 +2255,8 @@ fun CheckoutScreen(
     val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
     avisoDeDescuento?.let { aviso ->
         AvoqadoWarningToast(
-            message = "Descuento",
+            // hz:427d8cf9:D4: ese aviso también sale al cambiar un precio o dar una cortesía.
+            message = if (aviso == com.avoqado.pos.pos.presentation.cart.PRECIO_CON_PARTE_COBRADA) "Venta a medio cobrar" else "Descuento",
             subtitle = aviso,
             durationMs = 6000L,
             onDismiss = cartViewModel::consumeAvisoDeDescuento,
@@ -3033,7 +3034,8 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: cartViewModel.citaEnOtraCuentaDe(cartState)),
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: cartViewModel.citaEnOtraCuentaDe(cartState), cartViewModel.faltaPorCobrarCents(),
+                cobroDetenido = cartViewModel.mensajeDeParteEnEspera() != null),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3993,7 +3995,14 @@ internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Bool
 internal fun textoDeVaciarCarrito(
     reservationId: String?,
     cita: com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?,
+    /** hz:427d8cf9:D4: lo que le falta a una venta con una parte ya cobrada; null = no es una. */
+    faltaPorCobrarCents: Int? = null,
+    cobroDetenido: Boolean = false,
 ): String = when {
+    faltaPorCobrarCents != null -> listOfNotNull(
+        com.avoqado.pos.pos.presentation.cart.vaciarVentaAMedias(faltaPorCobrarCents, cobroDetenido),
+        reservationId?.let { textoDeVaciarCarrito(it, cita) },
+    ).joinToString("\n\n")
     reservationId == null -> "Se quitarán todos los productos del carrito."
     cita != null && cita.reservationId == reservationId -> "${cita.motivo}\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada."
     else -> "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."

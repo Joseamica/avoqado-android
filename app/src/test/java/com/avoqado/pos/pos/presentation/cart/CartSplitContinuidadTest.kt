@@ -320,33 +320,41 @@ class CartSplitContinuidadTest {
 
     // ── Los dos caminos que reemplazan el carrito SIN pasar por clearCart ──────
 
+    private val guardado = SavedCart(
+        id = "saved-1",
+        name = "Mesa 4",
+        items = listOf(SavedCartItem(productId = "prod-refresco", name = "Refresco", unitPrice = 3000, quantity = 1)),
+    )
+
+    /**
+     * P1 DINERO (hz:427d8cf9:D4). Antes esta prueba exigía lo contrario: restaurar reemplazaba el carrito y borraba el vínculo, así que la
+     * venta a medio cobrar se quedaba debiendo sin avisar. Sin nada en el carrito sí se restaura, y ahí el vínculo se borra.
+     */
     @Test
-    fun `restaurar un carrito guardado borra el vinculo`() = runTest {
+    fun `P1 restaurar un carrito guardado no reemplaza una venta a medio cobrar`() = runTest {
         val vm = createViewModel()
         vm.sembrarSaldoPendiente("order-parte-1")
-        vm.resolvePendingSplitOrderForCharge()
 
-        vm.restoreSavedCart(
-            SavedCart(
-                id = "saved-1",
-                name = "Mesa 4",
-                items = listOf(
-                    SavedCartItem(
-                        productId = "prod-refresco",
-                        name = "Refresco",
-                        unitPrice = 3000,
-                        quantity = 1,
-                    ),
-                ),
-            ),
-        )
+        for (confirmado in listOf(false, true)) {
+            assertEquals(Restauracion.BloqueadaPorAbono(VENTA_A_MEDIAS_NO_SE_REEMPLAZA), vm.restoreSavedCart(guardado, confirmado))
+        }
+        assertEquals(listOf("Saldo pendiente"), vm.cartState.value.items.map { it.name })
+        assertEquals("order-parte-1", vm.resolvePendingSplitOrderForCharge())
 
-        assertNull(vm.resolvePendingSplitOrderForCharge())
-        // 🔴 La aserción que de verdad prueba la limpieza: si el vínculo siguiera
-        // vivo, los renglones restaurados (UUID nuevos) lo romperían y dejarían el
-        // aviso ámbar puesto — un "venta anterior a medio cobrar" FALSO sobre una
-        // venta que ya terminó. Sin ella el test pasa aunque nadie limpie nada,
-        // porque el guard de renglones nuevos también devuelve null.
+        vm.vaciar()
+        assertEquals(Restauracion.Hecha, vm.restoreSavedCart(guardado))
+        assertEquals(listOf("Refresco"), vm.cartState.value.items.map { it.name })
+        assertFalse(vm.hayVentaAMedias())
+    }
+
+    @Test
+    fun `restaurar con el carrito vacio borra un vinculo que se hubiera quedado`() = runTest {
+        val vm = createViewModel()
+        vm.markPendingSplitOrder("order-parte-1")
+
+        assertEquals(Restauracion.Hecha, vm.restoreSavedCart(guardado))
+
+        assertFalse(vm.hayVentaAMedias())
     }
 
     /**
@@ -590,7 +598,8 @@ class CartSplitContinuidadTest {
         vm.addProduct(Product(id = "prod-c", name = "C", priceValue = 100.0))
         vm.markPendingSplitOrder("order-parte-1")
 
-        vm.quitarPorElCajero(vm.cartState.value.items.last().id)
+        // La cajera ya no puede quitar C (hz:427d8cf9:D4); [removeItem] llega sin ese freno y el cobro sigue siendo la última puerta.
+        vm.removeItem(vm.cartState.value.items.last().id)
         vm.addProduct(b)
 
         assertEquals(1, vm.cartState.value.items.size)
@@ -1068,4 +1077,341 @@ class CartSplitContinuidadTest {
         assertEquals("Una salida bloqueada conserva también al cliente",antes,vm.selectedCustomer.value)
     }
 
+    // ── hz:427d8cf9:D1: con una parte cobrada, el descuento ya no se mueve ───────────────────────
+
+    private fun diezPorCiento(id: String = "manual_1") =
+        Discount(id = id, name = "10 %", value = 10.0, type = "PERCENTAGE", scope = "ORDER")
+
+    /** Una parte «Por producto» ya cobrada: quedan una Torta de $100 y un Refresco de $30 contra la orden. */
+    private fun CartViewModel.sembrarParteConProductos(descuento: Discount? = null) {
+        addProduct(Product(id = "prod-torta", name = "Torta", priceValue = 100.0))
+        addProduct(refresco)
+        descuento?.let { applyOrderDiscount(it) }
+        markPendingSplitOrder("order-1")
+    }
+
+    private fun CartViewModel.renglon(nombre: String) = cartState.value.items.single { it.name == nombre }
+
+    @Test
+    fun `P1 con una parte cobrada un descuento nuevo no baja lo que se cobra y se dice por que`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarSaldoPendiente("order-1", cents = 20_000)
+
+        vm.applyOrderDiscount(diezPorCiento())
+
+        assertEquals("la orden sigue debiendo 200: cobrar 180 dejaba 20 pendientes", 20_000, vm.cartState.value.totalCents)
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertEquals("el saldo se sigue cobrando", "order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada el descuento de la venta tampoco se quita ni se cambia por otro`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarParteConProductos(descuento = diezPorCiento("m-10"))
+        val antes = vm.cartState.value.totalCents
+
+        vm.applyOrderDiscount(null)
+        vm.applyOrderDiscount(diezPorCiento("otro").copy(value = 50.0))
+
+        assertEquals("m-10", vm.cartState.value.orderDiscount?.id)
+        assertEquals(antes, vm.cartState.value.totalCents)
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada un producto que falta no se regala ni baja de precio`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarParteConProductos()
+        val torta = vm.renglon("Torta").id
+
+        vm.updateItemCortesia(torta, isCortesia = true, reason = "Demora")
+        assertEquals("cortesía desde la ficha", 13_000, vm.cartState.value.totalCents)
+        vm.markItemAsCortesia(torta, "Demora")
+        assertEquals("cortesía desde el atajo", 13_000, vm.cartState.value.totalCents)
+        vm.updateItemPriceAdjustment(torta, 5_000)
+        assertEquals("precio a mano", 13_000, vm.cartState.value.totalCents)
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `con una parte cobrada guardar la ficha de un producto sin cambiar su precio no avisa`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarParteConProductos()
+        val torta = vm.renglon("Torta").id
+
+        vm.updateItemCortesia(torta, isCortesia = false, reason = null)
+        vm.updateItemPriceAdjustment(torta, null)
+        vm.updateItemNote(torta, "sin cebolla")
+
+        assertNull(vm.avisoDeDescuento.value)
+        assertEquals("sin cebolla", vm.renglon("Torta").itemNote)
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `al terminar esa venta la siguiente si acepta descuento`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarSaldoPendiente("order-1", cents = 20_000)
+        vm.applyOrderDiscount(diezPorCiento())
+        vm.aplicarCobroConfirmado(splitType = "CUSTOMAMOUNT", paidItemIds = emptySet(), remainingBalanceCents = 0)
+
+        vm.addCustomAmount("Otro importe", 10_000)
+        vm.applyOrderDiscount(diezPorCiento())
+
+        assertEquals(9_000, vm.cartState.value.totalCents)
+    }
+
+    /** La última puerta: un camino que se olvide de preguntar no llega a cobrar de menos. */
+    @Test
+    fun `P1 un descuento que se colo por otro camino detiene el cobro`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarParteConProductos()
+        val estado = CartViewModel::class.java.getDeclaredField("_cartState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val carrito = estado.get(vm) as MutableStateFlow<CartState>
+        val original = carrito.value
+
+        carrito.value = original.copy(orderDiscount = diezPorCiento())
+        assertTrue("descuento de la cuenta", vm.detenerCobroDeVentaCambiada())
+        carrito.value = original.copy(items = original.items.map { if (it.name == "Torta") it.copy(isCortesia = true) else it })
+        assertTrue("cortesía de un producto", vm.detenerCobroDeVentaCambiada())
+        assertNull(vm.resolvePendingSplitOrderForCharge())
+        carrito.value = original
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+    }
+
+    // ── hz:427d8cf9:D3: pagar TODO «Por producto» deja una venta nueva, como cualquier otro cierre ─
+
+    /** Torta de $100 y Refresco de $30, sin nada cobrado todavía. */
+    private fun CartViewModel.sembrarTortaYRefresco() {
+        addProduct(Product(id = "prod-torta", name = "Torta", priceValue = 100.0))
+        addProduct(refresco)
+    }
+
+    private fun CartViewModel.pagarTodoPorProducto(saldo: Int = 0) = aplicarCobroConfirmado(
+        splitType = "BYPRODUCT",
+        paidItemIds = cartState.value.items.map { it.id }.toSet(),
+        remainingBalanceCents = saldo,
+    )
+
+    @Test
+    fun `P1 pagar todo por producto no le deja el descuento a la venta siguiente`() = runTest {
+        val descuentos = listOf(
+            diezPorCiento("manual_1"),
+            diezPorCiento("del-catalogo"),
+            diezPorCiento("de-cupon").copy(couponCode = "DIEZ"),
+        )
+        for (descuento in descuentos) {
+            val vm = createViewModel()
+            vm.sembrarTortaYRefresco()
+            vm.applyOrderDiscount(descuento, com.avoqado.pos.pos.domain.MotivoElegido.de("Cliente frecuente", "vecina"))
+            assertEquals("montaje ${descuento.id}", 11_700, vm.cartState.value.totalCents)
+
+            val cobro = vm.pagarTodoPorProducto()
+
+            assertEquals(CartViewModel.RamaCobro.RENGLONES_PAGADOS, cobro.rama)
+            assertTrue(cobro.ventaTerminada)
+            assertNull("${descuento.id} se quedó pegado", vm.cartState.value.orderDiscount)
+            assertNull(vm.cartState.value.orderDiscountReason)
+            assertNull(vm.cartState.value.orderDiscountReasonComment)
+            vm.addProduct(Product(id = "prod-torta", name = "Torta", priceValue = 100.0))
+            assertEquals("la venta siguiente cobra el precio lleno", 10_000, vm.cartState.value.totalCents)
+        }
+    }
+
+    /** Con la marca pegada, la máquina de efectivo rechaza la venta siguiente (`motivoSinMaquina`). */
+    @Test
+    fun `P1 pagar todo por producto con tarjeta no marca la venta siguiente`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarTortaYRefresco()
+        val pagada = vm.cartState.value.identidadDeVenta
+        vm.marcarIntentoConTarjeta(pagada)
+
+        vm.pagarTodoPorProducto()
+
+        assertFalse(vm.cartState.value.intentoConTarjeta)
+        assertTrue("es otra venta", vm.cartState.value.identidadDeVenta != pagada)
+        assertNull(vm.cartState.value.llaveDeLaMaquina)
+    }
+
+    @Test
+    fun `P1 pagar todo por producto un carrito guardado no le deja nada a la venta siguiente`() = runTest {
+        val vm = createViewModel()
+        vm.restoreSavedCart(SavedCart(
+            id = "guardado", name = "Venta", orderNote = "sin cebolla", llavePagarDespues = "llave-1",
+            items = listOf(
+                SavedCartItem(productId = "p1", name = "Articulo A", unitPrice = 10000, quantity = 1),
+                SavedCartItem(productId = "p2", name = "Articulo B", unitPrice = 10000, quantity = 1),
+            ),
+        ))
+
+        vm.pagarTodoPorProducto()
+
+        val siguiente = vm.cartState.value
+        assertNull(siguiente.orderNote)
+        assertNull("«Pagar después» usaría la llave de la venta pagada", siguiente.llavePagarDespues)
+        assertFalse(siguiente.vinoDeCarritoGuardado)
+        assertTrue("nació en esta caja: la máquina de efectivo la acepta", siguiente.nacioEnEstaCaja)
+        assertNull(siguiente.llaveDeLaMaquina)
+    }
+
+    // Los vecinos: lo que ese cierre NO debe tocar.
+
+    @Test
+    fun `pagar por producto solo una parte conserva el descuento de lo que falta`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarTortaYRefresco()
+        vm.applyOrderDiscount(diezPorCiento())
+        val venta = vm.cartState.value.identidadDeVenta
+
+        val cobro = vm.aplicarCobroConfirmado(
+            splitType = "BYPRODUCT", paidItemIds = setOf(vm.renglon("Torta").id), remainingBalanceCents = 2_700,
+        )
+
+        assertFalse(cobro.ventaTerminada)
+        assertEquals("manual_1", vm.cartState.value.orderDiscount?.id)
+        assertEquals("Refresco", vm.cartState.value.items.single().name)
+        assertEquals(2_700, vm.cartState.value.totalCents)
+        assertEquals(venta, vm.cartState.value.identidadDeVenta)
+    }
+
+    @Test
+    fun `pagar todos los renglones y quedar a deber ensena el saldo exacto en la misma venta`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarTortaYRefresco()
+        vm.applyOrderDiscount(diezPorCiento())
+        val venta = vm.cartState.value.identidadDeVenta
+        vm.marcarIntentoConTarjeta(venta)
+
+        val cobro = vm.pagarTodoPorProducto(saldo = 1_500)
+
+        assertFalse(cobro.ventaTerminada)
+        assertEquals("Saldo pendiente", vm.cartState.value.items.single().name)
+        assertEquals(1_500, vm.cartState.value.totalCents)
+        assertEquals(venta, vm.cartState.value.identidadDeVenta)
+        assertTrue("la misma venta ya probó tarjeta", vm.cartState.value.intentoConTarjeta)
+    }
+
+    @Test
+    fun `una venta con vales de area pagada por producto tambien deja una venta nueva`() = runTest {
+        val vm = createViewModel()
+        val estado = CartViewModel::class.java.getDeclaredField("_cartState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val carrito = estado.get(vm) as MutableStateFlow<CartState>
+        vm.sembrarTortaYRefresco()
+        carrito.value = carrito.value.copy(items = carrito.value.items.map { it.copy(areaTicketId = "vale-1", locked = true) })
+        val pagada = vm.cartState.value.identidadDeVenta
+
+        val cobro = vm.pagarTodoPorProducto()
+
+        assertTrue(cobro.ventaTerminada)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue(vm.cartState.value.identidadDeVenta != pagada)
+    }
+
+    // ── hz:427d8cf9:D4: lo que falta por cobrar no se quita, no se baja ni se reemplaza ──────────
+
+    /** Lo que ve la cajera: el aviso, y la venta tal cual, que se sigue cobrando contra su orden. */
+    private fun CartViewModel.assertNoSeQuito(antes: CartState, como: String) {
+        assertEquals("«$como» cambió la venta", antes, cartState.value)
+        assertEquals("«$como» no avisó", LO_QUE_FALTA_NO_SE_QUITA, avisoDeVales.value)
+        assertEquals("order-1", resolvePendingSplitOrderForCharge())
+        consumeAvisoDeVales()
+    }
+
+    @Test
+    fun `P1 lo que falta por cobrar no se quita por ningun camino de la cajera y se dice por que`() = runTest {
+        val caminos: List<Pair<String, (CartViewModel, String) -> Unit>> = listOf(
+            "Quitar producto" to { vm, id -> vm.quitarPorElCajero(id) },
+            "Cancelar productos" to { vm, id -> vm.quitarMarcados(setOf(id)) },
+            "cantidad a cero" to { vm, id -> vm.updateQuantity(id, 0) },
+            "menos uno" to { vm, id -> vm.decrementQuantity(id) },
+        )
+        for ((como, quitar) in caminos) {
+            val saldo = createViewModel().apply { sembrarSaldoPendiente("order-1", cents = 17_010) }
+            val productos = createViewModel().apply { sembrarParteConProductos() }
+            for (vm in listOf(saldo, productos)) {
+                val antes = vm.cartState.value
+                quitar(vm, antes.items.first().id)
+                vm.assertNoSeQuito(antes, como)
+            }
+        }
+        assertEquals("Venta a medio cobrar", tituloDelAviso(LO_QUE_FALTA_NO_SE_QUITA))
+    }
+
+    @Test
+    fun `P1 la cantidad de lo que falta no baja, y lo agregado encima si, hasta donde estaba`() = runTest {
+        val vm = createViewModel()
+        repeat(2) { vm.addProduct(refresco) }
+        vm.markPendingSplitOrder("order-1")
+        val antes = vm.cartState.value
+        val id = antes.items.single().id
+
+        vm.decrementQuantity(id)
+        vm.assertNoSeQuito(antes, "menos uno")
+        vm.updateQuantity(id, 1)
+        vm.assertNoSeQuito(antes, "cantidad tecleada")
+
+        vm.updateQuantity(id, 5)
+        vm.decrementQuantity(id)
+        assertEquals(4, vm.cartState.value.items.single().quantity)
+        assertFalse("de 4 no se va a 1", vm.quitarPorElCajero(id))
+        vm.consumeAvisoDeVales()
+        vm.updateQuantity(id, 2)
+        assertEquals(2, vm.cartState.value.items.single().quantity)
+        assertNull(vm.avisoDeVales.value)
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `Cancelar productos quita lo agregado y deja lo que falta por cobrar`() = runTest {
+        val vm = createViewModel()
+        vm.sembrarSaldoPendiente("order-1")
+        vm.addProduct(refresco)
+
+        vm.quitarMarcados(vm.cartState.value.items.map { it.id }.toSet())
+
+        assertEquals(listOf("Saldo pendiente"), vm.cartState.value.items.map { it.name })
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `cobrar por producto hasta terminar no se frena y la venta siguiente se edita libre`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(Product(id = "prod-torta", name = "Torta", priceValue = 100.0))
+        vm.addProduct(refresco)
+
+        val primera = vm.aplicarCobroConfirmado("BYPRODUCT", setOf(vm.renglon("Torta").id), remainingBalanceCents = 3_000, saldoDelServidor = true)
+        vm.markPendingSplitOrder("order-1")
+        assertFalse(primera.ventaTerminada)
+        assertEquals(listOf("Refresco"), vm.cartState.value.items.map { it.name })
+
+        val segunda = vm.aplicarCobroConfirmado("BYPRODUCT", setOf(vm.renglon("Refresco").id), remainingBalanceCents = 0, saldoDelServidor = true)
+        vm.markPendingSplitOrder(null)
+        assertTrue(segunda.ventaTerminada)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.avisoDeVales.value)
+
+        vm.addProduct(refresco)
+        assertTrue(vm.quitarPorElCajero(vm.renglon("Refresco").id))
+        assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    @Test
+    fun `Vaciar sigue siendo la salida, dice cuanto falta y la venta siguiente no hereda nada`() = runTest {
+        val vm = createViewModel()
+        assertNull("una venta nueva no debe nada", vm.faltaPorCobrarCents())
+        vm.sembrarSaldoPendiente("order-1", cents = 17_010)
+        vm.addProduct(refresco)
+        assertEquals("lo agregado no es parte de lo que falta", 17_010, vm.faltaPorCobrarCents())
+
+        vm.vaciar()
+
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.faltaPorCobrarCents())
+        vm.addProduct(refresco)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+        assertTrue(vm.quitarPorElCajero(vm.renglon("Refresco").id))
+    }
 }

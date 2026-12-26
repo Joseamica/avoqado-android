@@ -803,16 +803,11 @@ private fun CartItemRow(
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                // En una promoción o un vale el borrado puede abrir un aviso
-                // ("se quitará el combo/vale completo"), así que la fila NO se
-                // da por desaparecida: si el cajero cancela, se quedaría barrida
-                // fuera de pantalla con el producto todavía en el carrito.
-                seDaPorQuitadaAlDeslizar(item)
-            } else {
-                false
-            }
+            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            // La fila nunca se da por barrida: si el producto salió, se va con su renglón. Si no salió (el combo o el vale
+            // preguntan antes; lo que falta de una venta a medio cobrar no se quita, hz:427d8cf9:D4), vuelve a su lugar en vez
+            // de quedarse fuera de pantalla con el producto todavía en el carrito.
+            false
         },
     )
     SwipeToDismissBox(

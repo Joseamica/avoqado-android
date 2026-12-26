@@ -37,8 +37,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
  * Ajustes de la pantalla de cara al cliente (POS de doble pantalla).
  *
  * La decisión que resuelve: tener segunda pantalla NO significa que el cliente
- * la alcance. Si el negocio no confirma que sí, propina y calificación se
- * siguen capturando del lado del cajero — nunca dejamos el cobro esperando un
+ * la alcance. Si el negocio no confirma que sí, la propina se
+ * sigue capturando del lado del cajero y no se piden estrellas — nunca dejamos el cobro esperando un
  * toque que nadie va a dar.
  *
  * Es la página «Pantalla del cliente» de Ajustes, con su diálogo «Invertir pantallas». `onCerrar` corre después de
@@ -118,7 +118,7 @@ fun CustomerDisplayContent(
                 )
                 Text(
                     text = "Actívalo solo si el cliente alcanza la segunda pantalla. " +
-                        "El cajero verá una espera mientras el cliente decide.",
+                        "El cajero espera mientras elige la propina; las estrellas salen ya pagado.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

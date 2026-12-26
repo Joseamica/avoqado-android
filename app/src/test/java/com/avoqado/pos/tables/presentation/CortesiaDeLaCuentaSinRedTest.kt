@@ -179,6 +179,7 @@ class CortesiaDeLaCuentaSinRedTest {
             plano.bulkCortesia(listOf(mesa), "Queja") { _, _, _ -> }
             esperarHasta("encolar la cortesía") { enCola("COMP_ORDER").isNotEmpty() } // antes lee del disco qué hay en la cola
             assertEquals(listOf(intento()), enCola("COMP_ORDER"))
+            esperarHasta("terminar el lote") { plano.loteEnCurso.value == null } // si sigue en su hilo del disco, truena en la prueba que siga
         } finally { plano.viewModelScope.cancel() }
     }
 

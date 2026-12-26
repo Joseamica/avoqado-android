@@ -85,9 +85,15 @@ class AvisoQuitarValeTest {
         assertTrue(atajos.contains("if (valeAQuitar == null) anular()"))
     }
 
+    /**
+     * D5 (vale o combo: la X dejaba la fila barrida) y hz:427d8cf9:D4 (lo que falta de una venta a medio cobrar no se quita): la fila
+     * vuelve siempre a su lugar; si el producto salió del carrito, se va con su renglón.
+     */
     @Test
-    fun `al deslizar un renglon de vale no se da por quitado para que la X no lo deje barrido`() {
-        assertEquals(false, seDaPorQuitadaAlDeslizar(siete[0]))
-        assertEquals(true, seDaPorQuitadaAlDeslizar(normal))
+    fun `al deslizar ningun renglon se da por quitado para que no quede barrido con el producto en el carrito`() {
+        val panel = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/cart/CartPanelView.kt").readText()
+        val alDeslizar = panel.substringAfter("confirmValueChange = { value ->").substringBefore("SwipeToDismissBox(")
+            .lines().map { it.trim() }.filterNot { it.isEmpty() || it.startsWith("//") }
+        assertEquals(listOf("if (value == SwipeToDismissBoxValue.EndToStart) onDelete()", "false", "},", ")"), alDeslizar)
     }
 }
