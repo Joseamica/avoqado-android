@@ -92,16 +92,16 @@ class CalificacionYaPagada internal constructor(
         val actual = _estado.value?.takeIf { it.sePregunta && !it.enviada } ?: return
         sinMotivo?.cancel()
         _estado.value = actual.copy(estrellas = estrellas)
-        if (estrellas > 3) mandar(null) else sinMotivo = alcance.launch { delay(ESPERA_DEL_MOTIVO_MS); mandar(null) }
+        if (estrellas > 3) mandarCalificacion(null) else sinMotivo = alcance.launch { delay(ESPERA_DEL_MOTIVO_MS); mandarCalificacion(null) }
     }
 
     fun motivo(motivo: String?) {
         if (_estado.value?.pideMotivo != true) return
         sinMotivo?.cancel()
-        mandar(motivo)
+        mandarCalificacion(motivo)
     }
 
-    private fun mandar(motivo: String?) {
+    private fun mandarCalificacion(motivo: String?) {
         val c = _estado.value ?: return
         _estado.value = c.copy(enviada = true)
         val nota = buildJsonObject {

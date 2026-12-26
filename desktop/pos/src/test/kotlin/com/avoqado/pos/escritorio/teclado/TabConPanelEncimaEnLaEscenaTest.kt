@@ -1,15 +1,21 @@
 package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -116,6 +122,33 @@ class TabConPanelEncimaEnLaEscenaTest {
         toques.clear(); segundo = false; waitForIdle()
         repeat(4) { tecla(Key.Tab); tecla(Key.Enter) }
         assertEquals(setOf("uno"), toques.toSet())
+    }
+
+    /**
+     * El cobro que se abre debajo de «Clientes» (el cliente tocó «No, gracias») pide el teclado al pintarse. Si lo pide otra vez justo cuando
+     * el panel lo acaba de recuperar, el panel se quedaba sin él: Tab y Enter caían en la «✕» del cobro tapado (CI del PR #808).
+     */
+    @Test fun `si lo de atras pide el teclado dos veces seguidas, el panel lo recupera`() = runComposeUiTest {
+        var cobro by mutableStateOf(false)
+        val toques = mutableListOf<String>()
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().panelEncima()) { Text("clientes", Modifier.clickable { toques += "clientes" }) }
+                    if (cobro) {
+                        val foco = remember { FocusRequester() }
+                        var vez by remember { mutableIntStateOf(1) }
+                        Box(Modifier.focusRequester(foco).focusable()) { Text("cerrar", Modifier.clickable { toques += "cerrar" }) }
+                        LaunchedEffect(vez) { foco.requestFocus(); if (vez < 2) vez++ }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        cobro = true
+        waitForIdle()
+        repeat(4) { tecla(Key.Tab); tecla(Key.Enter) }
+        assertEquals(setOf("clientes"), toques.toSet())
     }
 
     /** El fondo oscuro de un panel lateral: el que no lleve [panelEncima] deja a Tab en lo tapado; el que se elija con Tab lo cierra con Enter. */
