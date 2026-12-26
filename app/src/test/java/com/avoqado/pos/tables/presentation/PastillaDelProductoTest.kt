@@ -59,35 +59,40 @@ class PastillaDelProductoTest {
 
     @Test fun `en la mesa un toque la pone y otro la quita`() {
         mesa()
-        compose.onNodeWithText("Para llevar").assertIsNotSelected().performClick()
+        compose.onNodeWithText("+ Para llevar").assertIsNotSelected().performClick() // con «+»: sin él se leía como si ya lo fuera
         assertEquals("Para llevar", item.itemNote)
         compose.onNodeWithText("Nota: Para llevar").assertExists()
         compose.onNodeWithText("Para llevar").assertIsSelected().performClick()
         assertEquals(null, item.itemNote)
     }
 
-    @Test fun `en una cuenta para llevar se ofrece En el local, y sin saber el tipo no se ofrece nada`() {
-        tipo = "TAKEOUT"
+    /** En la tablet, «En el local» en cada renglón de una cuenta «Recoger» se leía como que la contradecía. */
+    @Test fun `en una cuenta para recoger o sin saber el tipo no se ofrece nada, pero lo que ya trae se puede quitar`() {
+        tipo = "PICKUP"
         mesa()
-        compose.onNodeWithText("En el local").assertExists()
+        noSeLee("+ En el local"); noSeLee("En el local"); noSeLee("+ Para llevar")
         tipo = null
-        noSeLee("En el local"); noSeLee("Para llevar")
+        noSeLee("+ Para llevar")
+        tipo = "TAKEOUT"
+        item = flan.copy(itemNote = "En el local")
+        compose.onNodeWithText("En el local").assertIsSelected().performClick()
+        assertEquals(null, item.itemNote)
     }
 
     @Test fun `una parte de un combo no la lleva, ni nada mientras la ronda se envia`() {
         mesa()
-        compose.onNodeWithText("Para llevar").assertExists()
+        compose.onNodeWithText("+ Para llevar").assertExists()
         enviando = true
-        noSeLee("Para llevar")
+        noSeLee("+ Para llevar")
         enviando = false
         item = flan.copy(promotionInstanceId = "combo-1")
-        noSeLee("Para llevar")
+        noSeLee("+ Para llevar")
     }
 
     @Test fun `con un nombre largo el precio, el asiento y la equis siguen a la vista`() {
         item = flan.copy(name = "Enchiladas suizas de pollo con crema, queso gratinado y arroz rojo")
         mesa()
-        compose.onNodeWithText("Para llevar").assertIsDisplayed()
+        compose.onNodeWithText("+ Para llevar").assertIsDisplayed()
         // Sin juntar el renglón, que es un solo botón: se mide cada pieza. El primer «$70.00» es el suyo; el otro es el total.
         listOf(compose.onAllNodesWithText("$70.00", useUnmergedTree = true)[0], compose.onNodeWithText("A—", useUnmergedTree = true),
             compose.onNodeWithContentDescription("Quitar")).forEach {
@@ -99,7 +104,7 @@ class PastillaDelProductoTest {
     @Test fun `si la nota ya no cabe la pastilla sale apagada`() {
         item = flan.copy(itemNote = "x".repeat(195))
         mesa()
-        compose.onNodeWithText("Para llevar").assertIsNotEnabled()
+        compose.onNodeWithText("+ Para llevar").assertIsNotEnabled()
     }
 
     // MARK: - En Cobrar, dentro del producto
@@ -114,20 +119,20 @@ class PastillaDelProductoTest {
     @Test fun `en Cobrar sale en una cafeteria y no en una estetica`() {
         tipo = "DINE_IN".takeUnless { giroSinComida("CAFE") }
         detalle()
-        compose.onNodeWithText("Para llevar").performClick()
+        compose.onNodeWithText("+ Para llevar").performClick()
         assertEquals("Para llevar", item.itemNote)
         compose.onAllNodesWithText("Para llevar")[1].performClick() // la primera es la nota, que ya se lee arriba
         assertEquals(null, item.itemNote)
         tipo = "DINE_IN".takeUnless { giroSinComida("SALON") }
-        noSeLee("Para llevar")
+        noSeLee("+ Para llevar")
     }
 
     /** Codex r1 #8: cambiarle la nota a lo que ya fue a cocina lo mandaba otra vez. Lo de un vale tampoco se cambia, y una membresía no se empaca. */
     @Test fun `en Cobrar no sale en lo que ya fue a cocina, en un combo, en un vale ni en una membresia`() {
         detalle()
-        compose.onNodeWithText("Para llevar").assertExists()
+        compose.onNodeWithText("+ Para llevar").assertExists()
         listOf(flan.copy(piezasEnCocina = 1), flan.copy(promotionInstanceId = "combo-1"), flan.copy(locked = true),
-            flan.copy(type = CartItemType.CreditPack("paquete"))).forEach { item = it; noSeLee("Para llevar") }
+            flan.copy(type = CartItemType.CreditPack("paquete"))).forEach { item = it; noSeLee("+ Para llevar") }
     }
 
     // MARK: - «Nota del producto»: el camino de siempre no puede dejar las dos ni la mitad de una

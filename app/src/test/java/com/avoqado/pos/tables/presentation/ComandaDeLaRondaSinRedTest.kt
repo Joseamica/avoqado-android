@@ -280,7 +280,7 @@ class ComandaDeLaRondaSinRedTest {
         mesa.addProductWithModifiers(Product(id = "p-flan", name = "Flan", priceValue = 70.0), 1, emptyList(), null)
         val flan = mesa.pending.value.last().item
         mesa.updatePendingNote(flan.id, com.avoqado.pos.pos.presentation.product.notaConEntrega("",
-            com.avoqado.pos.pos.presentation.product.notaDeEntrega(flan.itemNote, mesa.tipoDeLaCuenta()!!), 200))
+            com.avoqado.pos.pos.presentation.product.notaDeEntrega(flan.itemNote, mesa.tipoDeLaCuenta()!!)!!, 200))
         mesa.sendRound(); advanceUntilIdle()
 
         val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()

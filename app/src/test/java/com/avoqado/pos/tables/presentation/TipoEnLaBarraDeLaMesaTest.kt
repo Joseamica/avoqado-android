@@ -35,9 +35,9 @@ class TipoEnLaBarraDeLaMesaTest {
     private var toques = 0
     private val tiposDePedido = listOf("En el local", "Para llevar", "Entrega", "Recoger")
 
-    private fun barra(nombre: String = "Mesa 5 · Terraza", cuentas: Int = 1) = compose.setContent {
+    private fun barra(nombre: String = "Mesa 5 · Terraza", cuentas: Int = 1, comensales: Int = 2) = compose.setContent {
         AvoqadoTheme {
-            TableContextBar(nombre, covers = 2, openedAt = null, onBack = {}, checkIndex = 0, checkCount = cuentas, tipo = tipo, onTipo = { toques++ })
+            TableContextBar(nombre, covers = comensales, openedAt = null, onBack = {}, checkIndex = 0, checkCount = cuentas, tipo = tipo, onTipo = { toques++ })
         }
     }
     private fun lugarDe(texto: String): DpRect = compose.onNodeWithText(texto).getBoundsInRoot()
@@ -50,6 +50,12 @@ class TipoEnLaBarraDeLaMesaTest {
         tipo = "DINE_IN"
         compose.onNodeWithText("En el local").assertHasClickAction()
         noSeLee("Para llevar")
+    }
+
+    /** «Ana · Recoger» abre sin comensales: decía «0 personas». */
+    @Test fun `sin comensales no dice 0 personas`() {
+        barra("Ana", comensales = 0)
+        noSeLee("persona")
     }
 
     /** Decir «En el local» sin haber leído la cuenta sería mentir. */

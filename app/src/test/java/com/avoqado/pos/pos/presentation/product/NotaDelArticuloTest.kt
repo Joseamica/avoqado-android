@@ -33,12 +33,12 @@ class NotaDelArticuloTest {
     // MARK: - hz:0dc01bdd:D3 · «Para llevar» en un solo producto
 
     /** Un toque en la pastilla: lo que ofrece y cómo queda la nota. */
-    private fun tocar(nota: String, tipo: String = "DINE_IN"): String? = notaConEntrega(nota, notaDeEntrega(nota, tipo), MAX_DE_LA_NOTA)
+    private fun tocar(nota: String, tipo: String = "DINE_IN"): String? = notaConEntrega(nota, notaDeEntrega(nota, tipo)!!, MAX_DE_LA_NOTA)
 
     @Test
-    fun `D3 ofrece lo contrario de la cuenta, o la que el producto ya trae`() {
+    fun `D3 ofrece Para llevar en una cuenta del local, o la nota que el producto ya trae`() {
         assertEquals("Para llevar", notaDeEntrega(null, "DINE_IN"))
-        listOf("TAKEOUT", "DELIVERY", "PICKUP").forEach { assertEquals(it, "En el local", notaDeEntrega("", it)) }
+        listOf("TAKEOUT", "DELIVERY", "PICKUP").forEach { assertEquals(it, null, notaDeEntrega("", it)) } // «En el local» en cada renglón contradecía a la cuenta
         assertEquals("Para llevar", notaDeEntrega("Sin cebolla, Para llevar", "TAKEOUT"))
         assertEquals("En el local", notaDeEntrega("en el local", "DINE_IN"))
     }
