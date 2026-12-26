@@ -76,11 +76,10 @@ class CorteDeCajaNoRegistradaPantallaTest {
         esperar(CorteTicketBuilder.AVISO_CAJA_NO_REGISTRADA)
         esperar(CierreConFondo.NO_RETIRES_NO_REGISTRADA)
         esperar("Conteo real")
-        noSale("Diferencia") // sus ventas ya cuentan en la otra caja: aquí no hay nada que confirmar
+        noSale("Diferencia") // sus ventas van a la otra caja: aquí no hay nada que confirmar
         noSale("Sin conexión: este corte")
         noSale("Faltante")
-        noSale("consultar el desglose") // «Reintentar» nunca traería nada
-        noSale("No hubo cobros")
+        listOf("Resumen de ventas", "Desglose por forma de pago", "Ventas en efectivo", "Efectivo esperado").forEach(::noSale)
     }
 
     @Test

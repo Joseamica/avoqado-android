@@ -161,11 +161,14 @@ class CorteDeCajaNoRegistradaTest {
         Charsets.ISO_8859_1,
     )
 
-    /** Sus ventas suben un poco después que su apertura: en ese rato pedía «Reintentar», y luego decía que no hubo cobros. */
-    @Test fun `no promete un desglose que nunca va a llegar ni dice que no hubo cobros`() {
-        listOf(papel(eventoLocal("ev-venta", local, "CASH_SALE", 5_000, createdAt = haceMinutos(60))), papel()).forEach { t ->
-            assertFalse(t, t.contains("consultar el desglose") || t.contains("volver a imprimirlo") || t.contains("No hubo cobros"))
-            assertTrue(t, t.contains("Efectivo"))
+    /** Van a la otra caja: aquí decía «No se pudo consultar… aparecerán», luego «No hubo cobros», y del esperado salía la diferencia. */
+    @Test fun `no habla de sus ventas, ni antes ni despues de que se vayan a la otra caja`() {
+        val entrada = eventoLocal("ev-entrada", local, "PAY_IN", 2_000, createdAt = haceMinutos(70))
+        listOf(papel(entrada, eventoLocal("ev-venta", local, "CASH_SALE", 5_000, createdAt = haceMinutos(60))), papel(entrada)).forEach { t ->
+            listOf("RESUMEN DE VENTAS", "DESGLOSE", "consultar", "No hubo cobros", "Ventas en efectivo", "Efectivo esperado").forEach {
+                assertFalse("sigue «$it»: $t", t.contains(it))
+            }
+            assertTrue("sus entradas sólo están aquí", t.contains("Entradas de efectivo"))
         }
     }
 
@@ -177,7 +180,7 @@ class CorteDeCajaNoRegistradaTest {
         }
         assertFalse(t.contains("SIN CONEXIÓN"))
         assertFalse(t.contains("Faltante"))
-        // Sus ventas ya cuentan en la otra caja: contra este conteo no hay diferencia que confirmar.
+        // Sus ventas van a la otra caja: contra este conteo no hay diferencia que confirmar.
         assertFalse(t.contains(CorteTicketBuilder.ETIQUETA_POR_CONFIRMAR_TICKET) || t.contains("Diferencia"))
         assertTrue("el conteo sí", t.contains("Conteo real"))
     }
