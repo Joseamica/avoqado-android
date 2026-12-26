@@ -145,9 +145,12 @@ fun CreateReservationScreen(
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
     // envío tiene su tope, así que la espera es corta.
     androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
-    // Tampoco con la barra de abajo: tocar «Calendario» quitaba el formulario y no se sabía cómo terminó.
-    DisposableEffect(isSubmitting) {
-        PantallaDelPos.guardandoAlta.value = isSubmitting
+    // Tampoco con la barra de abajo: tocar «Calendario» quitaba el formulario y no se sabía cómo terminó. Si no se supo, hasta leer
+    // el aviso: un «Ver» de un pedido en línea espera a «Entendido» en vez de taparlo.
+    val noSeSale = isSubmitting ||
+        result?.exceptionOrNull() is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException
+    DisposableEffect(noSeSale) {
+        PantallaDelPos.guardandoAlta.value = noSeSale
         onDispose { PantallaDelPos.guardandoAlta.value = false }
     }
 
@@ -268,13 +271,18 @@ fun CreateReservationScreen(
 
     // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
     // la misma llave: el SERVIDOR no hace otro folio.
+    val leido = {
+        aviso = null
+        submitError = null
+        viewModel.resultadoLeido()
+    }
     aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = { aviso = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { aviso = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )
@@ -284,9 +292,9 @@ fun CreateReservationScreen(
         AvoqadoDialog(
             title = "No se pudo guardar",
             description = submitError ?: "",
-            onDismiss = { submitError = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { submitError = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )

@@ -672,11 +672,17 @@ class CreateReservationViewModel @Inject constructor(
                     }
                 }
             }
-            _isSubmitting.value = false
+            // El resultado antes que «ya terminó»: entre los dos, un «Ver» de un pedido en línea le ganaba al aviso (hz:dfe25992:D27).
             if (_result.value?.isFailure != true) {
                 _result.value = r.map { it ?: error("Empty reservation") }
             }
+            _isSubmitting.value = false
         }
+    }
+
+    /** La persona ya leyó cómo terminó: al cambiar de pestaña y regresar no vuelve a salir. */
+    fun resultadoLeido() {
+        _result.value = null
     }
 
     fun confirmOverCapacity() {

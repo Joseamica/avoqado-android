@@ -483,14 +483,14 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `editar dudoso dice que no sabemos si se guardo`() = runTest {
+    fun `editar dudoso dice que no sabemos si se guardo, y la lectura se la deja al formulario`() = runTest {
         conRed()
         coEvery { api.update("r1", any(), "k-edit") } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
 
         val r = repo.updateReservation("r1", UpdateReservationRequest(), "k-edit")
 
         assertTrue(r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException)
+        coVerify(exactly = 0) { api.releer(any()) }
     }
 
     // MARK: - El aviso de una hoja que se cerró

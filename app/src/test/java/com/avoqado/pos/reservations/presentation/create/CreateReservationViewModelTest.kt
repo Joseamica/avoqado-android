@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -305,6 +306,10 @@ class CreateReservationViewModelTest {
         assertEquals("sin leerla no se manda nada", 1, mandado.size)
         assertEquals(sinSaber, vm.result.value?.exceptionOrNull())
         assertEquals("Sin conexión: para editar necesitas internet. Inténtalo cuando regrese.", vm.editLoadError.value)
+        vm.resultadoLeido() // «Entendido»: al cambiar de pestaña y regresar no vuelve a salir, y sigue sin dejar guardar
+        assertNull(vm.result.value)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(1, mandado.size)
 
         // Volvió el internet; mientras tanto, otra persona se la dio a Eva.
         coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna.copy(assignedStaffId = "eva"))
@@ -314,6 +319,22 @@ class CreateReservationViewModelTest {
         vm.submit(); advanceUntilIdle()
         assertEquals(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños")), mandado.last())
         org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
+
+    @Test
+    fun `al terminar de guardar, el resultado ya está cuando se apaga «Guardando…»`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)
+        coEvery { repo.updateReservation(any(), any(), any()) } returns Result.failure(sinSaber)
+        val vm = editandoUnCorteConAna(repo)
+        val alApagarse = mutableListOf<Throwable?>()
+        val oyente = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            var guardaba = false
+            vm.isSubmitting.collect { if (guardaba && !it) alApagarse += vm.result.value?.exceptionOrNull(); guardaba = it }
+        }
+        vm.submit(); advanceUntilIdle()
+        oyente.cancel()
+        assertEquals(listOf<Throwable?>(sinSaber), alApagarse)
     }
 
     @Test

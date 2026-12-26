@@ -29,7 +29,10 @@ class PantallasDeReservasConInternetTest {
         assertFalse(crear.contains("val cerrarAviso"))
         val dialogo = crear.substringAfter("aviso?.let { (titulo, texto) ->").substringBefore("\n    }\n")
         assertFalse("cerrar el aviso no cierra el formulario", dialogo.contains("onClose()"))
-        assertTrue(dialogo.contains("onDismiss = { aviso = null }"))
+        assertTrue(dialogo.contains("onDismiss = leido"))
+        assertFalse(crear.substringAfter("val leido = {").substringBefore("\n    }\n").contains("onClose()"))
+        // Y mientras no se lea, nada cambia de pestaña (hz:dfe25992:D27).
+        assertTrue(crear.contains("PantallaDelPos.guardandoAlta.value = noSeSale"))
     }
 
     /** A2 #4: «Reprogramar cita» se apaga cuando la reserva ya no se puede reagendar. */
