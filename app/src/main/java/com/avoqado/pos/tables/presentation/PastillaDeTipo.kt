@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,11 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.product.MAX_DE_LA_NOTA
+import com.avoqado.pos.pos.presentation.product.notaConEntrega
+import com.avoqado.pos.pos.presentation.product.notaDeEntrega
+import com.avoqado.pos.pos.presentation.product.tieneNotaRapida
 
 // Aparte de TipoDeOrden.kt a propósito (hz:0dc01bdd:D3): aquél lo leen los recibos y no debe arrastrar Compose (ver su cabecera).
 
@@ -77,8 +84,33 @@ internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (S
 }
 
 /** hz:0dc01bdd:D3: ¿a este renglón se le puede poner «Para llevar»? */
-internal val CartItem.admiteNotaDeEntrega: Boolean get() = true
+internal val CartItem.admiteNotaDeEntrega: Boolean
+    get() = type is CartItemType.ProductItem && !isPromotionLine && !locked && // la nota de una parte de un combo no llega a la cocina, y un vale no se cambia
+        piezasEnCocina == 0 // con otra nota, lo que ya fue a cocina se mandaría otra vez (Codex r1 #8)
 
 /** hz:0dc01bdd:D3: «Para llevar» en UN producto, a un toque. Es su nota de siempre: así llega a la comanda, al ticket y a las apps viejas. */
 @Composable
-internal fun PastillaDelProducto(item: CartItem, orderType: String?, onNota: (String?) -> Unit, modifier: Modifier = Modifier) {}
+internal fun PastillaDelProducto(item: CartItem, orderType: String?, onNota: (String?) -> Unit, modifier: Modifier = Modifier) {
+    if (orderType == null || !item.admiteNotaDeEntrega) return
+    val nota = item.itemNote.orEmpty()
+    val chip = notaDeEntrega(nota, orderType)
+    val nueva = notaConEntrega(nota, chip, MAX_DE_LA_NOTA)
+    ChipElegible(chip, puesta = tieneNotaRapida(nota, chip), modifier, habilitada = nueva != null) { if (nueva != null) onNota(nueva.ifBlank { null }) }
+}
+
+/** Una opción que se prende y se apaga, como las «Notas rápidas»: prendida se ve invertida. */
+@Composable
+internal fun ChipElegible(texto: String, puesta: Boolean, modifier: Modifier = Modifier, habilitada: Boolean = true, onClick: () -> Unit) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (puesta) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        modifier = modifier
+            .alpha(if (habilitada) 1f else 0.4f)
+            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
+            .background(if (puesta) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+            .selectable(selected = puesta, enabled = habilitada, onClick = onClick)
+            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+    )
+}

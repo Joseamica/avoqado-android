@@ -600,6 +600,7 @@ fun TableOrderScreen(
     SigueElCobro(viewModel, abrirElCobro = { abrirElCobro() }, partesIguales = { firePartesIguales() })
 
     val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
+    val cambiarNota: (String, String?) -> Unit = { id, nota -> if (!isSending && !blockIfReadOnly()) viewModel.updatePendingNote(id, nota) }
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
@@ -700,6 +701,8 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
+                                tipo = tipoDeLaCuenta,
+                                onNota = cambiarNota,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -896,6 +899,8 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
+                                tipo = tipoDeLaCuenta,
+                                onNota = cambiarNota,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -1972,6 +1977,8 @@ internal fun TableCheckPanel(
                 onUrgent = onUrgent,
                 onRemovePending = onRemovePending,
                 onEditNote = onEditNote,
+                tipo = tipo.takeUnless { isSending }, // lo que ya se está mandando no se cambia
+                onNota = onNota,
                 onCycleSeat = onCycleSeat,
             )
 
@@ -2279,8 +2286,12 @@ private fun PendingCard(
     onUrgent: (() -> Unit)? = null,
     onRemovePending: (String) -> Unit,
     onEditNote: (String) -> Unit = {},
+    tipo: String? = null,
+    onNota: (String, String?) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
 ) {
+    // hz:0dc01bdd:D3: junto al nombre sólo donde sobra ancho (el panel es media pantalla); en un teléfono o una tableta chica, debajo.
+    val pastillaAlLado = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Expanded
     val allCourses: List<String?> = (availableCourses.map { it.legacyCourse } + pendingLines.map { it.course }).distinct()
     Column(
         modifier = Modifier
@@ -2354,7 +2365,9 @@ private fun PendingCard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                if (!pastillaAlLado) PastillaDelProducto(line.item, tipo, { onNota(line.item.id, it) }, Modifier.padding(vertical = AvoqadoTheme.spacing.xs))
                             }
+                            if (pastillaAlLado) PastillaDelProducto(line.item, tipo, { onNota(line.item.id, it) }, Modifier.padding(horizontal = AvoqadoTheme.spacing.sm))
                             // Asiento (Square seats): chip que cicla — → A1 → ... → An.
                             Box(
                                 modifier = Modifier

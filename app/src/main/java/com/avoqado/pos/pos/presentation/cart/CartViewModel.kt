@@ -2459,6 +2459,8 @@ class CartViewModel @Inject constructor(
                     (it.type as CartItemType.ProductItem).productId == product.id &&
                     it.selectedModifiers.isEmpty() &&
                     !it.isCortesia &&
+                    // hz:0dc01bdd:D3 (Codex r1 #7): como en Mesas, uno con nota no se junta: el segundo flan no va «Para llevar» porque el primero sí.
+                    it.itemNote.isNullOrBlank() &&
                     it.promotionInstanceId == null &&
                     // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
                     it.weightKg == null &&

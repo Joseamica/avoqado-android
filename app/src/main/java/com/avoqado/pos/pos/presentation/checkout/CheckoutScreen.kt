@@ -124,6 +124,8 @@ import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.components.tiraEncima
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
+import com.avoqado.pos.tables.presentation.PastillaDelProducto
+import com.avoqado.pos.tables.presentation.giroSinComida
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -225,7 +227,7 @@ fun CheckoutScreen(
     val sesion by cartViewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
     // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada, o por producto, sólo estorba.
-    val vendeComida = remember(sesion) { !com.avoqado.pos.tables.presentation.giroSinComida(cartViewModel.giro) }
+    val vendeComida = remember(sesion) { !giroSinComida(cartViewModel.giro) }
 
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
@@ -3402,6 +3404,7 @@ internal fun CartItemDetailPanel(
             ) {
                 CartItemDetailContent(
                     item = item,
+                    tipoDeLaVenta = tipoDeLaVenta,
                     onUpdateQuantity = onUpdateQuantity,
                     onUpdateNote = onUpdateNote,
                     onToggleCortesia = onToggleCortesia,
@@ -3427,6 +3430,7 @@ internal fun CartItemDetailPanel(
         ) {
             CartItemDetailContent(
                 item = item,
+                tipoDeLaVenta = tipoDeLaVenta,
                 onUpdateQuantity = onUpdateQuantity,
                 onUpdateNote = onUpdateNote,
                 onToggleCortesia = onToggleCortesia,
@@ -3441,6 +3445,7 @@ internal fun CartItemDetailPanel(
 @Composable
 private fun CartItemDetailContent(
     item: CartItem,
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,
@@ -3625,6 +3630,8 @@ private fun CartItemDetailContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
+        PastillaDelProducto(item, tipoDeLaVenta, onUpdateNote, Modifier.padding(start = 56.dp, bottom = AvoqadoTheme.spacing.lg))
 
         HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
 

@@ -11,9 +11,11 @@ import com.avoqado.pos.tables.domain.etiquetaDeMesa
  */
 internal const val EN_EL_LOCAL = "En el local"
 
+internal const val PARA_LLEVAR = "Para llevar"
+
 internal val FULFILLMENT_OPTIONS = listOf(
     "DINE_IN" to EN_EL_LOCAL,
-    "TAKEOUT" to "Para llevar",
+    "TAKEOUT" to PARA_LLEVAR,
     "DELIVERY" to "Entrega",
     "PICKUP" to "Recoger",
 )
