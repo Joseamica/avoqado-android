@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.model.Supplier
@@ -43,13 +44,13 @@ fun SupplierPickerSheet(
 
     val filteredSuppliers by remember(suppliers) {
         derivedStateOf {
-            val q = query.trim()
+            val q = sinAcentos(query.trim())
             if (q.isEmpty()) {
                 suppliers
             } else {
                 suppliers.filter { supplier ->
-                    supplier.name.contains(q, ignoreCase = true) ||
-                        (supplier.contactName?.contains(q, ignoreCase = true) == true)
+                    sinAcentos(supplier.name).contains(q) ||
+                        supplier.contactName?.let { sinAcentos(it).contains(q) } == true
                 }
             }
         }

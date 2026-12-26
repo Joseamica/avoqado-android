@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation
 
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -696,7 +697,7 @@ private fun SectionContent(
 }
 
 /** Búsqueda por nombre/SKU/GTIN + orden, compartido por productos e insumos. */
-private fun List<StockItem>.filtrarYOrdenar(
+internal fun List<StockItem>.filtrarYOrdenar(
     searchQuery: String,
     sortOption: StockSortOption,
 ): List<StockItem> {
@@ -704,8 +705,9 @@ private fun List<StockItem>.filtrarYOrdenar(
         this
     } else {
         val query = searchQuery.lowercase()
+        val texto = sinAcentos(searchQuery)
         filter {
-            it.productName.lowercase().contains(query) ||
+            sinAcentos(it.productName).contains(texto) ||
                 it.sku?.lowercase()?.contains(query) == true ||
                 it.gtin?.lowercase()?.contains(query) == true
         }
