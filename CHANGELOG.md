@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **La caja ya no se bloquea mientras se usa la cuenta de «Usar puntos» (ANDROID y WINDOWS, hz:f240839f:D6).** Esa cuenta es otra ventana y lo que se
+  tocaba ahí no llegaba al reloj del bloqueo: con el bloqueo a 1 minuto, salía el PIN a media venta. Ahora tocar, deslizar o teclear en ella cuenta
+  como usar la caja; si nadie la toca, la caja se bloquea a su hora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Buscar» ya no distingue acentos (ANDROID y WINDOWS, hz:f240839f:D7).** Con «cafe» no salía «Café Americano» y la caja ofrecía «Crear producto»,
   así que se podía crear repetido. Ahora «cafe», «CAFE» y «café» encuentran lo mismo en Cobrar, en Mesas y en «Cambio»; los códigos se comparan igual
   que antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

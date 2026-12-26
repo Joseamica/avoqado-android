@@ -16,7 +16,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,6 +72,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.auth.presentation.LandingScreen
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.ConnectivityBanner
@@ -184,18 +184,7 @@ fun AvoqadoNavGraph(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(candado) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        candado.actividad()
-                    }
-                }
-            }
-            .onPreviewKeyEvent {
-                candado.actividad()
-                false
-            },
+            .cuentaComoUso(candado),
     ) {
         if (isLoggedIn) {
             if (noSeDuerme) PantallaPrendida()
