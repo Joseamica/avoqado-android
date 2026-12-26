@@ -107,8 +107,8 @@ class ReservationRepository @Inject constructor(
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
      * ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar, y se manda UNA vez con su
      * tope ([PLAZO_DE_ESCRITURA_MS], renovar la sesión incluido). Con una respuesta dudosa: [UnknownOutcomeException] con la
-     * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave y el
-     * SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
+     * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave (menos lo que
+     * decide dinero, abajo) y el SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
      */
     suspend fun runAction(
         reservationId: String,
@@ -124,9 +124,11 @@ class ReservationRepository @Inject constructor(
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
         val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
-        val usada = llaves[toque]
-        val llave = llaveDe(toque)
-        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
+        // hz:0e9fdf20:D4: lo que decide dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó entonces, y ese
+        // dinero pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces.
+        val decideDinero = payload?.deposit != null || action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND
+        val llave = if (decideDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
+        val r = conLlave(toque.takeUnless { decideDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
@@ -161,9 +163,6 @@ class ReservationRepository @Inject constructor(
         return when {
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
-            // hz:0e9fdf20:D4: con la llave de un toque sin respuesta, el SERVIDOR repite lo que contestó entonces, y su dinero pudo cambiar desde ahí.
-            r.isSuccess && llave == usada && (action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND) ->
-                Result.success(withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(reservationId) }?.getOrNull())
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
@@ -213,7 +212,7 @@ class ReservationRepository @Inject constructor(
 
     /**
      * Manda UNA vez con la llave, con su tope. Corre aunque la pantalla se cierre (`NonCancellable`): el cambio termina de
-     * mandarse y su respuesta llega. [toque] null = la llave es del formulario (crear y editar): la guarda quien la llama.
+     * mandarse y su respuesta llega. [toque] null = aquí no se guarda la llave: es del formulario (crear y editar), o de un solo toque.
      *
      * Codex A3 #2: el primer éxito CONSUME la llave del toque. Otro éxito con la misma llave (dos toques a la vez en esta
      * pantalla) es la respuesta repetida del SERVIDOR: va con `outcome =` [REPETIDA] y no imprime otra comanda.

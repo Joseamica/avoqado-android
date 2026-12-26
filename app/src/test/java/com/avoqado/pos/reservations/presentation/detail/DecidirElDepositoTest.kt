@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -154,6 +153,13 @@ class DecidirElDepositoTest {
         vm.salioBien(ReservationAction.DEPOSIT_KEEP)
         coVerify(exactly = 1) { api.depositKeep("r1", any()) }
         coVerify(exactly = 0) { api.noShow(any(), any(), any(), any()); api.depositSettled(any(), any()) }
+
+        val otra = CompletableDeferred<Result<Reservation>>()
+        coEvery { api.noShow("r1", any(), any(), any()) } coAnswers { otra.await() }
+        coEvery { api.cancel("r1", any(), any()) } coAnswers { otra.await() }
+        abrir(viva).apply { repeat(2) { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false)) } }
+        abrir(viva).apply { repeat(2) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP")) } }
+        coVerify(exactly = 1) { api.noShow(any(), any(), any(), any()); api.cancel(any(), any(), any()) }
     }
 
     // MARK: - Al cancelar y al marcar «No se presentó»
@@ -280,69 +286,68 @@ class DecidirElDepositoTest {
 
     // MARK: - Sin respuesta, sin red y rechazos
 
-    @Test fun `P1 respuesta perdida - no se afirma nada, y el segundo toque lleva la misma llave`() {
+    private val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
+
+    /** Con la llave de antes, el SERVIDOR repetiría lo que contestó entonces, y su dinero pudo cambiar en ese rato. */
+    @Test fun `P1 respuesta perdida - no se afirma nada, y el segundo toque lleva otra llave si decide dinero`() {
         val llaves = mutableListOf<String?>()
-        coEvery { api.noShow("r1", captureNullable(llaves), false, "REFUND") } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.success(noVino)
-        val vm = abrir(noVino)
-        vm.decidirDeposito(REFUND)
-        vm.dice("Sin conexión: no sabemos si se guardó. Revisa la reserva.")
-        assertTrue("en gris, no en rojo", vm.state.value.errorSinRed)
-        assertEquals("nada se reenvía solo", 1, llaves.size)
-        vm.decidirDeposito(REFUND)
-        assertEquals(2, llaves.size)
-        assertEquals(llaves[0], llaves[1])
-
-        // Otra respuesta es otro toque.
-        val deKeep = mutableListOf<String?>()
-        coEvery { api.depositKeep("r1", captureNullable(deKeep)) } returns Result.success(retenido)
-        vm.decidirDeposito(KEEP)
-        assertNotEquals(llaves[0], deKeep.single())
-    }
-
-    /** Con la llave de antes el SERVIDOR repite lo que contestó entonces, y en ese rato otra persona pudo cambiarlo. */
-    @Test fun `P1 segundo toque tras una respuesta perdida - dice como esta ahora, no lo que contesto la primera vez`() {
-        val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
-        val vm = abrir(noVino)
+        coEvery { api.noShow("r1", captureNullable(llaves), any(), any(), any()) } returns perdida
+        coEvery { api.depositKeep("r1", captureNullable(llaves)) } returns perdida
+        coEvery { api.depositRefund("r1", captureNullable(llaves), any()) } returns perdida
+        coEvery { api.depositSettled("r1", captureNullable(llaves)) } returns perdida
+        coEvery { api.cancel("r1", any(), captureNullable(llaves)) } returns perdida
         coEvery { api.releer("r1") } returns perdida
-        coEvery { api.depositKeep("r1", any()) } returnsMany listOf(perdida, Result.success(retenido))
-        vm.decidirDeposito(KEEP)
-        val yaDevuelto = retenido.copy(updatedAt = "2026-04-29T16:05:00.000Z", depositStatus = DepositStatus.REFUNDED, refundStatus = "SUCCEEDED")
-        coEvery { api.releer("r1") } returns Result.success(yaDevuelto)
-        vm.decidirDeposito(KEEP)
-        vm.dice("Ya habían contestado: se le devuelven.")
-        assertEquals("SUCCEEDED", vm.state.value.reservation?.refundStatus)
-
-        // Y al revés, por las dos rutas de devolver.
-        coEvery { api.noShow("r1", any(), any(), "REFUND") } returnsMany listOf(perdida, Result.success(enProceso))
-        coEvery { api.depositRefund("r1", any(), any()) } returnsMany listOf(perdida, Result.success(enProceso.copy(status = ReservationStatus.CANCELLED)))
-        for (r in listOf(noVino, cancelada)) {
-            coEvery { api.releer("r1") } returns perdida
-            val otra = abrir(r).apply { decidirDeposito(REFUND) }
-            coEvery { api.releer("r1") } returns Result.success(r.contestada().copy(refundStatus = "FAILED"))
-            otra.apply { decidirDeposito(REFUND) }.dice(DEVOLUCION_RECHAZADA)
+        fun dosToques(r: Reservation, toque: ReservationDetailViewModel.() -> Unit): Int {
+            llaves.clear()
+            val vm = abrir(r)
+            repeat(2) {
+                vm.apply(toque).dice("Sin conexión: no sabemos si se guardó. Revisa la reserva.")
+                assertTrue("en gris, no en rojo", vm.state.value.errorSinRed)
+                assertEquals("nada se reenvía solo", it + 1, llaves.size)
+            }
+            return llaves.filterNotNull().distinct().size
         }
+        val yaLlego = viva.copy(status = ReservationStatus.CHECKED_IN, depositDecision = DecisionDelDeposito("300", listOf("CHARGED_ALL")))
+        assertEquals("devolverle a quien no vino", 2, dosToques(noVino) { decidirDeposito(REFUND) })
+        assertEquals("quedárselos", 2, dosToques(noVino) { decidirDeposito(KEEP) })
+        assertEquals("devolver la cancelada", 2, dosToques(cancelada) { decidirDeposito(REFUND) })
+        assertEquals("Le cobramos todo", 2, dosToques(yaLlego) { contestarAnticipo(TODO) })
+        assertEquals("No se presentó", 2, dosToques(viva) { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false)) })
+        assertEquals("No vino", 2, dosToques(viva) { contestarAnticipo(NO_VINO, KEEP) })
+        assertEquals("cancelar", 2, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP")) })
+
+        // Lo que no mueve dinero, la misma: el SERVIDOR lo aplica una sola vez.
+        assertEquals("ya se los descontamos", 1, dosToques(cancelada) { decidirDeposito(SETTLED) })
+        assertEquals("cancelar sin nada pagado", 1, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) })
+        assertEquals("No se presentó sin nada pagado", 1, dosToques(viva) { runAction(ReservationAction.NO_SHOW) })
     }
 
-    @Test fun `P1 segundo toque tras una respuesta perdida, y sin poder releerla - solo dice que se guardo`() {
-        val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
-        val vm = abrir(noVino)
+    /** Como está hoy: pudo ganar la contraria, o el dueño ya se lo devolvió. */
+    @Test fun `P1 segundo toque tras una respuesta perdida - dice lo que contesto el SERVIDOR, sin releer`() {
         coEvery { api.releer("r1") } returns perdida
-        coEvery { api.depositKeep("r1", any()) } returnsMany listOf(perdida, Result.success(retenido))
-        vm.decidirDeposito(KEEP)
-        coEvery { api.get("r1", any(), any()) } returns perdida
-        vm.decidirDeposito(KEEP)
-        vm.salioBien(ReservationAction.DEPOSIT_KEEP)
-        assertEquals("Respuesta guardada", successCopy(ReservationAction.DEPOSIT_KEEP, vm.state.value.reservation))
-        assertTrue("se sigue poniendo al día", vm.state.value.esperaDelAnticipo)
-    }
+        val YA_SE_DEVUELVE = "Ya se pidió devolver este depósito. Su estado está en la ficha de la cita."
+        val yaSeDevuelve = Result.failure<Reservation>(ReservationApiException(409, YA_SE_DEVUELVE, code = "DEPOSIT_ALREADY_REFUNDED"))
+        fun alSegundo(r: Reservation, quedo: Reservation, toque: ReservationDetailViewModel.() -> Unit): ReservationDetailViewModel {
+            coEvery { api.noShow("r1", any(), any(), any(), any()) } returnsMany listOf(perdida, Result.success(quedo))
+            coEvery { api.depositKeep("r1", any()) } returnsMany listOf(perdida, if (quedo.refundStatus == null) Result.success(quedo) else yaSeDevuelve)
+            coEvery { api.cancel("r1", any(), any()) } returnsMany listOf(perdida, Result.success(quedo.copy(status = ReservationStatus.CANCELLED)))
+            return abrir(r).apply(toque).apply(toque)
+        }
+        fun lasTres(cual: DestinoDelDeposito, quedo: Reservation, dicen: String, enLaFicha: String = dicen) {
+            alSegundo(noVino, quedo) { decidirDeposito(cual) }.dice(enLaFicha)
+            alSegundo(viva, quedo) { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento(cual.name, false)) }
+                .dice("Marcada como «No se presentó». $dicen")
+            alSegundo(viva, quedo) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, cual.name)) }.dice("Reserva cancelada. $dicen")
+        }
+        lasTres(REFUND, retenido, "Ya habían contestado: el negocio se los queda.")
+        val yaDevuelto = noVino.contestada().copy(depositStatus = DepositStatus.REFUNDED, refundStatus = "SUCCEEDED")
+        lasTres(KEEP, yaDevuelto, "Ya habían contestado: se le devuelven.", enLaFicha = YA_SE_DEVUELVE)
 
-    @Test fun `la respuesta del primer toque vale como llego, sin releer`() {
-        coEvery { api.depositKeep("r1", any()) } returns Result.success(retenido)
-        val vm = abrir(noVino).apply { decidirDeposito(KEEP) }
+        // La misma, ya guardada desde el primer toque.
+        val vm = alSegundo(noVino, retenido) { decidirDeposito(KEEP) }
         vm.salioBien(ReservationAction.DEPOSIT_KEEP)
         assertEquals("Retenido", successCopy(ReservationAction.DEPOSIT_KEEP, vm.state.value.reservation))
-        coVerify(exactly = 0) { api.releer(any()) }
+        coVerify(exactly = 7) { api.releer("r1") } // la de cada respuesta perdida
     }
 
     @Test fun `P1 la reagendaron antes de confirmar - dice el mensaje del SERVIDOR, no se repite y relee la ficha`() {
