@@ -51,7 +51,7 @@ class RefundSplitTest {
         assertEquals("Ya se devolvió", faltaPorElReparto(Reparto.Fallo("Ya se devolvió"), false, aviso))
         assertTrue(faltaPorElReparto(Reparto.Fallo(null), false, aviso)!!.contains("Se intenta otra vez solo"))
         val noAlcanza = Reparto.Listo(RefundPreview(totalCents = 80000, reason = "NOT_ENOUGH", missingCents = 10000))
-        assertTrue(faltaPorElReparto(noAlcanza, false, aviso)!!.startsWith("Lo elegido suma $800.00 y de esta cuenta quedan $700.00 por devolver."))
+        assertTrue(faltaPorElReparto(noAlcanza, false, aviso)!!.startsWith("Lo elegido suma $800.00 y así sólo se pueden devolver $700.00 de esta cuenta."))
     }
 
     @Test fun `cada parte dice quien entrega el dinero`() {

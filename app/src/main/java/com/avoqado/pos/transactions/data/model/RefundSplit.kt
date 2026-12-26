@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.data.model
 
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.transactions.data.AssociatedRefundItem
 import kotlinx.serialization.Serializable
 
@@ -63,8 +64,8 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
     reparto is Reparto.Listo && !reparto.vista.parts.isNullOrEmpty() || cabeEnEsteCobro -> null
     reparto is Reparto.Fallo -> reparto.mensaje ?: "No se pudo calcular de qué cobro sale cada parte. Se intenta otra vez solo."
     reparto is Reparto.Listo && reparto.vista.reason == "NOT_ENOUGH" -> with(reparto.vista) {
-        "Lo elegido suma ${formatMoney(totalCents / 100.0)} y de esta cuenta quedan ${formatMoney((totalCents - missingCents) / 100.0)} " +
-            "por devolver. Quita productos o hazlo por importe."
+        "Lo elegido suma ${formatMoney(totalCents / 100.0)} y así sólo se pueden devolver ${formatMoney((totalCents - missingCents) / 100.0)} " +
+            "de esta cuenta. Quita productos o hazlo por importe."
     }
     else -> aviso()
 }
