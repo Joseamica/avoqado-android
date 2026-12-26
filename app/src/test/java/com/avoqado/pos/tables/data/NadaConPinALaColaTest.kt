@@ -79,7 +79,8 @@ class NadaConPinALaColaTest {
     private fun repo(disco: Disco, api: ApiService): TableServiceRepository =
         TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(),
             mockk(relaxed = true) { every { canUpdateTables } returns true },
-            TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")), coloresDeMesaEnMemoria())
+            TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")),
+            coloresDeMesaEnMemoria().also { every { it.userId } returns "mesero-A" }) // la misma persona que en la cola
 
     /** El ApiService de verdad (Retrofit + OkHttp) contra un servidor en 127.0.0.1, con el teclado del PIN en el camino. */
     private fun <T> conServidor(block: (MockWebServer, ApiService) -> T): T {

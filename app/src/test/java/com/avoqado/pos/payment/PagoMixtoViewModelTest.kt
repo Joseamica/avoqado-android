@@ -106,7 +106,7 @@ class PagoMixtoViewModelTest {
         every { userId } returns "staff-1"
     }
     private val ordenes = mockk<OrderRepository>(relaxed = true)
-    private val mesas = mockk<TableServiceRepository>()
+    private val mesas = mockk<TableServiceRepository> { coEvery { llavesEnLaCola(any(), any()) } answers { setOf(secondArg()) } }
     private val impresora = mockk<PrinterService>(relaxed = true)
     private lateinit var pantallaDelCliente: CustomerDisplayState
     private val terminal = mockk<TerminalPaymentService>(relaxed = true) {

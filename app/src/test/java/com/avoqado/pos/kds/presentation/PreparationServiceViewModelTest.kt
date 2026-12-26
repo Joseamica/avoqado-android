@@ -86,6 +86,8 @@ class PreparationServiceViewModelTest {
     @Test fun `salirse de la mesa mientras se lee su letrero no pierde lo que se libero`() = runTest {
         for (urgente in listOf(false, true)) {
             val repository = mockk<KitchenPreparationRepository>(relaxed = true)
+            every { repository.notice } returns MutableStateFlow(null)
+            every { repository.negotiated("v") } returns true
             val fila = PreparationLine("line", orderId = "o1", productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1))
             coEvery { repository.localPage(any(), any(), any(), any(), any()) } returns null
             coEvery { repository.savedPage(any(), any(), any(), any()) } returns null

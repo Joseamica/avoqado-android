@@ -1144,6 +1144,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val pedidos = slot<List<ComandaDispatcher.Pedido>>()
         every { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
         pantalla.marcharCourse(null)
+        esperarHasta("mandar la hoja") { pedidos.isCaptured } // lee el tipo de la cuenta antes de salir
         assertEquals(listOf("Tacos"), pedidos.captured.flatMap { it.lines }.map { it.productName })
         pantalla.repeatCourse(null)
         assertEquals(listOf("Tacos"), pantalla.pending.value.map { it.item.name })

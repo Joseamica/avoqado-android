@@ -2572,8 +2572,8 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Empieza en el acto, y si la hoja espera su letrero ([tipoParaCocina]), salirse de la mesa no la corta. */
-    private fun haciaCocina(mandar: suspend () -> Unit) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { mandar() } }
+    private fun haciaCocina(hoja: suspend () -> Unit) {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { hoja() } }
     }
 
     /**

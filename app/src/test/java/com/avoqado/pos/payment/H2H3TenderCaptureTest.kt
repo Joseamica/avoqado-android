@@ -417,7 +417,7 @@ class H2H3TenderCaptureTest {
     /** Otra caja cobró la cuenta: el «Recoger» que faltaba subir vuelve rechazado. [cuenta]: de cuál es el rechazo. */
     private fun rechazan(cuenta: String, tipo: String = "UPDATE_DETAILS") {
         coEvery { intentDao.sinResolver("venue-1") } returns listOf(com.avoqado.pos.core.data.local.database.IntentSinResolver(
-            type = tipo, status = SyncIntentEntity.STATUS_REJECTED, payloadJson = """{"orderId":"$cuenta","orderType":"PICKUP"}"""))
+            type = tipo, status = SyncIntentEntity.STATUS_REJECTED, payloadJson = """{"orderId":"$cuenta",${if (tipo == "PAY_CASH") "\"amountCents\":4500" else "\"orderType\":\"PICKUP\""}}"""))
         coEvery { intentDao.findForVenue(any(), any()) } coAnswers { intents.firstOrNull { it.id == secondArg<String>() } }
     }
 

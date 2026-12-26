@@ -228,6 +228,10 @@ private class CuentaDelMesero {
         coEvery { assignOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "asignar a ${thirdArg<AssignOrderRequest>().staffId}"; contesta() }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
+    /** Nada guardado de la cuenta: sin esto, preguntar con qué llaves está en la cola falla, y «no se sabe» la manda detrás. */
+    private val borradores = mockk<com.avoqado.pos.tables.data.TableRoundDraftStore>(relaxed = true) {
+        every { loadResolved(any(), any()) } answers { secondArg<String>() to com.avoqado.pos.tables.data.TableRoundDraftStore.Snapshot() }
+    }
     private fun en(cuenta: String) = if (cuenta == CUENTA) "" else " en $cuenta"
     private val disco = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
     private val cola = mockk<SyncOutbox>(relaxed = true) {
@@ -271,7 +275,7 @@ private class CuentaDelMesero {
     fun viewModel(mesa: TableSession.Active): TableOrderViewModel {
         sesion.start(mesa, VENUE)
         return TableOrderViewModel(
-            repository = TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()),
+            repository = TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), borradores, coloresDeMesaEnMemoria()),
             tableSession = sesion,
             printConfigRepository = mockk<PrintConfigRepository>(relaxed = true) { every { getCurrentConfig() } returns PrintConfig() },
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true), secureStorage = almacen, syncOutbox = cola,
