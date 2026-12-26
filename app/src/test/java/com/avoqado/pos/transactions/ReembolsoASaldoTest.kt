@@ -1215,11 +1215,13 @@ class ReembolsoASaldoTest {
     @Test fun `D2 P1 - la espera completa tiene tope, y el PIN del gerente no la gasta`() = runBlocking {
         fun con(cliente: OkHttpClient) = RefundRepository(secure, cliente).also { it.baseUrl = repo.baseUrl; it.topeDelEnvioMs = 1_000 }
         val aGotas = respuesta(201, okEfectivo).throttleBody(1, 300, TimeUnit.MILLISECONDS) // nunca vence un tramo
-        server.enqueue(aGotas)
+        // Encolada, el servidor de mentira también LEE el pedido a gotas y nunca la contesta: le tocaba al siguiente envío.
+        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = aGotas }
         val inicio = System.nanoTime()
         assertTrue(mandar(enEfectivo(), con = con(clienteDePrueba().build())) is DesenlaceDeReembolso.Pendiente)
         assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 6_000_000_000)
         store.borrar(enEfectivo())
+        server.dispatcher = ComoElServidor()
 
         // Quien no obedece a `cancel()`: la sesión que tarda en renovarse (el único envío trae su «no») y la dirección que no se encuentra
         // (nada salió). La caja deja de esperar a su hora, consta que no se hizo, y lo que se destraba después ya no sale (Codex r7 #8).
