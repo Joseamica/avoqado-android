@@ -566,17 +566,24 @@ class TableOrderViewModel @Inject constructor(
         saldoSinRedDelServidor = null
     }
 
-    private suspend fun <T> mutar(bloque: suspend () -> T): T {
+    /** [noTocoLaCuenta] (hz:0dc01bdd:D1): lo que quedó no mueve lo que se debe, y la cuenta ya leída sigue sirviendo: sin internet, volver a pedirla la perdía. */
+    private suspend fun <T> mutar(noTocoLaCuenta: (T) -> Boolean = { false }, bloque: suspend () -> T): T {
         val orderId = tableSession.current()?.orderId
         val vId = venueId
+        val alDia = cuentaAlDiaAqui
         marcarCambio()
+        val mia = generacion to checkLoadGeneration
+        var sigueAlDia = false
         mutacionesEnVuelo++
-        try { return bloque() }
-        finally {
+        try {
+            return bloque().also {
+                sigueAlDia = alDia && noTocoLaCuenta(it) && mia == generacion to checkLoadGeneration && tableSession.current()?.orderId == orderId
+            }
+        } finally {
             mutacionesEnVuelo--
-            marcarCambio()
+            if (sigueAlDia) _chequeAlDia.value = true else marcarCambio()
             // Una pantalla ya cerrada (su descuento terminó después) no relee la cuenta de la que está abierta.
-            if (viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
+            if (!sigueAlDia && viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
         }
     }
 
@@ -2935,10 +2942,13 @@ class TableOrderViewModel @Inject constructor(
         if (orderType != null && !puedeCambiarElTipo()) return // la pudieron cobrar en otra caja con la ventana abierta
         // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR pone o quita el cobro por servicio que va solo. Lo demás no toca el dinero.
         val cambianComensales = covers != null && covers != _check.value?.covers
+        val soloElTipo = orderType != null && name == null && notes == null && covers == null && customerId == null
         val eligiendo = orderType?.let { GuardandoTipo(session.orderId, it) }?.also { guardandoTipo = it } // hz:0dc01bdd:D1
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
         viewModelScope.launch {
-            val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar { repository.updateOrderDetails(
+            val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar(noTocoLaCuenta = {
+                soloElTipo && !pilotoSinRed && it.getOrNull()?.aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR // el piloto cobra con su foto
+            }) { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
                 alGuardarse = { leerTipos(vId, session); yaEscrito() },
