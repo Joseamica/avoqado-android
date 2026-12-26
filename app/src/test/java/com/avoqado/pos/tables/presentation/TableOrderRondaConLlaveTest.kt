@@ -883,6 +883,12 @@ class TableOrderRondaConLlaveTest {
             advanceUntilIdle()
             org.junit.Assert.assertFalse(vm.puedeCambiarElTipo())
             assertEquals("La cuenta ya se pagó: el tipo de pedido ya no se cambia.", vm.actionMessage.value)
+            // Codex r2 #2: la ventana ya estaba abierta cuando la cobraron en otra caja, y el MESERO toca «Guardar».
+            vm.consumeActionMessage()
+            vm.updateDetails(orderType = "PICKUP")
+            advanceUntilIdle()
+            io.mockk.coVerify(exactly = 0) { repository.updateOrderDetails(any(), any(), any(), any()) }
+            assertEquals("La cuenta ya se pagó: el tipo de pedido ya no se cambia.", vm.actionMessage.value)
         } finally { vm.viewModelScope.cancel() }
         // La pantalla completa no se monta aquí: se vigila que la pastilla y Acciones abran la ventana por la misma puerta.
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()

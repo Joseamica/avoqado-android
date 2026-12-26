@@ -311,6 +311,35 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         dice("DINE_IN", pantalla)
     }
 
+    /** Codex r2 de D3 (#3): la cuenta guardada dice «En el local» y lo confirmado después todavía no se lee de la cola. */
+    @Test fun `al reabrir, mientras la cola no se lee el tipo no se sabe, y la ronda la espera`() = runTest {
+        val antes = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "DINE_IN"))
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        antes.updateDetails(orderType = "PICKUP")
+        esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !antes.isLoadingCheck.value }
+
+        val puerta = CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { puerta.await() }
+        tablet.conRed.value = false
+        tablet.encender()
+        tablet.abrirMesa4()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        assertEquals("DINE_IN", pantalla.check.value?.orderType)
+        assertEquals("ni «En el local» ni otro: no se sabe", null, pantalla.tipoDeLaCuenta())
+        pantalla.addProductWithModifiers(com.avoqado.pos.pos.data.model.Product(id = "p-flan", name = "Flan", priceValue = 70.0), 1, emptyList(), null)
+        var mandada = false
+        pantalla.sendRound { _, _ -> mandada = true }
+        puerta.complete(Unit)
+        esperarHasta("mandar la ronda") { mandada && !pantalla.isLoadingCheck.value }
+
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+        val pedidos = mutableListOf<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
+        io.mockk.verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        assertEquals(listOf("Mesa 4 · Recoger"), pedidos.flatten().map { it.orderType })
+    }
+
     // MARK: - Elegir el tipo no quita el cobro
 
     /** «Recoger» sin internet, la ronda y a cobrar: «Esta mesa tiene cambios sin sincronizar» dejaba al cliente sin poder pagar. */

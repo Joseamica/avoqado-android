@@ -63,7 +63,8 @@ internal fun PastillaDeTipo(orderType: String?, onClick: () -> Unit) {
 @Composable
 internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (String) -> Unit) {
     if (actual == null) return
-    var elegido by remember { mutableStateOf(actual) }
+    var tocado by remember { mutableStateOf<String?>(null) } // sin tocar nada, sigue a la cuenta: otra caja pudo cambiarla
+    val elegido = tocado ?: actual
     AvoqadoDialog(
         title = TIPO_DE_PEDIDO,
         onDismiss = onDismiss,
@@ -72,10 +73,10 @@ internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (S
         Column {
             FULFILLMENT_OPTIONS.forEach { (codigo, texto) ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { elegido = codigo }.padding(vertical = AvoqadoTheme.spacing.xs),
+                    modifier = Modifier.fillMaxWidth().clickable { tocado = codigo }.padding(vertical = AvoqadoTheme.spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = elegido == codigo, onClick = { elegido = codigo })
+                    RadioButton(selected = elegido == codigo, onClick = { tocado = codigo })
                     Text(texto, style = MaterialTheme.typography.bodyMedium)
                 }
             }

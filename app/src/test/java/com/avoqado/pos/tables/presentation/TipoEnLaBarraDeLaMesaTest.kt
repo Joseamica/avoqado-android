@@ -124,6 +124,18 @@ class TipoEnLaBarraDeLaMesaTest {
         assertEquals(listOf("PICKUP", "DELIVERY"), guardados)
     }
 
+    /** Codex r2 #3: con la ventana abierta la cuenta cambió (se leyó la cola, o fue otra caja). «Guardar» sin tocar nada la regresaba. */
+    @Test fun `la ventana abierta sigue a la cuenta mientras no se elija otro`() {
+        tipo = "DINE_IN"
+        compose.setContent { AvoqadoTheme { VentanaDeTipo(tipo, onDismiss = {}, onGuardar = { guardados += it }) } }
+        tipo = "PICKUP"
+        compose.onNodeWithText("Guardar").performClick()
+        compose.onNodeWithText("Entrega").performClick()
+        tipo = "TAKEOUT"
+        compose.onNodeWithText("Guardar").performClick()
+        assertEquals("lo que el MESERO ya tocó no se mueve", listOf("PICKUP", "DELIVERY"), guardados)
+    }
+
     @Test fun `sin saber el tipo la ventana no se abre ni propone En el local`() {
         tipo = null
         compose.setContent { AvoqadoTheme { VentanaDeTipo(tipo, onDismiss = {}, onGuardar = { guardados += it }) } }

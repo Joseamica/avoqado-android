@@ -134,6 +134,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     @Volatile var muereAlGuardarLaTarjeta = false
     /** Lo que pasa justo antes de que una fila deje de estar por subir: ahí cabe una respuesta que venía en camino. */
     @Volatile var alResolver: () -> Unit = {}
+    /** Lo que tarda el disco en decir los tipos elegidos. */
+    @Volatile var antesDeLeerLosTipos: suspend () -> Unit = {}
     /** El disco se llenó: nada nuevo se puede escribir en la cola. */
     @Volatile var lleno = false
     /** La cola no se puede leer (escribir sí): nunca quiere decir «no hay nada». */
@@ -195,7 +197,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun filasDesde(venueId: String, desde: Long): List<FilaConSecuencia> { leer()
         return filas.filter { it.venueId == venueId && (it.seq > desde || it.status in setOf(STATUS_PENDING, STATUS_HELD, STATUS_REJECTED)) }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
-    override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer()
+    override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer(); antesDeLeerLosTipos()
         return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" && "\"orderType\"" in it.payloadJson }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> =

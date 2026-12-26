@@ -1947,6 +1947,7 @@ class TableOrderViewModel @Inject constructor(
         _isSending.value = true
         viewModelScope.launch {
             guardandoTipo?.join() // hz:0dc01bdd:D1: el tipo que se acaba de guardar va en esta comanda
+            if (!tiposLeidos(session)) leerTipos(vId, session)
             bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { _isSending.value = false; onDone(false, it); return@launch }
             // A5 (D5 · B2a, Codex b2a-r3 #2): ya cobrada aquí sin internet —leído de disco, no de memoria—, una ronda más la rechazaría
             // el SERVIDOR por cuenta pagada. Si el disco no lo puede asegurar (gris), se manda como hoy.
@@ -2872,8 +2873,12 @@ class TableOrderViewModel @Inject constructor(
     /** hz:0dc01bdd:D5: se descifra en cada lectura: la pantalla lo recuerda. */
     val vendeComida: Boolean get() = !giroSinComida(secureStorage.venueType)
 
-    /** null = todavía no se sabe. [leida]: la cuenta que la pantalla está observando, para que se repinte con ella. */
-    internal fun tipoDeLaCuenta(leida: OrderDetail? = _check.value): String? = tableSession.current()?.let { tipoDe(it, leida) }
+    /**
+     * null = todavía no se sabe: al abrir, la cuenta guardada puede traer uno viejo y lo elegido después sigue sin leerse de la cola (Codex r2
+     * de D3, #3). [leida]: la cuenta que la pantalla está observando, para que se repinte con ella.
+     */
+    internal fun tipoDeLaCuenta(leida: OrderDetail? = _check.value): String? = tableSession.current()?.takeIf(::tiposLeidos)?.let { tipoDe(it, leida) }
+    private fun tiposLeidos(s: TableSession.Active) = tiposElegidos?.first in s.idsDeLaOrden
 
     /** hz:0dc01bdd:D3 (Codex, código r1 #2): ya pagada, su tipo no se cambia. El aviso va encima: el de «Pagar» no se ve en el menú del teléfono. */
     internal fun puedeCambiarElTipo(): Boolean = (motivoCobradaAqui == null).also { if (!it) showError("La cuenta ya se pagó: el tipo de pedido ya no se cambia.") }
@@ -2885,6 +2890,7 @@ class TableOrderViewModel @Inject constructor(
     fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
+        if (orderType != null && !puedeCambiarElTipo()) return // la pudieron cobrar en otra caja con la ventana abierta
         // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR pone o quita el cobro por servicio que va solo. Lo demás no toca el dinero.
         val cambianComensales = covers != null && covers != _check.value?.covers
         val escrito = Job().also { if (orderType != null) guardandoTipo = it } // hz:0dc01bdd:D1
