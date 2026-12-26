@@ -16,8 +16,8 @@ data class DiasDelCalendario(val desde: LocalDate, val hasta: LocalDate) {
     operator fun contains(otros: DiasDelCalendario) = !otros.desde.isBefore(desde) && !otros.hasta.isAfter(hasta)
 }
 
-/** De qué días es una lista y a qué hora llegó (en la zona del negocio). [conInactivas]: traía también las canceladas, terminadas y «No se presentó». */
-data class LecturaDelCalendario(val dias: DiasDelCalendario, val hora: ZonedDateTime, val conInactivas: Boolean = false)
+/** De qué días es una lista y a qué hora llegó (en la zona del negocio). */
+data class LecturaDelCalendario(val dias: DiasDelCalendario, val hora: ZonedDateTime)
 
 /** hz:d4b40380:D7: por qué no se pudo leer. Antes el motivo se guardaba y nadie lo pintaba: se veía como un día sin citas. */
 enum class FalloDelCalendario {
@@ -75,16 +75,12 @@ data class CalendarUiState(
     private val faltanClases: Boolean
         get() = showClassSessions && clasesDe?.dias?.contains(diasEnPantalla) != true
 
-    /** Se prendió un estado que esa lectura no pidió: sin ninguna cita a la vista, la cuadrícula vacía diría que no hay. */
-    private val faltanInactivas: Boolean
-        get() = todosLosEstados && citasDe?.conInactivas != true
-
     /**
      * Por qué no se sabe qué hay en los días que se ven; va en lugar de la cuadrícula. Con esos días ya leídos es `null` aunque falle
      * una recarga: tras el PIN del gerente, el tic de 30 s vuelve a dar 403 y no debe taparle lo que ya le enseñaron.
      */
     val sinLeer: FalloDelCalendario?
-        get() = fallo.takeIf { faltanCitas || ((faltanClases || faltanInactivas) && visibleReservations.isEmpty()) }
+        get() = fallo.takeIf { faltanCitas || (faltanClases && visibleReservations.isEmpty()) }
 
     /** Las citas sí llegaron y hay alguna que enseñar: el aviso de las clases va arriba, no en lugar de la cuadrícula. */
     val faltanSoloClases: Boolean
