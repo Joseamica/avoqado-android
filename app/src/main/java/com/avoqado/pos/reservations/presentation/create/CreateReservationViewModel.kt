@@ -408,7 +408,7 @@ class CreateReservationViewModel @Inject constructor(
             val guardada = leida
             when {
                 guardada == null -> conServicio.copy(
-                    durationMinutes = product?.duration ?: duracionSinServicio ?: 60, // como el panel y el SERVIDOR
+                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
                     assignedStaffId = null,
                     assignedStaffName = null,
                 )

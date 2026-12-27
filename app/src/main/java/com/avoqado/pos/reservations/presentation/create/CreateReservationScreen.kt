@@ -101,7 +101,11 @@ fun CreateReservationScreen(
     val tables by viewModel.tables.collectAsStateWithLifecycle()
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
     val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
-    val avisoDeHora by viewModel.avisoDeHora.collectAsStateWithLifecycle()
+    val aviso by viewModel.avisoDeHora.collectAsStateWithLifecycle()
+    val sinComprobar by viewModel.horasSinComprobar.collectAsStateWithLifecycle()
+    val falloLaLista by viewModel.slotLoadError.collectAsStateWithLifecycle()
+    // «Revisando…» sale sólo dentro de las hojas: aquí movería los renglones en cada cambio.
+    val avisoDeHora = aviso ?: sinComprobar.takeIf { falloLaLista != null }
     val editandoClase by viewModel.editandoClase.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }

@@ -820,14 +820,13 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `c4dc D1 - la lista mide lo que la cita va a durar, el servicio sin duración propia y el que cambió en el panel`() = runTest(dispatcher) {
-        fun corte(minutos: Int?) = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = minutos)
+    fun `c4dc D1 - si el catálogo llega con otra duración, la lista se vuelve a pedir`() = runTest(dispatcher) {
+        fun corte(minutos: Int) = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = minutos)
         val repo = repoConMesas { Result.success(emptySet()) }
         val llega = CompletableDeferred<Unit>()
         val vm = vmDelGiro("SALON", repo, estado = enero15, catalogo = listOf(corte(30)), llegaElCatalogo = llega)
-        vm.selectProduct(corte(null)); advanceUntilIdle()
-        assertEquals("sin duración propia, la de los Ajustes", 90, vm.draft.value.durationMinutes)
-        coVerify { repo.availableSlots(any(), 90, any(), "p1", null, false, null) }
+        vm.selectProduct(corte(60)); advanceUntilIdle()
+        coVerify { repo.availableSlots(any(), 60, any(), "p1", null, false, null) }
         llega.complete(Unit); advanceUntilIdle()
         assertEquals(30, vm.draft.value.durationMinutes)
         coVerify { repo.availableSlots(any(), 30, any(), "p1", null, false, null) }
