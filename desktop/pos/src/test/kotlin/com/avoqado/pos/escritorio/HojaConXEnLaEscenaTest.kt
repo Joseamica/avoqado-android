@@ -47,6 +47,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.presentation.ContarEfectivo
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
@@ -512,7 +513,7 @@ class HojaConXEnLaEscenaTest {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 1.3f)) {
                 MaterialTheme {
                     androidx.compose.foundation.layout.Column {
-                        com.avoqado.pos.cashdrawer.presentation.ContarEfectivo(conteo, "", onCambiar = {}, onVolver = {}, onUsar = {})
+                        ContarEfectivo(conteo, "", onCambiar = {}, onVolver = {}, onUsar = {})
                     }
                 }
             }
