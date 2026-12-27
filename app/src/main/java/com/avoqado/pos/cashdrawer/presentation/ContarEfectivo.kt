@@ -92,9 +92,6 @@ private val CANTIDAD = Regex("\\d{0,4}")
 /** Desde este ancho caben billetes y monedas lado a lado. */
 private val ANCHO_DE_DOS_COLUMNAS = 580.dp
 
-/** Con menos alto que éste, el título y el total dejarían ver menos de tres renglones. */
-private val ALTO_CON_TOTAL_FIJO = 320.dp
-
 /**
  * Debajo del campo del total: el botón para contar pieza por pieza o, si el total del campo salió de ahí, lo contado y «Editar». Si la
  * cajera escribe otro total a mano, el resumen se va: nunca contradice al número. [totalCents] es null con el campo vacío.
@@ -151,11 +148,15 @@ internal fun ColumnScope.ContarEfectivo(
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
     val boton = remember { FocusRequester() }
     val esEscritorio = LocalEsEscritorio.current
-    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
-        // Ventana baja o teclado encima: el título y el total no pueden quedarse con todo el alto. Entonces se desliza la pantalla entera.
-        val baja = maxHeight < ALTO_CON_TOTAL_FIJO
-        val seDesliza = Modifier.nestedScroll(SobranteQueNoLlegaALaHoja).verticalScroll(rememberScrollState()) // lo que sobra no baja la hoja
-        Column(modifier = if (baja) seDesliza else Modifier) {
+    Column(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
+        // 🔴 Lo que se desliza es siempre lo mismo. Cambiarlo según el alto rearma la pantalla cuando se abre el teclado, con un campo activo
+        // adentro, y tocar otro campo cerraba la app (visto en una tableta de 8").
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
+                .verticalScroll(rememberScrollState()),
+        ) {
             // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
             val aire = if (esEscritorio) spacing.md else 0.dp
             Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
@@ -172,10 +173,7 @@ internal fun ColumnScope.ContarEfectivo(
                 )
             }
             BoxWithConstraints(
-                modifier = Modifier
-                    .then(if (baja) Modifier else Modifier.weight(1f, fill = false).then(seDesliza))
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.xxl),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
             ) {
                 val billetes: @Composable ColumnScope.() -> Unit = {
                     Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, onCambiar)
@@ -207,8 +205,8 @@ internal fun ColumnScope.ContarEfectivo(
                 // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
                 LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
             }
-            BarraDelTotal(conteo.totalCents, boton, onUsar)
         }
+        BarraDelTotal(conteo.totalCents, boton, onUsar)
     }
 }
 
@@ -394,7 +392,7 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.lg)
-            .padding(top = spacing.md, bottom = spacing.lg)
+            .padding(top = spacing.sm, bottom = spacing.md)
             .clip(RoundedCornerShape(24.dp))
             .background(fondo)
             .padding(start = spacing.xl, end = spacing.md, top = spacing.md, bottom = spacing.md),

@@ -586,6 +586,32 @@ class HojaConXEnLaEscenaTest {
         onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
     }
 
+    /** Visto en una tableta de 8": al abrirse el teclado la pantalla se rearmaba con el campo activo adentro, y tocar otro campo cerraba la app. */
+    @Test
+    fun `tocar otro campo despues de que el teclado quita altura no truena`() = runDesktopComposeUiTest(1000, 600) {
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        val alto = mutableStateOf(600)
+        setContent {
+            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                androidx.compose.foundation.layout.Column(Modifier.height(alto.value.dp)) {
+                    ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
+                }
+            }
+        }
+        for (nuevo in listOf(280, 600, 280)) {
+            onNodeWithContentDescription("Billetes de $500").performClick()
+            waitForIdle()
+            alto.value = nuevo
+            waitForIdle()
+            onNodeWithText("Total contado").assertIsDisplayed()
+            onNodeWithContentDescription("Billetes de $1,000").performClick()
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().performTextInput("1")
+        }
+        waitForIdle()
+        assertEquals(111, conteo.value.cantidad(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_1000))
+    }
+
     /** Codex r3 #6: cuatro cifras con la letra al 130 %. */
     @Test
     fun `cuatro cifras caben en la cantidad con letra grande`() = runDesktopComposeUiTest(320, 640) {
