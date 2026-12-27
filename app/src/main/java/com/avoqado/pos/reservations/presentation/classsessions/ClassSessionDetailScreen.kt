@@ -50,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +76,7 @@ import com.avoqado.pos.customers.presentation.sePuedeElegir
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.CalmaDeLaVentana
+import com.avoqado.pos.designsystem.components.avisaSiHayDedo
 import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
@@ -181,7 +183,9 @@ fun ClassSessionDetailScreen(
         onDispose { PantallaDelPos.guardandoAlta.value = false }
     }
 
+    val hayDedo = remember { mutableStateOf(false) }
     Scaffold(
+        modifier = Modifier.avisaSiHayDedo(hayDedo),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
@@ -227,9 +231,12 @@ fun ClassSessionDetailScreen(
                         listaVieja = listaVieja,
                         onAdd = { showAdd = true },
                         onRemove = {
-                            attendeeToRemove = it
-                            // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
-                            if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                            // El aviso de inscribir ya llegó y su ventana va saliendo: ese toque no era para el bote (hz:0e9fdf20:D22).
+                            if (viewModel.alInscribir.value == null) {
+                                attendeeToRemove = it
+                                // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
+                                if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                            }
                         },
                         canUndo = viewModel::canUndo,
                         onUndo = viewModel::undoNoShow,
@@ -276,6 +283,7 @@ fun ClassSessionDetailScreen(
             hayDinero = (session?.cancelRefunds?.count ?: 0) > 0,
             isOnline = isOnline,
             loQuePago = viewModel::loQuePago,
+            hayDedo = hayDedo,
             onDismiss = { attendeeToRemove = null },
             onQuitar = { deposit ->
                 attendeeToRemove = null
@@ -303,7 +311,7 @@ fun ClassSessionDetailScreen(
             is AlInscribir.ConSuPaquete ->
                 AvoqadoSuccessToast(message = aviso.titulo, subtitle = aviso.texto, onDismiss = viewModel::cerrarAlInscribir, durationMs = 3_500L)
             is AlInscribir.Pregunta ->
-                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
+                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, hayDedo = hayDedo, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
         }
     }
     UndoNoShowOverlays(viewModel.undo)
@@ -319,6 +327,7 @@ private fun QuitarDeLaClase(
     hayDinero: Boolean,
     isOnline: Boolean,
     loQuePago: suspend (String) -> Result<Reservation>,
+    hayDedo: State<Boolean>,
     onDismiss: () -> Unit,
     onQuitar: (DestinoDelDeposito?) -> Unit,
 ) {
@@ -332,13 +341,15 @@ private fun QuitarDeLaClase(
     }
     val r = lectura?.getOrNull()
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    val calma = rememberCalmaDeLaVentana(r?.depositDecision, hayDedo) // toda la ventana, no sólo el botón (hz:0e9fdf20:D22)
     AvoqadoDialog(
         title = "¿Quitar a ${attendee.displayName} de la clase?",
         description = if (dinero.opciones.isEmpty()) "Se cancelará su reservación." else "Se cancela su reservación y no se puede deshacer.",
         onDismiss = onDismiss,
+        enLaVentana = calma.modifier,
         actionButton = {
-            BotonYaQuieto(
-                "Quitar", onClick = { onQuitar(dinero.deposit) }, dice = r?.depositDecision, enabled = (!hayDinero || r != null) && !dinero.falta,
+            PrimaryButton(
+                "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = calma.quieta && (!hayDinero || r != null) && !dinero.falta, fullWidth = true,
             )
         },
     ) {
@@ -398,10 +409,10 @@ private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
  * pasa un segundo sin dedos encima ([CalmaDeLaVentana]). Atrás y Escape sí la cierran.
  */
 @Composable
-private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
+private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, hayDedo: State<Boolean>, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
     val sinCaja = aviso.principal.cobra && !puedeCobrar
     val principal = if (sinCaja) Boton("Entendido") else aviso.principal
-    val calma = rememberCalmaDeLaVentana(aviso to sinCaja)
+    val calma = rememberCalmaDeLaVentana(aviso to sinCaja, hayDedo)
     AvoqadoDialog(
         title = aviso.titulo,
         description = aviso.texto,

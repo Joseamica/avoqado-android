@@ -1,6 +1,9 @@
 package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -228,6 +231,23 @@ class QuitarConDepositoTest {
         conectado.value = true
         rule.waitForIdle()
         noSale(SIN_INTERNET)
+    }
+
+    /** hz:0e9fdf20:D22: en la tableta, picando junto al «+» se abrió esta ventana y el último toque quitó a otra clienta. */
+    @Test fun `P1 una rafaga que cae en la ventana no quita a nadie`() {
+        abrir(clase(""))
+        abrirQuitar()
+        val boton = rule.onNodeWithText("Quitar").fetchSemanticsNode().boundsInWindow
+        val margen = Offset(boton.left - 4f, boton.center.y)
+        repeat(8) {
+            rule.onNode(isDialog()).performTouchInput { click(margen) }
+            rule.mainClock.advanceTimeBy(300)
+        }
+        rule.onNode(isDialog()).performTouchInput { click(boton.center) }
+        rule.waitForIdle()
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
     }
 
     @Test fun `quitar a dos seguidas - la segunda tambien dice que quedo`() {

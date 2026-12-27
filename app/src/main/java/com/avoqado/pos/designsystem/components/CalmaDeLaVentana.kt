@@ -5,17 +5,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private const val CALMA_MS = 1_000L
 
@@ -44,7 +48,8 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
         if (descarta) cambios.forEach { it.consume() }
         hayDedos = cambios.any { it.pressed }
         if (descarta && !hayDedos) {
-            hasta = ahora + CALMA_MS
+            // Un toque que Android cancela se suelta con la hora en que bajó, no con la de ahora: así el segundo no empieza en el pasado.
+            hasta = maxOf(ahora, SystemClock.uptimeMillis()) + CALMA_MS
             descarta = false
         }
     }
@@ -56,12 +61,13 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     }
 
     @Composable
-    internal fun Vigila(loQueDice: Any?) {
+    internal fun Vigila(loQueDice: Any?, dedoDeAntes: State<Boolean>) {
         DisposableEffect(loQueDice) {
             otraPregunta()
             onDispose {}
         }
         LaunchedEffect(loQueDice) {
+            snapshotFlow { dedoDeAntes.value }.first { !it }
             val salio = withFrameMillis { if (enEscritorio) SystemClock.uptimeMillis() else it }
             if (hasta == Long.MAX_VALUE) hasta = salio + CALMA_MS
         }
@@ -74,9 +80,17 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     }
 }
 
-/** [loQueDice]: si cambia sin cerrarse la ventana, la espera empieza otra vez. */
+/**
+ * [loQueDice]: si cambia sin cerrarse la ventana, la espera empieza otra vez. [dedoDeAntes]: el que ya estaba en la pantalla al salir la ventana, que
+ * a ella no le llega; lo dice [avisaSiHayDedo].
+ */
 @Composable
-internal fun rememberCalmaDeLaVentana(loQueDice: Any?): CalmaDeLaVentana {
+internal fun rememberCalmaDeLaVentana(loQueDice: Any?, dedoDeAntes: State<Boolean>): CalmaDeLaVentana {
     val enEscritorio = LocalEsEscritorio.current
-    return remember { CalmaDeLaVentana(enEscritorio) }.also { it.Vigila(loQueDice) }
+    return remember { CalmaDeLaVentana(enEscritorio) }.also { it.Vigila(loQueDice, dedoDeAntes) }
+}
+
+/** Para la pantalla de abajo: sólo mira, no se queda con ningún toque. */
+internal fun Modifier.avisaSiHayDedo(hayDedo: MutableState<Boolean>) = pointerInput(hayDedo) {
+    awaitPointerEventScope { while (true) hayDedo.value = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
 }

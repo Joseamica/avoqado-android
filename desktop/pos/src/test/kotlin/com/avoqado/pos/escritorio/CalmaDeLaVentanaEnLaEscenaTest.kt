@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.ComposeUiTest
@@ -47,7 +49,7 @@ class CalmaDeLaVentanaEnLaEscenaTest {
     private fun ComposeUiTest.abrir() = setContent {
         CompositionLocalProvider(LocalEsEscritorio provides true, LocalConfiguration provides configuracionDeAndroid(1024.dp, 768.dp, 1f)) {
             MaterialTheme {
-                val calma = rememberCalmaDeLaVentana("Ana ya estaba")
+                val calma = rememberCalmaDeLaVentana("Ana ya estaba", remember { mutableStateOf(false) })
                 AvoqadoDialog("Ana ya estaba", { cierres++ }, dismissOnClickOutside = false, enLaVentana = calma.modifier, actionButton = {
                     Column { TextButton({ elegidas++ }, enabled = calma.quieta) { Text("Agregar otro lugar") } }
                 }) {}

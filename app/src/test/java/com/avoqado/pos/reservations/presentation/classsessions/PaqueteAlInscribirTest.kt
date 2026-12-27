@@ -56,6 +56,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import android.os.SystemClock
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -569,19 +574,75 @@ class PaqueteAlInscribirTest {
         conCalma()
         val apoyado = centroDe("No se pudo confirmar")
         val otraVez = centroDe("Intentar otra vez")
-        val ahoraNo = centroDe("Ahora no")
         compose.onNode(isDialog()).performTouchInput { down(0, apoyado); down(1, otraVez); up(1) }
         compose.waitForIdle()
         assertEquals(2, pedidas.size)
+        compose.onNodeWithText("Sin conexión. No se sabe", substring = true).assertExists()
+        val ahoraNo = centroDe("Ahora no")
         repeat(6) {
             compose.onNode(isDialog()).performTouchInput { down(1, ahoraNo); up(1) }
             compose.mainClock.advanceTimeBy(300)
         }
-        seLee("No se pudo confirmar")
+        compose.onNodeWithText("Sin conexión. No se sabe", substring = true).assertExists()
         compose.onNode(isDialog()).performTouchInput { up(0) }
         conCalma()
-        compose.onNode(isDialog()).performTouchInput { click(centroDe("Ahora no")) }
+        compose.onNode(isDialog()).performTouchInput { click(ahoraNo) }
         compose.waitForIdle()
         noSeLee("No se pudo confirmar")
+    }
+
+    /** El dedo que ya estaba en la lista cuando salió la ventana no le llega a ella: el segundo empieza al levantarlo. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un dedo apoyado desde antes tambien cuenta`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { if (pedidas.size == 1) { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) } else Result.success(ClassSessionAttendee(id = "r2")) }
+        soloInscribir()
+        val lista = compose.onAllNodes(isRoot()).onFirst()
+        lista.performTouchInput { down(center) }
+        llega.complete(Unit)
+        conCalma()
+        conCalma()
+        lista.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        conCalma()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** Si Android cancela el toque (la palma, otro lápiz), Compose lo suelta con la hora en que bajó: el segundo cuenta desde que se supo. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque que Android cancela tambien renueva el segundo`() {
+        yaEstaba()
+        val equis = compose.onNodeWithContentDescription("Cerrar").fetchSemanticsNode().boundsInWindow.center
+        compose.onNode(isDialog()).performTouchInput { down(equis) }
+        compose.mainClock.advanceTimeBy(1_400)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(compose.mainClock.currentTime - SystemClock.uptimeMillis()))
+        compose.onNode(isDialog()).performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        seLee("Agregar otro lugar")
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        noSeLee("Agregar otro lugar")
+    }
+
+    /** Entre que llega la respuesta y sale la ventana, la lista ya respondía: un toque abría «Quitar» de otra clienta. */
+    @Test fun `P1 con el aviso puesto, el bote de otra clienta no abre nada`() {
+        clase = clase.copy(reservations = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz")))
+        yaEstaba()
+        val bote = compose.onNodeWithContentDescription("Eliminar")
+        bote.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        noSeLee("¿Quitar a Eva Ruiz de la clase?")
+        conCalma()
+        compose.onNodeWithText("Entendido").performClick()
+        compose.waitForIdle()
+        bote.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        seLee("¿Quitar a Eva Ruiz de la clase?")
     }
 }
