@@ -38,6 +38,8 @@ internal fun RewardsDialog(
     enLinea: Boolean,
     onDismiss: () -> Unit,
     onRedeem: (Int, Double) -> Unit,
+    /** Los descuentos de ESA cuenta (Mesas): un canje con la respuesta perdida ya está aquí, y se ve antes de hacer otro (hz:4df35876:D1). */
+    aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount> = emptyList(),
     nota: (com.avoqado.pos.tables.data.CustomerLoyalty) -> String = {
         "Mínimo ${it.minPointsRedeem} puntos. Si quitas la recompensa de la cuenta, los puntos regresan."
     },
@@ -67,6 +69,10 @@ internal fun RewardsDialog(
                 if (aviso != null) {
                     // «La cuenta cambió: revisa los puntos.» (409 del candado de la oferta): lo de abajo ya es la oferta nueva.
                     Text(text = aviso, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                }
+                yaEnLaCuenta(aplicados).takeIf { loyalty != null }?.let { ya ->
+                    Text(text = ya, style = MaterialTheme.typography.bodyMedium)
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 }
                 if (loyalty != null && loyalty.canRedeem) {
@@ -111,5 +117,9 @@ internal fun RewardsDialog(
             }
     }
 }
+
+/** «Ya en la cuenta: Recompensas — 500 puntos (−$5.00)»; null si no hay descuentos. */
+internal fun yaEnLaCuenta(aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>): String? =
+    aplicados.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "Ya en la cuenta: ") { "${it.name} (−${money(it.amount)})" }
 
 private fun money(v: Double): String = formatMoney(v)
