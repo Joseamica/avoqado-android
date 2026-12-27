@@ -764,6 +764,8 @@ class TerminalPaymentService @Inject constructor(
          */
         expectedRemainingCents: Int? = null,
         requestIdPreparado: String? = null,
+        /** hz:736a17d8:D1: true = la calificación es cosa de esta caja y la terminal no la pide. null = decide la terminal, como siempre. */
+        posHandlesReview: Boolean? = null,
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
@@ -818,6 +820,7 @@ class TerminalPaymentService @Inject constructor(
                     tipCents = tipCents,
                     rating = rating,
                     skipReview = true, // Android already collected tip/rating
+                    posHandlesReview = posHandlesReview,
                     orderId = orderId,
                     processedByStaffId = processedByStaffId,
                     requestId = requestId,
@@ -1248,7 +1251,7 @@ class TerminalPaymentService @Inject constructor(
                 marcarCobrado(requestId)
             }
             Log.d("💳", "✅ Cobro confirmado por estado durable (paymentId=$paymentId)")
-            TerminalPaymentResult.Success(paymentId = paymentId, requestId = requestId).also {
+            TerminalPaymentResult.Success(paymentId = paymentId, receiptAccessKey = receiptAccessKey, requestId = requestId).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
@@ -1754,6 +1757,8 @@ private data class TerminalPaymentRequest(
     val expectedBalanceBeforeCents: Int? = null,
     /** hz:bdd815fd:D5: sólo en «Pedidos → Cobrar» de una cuenta abierta; con `explicitNulls = false` la llave no aparece en los demás. */
     val expectedRemainingCents: Int? = null,
+    /** hz:736a17d8:D1: sólo cuando la caja se encarga de la calificación; con `explicitNulls = false` la llave no aparece en los demás. */
+    val posHandlesReview: Boolean? = null,
 )
 
 @Serializable
@@ -1915,6 +1920,7 @@ data class TerminalPaymentStatusDto(
     val status: String = "",
     val inProgress: Boolean = false,
     val paymentId: String? = null,
+    val receiptAccessKey: String? = null,
     /**
      * Desenlace CANÓNICO del servidor (§C.1). Opcionales: un servidor que no los manda deja `null`
      * y el cliente decide con lo de siempre. Se leen como texto libre, nunca como enum estricto —
@@ -1938,6 +1944,7 @@ data class TerminalPaymentStatusDto(
         status = status,
         inProgress = inProgress,
         paymentId = paymentId,
+        receiptAccessKey = receiptAccessKey,
         cancelDisposition = cancelDisposition,
         outcome = outcome,
         outcomeEvidence = outcomeEvidence,
