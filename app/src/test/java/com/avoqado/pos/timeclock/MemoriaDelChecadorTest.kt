@@ -1,9 +1,13 @@
 package com.avoqado.pos.timeclock
 
+import com.avoqado.pos.auth.data.model.UserData
+import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.dactilar.LlavesDactilares
+import com.avoqado.pos.timeclock.data.AccesoRecordado
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.PersonaRecordada
+import com.avoqado.pos.timeclock.data.Reconocido
 import com.avoqado.pos.timeclock.data.TurnoRecordado
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,14 +22,16 @@ class MemoriaDelChecadorTest {
     private fun persona(id: String, vistoEn: Long = DIA_0, turno: TurnoRecordado? = null) =
         PersonaRecordada(staffId = id, nombre = "Ana $id", role = "WAITER", roleDisplayName = "Mesera", pideFoto = true, firma = "firma-$id", turno = turno, vistoEn = vistoEn)
 
+    private fun buscar(venue: String, pin: String) = (memoria.buscar(venue, pin) as? Reconocido.Es)?.quien
+
     private fun recordar(pin: String, persona: PersonaRecordada, venue: String = VENUE) = memoria.recordar(venue, pin, persona, memoria.epoca())
 
     @Test fun `reconoce a quien ya se identifico aqui y a nadie mas`() {
         recordar("2468", persona("ana"))
 
-        assertEquals(persona("ana"), memoria.buscar(VENUE, "2468"))
-        assertNull(memoria.buscar(VENUE, "2469"))
-        assertNull("Otra sucursal no la conoce", memoria.buscar("venue-2", "2468"))
+        assertEquals(persona("ana"), buscar(VENUE, "2468"))
+        assertNull(buscar(VENUE, "2469"))
+        assertNull("Otra sucursal no la conoce", buscar("venue-2", "2468"))
     }
 
     @Test fun `el PIN no queda escrito en ningun lado`() {
@@ -39,15 +45,15 @@ class MemoriaDelChecadorTest {
         recordar("2468", persona("ana"))
         recordar("2468", persona("beto"))
 
-        assertEquals("beto", memoria.buscar(VENUE, "2468")?.staffId)
+        assertEquals("beto", buscar(VENUE, "2468")?.staffId)
     }
 
     @Test fun `quien cambio de PIN deja de entrar con el viejo`() {
         recordar("2468", persona("ana"))
         recordar("1357", persona("ana"))
 
-        assertNull(memoria.buscar(VENUE, "2468"))
-        assertEquals("ana", memoria.buscar(VENUE, "1357")?.staffId)
+        assertNull(buscar(VENUE, "2468"))
+        assertEquals("ana", buscar(VENUE, "1357")?.staffId)
     }
 
     @Test fun `un PIN que el SERVIDOR rechazo se olvida`() {
@@ -56,17 +62,17 @@ class MemoriaDelChecadorTest {
 
         memoria.olvidar(VENUE, "2468")
 
-        assertNull(memoria.buscar(VENUE, "2468"))
-        assertEquals("beto", memoria.buscar(VENUE, "1357")?.staffId)
+        assertNull(buscar(VENUE, "2468"))
+        assertEquals("beto", buscar(VENUE, "1357")?.staffId)
     }
 
     @Test fun `a los 60 dias sin verla ya no la reconoce - su firma tampoco serviria`() {
         recordar("2468", persona("ana"))
 
         memoria.ahora = { DIA_0 + 59 * UN_DIA }
-        assertEquals("ana", memoria.buscar(VENUE, "2468")?.staffId)
+        assertEquals("ana", buscar(VENUE, "2468")?.staffId)
         memoria.ahora = { DIA_0 + 60 * UN_DIA }
-        assertNull(memoria.buscar(VENUE, "2468"))
+        assertNull(buscar(VENUE, "2468"))
     }
 
     @Test fun `lo que una persona checa cambia su turno sin saber su PIN y no toca a las demas`() {
@@ -76,8 +82,8 @@ class MemoriaDelChecadorTest {
 
         memoria.cambiarTurno(VENUE, "ana") { turno }
 
-        assertEquals(turno, memoria.buscar(VENUE, "2468")?.turno)
-        assertNull(memoria.buscar(VENUE, "1357")?.turno)
+        assertEquals(turno, buscar(VENUE, "2468")?.turno)
+        assertNull(buscar(VENUE, "1357")?.turno)
     }
 
     @Test fun `cerrar la sesion del aparato la borra, y lo que venia en camino ya no escribe`() {
@@ -85,10 +91,10 @@ class MemoriaDelChecadorTest {
         val antes = memoria.epoca()
 
         almacen.vaciar()
-        assertNull(memoria.buscar(VENUE, "2468"))
+        assertNull(buscar(VENUE, "2468"))
         memoria.recordar(VENUE, "2468", persona("ana"), antes)
 
-        assertNull(memoria.buscar(VENUE, "2468"))
+        assertNull(buscar(VENUE, "2468"))
     }
 
     @Test fun `al arrancar en otra sucursal se suelta la de la anterior`() {
@@ -97,16 +103,118 @@ class MemoriaDelChecadorTest {
 
         almacen.soltarOtrasSucursales("venue-2", almacen.epoca())
 
-        assertNull(memoria.buscar(VENUE, "2468"))
-        assertEquals("beto", memoria.buscar("venue-2", "2468")?.staffId)
+        assertNull(buscar(VENUE, "2468"))
+        assertEquals("beto", buscar("venue-2", "2468")?.staffId)
     }
 
     @Test fun `lo ilegible se lee como vacio y se vuelve a llenar`() {
         almacen.datos[LlavesDactilares.checador(VENUE)] = "{no es json"
 
-        assertNull(memoria.buscar(VENUE, "2468"))
+        assertNull(buscar(VENUE, "2468"))
         recordar("2468", persona("ana"))
-        assertEquals("ana", memoria.buscar(VENUE, "2468")?.staffId)
+        assertEquals("ana", buscar(VENUE, "2468")?.staffId)
+    }
+
+    // MARK: - Entrar a la caja sin internet
+
+    private fun quien(id: String, vararg permisos: String) =
+        UserData(id = id, email = "$id@x.com", firstName = id, venues = listOf(VenueData(id = VENUE, name = "Local", role = "CASHIER", permissions = permisos.toList())))
+
+    private fun acceso(id: String, version: String = "sv-$id:1") = AccesoRecordado(quien(id, "orders:create"), version, "credencial-$id", DIA_0)
+
+    private fun recordarAcceso(pin: String, a: AccesoRecordado) =
+        memoria.recordarAcceso(VENUE, pin, a.quien, a.pinVersion, a.credencial, memoria.epoca())
+
+    private fun entra(pin: String) = (memoria.acceso(VENUE, pin) as? Reconocido.Es)?.quien?.quien?.id
+
+    @Test fun `deja entrar a quien ya entro aqui con su PIN, y checar no da entrada`() {
+        recordarAcceso("2468", acceso("ana"))
+        recordar("1357", persona("beto"))
+
+        assertEquals(acceso("ana"), (memoria.acceso(VENUE, "2468") as Reconocido.Es).quien)
+        assertNull("Beto sólo ha checado aquí", entra("1357"))
+        assertNull("Ana nunca ha checado aquí", buscar(VENUE, "2468"))
+        assertEquals("beto", buscar(VENUE, "1357")?.staffId)
+    }
+
+    @Test fun `entrar y checar no se borran uno al otro, y el PIN rechazado se olvida en los dos`() {
+        recordar("2468", persona("ana"))
+        recordarAcceso("2468", acceso("ana"))
+        recordar("2468", persona("ana"))
+        assertEquals("ana", entra("2468"))
+
+        memoria.olvidar(VENUE, "2468")
+
+        assertNull(entra("2468"))
+        assertNull(buscar(VENUE, "2468"))
+    }
+
+    @Test fun `con PIN nuevo ya no entra con el viejo, y a los 60 dias tampoco`() {
+        recordarAcceso("2468", acceso("ana"))
+        recordarAcceso("9753", acceso("ana", version = "sv-ana:2"))
+        assertNull(entra("2468"))
+        assertEquals("ana", entra("9753"))
+
+        memoria.ahora = { DIA_0 + 60 * UN_DIA }
+        assertNull(entra("9753"))
+    }
+
+    @Test fun `el SERVIDOR confirma quien sigue - cambia lo que puede y olvida a los demas`() {
+        recordarAcceso("2468", acceso("ana"))
+        recordarAcceso("1357", acceso("beto"))
+        recordarAcceso("8642", acceso("carla"))
+        val preguntados = memoria.accesos(VENUE).filter { it.quien.id != "carla" }
+
+        memoria.confirmarAccesos(VENUE, preguntados, mapOf("sv-ana:1" to quien("ana", "orders:create", "orders:refund")))
+
+        assertEquals(listOf("orders:create", "orders:refund"), (memoria.acceso(VENUE, "2468") as Reconocido.Es).quien.quien.venues.single().permissions)
+        assertNull("A Beto lo dieron de baja", entra("1357"))
+        assertEquals("Por Carla no se preguntó", "carla", entra("8642"))
+    }
+
+    @Test fun `quien entro con PIN nuevo mientras se preguntaba por el viejo se queda`() {
+        recordarAcceso("2468", acceso("ana"))
+        val preguntados = memoria.accesos(VENUE)
+        recordarAcceso("9753", acceso("ana", version = "sv-ana:2"))
+
+        memoria.confirmarAccesos(VENUE, preguntados, emptyMap())
+
+        assertEquals("ana", entra("9753"))
+    }
+
+    // MARK: - PIN que nadie conoce
+
+    @Test fun `tres PIN desconocidos entre el checador y la caja esperan 30 segundos, aunque se reinicie la app`() {
+        recordar("2468", persona("ana"))
+        recordarAcceso("2468", acceso("ana"))
+        memoria.buscar(VENUE, "0001")
+        memoria.acceso(VENUE, "0002")
+        assertEquals("Entrar con el bueno no borra la cuenta", "ana", entra("2468"))
+        assertEquals(Reconocido.NoLoConoce, memoria.buscar(VENUE, "0003"))
+
+        val alReabrir = MemoriaDelChecador(almacen).apply { ahora = { DIA_0 + 1_000 } }
+        assertEquals("Ni el PIN bueno: si no, diría cuál es", Reconocido.Espera(29_000), alReabrir.acceso(VENUE, "2468"))
+        assertEquals(Reconocido.Espera(29_000), alReabrir.buscar(VENUE, "2468"))
+        alReabrir.ahora = { DIA_0 + 30_000 }
+        assertEquals("ana", (alReabrir.acceso(VENUE, "2468") as Reconocido.Es).quien.quien.id)
+    }
+
+    @Test fun `ni el PIN de quien solo checa ni un dedazo de hace rato cuentan`() {
+        recordar("1357", persona("beto"))
+        repeat(5) { assertEquals(Reconocido.NoLoConoce, memoria.acceso(VENUE, "1357")) }
+        assertEquals("beto", buscar(VENUE, "1357")?.staffId)
+
+        repeat(2) { memoria.buscar(VENUE, "0001") }
+        memoria.ahora = { DIA_0 + 11 * 60_000 }
+        repeat(2) { memoria.buscar(VENUE, "0001") }
+        assertEquals("beto", buscar(VENUE, "1357")?.staffId)
+    }
+
+    @Test fun `un reloj que se atrasa no deja la caja esperando para siempre`() {
+        recordarAcceso("2468", acceso("ana"))
+        repeat(3) { memoria.acceso(VENUE, "0001") }
+        memoria.ahora = { DIA_0 - UN_DIA }
+        assertEquals("ana", entra("2468"))
     }
 
     private companion object {

@@ -700,12 +700,16 @@ class SyncOutbox @Inject constructor(
                     if (activeVenueId != venueId || lane != null && secureStorage.venueId != venueId) break
                     val contextoDeSesion = tableSession.contextoActual()
                     val precioToken = AdmisionDePrecioQ16.snapshot(venueId)
-                    val leidos = if (lane == null) dao.pendingFifo(venueId, BATCH_SIZE)
+                    val enOrden = if (lane == null) dao.pendingFifo(venueId, BATCH_SIZE)
                         else dao.pendingFifoLane(venueId, lane, BATCH_SIZE, despuesDe)
-                    if (leidos.isEmpty()) break
+                    if (enOrden.isEmpty()) break
+                    // hz:45c542ef:D4: cada lote es de una sola persona y sale con SU sesión, si la conserva en esta caja; el tramo de la que
+                    // sigue sale en la próxima vuelta, en su mismo orden.
+                    val suSello = secureStorage.selloDe(enOrden.first().staffId, sello)
+                    val leidos = enOrden.takeWhile { secureStorage.selloDe(it.staffId, sello) == suSello }
                     if (leidos.first().q15Reason != null) {
                         // Soltada (19-oct): vuelve a pasar por la admisión de precio UNA vez por ciclo; nunca un bucle caliente.
-                        if (recuperarRetenidoQ16(leidos.first(), venueId, contextoDeSesion, sello) && soltadasEnEsteCiclo.add(leidos.first().id)) continue
+                        if (recuperarRetenidoQ16(leidos.first(), venueId, contextoDeSesion, suSello) && soltadasEnEsteCiclo.add(leidos.first().id)) continue
                         break // no same-cycle re-price or hot loop after recovery
                     }
 
@@ -765,8 +769,8 @@ class SyncOutbox @Inject constructor(
                     // Context captured before reading this batch also fences the Q16 query await.
                     val response = try {
                         if (batch.any { it.type == SyncIntentTypes.OPEN_TABLE || it.type == SyncIntentTypes.ADD_ITEMS })
-                            enviarAdmitidoQ16(venueId, request, precioToken, sello)
-                        else apiService.syncIntents(venueId, request, com.avoqado.pos.core.data.network.SelloDePeticion(sello))
+                            enviarAdmitidoQ16(venueId, request, precioToken, suSello)
+                        else apiService.syncIntents(venueId, request, com.avoqado.pos.core.data.network.SelloDePeticion(suSello))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (e: Exception) {
                         // Error de red/5xx: los intents quedan PENDING y el próximo
@@ -1043,6 +1047,12 @@ class SyncOutbox @Inject constructor(
      * vuelve a salir solo y sólo un gerente lo resuelve en la sesión abierta, así que frenarlo dejaba al mesero sin salida.
      */
     suspend fun sinEnviarCount(venueId: String): Int = dao.pendingCount(venueId) + dao.heldCount(venueId)
+
+    /** hz:45c542ef:D4: las rondas que van en camino ahora mismo: nadie entra encima de ellas. */
+    suspend fun enCaminoCount(venueId: String): Int = dao.heldCount(venueId)
+
+    /** hz:45c542ef:D4: ¿todavía va a salir solo algo de Mesas que hizo [staffId]? Lo rechazado lo resuelve un gerente: no cuenta. */
+    suspend fun faltaSubirDe(venueId: String, staffId: String): Boolean = dao.porSubirDe(venueId, staffId) > 0
 
     suspend fun trabajoSinResolverDeLaOrden(venueId: String, ids: Set<String>): TrabajoSinResolver = withContext(Dispatchers.IO) {
         val filas = dao.sinResolver(venueId)

@@ -20,13 +20,15 @@ import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.settings.alEntrarConPin
 import com.avoqado.pos.settings.domain.PosModeManager
+import com.avoqado.pos.settings.paraElRelevo
+import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Lo de afuera del candado (hz:5e806e4b): el disco, la sesión, la huella de ajustes y el SERVIDOR. El relevo usa las MISMAS piezas
- * que «Cambiar usuario» de Más (`settings.sinEnviarParaElRelevo`, la merma de [WasteSyncCoordinator], [alEntrarConPin] y
+ * que «Cambiar usuario» de Más (`settings.paraElRelevo`, la merma de [WasteSyncCoordinator], [alEntrarConPin] y
  * `AuthRepository.instalarRelevo`).
  */
 @Singleton
@@ -45,6 +47,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val maquina: MaquinaDeEfectivo,
     private val cobrosEnMaquinaDao: CobroEnMaquinaDao,
     private val conexion: ConnectivityMonitor,
+    private val memoria: MemoriaDelChecador? = null,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -83,13 +86,12 @@ class FuenteRealDelCandado @Inject constructor(
      */
     private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
-    override suspend fun sinEnviarParaElRelevo() =
-        com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+    override suspend fun paraElRelevo(): ParaElRelevo = paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria)
 
     override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 
-    override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?) =
-        authRepository.destaparPantalla(pin, puedeRelevo, huella)
+    override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?, conservar: Boolean, laCajitaSigue: (() -> Boolean)?) =
+        authRepository.destaparPantalla(pin, puedeRelevo, huella, conservar, laCajitaSigue)
 
     override fun enLinea() = conexion.isOnline()
 

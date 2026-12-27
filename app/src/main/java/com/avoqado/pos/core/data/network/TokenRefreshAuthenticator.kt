@@ -118,9 +118,11 @@ class TokenRefreshAuthenticator @Inject constructor(
     @Volatile
     private var ultimoReporteMs: Long? = null
 
-    /** Cuándo falló por red/servidor el último refresco (ver [VENTANA_TRAS_FALLO_MS]). */
-    @Volatile
-    private var ultimoFalloMs = 0L
+    /**
+     * El último refresco de cada sesión que falló por red o SERVIDOR, y cuándo (ver [VENTANA_TRAS_FALLO_MS]). Por sello: con varias sesiones
+     * en la caja (hz:45c542ef:D4), un tropiezo del SERVIDOR con la de Ana no deja 10 s sin cobrar a Carla. Bajo [refreshLock].
+     */
+    private val fallos = mutableMapOf<Long?, Pair<RefreshOutcome, Long>>()
 
     /**
      * Resultado de UN intento de refresco. Nunca colapsa un fallo de RED y un
@@ -238,11 +240,12 @@ class TokenRefreshAuthenticator @Inject constructor(
             return null
         }
 
-        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba entró o salió alguien, su 401
+        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba salió esa persona de esta caja, su 401
         // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
         // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
-        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes.
-        if (sello != null && !secureStorage.siSigueLaGeneracion(sello)) {
+        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes. hz:45c542ef:D4: si su sesión quedó guardada,
+        // sigue aquí y se renueva ésa.
+        if (sello != null && !sigueEnLaCaja(sello)) {
             Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
             return null
         }
@@ -251,7 +254,8 @@ class TokenRefreshAuthenticator @Inject constructor(
         if (rechazoPorRelevoEnCurso(response, sello)) return null
 
         synchronized(refreshLock) {
-            if (isRefreshing) {
+            val espero = isRefreshing
+            if (espero) {
                 // Otro hilo ya está refrescando (Task 14): esperar su
                 // resultado y REUSARLO en vez de refrescar también.
                 while (isRefreshing) {
@@ -267,24 +271,27 @@ class TokenRefreshAuthenticator @Inject constructor(
                 // de red, esta petición falla igual que la suya (sin red); si
                 // dejó rechazo, no reintentamos — nada nuevo que probar.
                 val delLider = lastRefreshOutcome
-                if (delLider is RefreshOutcome.NetworkFailure || delLider is RefreshOutcome.TransientServerFailure) {
-                    fallarSinRed(response, delLider, reportar = false)
-                }
                 // D4 (Codex código r1 #5): el resultado del líder es de SU sesión. Si este seguidor salió con otra (entró B
                 // mientras se renovaba A), no lo hereda: reenviar con el access vencido de B terminaba borrando a B.
-                if (sello != null && selloDelUltimoRefresco != sello) return null
-                return if (noReenviar(response)) null else buildRetry(response, delLider, sello)
+                if (sello == null || selloDelUltimoRefresco == sello) {
+                    if (delLider is RefreshOutcome.NetworkFailure || delLider is RefreshOutcome.TransientServerFailure) {
+                        fallarSinRed(response, delLider, reportar = false)
+                    }
+                    return if (noReenviar(response)) null else buildRetry(response, delLider, sello)
+                }
+                // hz:45c542ef:D4: con varias sesiones en la caja, la de este seguidor también se renueva. Si alguien ya lo hizo (para
+                // abrir la de Beto se renueva la de Ana), sale con la nueva; si no, le toca renovar la suya, aquí abajo.
+                val laDeHoy = secureStorage.accessSiSigue(sello) ?: return null
+                if ("Bearer $laDeHoy" != response.request.header("Authorization")) {
+                    return if (noReenviar(response)) null else reenvio(response, laDeHoy)
+                }
             }
             // 🔴 Ráfaga (QA en la D3, 16-oct): al reabrir con el servidor caído, cada petición del arranque
             // disparaba su propio refresco en cuanto el anterior fallaba — 17 en 4 s. Si el último falló por
             // red/servidor hace menos de [VENTANA_TRAS_FALLO_MS], esta petición falla igual, sin volver a pedir.
-            val previo = lastRefreshOutcome
             // `in 0 until`: un transcurrido NEGATIVO (reloj que retrocede) da la ventana por vencida, nunca la alarga.
-            if ((previo is RefreshOutcome.NetworkFailure || previo is RefreshOutcome.TransientServerFailure) &&
-                reloj() - ultimoFalloMs in 0 until VENTANA_TRAS_FALLO_MS
-            ) {
-                fallarSinRed(response, previo, reportar = false)
-            }
+            fallos[sello]?.takeIf { (_, cuando) -> reloj() - cuando in 0 until VENTANA_TRAS_FALLO_MS }
+                ?.let { (previo, _) -> fallarSinRed(response, previo, reportar = false) }
             isRefreshing = true
         }
 
@@ -294,47 +301,15 @@ class TokenRefreshAuthenticator @Inject constructor(
             // LEE aquí adentro, no antes de pedir el turno: si el otro camino acabara de
             // rotarlo mientras esperábamos, el de fuera ya está consumido y mandarlo sería
             // justo el doble refresco que este candado existe para evitar.
-            val outcome = refrescoExclusivo.enExclusiva {
-                val refreshToken = secureStorage.refreshToken
-                if (sello != null && !secureStorage.siSigueLaGeneracion(sello)) {
-                    // Entró o salió alguien mientras esta petición esperaba turno: el refresh guardado ya es de otra
-                    // sesión, y renovarla por un 401 ajeno no le toca (Codex plan r1 #3, mismo caso en ANDROID).
-                    RefreshOutcome.SesionCambiada
-                } else if (refreshToken == null) {
-                    // Sin refresh token no hay nada que intentar: no es un fallo
-                    // de red, es una sesión que ya no existe localmente. Si además ya no hay nadie adentro (una
-                    // consulta que salió después del cierre), no hay nada que cerrar otra vez (D4, iPhone 30-oct).
-                    if (secureStorage.userId == null) RefreshOutcome.SesionCambiada
-                    else if (secureStorage.clearSessionSiSigue(null)) RefreshOutcome.Rejected(httpCode = 0)
-                    else RefreshOutcome.SesionCambiada
-                } else {
-                    // Se guarda aquí, comparando con la llave que se mandó: si la sesión ya es otra, no se pisa.
-                    when (val r = refreshTokens(refreshToken)) {
-                        is RefreshOutcome.Success -> {
-                            // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
-                            secureStorage.anotarMarcas(r.marcasDeSucursal)
-                            if (secureStorage.updateTokensSiSigue(refreshToken, r.accessToken, r.refreshToken)) r
-                            else RefreshOutcome.SesionCambiada
-                        }
-                        // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después. Y uno «fue un
-                        // relevo» con el relevo en camino no cierra (hz:5e806e4b:D7, B′): lo anota para cuando el relevo termine.
-                        is RefreshOutcome.Rejected ->
-                            if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
-                                Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
-                                RefreshOutcome.SesionCambiada
-                            } else {
-                                secureStorage.motivoDelCierre = r.motivo // antes de cerrar: el cierre avisa a la pantalla (hz:77a30fe8:D8)
-                                if (secureStorage.clearSessionSiSigue(refreshToken)) r
-                                else RefreshOutcome.SesionCambiada.also { secureStorage.motivoDelCierre = null }
-                            }
-                        else -> r
-                    }
-                }
-            }
+            val outcome = refrescoExclusivo.enExclusiva { renovarLaDe(sello) }
             selloDelUltimoRefresco = sello
             lastRefreshOutcome = outcome
-            if (outcome is RefreshOutcome.NetworkFailure || outcome is RefreshOutcome.TransientServerFailure) {
-                ultimoFalloMs = reloj()
+            synchronized(refreshLock) {
+                if (outcome is RefreshOutcome.NetworkFailure || outcome is RefreshOutcome.TransientServerFailure) {
+                    fallos[sello] = outcome to reloj()
+                } else {
+                    fallos.remove(sello)
+                }
             }
             return applyOutcome(response, outcome, sello)
         } finally {
@@ -342,6 +317,77 @@ class TokenRefreshAuthenticator @Inject constructor(
                 isRefreshing = false
                 (refreshLock as Object).notifyAll()
             }
+        }
+    }
+
+    /** ¿La sesión con que salió [sello] sigue en esta caja, en la pantalla o guardada (hz:45c542ef:D4)? */
+    private fun sigueEnLaCaja(sello: Long): Boolean = secureStorage.siSigueLaGeneracion(sello) || secureStorage.accessSiSigue(sello) != null
+
+    /**
+     * Renueva la sesión de [sello] y la guarda donde esté en ese momento, comparando con la llave que se mandó: si ya es otra, no se pisa.
+     * Corre dentro de `RefrescoExclusivo`.
+     */
+    private fun renovarLaDe(sello: Long?): RefreshOutcome {
+        // Sin sesión: entró o salió alguien mientras esta petición esperaba turno (el refresh guardado ya es de otra sesión, y renovarla por
+        // un 401 ajeno no le toca; Codex plan r1 #3), o ya no hay nadie adentro (una consulta que salió después del cierre: no hay nada que
+        // cerrar otra vez; D4, iPhone 30-oct).
+        val suya = secureStorage.sesionDe(sello ?: secureStorage.generacion) ?: return RefreshOutcome.SesionCambiada
+        val refreshToken = suya.refresh ?: return when {
+            suya.porAbrir != null -> abrirLaDe(suya.porAbrir)
+            // Sin refresh token no hay nada que intentar: no es un fallo de red, es una sesión que ya no existe localmente.
+            secureStorage.clearSessionSiSigue(null) -> RefreshOutcome.Rejected(httpCode = 0)
+            else -> RefreshOutcome.SesionCambiada
+        }
+        return when (val r = refreshTokens(refreshToken)) {
+            is RefreshOutcome.Success -> {
+                // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
+                secureStorage.anotarMarcas(r.marcasDeSucursal)
+                if (secureStorage.updateTokensSiSigue(refreshToken, r.accessToken, r.refreshToken)) r else RefreshOutcome.SesionCambiada
+            }
+            // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después. Y uno «fue un
+            // relevo» con el relevo en camino no cierra (hz:5e806e4b:D7, B′): lo anota para cuando el relevo termine.
+            is RefreshOutcome.Rejected ->
+                if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
+                    Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
+                    RefreshOutcome.SesionCambiada
+                } else if (secureStorage.clearSessionSiSigue(refreshToken, r.motivo)) r
+                else RefreshOutcome.SesionCambiada
+            else -> r
+        }
+    }
+
+    /**
+     * hz:45c542ef:D4 · Abre la sesión de quien entró sin internet. El SERVIDOR sólo la abre encima de una sesión viva de ESTE aparato: se
+     * renueva la de cualquiera que la conserve en la caja (que no cambia de dueña ni se cierra) y con ella se manda la credencial.
+     */
+    private fun abrirLaDe(quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
+        for (sello in secureStorage.sellosConLlave()) {
+            when (val viva = renovarLaDe(sello)) {
+                is RefreshOutcome.Success -> return pedirSuSesion(viva.accessToken, quien)
+                is RefreshOutcome.Rejected, RefreshOutcome.SesionCambiada -> continue // ésa ya no sirve: la que sigue
+                else -> return viva // sin red, o el SERVIDOR tropezó: se vuelve a intentar
+            }
+        }
+        // Ninguna sesión de esta caja sirve ya (sacaron el aparato, o pasaron más de 7 días): hay que iniciar sesión.
+        return if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial)) RefreshOutcome.Rejected(httpCode = 0)
+        else RefreshOutcome.SesionCambiada
+    }
+
+    private fun pedirSuSesion(access: String, quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
+        val request = Request.Builder()
+            .url("$refreshBaseUrl/mobile/venues/${quien.venueId}/auth/switch-user")
+            .header("ngrok-skip-browser-warning", "true")
+            .header("Authorization", "Bearer $access")
+            .post(json.encodeToString(ConCredencial.serializer(), ConCredencial(quien.credencial)).toRequestBody("application/json".toMediaType()))
+            .build()
+        // 422: su PIN cambió. 403: ya no trabaja aquí o la sucursal no opera. Un 401 es de la llave con que se pidió, no de quien entra:
+        // se trata como un tropiezo y la siguiente vuelta la revisa.
+        return when (val r = pedirLlaves(request, conElAparato = true, rechazos = setOf(403, 422))) {
+            is RefreshOutcome.Success ->
+                if (secureStorage.abrirSiSigue(quien.credencial, r.accessToken, r.refreshToken)) r else RefreshOutcome.SesionCambiada
+            is RefreshOutcome.Rejected ->
+                if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial, r.motivo)) r else RefreshOutcome.SesionCambiada
+            else -> r
         }
     }
 
@@ -444,12 +490,13 @@ class TokenRefreshAuthenticator @Inject constructor(
      */
     private fun buildRetry(response: Response, outcome: RefreshOutcome?, sello: Long?): Request? {
         val success = outcome as? RefreshOutcome.Success ?: return null
-        val access = if (sello == null) success.accessToken else secureStorage.accessSiSigue(sello) ?: return null
-        return response.request.newBuilder()
-            .header("Authorization", "Bearer $access")
-            .header("X-Retry-After-Refresh", "true")
-            .build()
+        return reenvio(response, if (sello == null) success.accessToken else secureStorage.accessSiSigue(sello) ?: return null)
     }
+
+    private fun reenvio(response: Response, access: String): Request = response.request.newBuilder()
+        .header("Authorization", "Bearer $access")
+        .header("X-Retry-After-Refresh", "true")
+        .build()
 
     /**
      * hz:fa9f0001:D3 (dirección A, Astra): la renovación que liga la sesión a otra sucursal, por el mismo camino síncrono y con el mismo
@@ -462,18 +509,23 @@ class TokenRefreshAuthenticator @Inject constructor(
             ?.let { com.avoqado.pos.auth.data.model.RefreshResponse(it.accessToken, it.refreshToken, it.marcasDeSucursal) }
 
     private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false): RefreshOutcome {
+        val body = json.encodeToString(
+            TokenRefreshRequest.serializer(),
+            TokenRefreshRequest(refreshToken, venueId),
+        ).toRequestBody("application/json".toMediaType())
+
+        val request = Request.Builder()
+            .url("$refreshBaseUrl/mobile/auth/refresh")
+            .header("ngrok-skip-browser-warning", "true")
+            .post(body)
+            .build()
+        // SÓLO 401/403 es el servidor afirmando que el refresh token murió.
+        return pedirLlaves(request, conElAparato, rechazos = setOf(401, 403))
+    }
+
+    /** Manda [request], que contesta con las llaves de una sesión. [rechazos]: los códigos con que el SERVIDOR la niega de verdad. */
+    private fun pedirLlaves(request: Request, conElAparato: Boolean, rechazos: Set<Int>): RefreshOutcome {
         return try {
-            val body = json.encodeToString(
-                TokenRefreshRequest.serializer(),
-                TokenRefreshRequest(refreshToken, venueId),
-            ).toRequestBody("application/json".toMediaType())
-
-            val request = Request.Builder()
-                .url("$refreshBaseUrl/mobile/auth/refresh")
-                .header("ngrok-skip-browser-warning", "true")
-                .post(body)
-                .build()
-
             refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS)
                 .apply { if (conElAparato) encabezadosDelAparato?.let { addInterceptor(it) } }.build()
                 .newCall(request).execute().use { httpResponse ->
@@ -490,9 +542,8 @@ class TokenRefreshAuthenticator @Inject constructor(
                         // servidor no dijo.
                         RefreshOutcome.TransientServerFailure(httpResponse.code)
                     }
-                } else if (httpResponse.code == 401 || httpResponse.code == 403) {
-                    // SÓLO 401/403 es el servidor afirmando que el refresh
-                    // token murió. Cualquier otro código (500/502/503/429…)
+                } else if (httpResponse.code in rechazos) {
+                    // Cualquier otro código (500/502/503/429…)
                     // es el servidor tropezando, no negando la sesión —
                     // clasificarlo aquí desloguearía a cualquier POS con el
                     // access vencido durante un deploy normal del backend.
@@ -541,6 +592,10 @@ internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
 
 @Serializable
 private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null)
+
+/** hz:45c542ef:D4 · `switch-user` sin PIN: con una credencial el SERVIDOR nunca cierra la sesión con que se pide. */
+@Serializable
+private data class ConCredencial(val credencial: String)
 
 @Serializable
 private data class TokenRefreshResponse(

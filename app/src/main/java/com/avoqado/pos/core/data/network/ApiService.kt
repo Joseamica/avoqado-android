@@ -78,18 +78,30 @@ interface ApiService {
      * login («es como un logout login pero con pin»), así que aquí no hace falta un DTO nuevo ni
      * un segundo camino de guardado — y son justamente esos segundos caminos los que se quedan
      * con los permisos viejos.
+     *
+     * hz:45c542ef:D4: se rinde rápido ([RendirseRapido]) porque sin respuesta la caja deja entrar a quien ya conoce: con el SERVIDOR mudo, quien
+     * sigue no espera 15 s para nada.
      */
+    @Headers("${RendirseRapido.HEADER}: 1")
     @POST("mobile/venues/{venueId}/auth/switch-user")
     suspend fun switchUser(
         @Path("venueId") venueId: String,
         @Body request: com.avoqado.pos.auth.data.model.SwitchUserRequest,
     ): LoginResponse
 
+    /** hz:45c542ef:D4: de quienes entran aquí sin internet, los que siguen vigentes, con sus permisos de hoy (a lo más 50 por petición). */
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/auth/relevo/vigentes")
+    suspend fun relevoVigentes(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.auth.data.model.RelevoVigentesRequest,
+    ): com.avoqado.pos.auth.data.model.RelevoVigentesResponse
+
     /**
      * Bloqueo de pantalla con PIN (hz:5e806e4b): destapar. 200 `UNLOCKED` (la titular) o `SWITCHED` (otra persona, con la forma de
      * `switch-user`); 422 `PIN_INCORRECTO`. El 403 lo dice el candado, no el aviso global.
      */
-    @Headers("X-Avoqado-Local-Error: 1")
+    @Headers("X-Avoqado-Local-Error: 1", "${RendirseRapido.HEADER}: 1")
     @POST("mobile/venues/{venueId}/auth/screen-unlock")
     suspend fun screenUnlock(
         @Path("venueId") venueId: String,

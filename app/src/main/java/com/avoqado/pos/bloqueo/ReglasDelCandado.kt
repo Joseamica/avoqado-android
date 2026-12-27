@@ -84,8 +84,6 @@ const val PIN_INCORRECTO = "PIN incorrecto"
 const val FALLOS_ANTES_DE_ESPERAR = 3
 const val ESPERA_TRAS_FALLOS_MS = 30_000L
 
-fun textoSinConexion(nombre: String) = "Sin conexión · por ahora sólo entra $nombre"
-
 fun textoDeEspera(segundos: Int) = "$FALLOS_ANTES_DE_ESPERAR PIN equivocados: espera $segundos s"
 
 /** Arriba del teclado, ANTES de escribir, cuando el relevo no se puede. null = sí se puede. */

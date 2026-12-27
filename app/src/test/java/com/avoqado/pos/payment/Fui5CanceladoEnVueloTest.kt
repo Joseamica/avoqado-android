@@ -421,6 +421,23 @@ class Fui5CanceladoEnVueloTest {
         }
     }
 
+    /** hz:45c542ef:D4: Ana la apartó, se cayó el internet y la termina Beto: es el mismo cobro, y sube con la sesión de quien lo cobró primero. */
+    @Test fun `FUI5 la termina otra persona - se guarda igual y conserva a quien la cobro primero`() = runBlocking {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            f.realWriters()
+            val cash = CashPaymentRepository(f.storage, f.dao)
+            every { f.storage.userId } returns "ana"
+            cash.reservarCobro(request(), "staff-original", 0, 0, null, orderExternalId = "fui5-venta-original",
+                idempotencyKey = key, venueId = Q16PrecioCapturadoTest.VENUE, capturadaEn = 1000)
+            every { f.storage.userId } returns "beto"
+            cash.queueCashPayment(request(), "staff-original", 0, 0, null, orderExternalId = "fui5-venta-original",
+                idempotencyKey = key, venueId = Q16PrecioCapturadoTest.VENUE, capturadaEn = 2000)
+            val fila = f.row(key)
+            assertEquals("PENDING", fila["syncStatus"])
+            assertEquals("ana", ConciliacionDelCobro.leerCaptura(fila["q15CaptureJson"] as String, Q16PrecioCapturadoTest.VENUE, key)!!.operadorId)
+        }
+    }
+
     @Test fun `FUI5 retry con external explicito mantiene primera hora y queue conserva captura sin orden al promover`() = runBlocking {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             f.realWriters()

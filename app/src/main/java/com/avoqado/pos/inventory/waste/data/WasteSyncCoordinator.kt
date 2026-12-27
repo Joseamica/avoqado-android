@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory.waste.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.waste.domain.PinDeMerma
@@ -96,7 +97,7 @@ fun esperaAntesDeReintentar(intentos: Int, primera: Long = PRIMERA_ESPERA, tope:
  * El motor de la merma: registra (siempre en disco ANTES de la red) y drena la cola.
  *
  * - Un solo trabajador ([candado]): nunca hay dos envíos en el aire.
- * - Cada fila sube con la sesión de QUIEN LA CAPTURÓ y al venue donde se capturó (spec §5,
+ * - Cada fila sube con la sesión de QUIEN LA CAPTURÓ, esté en la pantalla o guardada en la caja (hz:45c542ef:D4), y al venue donde se capturó (spec §5,
  *   Review Focus 3).
  * - El desenlace lo decide el CÓDIGO del servidor (`clasificarRespuestaDeMerma`), no la clase de
  *   la excepción. Nada se descarta solo.
@@ -176,8 +177,14 @@ class WasteSyncCoordinator @Inject constructor(
         solicitudes.tryEmit(Unit)
     }
 
-    /** Drena lo de la sesión actual. Si otro drenado está en curso, espera su turno. */
-    suspend fun drenarAhora() = candado.withLock { drenar(secureStorage.userId) }
+    /** Drena lo de cada persona con sesión en esta caja, con la suya. Si otro drenado está en curso, espera su turno. */
+    suspend fun drenarAhora() = candado.withLock {
+        (listOf(secureStorage.userId) + secureStorage.sesionesGuardadas.map { it.staffId }).distinct().forEach { drenar(it) }
+    }
+
+    /** hz:45c542ef:D4: ¿todavía va a salir sola alguna merma de [staffId]? La que espera el plan o a una persona no cuenta. */
+    suspend fun faltaSubirDe(staffId: String): Boolean =
+        dao.todas().any { it.staffId == staffId && (it.estado == EstadoMerma.PENDING || it.estado == EstadoMerma.SENDING) }
 
     /**
      * Al cerrar sesión o cambiar de usuario: intenta subir lo PROPIO de [staffId], con un plazo.
@@ -335,15 +342,15 @@ class WasteSyncCoordinator @Inject constructor(
         // del token; si el usuario cambió a media vuelta (el relevo por PIN no espera a que el drenado
         // termine), esta fila saldría a nombre de quien no la registró. Vuelve a la cola, sin contarse como
         // intento, y espera a su dueño.
-        if (secureStorage.userId != fila.staffId) {
+        if (!secureStorage.tieneSesion(fila.staffId)) {
             sinCancelar { dao.devolver(folio) }
             return false
         }
-        val respuesta = transporte.enviar(fila)
+        val respuesta = conSuSesion(fila) { transporte.enviar(fila) }
         val confirmada = respuesta.code in 200..299 && WasteApi.confirmaRegistro(respuesta.body)
         // 🔴 Codex r1 (P1): si la sesión cambió MIENTRAS viajaba y no se confirmó, la falla es del relevo (la
         // red frenó la credencial ajena), no de la merma: vuelve a esperar a su dueño sin contar intento.
-        if (!confirmada && secureStorage.userId != fila.staffId) {
+        if (!confirmada && !secureStorage.tieneSesion(fila.staffId)) {
             sinCancelar { dao.devolver(folio) }
             return false
         }
@@ -362,7 +369,7 @@ class WasteSyncCoordinator @Inject constructor(
                 WasteOutcome.Anulada -> when {
                     // 🔴 Codex r2: si la lápida no se pudo LEER, cerrar ahora perdía para siempre quién la
                     // anuló y cuándo. La fila se queda; el siguiente drenado recibe otra vez `WASTE_VOIDED`.
-                    lapida.reintentar && secureStorage.userId != fila.staffId -> {
+                    lapida.reintentar && !secureStorage.tieneSesion(fila.staffId) -> {
                         dao.devolver(folio)
                         false
                     }
@@ -410,7 +417,7 @@ class WasteSyncCoordinator @Inject constructor(
      * portal), se vuelve a preguntar; sólo un «no» definitivo (p. ej. 403, sin permiso) cierra sin autor.
      */
     private suspend fun lapidaDe(fila: PendingWasteEntity): Lapida {
-        val respuesta = transporte.anular(fila, fila.staffId)
+        val respuesta = conSuSesion(fila) { transporte.anular(fila, fila.staffId) }
         val anulacion = if (respuesta.code in 200..299) WasteApi.leerAnulacion(respuesta.body) else null
         if (anulacion != null) return Lapida(anulacion as? Anulacion.Anulada, reintentar = false)
         val fallo = WasteApi.leerFallo(respuesta.body)
@@ -418,6 +425,9 @@ class WasteSyncCoordinator @Inject constructor(
             clasificarRespuestaDeMerma(respuesta.code, fallo.code, fallo.featureCode) == WasteOutcome.Reintentable
         return Lapida(null, reintentar)
     }
+
+    private suspend fun conSuSesion(fila: PendingWasteEntity, envio: suspend () -> RespuestaHttp): RespuestaHttp =
+        withContext(PasadaConSello(secureStorage.selloDe(fila.staffId, secureStorage.generacion))) { envio() }
 
     /** La lápida del servidor, o `reintentar` si no se supo. */
     private class Lapida(val anulada: Anulacion.Anulada?, val reintentar: Boolean)

@@ -84,6 +84,8 @@ class AppState @Inject constructor(
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
     /** hz:45c542ef:D4: las checadas que el SERVIDOR no aceptó suman en «por revisar». Default para las pruebas de JVM. */
     private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
+    /** hz:45c542ef:D4: suelta la sesión de quien ya salió y subió lo suyo. Default para las pruebas de JVM. */
+    private val sesionesDeLaCaja: com.avoqado.pos.auth.data.SesionesDeLaCaja? = null,
 ) : ViewModel() {
 
     /**
@@ -729,6 +731,7 @@ class AppState @Inject constructor(
                 paymentSyncService.start()
                 payLaterQueue?.start()
                 pendingGrantQueue?.start()
+                sesionesDeLaCaja?.start()
                 subidaDeLaMaquina?.start()
                 maquinaDeEfectivo?.arrancar()
                 startOfflineOutbox()
@@ -813,6 +816,7 @@ class AppState @Inject constructor(
         paymentSyncService.start()
         payLaterQueue?.start()
         pendingGrantQueue?.start()
+        sesionesDeLaCaja?.start()
         subidaDeLaMaquina?.start()
         maquinaDeEfectivo?.arrancar()
         startOfflineOutbox()
@@ -872,6 +876,7 @@ class AppState @Inject constructor(
             paymentSyncService.stop()
             payLaterQueue?.stop()
             pendingGrantQueue?.stop()
+            sesionesDeLaCaja?.stop()
             subidaDeLaMaquina?.stop()
             stopInventorySync()
             syncOutbox.stop()
@@ -883,12 +888,13 @@ class AppState @Inject constructor(
             // espera, y el borrado igual sólo sale si la sesión sigue siendo la que se cerraba.
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
             // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
-            val llave = secureStorage.refreshToken
+            // hz:45c542ef:D4: y las de quienes salieron y la caja todavía guardaba: aquí ya no les falta nada por subir.
+            val llaves = listOf(secureStorage.refreshToken) + secureStorage.sesionesGuardadas.map { it.refresh }
             carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
             PaymentOverlayState.avisoSiSeCierraLaSesion = null
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
-                launch { authRepository.avisarCierreAlServidor(llave) }
+                launch { llaves.forEach { authRepository.avisarCierreAlServidor(it) } }
             }
             _isLoggedIn.value = false
             notifyDeviceSessionChanged()

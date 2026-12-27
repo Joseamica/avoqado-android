@@ -1,6 +1,9 @@
 package com.avoqado.pos.timeclock.data
 
 import android.util.Log
+import com.avoqado.pos.auth.data.model.UserData
+import com.avoqado.pos.bloqueo.ESPERA_TRAS_FALLOS_MS
+import com.avoqado.pos.bloqueo.FALLOS_ANTES_DE_ESPERAR
 import com.avoqado.pos.bloqueo.VerificadorDePin
 import com.avoqado.pos.dactilar.AlmacenDactilar
 import com.avoqado.pos.dactilar.LlavesDactilares
@@ -38,12 +41,30 @@ data class PersonaRecordada(
 )
 
 /**
+ * Con qué entra alguien sin internet (hz:45c542ef:D4): quién es y qué puede hacer, como lo dijo el SERVIDOR la última vez, y la [credencial]
+ * con que él abre su sesión cuando vuelve la red. [pinVersion]: la de su PIN cuando entró; con ella se pregunta si sigue siendo el mismo.
+ */
+@Serializable
+data class AccesoRecordado(val quien: UserData, val pinVersion: String, val credencial: String, val vistoEn: Long)
+
+/** Lo que dice la caja de un PIN cuando el SERVIDOR no contesta. */
+sealed interface Reconocido<out T> {
+    data class Es<T>(val quien: T) : Reconocido<T>
+    data object NoLoConoce : Reconocido<Nothing>
+    /** Tras [FALLOS_ANTES_DE_ESPERAR] PIN que nadie conoce no se revisa ninguno, tampoco el bueno: si no, la espera diría cuál es. */
+    data class Espera(val ms: Long) : Reconocido<Nothing>
+}
+
+/**
  * A quién reconoce el reloj checador de ESTA caja cuando no hay internet (hz:45c542ef:D4): sólo a quien ya se identificó aquí con internet, y
  * como lo dijo el SERVIDOR aquella vez.
  *
  * El PIN no se guarda: cada persona está bajo la huella de su PIN (PBKDF2 con una sal de la sucursal, como el bloqueo de pantalla), en el
  * almacén cifrado de las huellas, que se vacía al terminar la sesión del aparato. Un PIN que pasa a otra persona pisa a la anterior, y uno
  * que el SERVIDOR rechaza se olvida. Nunca lanza: lo que no se puede leer es «no la conozco».
+ *
+ * También a quién deja entrar sin internet ([AccesoRecordado]): sólo a quien ya entró aquí con su PIN. Checar no da entrada, ni al revés. Los
+ * PIN que nadie conoce se cuentan juntos para el checador, «Cambiar usuario» y el candado, y la cuenta sobrevive a reiniciar la app.
  */
 @Singleton
 class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactilar) {
@@ -56,14 +77,37 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     fun recordar(venueId: String, pin: String, persona: PersonaRecordada, epoca: Long) = seguro(Unit) {
         synchronized(candado) {
             val r = leer(venueId)
-            val otras = r.personas.filterValues { it.staffId != persona.staffId && vigente(it) }
+            val otras = r.personas.filterValues { it.staffId != persona.staffId && vigente(it.vistoEn) }
             escribir(epoca, venueId, r.copy(personas = otras + (r.llaveDe(pin) to persona)))
         }
     }
 
-    fun buscar(venueId: String, pin: String): PersonaRecordada? = seguro(null) {
-        val r = leer(venueId)
-        if (r.personas.isEmpty()) null else r.personas[r.llaveDe(pin)]?.takeIf(::vigente)
+    /** De quién es ese PIN para checar. */
+    fun buscar(venueId: String, pin: String): Reconocido<PersonaRecordada> =
+        reconocer(venueId, pin) { llave -> personas[llave]?.takeIf { vigente(it.vistoEn) } }
+
+    /** De quién es ese PIN para entrar a la caja. */
+    fun acceso(venueId: String, pin: String): Reconocido<AccesoRecordado> =
+        reconocer(venueId, pin) { llave -> accesos[llave]?.takeIf { vigente(it.vistoEn) } }
+
+    private inline fun <T> reconocer(venueId: String, pin: String, deQuien: Recuerdos.(String) -> T?): Reconocido<T> = seguro(Reconocido.NoLoConoce) {
+        synchronized(candado) {
+            val epoca = almacen.epoca()
+            val r = leer(venueId)
+            if (r.vacia()) return@seguro Reconocido.NoLoConoce
+            val hoy = ahora()
+            if (r.desconocidos.size >= FALLOS_ANTES_DE_ESPERAR) {
+                (r.desconocidos.last() + ESPERA_TRAS_FALLOS_MS - hoy).takeIf { it in 1..ESPERA_TRAS_FALLOS_MS }?.let { return@seguro Reconocido.Espera(it) }
+            }
+            val llave = r.llaveDe(pin)
+            r.deQuien(llave)?.let { return@seguro Reconocido.Es(it) }
+            // El de alguien que la caja sí conoce (sólo checa aquí, o hace mucho que no viene) no es alguien adivinando.
+            if (llave !in r.personas && llave !in r.accesos) {
+                val antes = if (r.desconocidos.size >= FALLOS_ANTES_DE_ESPERAR) emptyList() else r.desconocidos.filter { hoy - it in 0..SE_OLVIDA_EL_FALLO_MS }
+                escribir(epoca, venueId, r.copy(desconocidos = antes + hoy))
+            }
+            Reconocido.NoLoConoce
+        }
     }
 
     /** El SERVIDOR rechazó ese PIN. */
@@ -71,11 +115,43 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)
-            if (r.personas.isEmpty()) return@seguro
+            if (r.vacia()) return@seguro
             val llave = r.llaveDe(pin)
-            if (llave in r.personas) escribir(epoca, venueId, r.copy(personas = r.personas - llave))
+            if (llave in r.personas || llave in r.accesos) escribir(epoca, venueId, r.copy(personas = r.personas - llave, accesos = r.accesos - llave))
         }
     }
+
+    // MARK: - Entrar sin internet
+
+    /** Alguien acaba de entrar, o de destapar la caja, con su PIN y el SERVIDOR dijo que sí. */
+    fun recordarAcceso(venueId: String, pin: String, quien: UserData, pinVersion: String, credencial: String, epoca: Long) = seguro(Unit) {
+        synchronized(candado) {
+            val r = leer(venueId)
+            val otros = r.accesos.filterValues { it.quien.id != quien.id && vigente(it.vistoEn) }
+            escribir(epoca, venueId, r.copy(accesos = otros + (r.llaveDe(pin) to AccesoRecordado(quien, pinVersion, credencial, ahora()))))
+        }
+    }
+
+    /** Quienes pueden entrar aquí sin internet. */
+    fun accesos(venueId: String): List<AccesoRecordado> = seguro(emptyList()) { leer(venueId).accesos.values.filter { vigente(it.vistoEn) } }
+
+    /**
+     * El SERVIDOR dijo cuáles de los [preguntados] siguen entrando con ese PIN ([vigentes], por su `pinVersion`), con su puesto y sus permisos
+     * de hoy: a los demás se les olvida. Sólo toca a quien se preguntó y no volvió a entrar mientras tanto con un PIN nuevo.
+     */
+    fun confirmarAccesos(venueId: String, preguntados: List<AccesoRecordado>, vigentes: Map<String, UserData>) = seguro(Unit) {
+        synchronized(candado) {
+            val epoca = almacen.epoca()
+            val r = leer(venueId)
+            val versiones = preguntados.associate { it.quien.id to it.pinVersion }
+            val quedan = r.accesos.mapNotNull { (llave, a) ->
+                if (versiones[a.quien.id] != a.pinVersion) llave to a else vigentes[a.pinVersion]?.let { llave to a.copy(quien = it) }
+            }.toMap()
+            if (quedan != r.accesos) escribir(epoca, venueId, r.copy(accesos = quedan))
+        }
+    }
+
+    // MARK: - El turno
 
     /** El SERVIDOR confirmó una checada de [staffId]: cambia su turno aquí, sin saber su PIN. */
     fun cambiarTurno(venueId: String, staffId: String, cambio: (TurnoRecordado?) -> TurnoRecordado?) = seguro(Unit) {
@@ -87,8 +163,8 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
-    /** Su firma vale 60 días (el SERVIDOR): recordarla más sería dejarla checar algo que nunca va a subir. */
-    private fun vigente(p: PersonaRecordada) = ahora() - p.vistoEn < VIGENCIA_MS
+    /** Su firma y su credencial valen 60 días (el SERVIDOR): recordarla más sería dejarla hacer algo que nunca va a subir. */
+    private fun vigente(vistoEn: Long) = ahora() - vistoEn < VIGENCIA_MS
 
     private fun leer(venueId: String): Recuerdos {
         val guardado = almacen.leer(LlavesDactilares.checador(venueId))?.let { texto ->
@@ -111,7 +187,15 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     }
 
     @Serializable
-    private data class Recuerdos(val sal: String, val personas: Map<String, PersonaRecordada> = emptyMap()) {
+    private data class Recuerdos(
+        val sal: String,
+        val personas: Map<String, PersonaRecordada> = emptyMap(),
+        val accesos: Map<String, AccesoRecordado> = emptyMap(),
+        /** Cuándo se puso cada PIN que nadie conoce. */
+        val desconocidos: List<Long> = emptyList(),
+    ) {
+        fun vacia() = personas.isEmpty() && accesos.isEmpty()
+
         /** ~0.2 s en una D3: nunca en el hilo de la pantalla. */
         fun llaveDe(pin: String): String = Base64.getEncoder()
             .encodeToString(VerificadorDePin.pbkdf2(pin, Base64.getDecoder().decode(sal), VerificadorDePin.VUELTAS))
@@ -120,6 +204,8 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     private companion object {
         const val TAG = "MemoriaDelChecador"
         const val VIGENCIA_MS = 60L * 24 * 3_600_000
+        /** Un dedazo de hace rato no le cobra la espera a quien se equivoca hoy. */
+        const val SE_OLVIDA_EL_FALLO_MS = 10L * 60_000
         val json = Json { ignoreUnknownKeys = true }
     }
 }

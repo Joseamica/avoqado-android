@@ -118,7 +118,12 @@ class WasteSyncCoordinatorTest {
         transporte: TransporteDeMerma = TransporteFalso(),
         dao: PendingWasteDao = cola,
     ): WasteSyncCoordinator {
-        val almacen = mockk<SecureStorage> { every { userId } answers { sesion } }
+        val almacen = mockk<SecureStorage> {
+            every { userId } answers { sesion }
+            every { sesionesGuardadas } returns emptyList()
+            every { tieneSesion(any()) } answers { firstArg<String>() == sesion }
+            every { selloDe(any(), any()) } returns 1L
+        }
         val red = mockk<ConnectivityMonitor> {
             every { isConnected } returns MutableStateFlow(true)
             every { isServerReachable } returns MutableStateFlow(true)

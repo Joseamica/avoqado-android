@@ -1,5 +1,6 @@
 package com.avoqado.pos.bloqueo
 
+import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.dactilar.HuellaDeLaSucursal
@@ -42,6 +43,9 @@ class CandadoDePantallaTest {
         var cobros = 0
         var maquina = false
         var sinEnviar = 0
+        /** Quien sale dejó algo por subir y conserva su sesión (hz:45c542ef:D4). */
+        var conservar = false
+        val conservadas = mutableListOf<Boolean>()
         /** Lo que pasa afuera mientras el candado lee el disco para el aviso del relevo (justo antes de tapar). */
         var alLeerElRelevo: () -> Unit = {}
         /** Lo que pasa afuera justo DESPUÉS de que el candado lee la máquina. */
@@ -86,14 +90,17 @@ class CandadoDePantallaTest {
             alLeerLaMaquina()
             return cobrando
         }
-        override suspend fun sinEnviarParaElRelevo(): Int {
+        override suspend fun paraElRelevo(): ParaElRelevo {
             alLeerElRelevo()
-            return sinEnviar
+            return ParaElRelevo(frenan = sinEnviar, conservar = conservar)
         }
         override suspend fun prepararRelevo() { preparaciones++ }
-        override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?): RespuestaDelServidor {
+        override suspend fun destapar(
+            pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?, conservar: Boolean, laCajitaSigue: (() -> Boolean)?,
+        ): RespuestaDelServidor {
             llamadas += pin to puedeRelevo
             huellas += huella
+            conservadas += conservar
             alDestapar()
             return respuesta
         }
@@ -439,7 +446,36 @@ class CandadoDePantallaTest {
         assertTrue(tapada())
         fuente.respuesta = RespuestaDelServidor.SinRespuesta
         assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("9999"))
-        assertEquals("Sin conexión · por ahora sólo entra Ana López", candado.estado.value.error)
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, candado.estado.value.error)
+    }
+
+    @Test fun `sin red, con algo que frena, se dice por que sigue siendo la caja de Ana`() = runTest {
+        fuente.sinEnviar = 1
+        assertTrue(tapada())
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("2468"))
+        assertEquals(textoDelRelevo("Ana López", 1), candado.estado.value.error)
+    }
+
+    @Test fun `sin red, tras varios PIN que la caja no conoce, nadie prueba otro en 30 segundos`() = runTest {
+        assertTrue(tapada())
+        fuente.respuesta = RespuestaDelServidor.Espera(30_000)
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("0000"))
+        assertEquals(30, candado.estado.value.esperaSegundos)
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+        assertEquals("Ni el de Ana: si no, se adivina el suyo", ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("1234"))
+        assertEquals("Ni siquiera se preguntó", 1, fuente.llamadas.size)
+        pared += 31_000
+        assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
+    }
+
+    @Test fun `si quien sale conserva su sesion, no se espera a que suba su merma`() = runTest {
+        fuente.conservar = true
+        assertTrue(tapada())
+        fuente.respuesta = RespuestaDelServidor.Entro("Lupita")
+        assertEquals(ResultadoDelDestape.ENTRO_OTRA_PERSONA, candado.destapar("2468"))
+        assertEquals(listOf(true), fuente.conservadas)
+        assertEquals(0, fuente.preparaciones)
     }
 
     @Test fun `P1 UNLOCKED destapa y reaprende el verificador con la version del servidor`() = runTest {
@@ -535,7 +571,7 @@ class CandadoDePantallaTest {
         repeat(3) { candado.destapar("2468") }
         candado.tic()
         assertEquals("Sin espera: no fueron PIN rechazados", 0, candado.estado.value.esperaSegundos)
-        assertEquals("Sin conexión · por ahora sólo entra Ana López", candado.estado.value.error)
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, candado.estado.value.error)
         assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
     }
 
@@ -787,7 +823,7 @@ class CandadoDePantallaTest {
         fuente.respuesta = RespuestaDelServidor.SinRespuesta
 
         assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
-        assertEquals("Sin conexión · por ahora sólo entra Ana López", c.estado.value.error)
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, c.estado.value.error)
     }
 
     @Test fun `401, 403, 429 y sin red no tocan la cajita`() = runTest {

@@ -25,6 +25,8 @@ data class LoginResponse(
     val selectedVenueId: String? = null,
     // Bloqueo de pantalla (hz:5e806e4b): en `switch-user`, la versión del PIN de quien entra (`"<id de StaffVenue>:<n>"`). Opcional.
     val pinVersion: String? = null,
+    // hz:45c542ef:D4: con esto quien entró con su PIN podrá volver a entrar en esta caja sin internet. Un servidor viejo no lo manda.
+    val credencialDeRelevo: String? = null,
     // hz:23ae0a89:D3 · Aparato nuevo y persona con varias sucursales: entre cuáles elige (la sugerida primero). Null = entra directo.
     val elegirSucursalEntre: List<String>? = null,
 )
@@ -113,6 +115,9 @@ data class SwitchUserRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
+    // hz:45c542ef:D4: quien sale tiene algo por subir y conserva su sesión. Sin nada pendiente no va: el cuerpo de hoy.
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val conservar: Boolean? = null,
 ) {
     override fun toString() = "SwitchUserRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
 }
@@ -127,6 +132,9 @@ data class ScreenUnlockRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
+    // hz:45c542ef:D4: ver [SwitchUserRequest].
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val conservar: Boolean? = null,
 ) {
     override fun toString() =
         "ScreenUnlockRequest(puedeRelevo=$puedeRelevo, paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
@@ -146,9 +154,10 @@ data class ScreenUnlockResponse(
     val user: UserData? = null,
     val message: String? = null,
     val selectedVenueId: String? = null,
+    val credencialDeRelevo: String? = null,
 ) {
     /** La forma de `switch-user`, para instalarla con el MISMO código de «Cambiar usuario». */
-    fun comoLogin() = LoginResponse(success, accessToken, refreshToken, user, message, selectedVenueId, pinVersion)
+    fun comoLogin() = LoginResponse(success, accessToken, refreshToken, user, message, selectedVenueId, pinVersion, credencialDeRelevo)
 }
 
 /** Bloqueo de pantalla (hz:5e806e4b): aprender el PIN de quien tiene la sesión (la franja). */
@@ -158,4 +167,18 @@ data class AprenderPinRequest(val pin: String) {
 }
 
 @Serializable
-data class AprenderPinResponse(val pinVersion: String? = null)
+data class AprenderPinResponse(val pinVersion: String? = null, val credencialDeRelevo: String? = null)
+
+/** hz:45c542ef:D4 · De quienes esta caja deja entrar sin internet, cuáles siguen trabajando aquí con ese mismo PIN. */
+@Serializable
+data class RelevoVigentesRequest(val personas: List<PersonaDeLaCaja>)
+
+@Serializable
+data class PersonaDeLaCaja(val staffId: String, val pinVersion: String)
+
+/** [personas] sin valor de fábrica: una respuesta que no la trae no es del SERVIDOR, y no debe leerse como «ya no queda nadie». */
+@Serializable
+data class RelevoVigentesResponse(val personas: List<PersonaVigente>)
+
+@Serializable
+data class PersonaVigente(val pinVersion: String, val user: UserData)
