@@ -526,6 +526,91 @@ class ReservasSoloConInternetTest {
         endsAt = "2026-11-21T19:00:00Z",
     )
 
+    /** hz:4088e050:D6: otra persona la movió con la hoja abierta; el SERVIDOR no guardó nada. */
+    @Test
+    fun `reagendar manda el horario que se veia, y si ya no es ese trae la de hoy`() = runTest {
+        conRed()
+        val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", expectedEndsAt = "2026-11-20T17:00:00.000Z")
+        val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = deLas1015))
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, visto).exceptionOrNull()
+
+        coVerify { api.reschedule("r1", match { it.expectedStartsAt == visto.expectedStartsAt && it.expectedEndsAt == visto.expectedEndsAt }, any()) }
+        assertTrue("$e", e is ReservationRepository.YaLaMovieronException)
+        assertEquals(texto, e!!.message)
+        // Codex r1 #4: sin otra petición, que podía fallar y dejar la ficha con la hora vieja.
+        coVerify(exactly = 0) { api.releer(any()) }
+        val enPantalla = reserva(ReservationStatus.CONFIRMED)
+        val deHoy = (e as ReservationRepository.YaLaMovieronException).comoEsta(enPantalla)
+        assertEquals("2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z", deHoy?.startsAt to deHoy?.endsAt)
+        assertEquals(90, deHoy?.duration) // la ficha la enseña
+        assertEquals("de cuándo es: la ficha no lo pone sobre una lectura más nueva", deLas1015.updatedAt, deHoy?.updatedAt)
+    }
+
+    private val deLas1015 = HorarioDeHoy("2026-11-20T16:15:00.000Z", "2026-11-20T17:45:00.000Z", updatedAt = "2026-11-19T00:00:00.000Z")
+
+    /** Codex r4 #7: la ficha de atrás lo enseña sin volver a pedirla. */
+    @Test
+    fun `si ya la movieron, lo oye quien tenga abierta esa reserva`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.failure(ReservationApiException(409, "Ya la habían movido", code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = deLas1015))
+        val oido = mutableListOf<Pair<String, ReservationRepository.YaLaMovieronException>>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.yaLaMovieron.collect { oido += it } }
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+        advanceUntilIdle()
+        oye.cancel()
+
+        assertEquals("r1", oido.single().first)
+        assertEquals(deLas1015.startsAt, oido.single().second.comoEsta(reserva(ReservationStatus.CONFIRMED))?.startsAt)
+    }
+
+    /**
+     * Codex r4 #3: A la movió y perdió la respuesta, B la regresó y A YA LO VIO: moverla otra vez es otro cambio. Con la llave de antes, el
+     * SERVIDOR contestaba el éxito viejo sin moverla. Repetir el mismo intento sí lleva la misma.
+     */
+    @Test
+    fun `repetir la misma decision lleva su llave, y otra decision igual lleva otra`() = runTest {
+        conRed()
+        val llaves = mutableListOf<String>()
+        coEvery { api.reschedule("r1", any(), any()) } answers {
+            llaves += thirdArg<String>()
+            Result.failure(SocketTimeoutException("timeout"))
+        }
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", intento = "i1")
+        var ahora = 0L
+        repo.reloj = { ahora }
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
+        ahora += 30 * 60_000L // la confirmación se quedó abierta: sigue siendo la misma decisión (Codex r5 #1)
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto.copy(intento = "i2"))
+
+        assertEquals(llaves[0], llaves[1])
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[2])
+    }
+
+    /** Codex r3 #1: el siguiente toque puede ser de otra persona, y el cupo pudo cambiar: el SERVIDOR vuelve a preguntar si está lleno. */
+    @Test
+    fun `el Sobre-agendar de un toque no se hereda al siguiente`() = runTest {
+        conRed()
+        val mandados = mutableListOf<Boolean?>()
+        coEvery { api.reschedule("r1", any(), any()) } answers {
+            mandados += secondArg<com.avoqado.pos.reservations.data.model.RescheduleRequest>().allowOverCapacity
+            Result.failure(SocketTimeoutException("timeout"))
+        }
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(allowOverCapacity = true))
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+
+        assertEquals(listOf(true, null), mandados)
+    }
+
     @Test
     fun `Codex A4 3 - reagendar con exito pero la cita releida esta cancelada - lo dice, sin celebrar`() = runTest {
         conRed()
@@ -548,7 +633,8 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
-        assertTrue(e is ReservationRepository.AvisoConReserva)
+        // Codex r1 #5: igual que el 409, cierra la confirmación, que todavía propone la hora de antes.
+        assertTrue(e is ReservationRepository.YaLaMovieronException)
         assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 

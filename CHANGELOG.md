@@ -13,6 +13,13 @@
   persona con su PIN, lo que falta no se hace a su nombre: dice «Mesa 5: Entró otra persona antes de este cambio: no se hizo.». Los avisos rojos y
   grises de toda la app ya no se van mientras está en segundo plano o minimizada: al volver los alcanzas a leer. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Ya se puede alargar o acortar una sola cita al reagendar (ANDROID y WINDOWS, hz:4088e050:D3).** En un negocio que agenda por profesionista el
+  «Fin» salía apagado. Ahora se elige, el SERVIDOR revisa que la profesionista esté libre y el precio no cambia. Necesita el SERVIDOR que ya
+  recibe la duración: con uno anterior, la cita conserva la suya. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Si otra persona ya había movido la reserva, reagendar no la regresa (ANDROID y WINDOWS, hz:4088e050:D6).** Con la hoja o el calendario
+  atrasados se guardaba encima sin avisar. Ahora dice «Ya la habían movido: ahora es…», no guarda nada y enseña el horario de hoy. También al
+  arrastrarla. Pasar una cita a otro día en la vista de Semana conserva lo que dura el día en que cambia el reloj. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
   «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. Al vender una tarjeta de regalo se cierra con la X,
   como hoy. iOS: no aplica (es una tecla de la PC).

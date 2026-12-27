@@ -54,6 +54,8 @@ class PantallasDeReservasConInternetTest {
         assertTrue("sólo el éxito cierra la confirmación", alTerminar.contains("if (success) {\n                        pendingReschedule = null"))
         assertTrue(calendario.contains("aviso = rescheduleAviso"))
         assertTrue(calendario.contains("avisoSinRed = rescheduleAvisoSinRed"))
+        // hz:4088e050:D6: salvo si ya la habían movido: se cierra, se dice y el calendario enseña la de hoy.
+        assertTrue(alTerminar.contains("error is ReservationRepository.YaLaMovieronException"))
     }
 
     /** #6 de A1: el alta vieja dice para quién y a qué hora era; Codex A3 #11: el nombre se pinta cuando llega (se LEE ahí). */
