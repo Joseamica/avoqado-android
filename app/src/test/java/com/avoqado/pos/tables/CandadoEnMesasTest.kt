@@ -34,7 +34,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
     private var intents=0
     private val table=DiningTable("t","1",openOrders=listOf(OpenCheckSummary("o",total=100.0)))
     private val source=DiningTable("t2","2",openOrders=listOf(OpenCheckSummary("source",total=50.0)))
-    private val detalle=OrderDetail("o",total=100.0,customerId="customer",items=listOf(
+    private val detalle=OrderDetail("o",version=1,total=100.0,customerId="customer",items=listOf(
         OrderDetailItem(id="line",productName="A",quantity=1,unitPrice=50.0,total=50.0,seat=1),
         OrderDetailItem(id="line2",productName="B",quantity=1,unitPrice=50.0,total=50.0,seat=2)))
     private fun pending() {
@@ -53,8 +53,8 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any())} answers {intents++;arg<String>(3)}
         coEvery {repo.getOrderDetail(any(),any())} returns Result.success(detalle)
         coEvery {repo.getCustomerLoyalty(any(),any(),any())} returns Result.failure(IllegalStateException("sin lealtad en esta prueba"))
-        coEvery {repo.compItem(any(),any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.voidItem(any(),any(),any(),any())} answers {writes++;Result.success(2)}
+        coEvery {repo.compItem(any(),any(),any(),any(), any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.voidItemDeLaMesa(any(),any(),any(),any())} answers {writes++;Result.success(2)}
         coEvery {repo.compWholeOrder(any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.cancelOrder(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}
@@ -65,7 +65,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.removeOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.redeemLoyaltyPoints(any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
+        coEvery {repo.redeemLoyaltyPointsDeLaMesa(any(),any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
         coEvery {repo.moveOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.assignOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.updateOrderDetails(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AHORA))}

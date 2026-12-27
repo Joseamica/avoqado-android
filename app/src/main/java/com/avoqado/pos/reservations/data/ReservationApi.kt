@@ -14,6 +14,7 @@ import com.avoqado.pos.reservations.data.model.ReservationAvailabilitySlot
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservedTablesContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInResult
@@ -113,7 +114,25 @@ class ReservationApi @Inject constructor(
         json.decodeFromJsonElement(ListSerializer(ReservationAvailabilitySlot.serializer()), arr)
     }
 
-    suspend fun settings(): Result<ReservationSettingsContract> = call {
+    /**
+     * hz:dfe25992:D27: las mesas que otra reserva necesita en ese rato exacto. Al editar basta [reservationId]: el rato es el suyo y ella
+     * no cuenta. Sin [durationMin], lo que el negocio aparta por omisión.
+     */
+    suspend fun reservedTables(
+        startsAt: String,
+        durationMin: Int?,
+        productId: String?,
+        reservationId: String?,
+    ): Result<ReservedTablesContract> = call(cancelable = true, cliente = clienteDeEscritura) { // 10 s en total, y se corta si cambia la hora
+        val params = if (reservationId != null) "reservationId=$reservationId" else listOfNotNull(
+            "startsAt=$startsAt",
+            durationMin?.let { "duration=$it" },
+            productId?.let { "productId=$it" },
+        ).joinToString("&")
+        Request.Builder().url("${base() ?: error("No venue")}/reserved-tables?$params").get().build()
+    }.mapCatching { json.decodeFromString(ReservedTablesContract.serializer(), it) }
+
+    suspend fun settings(): Result<ReservationSettingsContract> = call(cancelable = true) {
         Request.Builder().url("${base() ?: error("No venue")}/settings").get().build()
     }.mapCatching { json.decodeFromString(ReservationSettingsContract.serializer(), it) }
 
@@ -344,7 +363,12 @@ class ReservationApiException(
     val required: String? = null,
     /** ¿El SERVIDOR ofrece el PIN de gerente para ese permiso? Lo mismo que lee `ForbiddenInterceptor`. */
     val overridable: Boolean = false,
+    /** hz:4088e050:D6: el horario que tiene hoy la reserva, en el 409 APPOINTMENT_TIME_CHANGED. */
+    val horarioDeHoy: HorarioDeHoy? = null,
 ) : Exception(message)
+
+/** [updatedAt]: de cuándo es, para no ponerlo sobre una lectura más nueva. */
+data class HorarioDeHoy(val startsAt: String, val endsAt: String, val updatedAt: String)
 
 /** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
 data class CitaQueYaExiste(val id: String, val confirmationCode: String, val startsAt: String, val nombre: String?)
@@ -369,6 +393,8 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull
             ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
+        horarioDeHoy = listOf("startsAt", "endsAt", "updatedAt").mapNotNull { (details?.get(it) as? JsonPrimitive)?.contentOrNull }
+            .takeIf { it.size == 3 }?.let { (inicio, fin, desde) -> HorarioDeHoy(inicio, fin, desde) },
         existing = (details?.get("existing") as? JsonObject)?.let { e ->
             val id = e["id"]?.jsonPrimitive?.contentOrNull
             val folio = e["confirmationCode"]?.jsonPrimitive?.contentOrNull

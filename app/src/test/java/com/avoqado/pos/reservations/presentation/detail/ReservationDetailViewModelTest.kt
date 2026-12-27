@@ -112,6 +112,7 @@ class ReservationDetailViewModelTest {
     ) = run {
         every { repo.tomarAviso(any()) } returns aviso
         every { repo.avisosDeHojas } returns avisosDeHojas
+        every { repo.yaLaMovieron } returns kotlinx.coroutines.flow.MutableSharedFlow()
     }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = capProvider,
@@ -584,7 +585,7 @@ class ReservationDetailViewModelTest {
         assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
         assertNull("no «Llegada registrada»", s.justCompletedAction)
         // Codex A5 #8: puede ser una visita que paga un pase; no se manda a cobrar sin revisar.
-        assertEquals("Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla.", s.error)
+        assertEquals("Se registró la llegada, pero no se abrió su cuenta. Revisa la reserva antes de cobrarla.", s.error)
     }
 
     @Test
@@ -1019,7 +1020,7 @@ class ReservationDetailViewModelTest {
     /** hz:0e9fdf20:D1: con el anticipo pagado, el SERVIDOR abre su cuenta al corregir la llegada; si no pudo, nadie más lo diría. */
     @Test
     fun `P1 corregida pero sin su cuenta lo dice, y nunca Llegada corregida`() = runTest(dispatcher) {
-        val sinCuenta = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        val sinCuenta = "Se registró la llegada, pero no se abrió su cuenta. Revisa la reserva antes de cobrarla."
         val repo = repoCon(karla())
         coEvery { repo.previewUndoNoShow("r1") } returns Result.success(UndoNoShowPlan())
         for (outcome in listOf("UNDONE", "ALREADY_UNDONE")) {

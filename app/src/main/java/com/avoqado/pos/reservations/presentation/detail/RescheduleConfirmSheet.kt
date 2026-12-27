@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.core.util.VenueTimeZone
@@ -54,6 +55,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel
 import com.avoqado.pos.reservations.domain.CanalDeAviso
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -64,6 +66,8 @@ private val SUCCESS_GREEN = Color(0xFF1F9D55)
 @Composable
 fun RescheduleConfirmSheet(
     reservation: Reservation,
+    /** «reserva» o «cita», según el giro. */
+    cosa: String,
     newStarts: ZonedDateTime,
     newEnds: ZonedDateTime,
     venueZone: ZoneId,
@@ -76,11 +80,13 @@ fun RescheduleConfirmSheet(
     /** D6 · B (Codex A2 #4): false si la reserva ya no se puede reagendar (llegó, se canceló): el botón se apaga. */
     sePuede: Boolean = true,
 ) {
-    // nafc2b18: «push» ya avisa por WhatsApp o correo; sin teléfono ni correo viene marcado «Sin notificación».
-    var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
+    val opciones = CanalDeAviso.opciones(reservation)
+    var elegido by remember(reservation.id) { mutableStateOf(opciones.first().valor) }
+    // Si desapareció el canal elegido, no avises por otro sin que recepción lo elija.
+    val selected = opciones.firstOrNull { it.valor == elegido } ?: opciones.last()
     var message by remember { mutableStateOf("") }
     val customerName = reservation.displayName
-    val phone = reservation.displayPhone
+    val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: "Reserva"
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -88,14 +94,14 @@ fun RescheduleConfirmSheet(
     ) {
         com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
-            modifier = Modifier.fillMaxSize().anilloDeFoco(),
+            modifier = Modifier.fillMaxSize().cuentaComoUso().anilloDeFoco(),
             color = MaterialTheme.colorScheme.surface,
         ) {
             Scaffold(
                 contentWindowInsets = WindowInsets(0),
                 topBar = {
                     AvoqadoFullscreenHeader(
-                        title = "Reprogramar cita",
+                        title = "Reprogramar $cosa",
                         onNav = onDismiss,
                     )
                 },
@@ -126,8 +132,8 @@ fun RescheduleConfirmSheet(
                                 ) { Text("Cancelar", style = MaterialTheme.typography.titleMedium) }
                                 // D6: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
                                 PrimaryButton(
-                                    text = if (isSubmitting) GUARDANDO else "Reprogramar cita",
-                                    onClick = { onConfirm(selected, message.ifBlank { null }) },
+                                    text = if (isSubmitting) GUARDANDO else "Reprogramar $cosa",
+                                    onClick = { onConfirm(selected.valor, message.ifBlank { null }) },
                                     modifier = Modifier.weight(1f),
                                     enabled = !isSubmitting && sePuede,
                                     fullWidth = true,
@@ -147,11 +153,11 @@ fun RescheduleConfirmSheet(
                     verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
                 ) {
                     Text(
-                        "¿Confirmas que deseas cambiar la cita para $customerName?",
+                        "¿Confirmas que deseas cambiar la $cosa para $customerName?",
                         style = MaterialTheme.typography.bodyLarge,
                     )
 
-                    if (phone.isNullOrBlank()) {
+                    if (opciones.none { it.valor == RescheduleNotificationChannel.whatsapp }) {
                         InfoCard(
                             title = "Sin número de teléfono",
                             body = "No hay un número telefónico guardado para $customerName. " +
@@ -164,9 +170,10 @@ fun RescheduleConfirmSheet(
                         pillLabel = "Original",
                         pillColor = MaterialTheme.colorScheme.surfaceVariant,
                         pillTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        title = reservation.displayServiceName ?: "Servicio",
+                        title = queEs,
                         datetime = formatSlot(
                             VenueTimeZone.at(ZonedDateTime.parse(reservation.startsAt).toInstant(), venueZone.id),
+                            VenueTimeZone.at(ZonedDateTime.parse(reservation.endsAt).toInstant(), venueZone.id),
                         ),
                         textColor = MaterialTheme.colorScheme.onSurface,
                     )
@@ -175,16 +182,17 @@ fun RescheduleConfirmSheet(
                         pillLabel = "Actualizado",
                         pillColor = SUCCESS_GREEN.copy(alpha = 0.15f),
                         pillTextColor = SUCCESS_GREEN,
-                        title = reservation.displayServiceName ?: "Servicio",
-                        datetime = formatSlot(newStarts),
+                        title = queEs,
+                        datetime = formatSlot(newStarts, newEnds),
                         textColor = SUCCESS_GREEN,
                     )
 
                     Spacer(Modifier.height(AvoqadoTheme.spacing.md))
 
                     ChannelSelector(
+                        opciones = opciones,
                         selected = selected,
-                        onSelect = { selected = it },
+                        onSelect = { elegido = it },
                     )
 
                     OutlinedTextField(
@@ -200,7 +208,7 @@ fun RescheduleConfirmSheet(
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                         ),
                         maxLines = 5,
-                        enabled = selected != RescheduleNotificationChannel.none,
+                        enabled = selected.valor != RescheduleNotificationChannel.none,
                     )
                     Text(
                         "Este mensaje aparecerá en la parte superior de la notificación enviada al cliente.",
@@ -271,11 +279,11 @@ private fun SlotCard(
 
 @Composable
 private fun ChannelSelector(
-    selected: RescheduleNotificationChannel,
+    opciones: List<CanalDeAviso.Opcion>,
+    selected: CanalDeAviso.Opcion,
     onSelect: (RescheduleNotificationChannel) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val current = CanalDeAviso.opcion(selected)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             "Tipo de notificación",
@@ -294,7 +302,7 @@ private fun ChannelSelector(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    current.texto,
+                    selected.texto,
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
@@ -305,7 +313,7 @@ private fun ChannelSelector(
                 onDismissRequest = { expanded = false },
                 modifier = Modifier.width(360.dp),
             ) {
-                CanalDeAviso.OPCIONES.forEach { opt ->
+                opciones.forEach { opt ->
                     DropdownMenuItem(
                         text = {
                             Column {
@@ -330,8 +338,9 @@ private fun ChannelSelector(
     }
 }
 
-private fun formatSlot(zdt: ZonedDateTime): String {
-    val day = zdt.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
-    val time = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
-    return "$day, $time"
+private fun formatSlot(inicio: ZonedDateTime, fin: ZonedDateTime): String {
+    val day = inicio.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
+    val hora = DateTimeFormatter.ofPattern("HH:mm")
+    val otroDia = if (fin.toLocalDate() > inicio.toLocalDate()) " (día siguiente)" else ""
+    return "$day, ${inicio.format(hora)} a ${fin.format(hora)}$otroDia"
 }

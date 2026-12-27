@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -110,7 +111,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
 
     val filteredProducts = remember(products, searchQuery) {
         if (searchQuery.isBlank()) products
-        else products.filter { it.name.contains(searchQuery, ignoreCase = true) }
+        else sinAcentos(searchQuery).let { texto -> products.filter { sinAcentos(it.name).contains(texto) } }
     }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
     val configuration = LocalConfiguration.current

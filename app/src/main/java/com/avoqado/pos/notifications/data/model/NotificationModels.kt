@@ -86,7 +86,6 @@ data class NotificationsResponse(
 data class NotificationsData(
     val notifications: List<AppNotification> = emptyList(),
     val pagination: NotificationPagination? = null,
-    val unreadCount: Int = 0,
 )
 
 @Serializable
@@ -95,12 +94,6 @@ data class NotificationPagination(
     val page: Int = 1,
     val limit: Int = 20,
     val pageCount: Int = 1,
-)
-
-@Serializable
-data class UnreadCountResponse(
-    val success: Boolean = true,
-    val count: Int = 0,
 )
 
 enum class NotificationTab(val label: String) {

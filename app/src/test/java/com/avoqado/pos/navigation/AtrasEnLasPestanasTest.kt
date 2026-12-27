@@ -57,6 +57,7 @@ class AtrasEnLasPestanasTest {
                     if (ventanaAbierta) BackHandler { ventanaAbierta = false }
                 }
                 composable("detalle") { Text("Detalle") }
+                composable("table-order") { Text("Mesa 5") }
             }
         }
         rule.waitForIdle()
@@ -70,6 +71,23 @@ class AtrasEnLasPestanasTest {
         ir("cobrar")
         rule.runOnIdle { carrito.piezas = 3 }
         rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    // hz:dcc82294:D6: «Mover» con el SERVIDOR lento; el mesero se va a otra pestaña o ya salió, y entonces contesta.
+    @Test
+    fun `lo que termina en una mesa que ya no se ve no quita la pantalla donde esta el mesero`() {
+        montar()
+        rule.runOnUiThread { nav.navigate("table-order") }
+        ir("cobrar")
+        rule.runOnUiThread { nav.cerrarLaMesa() }
+        assertEquals("cobrar", ruta())
+
+        ir("mesas") // la mesa sigue abierta en su pestaña, y ahí sí se cierra
+        assertEquals("table-order", ruta())
+        rule.runOnUiThread { nav.cerrarLaMesa() }
+        assertEquals("mesas", ruta())
+        rule.runOnUiThread { nav.navigate("detalle"); nav.cerrarLaMesa() }
+        assertEquals("detalle", ruta())
     }
 
     @Test

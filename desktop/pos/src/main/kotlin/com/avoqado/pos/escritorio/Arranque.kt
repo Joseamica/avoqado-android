@@ -75,6 +75,8 @@ object Arranque {
         ciclo.addObserver(inyector.getInstance(VigilanteDePedidosEnLinea::class.java))
         // Rappi/Uber: imprime solo y avisa el pedido de reparto desde cualquier pantalla, espejo de AvoqadoApp.onCreate.
         ciclo.addObserver(inyector.getInstance(com.avoqado.pos.kds.data.VigilanteDeReparto::class.java))
+        // El número de «Alertas» y la franja de una reserva de mesa en línea, espejo de AvoqadoApp.onCreate.
+        ciclo.addObserver(inyector.getInstance(com.avoqado.pos.notifications.data.VigilanteDeAvisos::class.java))
         VenueTimeZone.set(inyector.getInstance(SecureStorage::class.java).venueTimezone)
         inyector.getInstance(CancelacionDeCobroCoordinator::class.java).start()
         inyector.getInstance(com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta::class.java).start()

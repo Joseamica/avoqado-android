@@ -45,8 +45,8 @@ import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
-import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
+import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -256,6 +256,27 @@ class TecladoEnLaCapaDeArribaTest {
         abrirCobro()
         assertEquals(1, nodos(cobro).size, "el cobro sí se abrió, debajo")
         tecladoSoloEn(hasTestTag("panel-encima"), "clientes sobre el cobro")
+    }
+
+    /** hz:f240839f:D13: Esc hace lo de la X de «Clientes». Con «Crear cliente» encima no hace nada: se perdería lo tecleado. */
+    @Test fun `Esc cierra Clientes y no el Buscar que tapa, y con Crear cliente encima no hace nada`() = comoEnLaVentana {
+        fun esc() { runOnIdle { AtajosDeTeclado.atender(Key.Escape) }; waitForIdle() }
+        val clientes = hasTestTag("panel-encima")
+        val alta = hasText("Crear cliente")
+        cobrar()
+        assertTrue(f3(), "F3 abre «Buscar»")
+        val buscar = nodos(hasSetTextAction()).size
+        assertEquals(1, buscar, "F3 abrió «Buscar»")
+        tocar("Agregar cliente")
+        esc()
+        assertEquals(0, nodos(clientes).size, "Clientes sigue abierto")
+        assertEquals(buscar, nodos(hasSetTextAction()).size, "Esc cerró el «Buscar» que tapaba")
+        tocar("Agregar cliente")
+        tocar("Crear")
+        assertTrue(nodos(alta).isNotEmpty(), "el alta no abrió")
+        esc()
+        assertEquals(1, nodos(clientes).size, "Esc cerró Clientes con el alta encima")
+        assertTrue(nodos(alta).isNotEmpty(), "Esc cerró el alta")
     }
 
     @Test fun `la tira de Algo mas no se pinta sobre un panel, y Tab no cae en lo que tapa`() = runDesktopComposeUiTest(1280, 800) {

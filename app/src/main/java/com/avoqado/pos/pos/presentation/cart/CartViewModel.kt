@@ -654,6 +654,9 @@ data class CartState(
         get() = desgloseDelCombo?.totalCents ?: (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
 
+    /** Lleva productos (los de una promoción también). Sólo con «Otro importe» no: el SERVIDOR no abre una cuenta sin productos. */
+    val conProductos: Boolean get() = items.any { it.type is CartItemType.ProductItem }
+
     /**
      * D10 (27-oct, founder «Sí, gris en esos casos»): por qué «Por producto» sale en gris, o null si se puede. En estas dos
      * ventas la tablet no puede saber el reparto exacto del SERVIDOR (Codex D10 r2): una promoción guarda sus piezas
@@ -2536,6 +2539,8 @@ class CartViewModel @Inject constructor(
                     it.promotionInstanceId == null &&
                     // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
                     it.weightKg == null &&
+                    // hz:0dc01bdd:D12: ni con una rebajada (sugerencia, descuento de la línea, precio a mano): ésta va a precio de lista.
+                    it.itemDiscountId == null && it.priceAdjustment == null &&
                     it.unitPrice == product.priceInCents
             }
 
@@ -5096,7 +5101,8 @@ class CartViewModel @Inject constructor(
         val cliente = _selectedCustomer.value?.id
         val sinFila = (venta.pendingStampRewardId != null && venta.premioAplica) || venta.couponCode != null || venta.pideAprobacionDeGerente
         return com.avoqado.pos.pos.presentation.cart.motivoSinUsarPuntos(
-            conProductos = !venta.isEmpty,
+            // Un vale o un paquete solos pasan, para que `noSeDifiere` diga SU razón (hz:f240839f:D12).
+            conProductos = venta.conProductos || venta.items.any { it.type is CartItemType.CreditPack || it.areaTicketLineId != null },
             clienteId = cliente,
             puedeCanjear = puedeCanjearPuntos(),
             puedeCrear = com.avoqado.pos.core.domain.RoleManager(secureStorage).hasVenuePermission("orders:create"),

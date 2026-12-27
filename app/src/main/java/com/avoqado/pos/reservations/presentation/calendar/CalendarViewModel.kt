@@ -42,6 +42,8 @@ class CalendarViewModel @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : ViewModel() {
 
+    val cosa: String get() = com.avoqado.pos.reservations.domain.cosaQueSeReserva(secureStorage.venueType)
+
     private val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
     val venueZoneId: ZoneId get() = zone
 
@@ -176,7 +178,8 @@ class CalendarViewModel @Inject constructor(
         _rescheduleOverCapacityConfirmation.asStateFlow()
 
     private data class PendingRescheduleRetry(
-        val reservationId: String,
+        val vista: Reservation,
+        val intento: String,
         val newStarts: ZonedDateTime,
         val newEnds: ZonedDateTime,
         val channel: RescheduleNotificationChannel?,
@@ -187,7 +190,9 @@ class CalendarViewModel @Inject constructor(
     private var pendingRescheduleRetry: PendingRescheduleRetry? = null
 
     fun reschedule(
-        reservationId: String,
+        /** Como se veía al arrastrarla: si alguien ya le cambió el horario, el SERVIDOR no guarda (hz:4088e050:D6). */
+        vista: Reservation,
+        intento: String,
         newStarts: ZonedDateTime,
         newEnds: ZonedDateTime,
         channel: RescheduleNotificationChannel?,
@@ -197,7 +202,8 @@ class CalendarViewModel @Inject constructor(
     ) {
         performReschedule(
             PendingRescheduleRetry(
-                reservationId,
+                vista,
+                intento,
                 newStarts,
                 newEnds,
                 channel,
@@ -212,7 +218,7 @@ class CalendarViewModel @Inject constructor(
         _rescheduleSubmitting.value = true
         viewModelScope.launch {
             val result = repository.runAction(
-                reservationId = request.reservationId,
+                reservationId = request.vista.id,
                 action = ReservationAction.RESCHEDULE,
                 payload = ReservationRepository.ActionPayload.Reschedule(
                     startsAt = request.newStarts.withZoneSameInstant(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT),
@@ -220,6 +226,9 @@ class CalendarViewModel @Inject constructor(
                     notificationChannel = request.channel,
                     customMessage = request.customMessage,
                     allowOverCapacity = true.takeIf { allowOverCapacity },
+                    expectedStartsAt = request.vista.startsAt,
+                    expectedEndsAt = request.vista.endsAt,
+                    intento = request.intento,
                 ),
             )
             _rescheduleSubmitting.value = false

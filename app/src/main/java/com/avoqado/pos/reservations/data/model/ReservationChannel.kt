@@ -13,13 +13,13 @@ enum class ReservationChannel {
     @SerialName("WALK_IN") WALK_IN,
     @SerialName("THIRD_PARTY") THIRD_PARTY;
 
-    val displayLabel: String get() = when (this) {
+    fun displayLabel(cosa: String): String = when (this) {
         DASHBOARD -> "Dashboard"
         WEB -> "Web"
         PHONE -> "Teléfono"
         WHATSAPP -> "WhatsApp"
         APP -> "App"
-        WALK_IN -> "Sin cita"
+        WALK_IN -> "Sin $cosa"
         THIRD_PARTY -> "Externo"
     }
 }

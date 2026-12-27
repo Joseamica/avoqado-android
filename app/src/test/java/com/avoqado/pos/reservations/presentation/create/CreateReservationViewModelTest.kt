@@ -6,6 +6,7 @@ import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.ProductStaffContract
@@ -13,17 +14,26 @@ import com.avoqado.pos.reservations.data.model.ProductStaffMemberContract
 import com.avoqado.pos.reservations.data.model.ReservationSchedulingContract
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.tables.data.TablesRepository
+import com.avoqado.pos.reservations.domain.MesasOcupadas
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -132,7 +142,7 @@ class CreateReservationViewModelTest {
         coEvery { tablesRepository.fetchTables() } returns Result.success(emptyList())
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         coEvery { productsRepository.fetchProducts(any()) } returns Unit
-        coEvery { repository.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
+        coEvery { repository.reservationSettings() } returns Result.success(ReservationSettingsContract())
         coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         return CreateReservationViewModel(
             repository,
@@ -197,24 +207,15 @@ class CreateReservationViewModelTest {
     )
 
     @Test
-    fun `dos Guardar del mismo formulario llevan la misma llave, y la llave vive en el estado guardado`() = runTest(dispatcher) {
-        val repository: ReservationRepository = mockk(relaxed = true)
-        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar)
+    fun `la llave de «Crear» sobrevive si Android cierra la app en segundo plano`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
         val llaves = mutableListOf<String>()
-        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
-            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)),
-            Result.success(reservaParaEditar),
-        )
-        val estado = SavedStateHandle(mapOf("editingId" to "r1"))
-        val vm = vmEditando(repository, estado)
-        advanceUntilIdle()
-
-        vm.submit(); advanceUntilIdle()
-        vm.submit(); advanceUntilIdle()
-
-        assertEquals(2, llaves.size)
-        assertEquals(llaves[0], llaves[1])
-        assertEquals("sobrevive si Android cierra la app en segundo plano", llaves[0], estado.get<String>(CreateReservationViewModel.LLAVE_DEL_FORMULARIO))
+        coEvery { repo.createReservation(any(), capture(llaves)) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException("Sin conexión: no sabemos si se creó."))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes + (CreateReservationViewModel.LLAVE_DEL_FORMULARIO to "la-de-antes"))
+        vm.update { it.copy(customerId = "c1") }
+        repeat(2) { vm.submit(); advanceUntilIdle() }
+        assertEquals(listOf("la-de-antes", "la-de-antes"), llaves)
     }
 
     @Test
@@ -290,29 +291,65 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `Codex A4 9 - Editar con duda ensena la reserva como la tiene el SERVIDOR`() = runTest(dispatcher) {
-        val repository: ReservationRepository = mockk(relaxed = true)
-        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(internalNotes = "lo que había"))
+    fun `sin respuesta al editar, el formulario se vuelve a abrir como está guardada y no manda nada hasta leerla`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
         val llaves = mutableListOf<String>()
-        val releida = reservaParaEditar.copy(internalNotes = "lo que guardó otra persona")
-        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
-            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, releida)),
-            Result.success(releida),
-        )
-        val vm = vmEditando(repository)
-        advanceUntilIdle()
-        vm.update { it.copy(internalNotes = "lo que escribí") }
+        val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)
+        coEvery { repo.updateReservation(any(), capture(mandado), capture(llaves)) } returns Result.failure(sinSaber)
+        val vm = editandoUnCorteConAna(repo)
+        coEvery { repo.fetchOne("r1") } returns Result.failure(java.net.UnknownHostException("sin red"))
 
+        vm.selectProduct(tinte)
+        vm.selectStaff(persona("luz"))
+        repeat(2) { vm.submit(); advanceUntilIdle() }
+        assertEquals("sin leerla no se manda nada", 1, mandado.size)
+        assertEquals(sinSaber, vm.result.value?.exceptionOrNull())
+        assertEquals("Sin conexión: para editar necesitas internet. Inténtalo cuando regrese.", vm.editLoadError.value)
+        vm.resultadoLeido() // «Entendido»: al cambiar de pestaña y regresar no vuelve a salir, y sigue sin dejar guardar
+        assertNull(vm.result.value)
         vm.submit(); advanceUntilIdle()
+        assertEquals(1, mandado.size)
 
-        assertEquals("lo que guardó otra persona", vm.draft.value.internalNotes)
-        assertEquals(
-            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora.",
-            vm.result.value?.exceptionOrNull()?.message,
-        )
-        // Lo que se toque ahora es otro cambio, sobre lo que tiene el SERVIDOR: otra llave.
+        // Volvió el internet; mientras tanto, otra persona se la dio a Eva.
+        coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna.copy(assignedStaffId = "eva"))
+        vm.retryEditLoad(); advanceUntilIdle()
+        assertEquals(listOf("corte", "APPOINTMENTS_SERVICE", "eva"), vm.draft.value.run { listOf(productId, productType, assignedStaffId) })
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
         vm.submit(); advanceUntilIdle()
+        assertEquals(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños")), mandado.last())
         org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
+
+    @Test
+    fun `al terminar de guardar, el resultado ya está cuando se apaga «Guardando…»`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)
+        coEvery { repo.updateReservation(any(), any(), any()) } returns Result.failure(sinSaber)
+        val vm = editandoUnCorteConAna(repo)
+        val alApagarse = mutableListOf<Throwable?>()
+        val oyente = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            var guardaba = false
+            vm.isSubmitting.collect { if (guardaba && !it) alApagarse += vm.result.value?.exceptionOrNull(); guardaba = it }
+        }
+        vm.submit(); advanceUntilIdle()
+        oyente.cancel()
+        assertEquals("si no, el botón se prendía un instante sin que se viera el aviso", listOf<Throwable?>(sinSaber), alApagarse)
+    }
+
+    @Test
+    fun `sin respuesta al editar, si mientras tanto llegó el cliente lo dice y no deja guardar`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.updateReservation(any(), any(), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
+        val vm = editandoUnCorteConAna(repo)
+        coEvery { repo.fetchOne("r1") } returns
+            Result.success(corteConAna.copy(status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN))
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals("Esta cita ya está como «Llegó» y no se puede editar.", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.result.value?.exceptionOrNull()?.message)
     }
 
     // MARK: - hz:fa9494ad:D9 · «Puede que esta cita ya exista»
@@ -450,5 +487,381 @@ class CreateReservationViewModelTest {
         assertEquals("otra", vm.draft.value.customerId)
         assertEquals(false, avisada)
         assertEquals(true, vm.customers.value.any { it.id == "nueva" })
+    }
+
+    // MARK: - hz:dfe25992:D27: qué mesas están ocupadas a la hora elegida
+
+    private fun instante(iso: String) = java.time.Instant.parse(iso)
+    private fun son(vararg ids: String) = MesasOcupadas.Son(ids.toSet())
+    private fun repoConMesas(contesta: (java.time.Instant) -> Result<Set<String>>): ReservationRepository =
+        mockk<ReservationRepository>(relaxed = true).also { r ->
+            coEvery { r.reservedTables(any(), any(), any(), any()) } answers { contesta(firstArg()) }
+        }
+    private val viernes = mapOf("date" to "2027-01-15", "time" to "20:07")
+
+    @Test
+    fun `D27 - pregunta por la hora exacta, y cada vez que cambia`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(if (it == instante("2027-01-16T02:07:00Z")) setOf("m1") else emptySet()) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+        coVerify { repo.reservedTables(instante("2027-01-16T02:07:00Z"), null, null, null) }
+
+        vm.selectTime(java.time.LocalTime.of(23, 0)); advanceUntilIdle()
+        assertEquals("también después del último horario que se ofrece", son(), vm.mesasOcupadas.value)
+        vm.selectProduct(Product(id = "p1", name = "Cena", type = "SERVICE", duration = 180)); advanceUntilIdle()
+        coVerify { repo.reservedTables(instante("2027-01-16T05:00:00Z"), 180, "p1", null) }
+    }
+
+    @Test
+    fun `D27 - sumar personas no vuelve a preguntar, y otra hora borra lo que se sabía`() = runTest(dispatcher) {
+        val llega = CompletableDeferred<Unit>()
+        val repo = repoConMesas { Result.success(setOf("m1")) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        vm.updatePartySize(4); advanceUntilIdle()
+        coVerify(exactly = 1) { repo.reservedTables(any(), any(), any(), any()) }
+
+        // El repositorio real se traga la cancelación y contesta `failure`: por eso el simulado va en `runCatching`.
+        coEvery { repo.reservedTables(any(), any(), any(), any()) } coAnswers { runCatching { llega.await(); setOf("m2") } }
+        vm.preguntarMesas(); runCurrent()
+        assertEquals("la misma hora: se queda lo que se sabe", son("m1"), vm.mesasOcupadas.value)
+        vm.preguntarMesas(); runCurrent()
+        assertEquals("la reemplazada no contesta", son("m1"), vm.mesasOcupadas.value)
+        vm.selectTime(java.time.LocalTime.of(21, 0)); runCurrent()
+        assertEquals(MesasOcupadas.Revisando, vm.mesasOcupadas.value)
+        llega.complete(Unit); advanceUntilIdle()
+        assertEquals(son("m2"), vm.mesasOcupadas.value)
+    }
+
+    @Test
+    fun `D27 - sin red no se sabe, y un negocio sin mesas no pregunta`() = runTest(dispatcher) {
+        val sinRed = repoConMesas { Result.failure(java.net.UnknownHostException()) }
+        assertEquals(MesasOcupadas.NoSeSabe, vmDelGiro("RESTAURANT", sinRed, estado = viernes).mesasOcupadas.value)
+        val estudio = repoConMesas { Result.success(emptySet()) }
+        vmDelGiro("RESTAURANT", estudio, mesas = emptyList())
+        coVerify(exactly = 0) { estudio.reservedTables(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D27 - al editar pregunta por esa reserva, para que su mesa no salga ocupada`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        coVerify(exactly = 1) { repo.reservedTables(any(), any(), any(), any()) }
+        coVerify { repo.reservedTables(instante("2026-11-20T16:00:00Z"), any(), any(), "r1") }
+    }
+
+    @Test
+    fun `D27 - si otra persona se la ganó, al rechazarla ya sale ocupada, y si no se sabe si se creó no se inventa`() = runTest(dispatcher) {
+        var ocupadas = emptySet<String>()
+        val repo = repoConMesas { Result.success(ocupadas) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        vm.update { it.copy(customerId = "c1", tableId = "m1") }
+        ocupadas = setOf("m1")
+        coEvery { repo.createReservation(any(), any()) } returns Result.failure(ReservationApiException(409, "Este horario ya esta reservado para esta mesa"))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+
+        coEvery { repo.createReservation(any(), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO))
+        vm.submit(); advanceUntilIdle()
+        vm.preguntarMesas(); advanceUntilIdle()
+        assertEquals("la mesa podría ser la de esta misma reserva", MesasOcupadas.NoSeSabe, vm.mesasOcupadas.value)
+    }
+
+    @Test
+    fun `D27 - si las mesas no cargaron se dice, y al abrir Detalles se piden otra vez`() = runTest(dispatcher) {
+        val repoDeMesas: TablesRepository = mockk(relaxed = true)
+        val vm = vmDelGiro("RESTAURANT", repoConMesas { Result.success(setOf("m1")) }, estado = viernes, mesas = null, repoDeMesas = repoDeMesas)
+        assertEquals(false, vm.mesasLeidas.value)
+
+        coEvery { repoDeMesas.fetchTables() } returns Result.success(listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4)))
+        vm.preguntarMesas(); advanceUntilIdle()
+        assertEquals(true, vm.mesasLeidas.value)
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+        vm.preguntarMesas(); advanceUntilIdle()
+        coVerify(exactly = 2) { repoDeMesas.fetchTables() }
+    }
+
+    @Test
+    fun `D7 - si los clientes no cargaron no es que no haya, y al abrir la lista se piden otra vez sin perder al recien creado`() = runTest(dispatcher) {
+        val repoDeClientes: CustomersRepository = mockk(relaxed = true)
+        val vm = vmDelGiro("RESTAURANT", repoDeClientes = repoDeClientes, clientes = Result.failure(Exception("sin red")))
+        assertEquals(false, vm.clientesLeidos.value)
+
+        val ana = com.avoqado.pos.customers.data.model.Customer(id = "ana", firstName = "Ana")
+        coEvery { repoDeClientes.createCustomer(any()) } returns Result.success(ana)
+        vm.createCustomer(mockk(relaxed = true)); advanceUntilIdle()
+        assertEquals("crear uno no carga a los demás", false, vm.clientesLeidos.value)
+
+        // La consulta salió antes de que Ana existiera: llega sin ella.
+        coEvery { repoDeClientes.fetchCustomers(background = true) } returns
+            Result.success(listOf(com.avoqado.pos.customers.data.model.Customer(id = "beto", firstName = "Beto")))
+        vm.preguntarClientes(); advanceUntilIdle()
+        assertEquals(true, vm.clientesLeidos.value)
+        assertEquals(listOf("ana", "beto"), vm.customers.value.map { it.id })
+
+        vm.preguntarClientes(); advanceUntilIdle()
+        coVerify(exactly = 1) { repoDeClientes.fetchCustomers(background = true) }
+    }
+
+    /** hz:4088e050:D4: el SERVIDOR no deja cambiarle el servicio ni la hora: son los de su clase. */
+    @Test
+    fun `al editar sabe si la reserva es de una clase`() = runTest(dispatcher) {
+        for ((clase, esDeClase) in listOf(null to false, "clase-1" to true)) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(classSessionId = clase))
+            assertEquals(esDeClase, vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1")).editandoClase.value)
+        }
+    }
+
+    @Test
+    fun `D27 - al editar viaja sólo lo que cambió - una nota no quita la mesa que otra persona acaba de poner`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(tableId = "m1", specialRequests = "Ventana"))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        vm.update { it.copy(tableId = null, internalNotes = null, specialRequests = null) }
+        vm.submit(); advanceUntilIdle()
+        val vacio = com.avoqado.pos.reservations.data.model.UpdateReservationRequest()
+        assertEquals(
+            listOf(vacio.copy(internalNotes = JsonPrimitive("Cumpleaños")), vacio.copy(tableId = JsonNull, specialRequests = JsonNull)),
+            mandado,
+        )
+    }
+
+    @Test
+    fun `D6 - si otra tablet ya marcó la llegada, «Editar» lo dice al abrir y no al guardar`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val yaLlego = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(status = yaLlego))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        assertEquals(false, vm.editLoaded.value)
+        assertEquals("Esta reserva ya está como «Llegó» y no se puede editar.", vm.editLoadError.value)
+    }
+
+    @Test
+    fun `D27 - al editar, tocar «Servicio» no le quita a la cita quien la atiende ni enseña otra duración`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(productId = "p1", assignedStaffId = "s1"))
+        // Ya no da ese servicio: la cita sigue siendo suya.
+        coEvery { repo.productStaff(any()) } returns Result.success(ProductStaffContract(productId = "p1"))
+        val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
+        val corte = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 90)
+        val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"), catalogo = listOf(corte), ajustes = Result.success(porProfesionista))
+
+        vm.selectProduct(corte)
+        vm.update { it.copy(internalNotes = "x") }
+        advanceUntilIdle()
+        assertEquals(60, vm.draft.value.durationMinutes)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("x"))), mandado)
+    }
+
+    /** «Corte» lo dan Ana y Eva; «Tinte», sólo Luz. La cita es un corte con Ana, en un negocio que agenda por profesionista. */
+    private fun TestScope.editandoUnCorteConAna(repo: ReservationRepository): CreateReservationViewModel {
+        fun atienden(producto: String, vararg quienes: String) = Result.success(
+            ProductStaffContract(productId = producto, staff = quienes.map { ProductStaffMemberContract(staffVenueId = "sv-$it", staffId = it) }),
+        )
+        coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna)
+        coEvery { repo.productStaff("corte") } returns atienden("corte", "ana", "eva")
+        coEvery { repo.productStaff("tinte") } coAnswers { kotlinx.coroutines.delay(5_000); atienden("tinte", "luz") }
+        return vmDelGiro(
+            "SALON", repo, estado = mapOf("editingId" to "r1"), catalogo = listOf(corte, tinte),
+            ajustes = Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))),
+        )
+    }
+    private val corteConAna = reservaParaEditar.copy(productId = "corte", assignedStaffId = "ana")
+    private val corte = Product(id = "corte", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 60)
+    private val tinte = Product(id = "tinte", name = "Tinte", type = "APPOINTMENTS_SERVICE", duration = 60)
+    private fun persona(id: String) = com.avoqado.pos.pos.data.StaffMember(id = id, firstName = id)
+
+    @Test
+    fun `D27 - al editar, cambiar de servicio regresa a quien ya atendía la cita, sin esperar la lista de quién lo da`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        val vm = editandoUnCorteConAna(repo)
+
+        vm.selectProduct(tinte)
+        vm.selectStaff(persona("luz"))
+        coEvery { repo.productStaff("corte") } returns Result.failure(java.io.IOException("sin red"))
+        vm.selectProduct(corte)
+        assertEquals("ana", vm.draft.value.assignedStaffId)
+        vm.update { it.copy(internalNotes = "x") }
+        vm.submit(); advanceUntilIdle()
+
+        // «Cualquiera», elegido a mano, sí viaja, aunque se vuelva a tocar el mismo servicio.
+        vm.selectStaff(null)
+        vm.selectProduct(corte)
+        vm.submit(); advanceUntilIdle()
+        val nota = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("x"))
+        assertEquals(listOf(nota, nota.copy(assignedStaffId = JsonNull)), mandado)
+    }
+
+    @Test
+    fun `D27 - al editar, si se eligió a quien no da el servicio antes de llegar la lista, regresa quien ya la atendía`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        val vm = editandoUnCorteConAna(repo)
+        val laLista = Result.success(
+            ProductStaffContract(productId = "corte", staff = listOf("ana", "eva").map { ProductStaffMemberContract(staffVenueId = "sv-$it", staffId = it) }),
+        )
+        coEvery { repo.productStaff("corte") } coAnswers { kotlinx.coroutines.delay(5_000); laLista }
+        fun quedaAlElegir(quien: com.avoqado.pos.pos.data.StaffMember?): String? {
+            vm.selectProduct(corte)
+            vm.selectStaff(quien)
+            advanceUntilIdle()
+            return vm.draft.value.assignedStaffId
+        }
+
+        assertEquals("eva", quedaAlElegir(persona("eva")))
+        assertNull("«Cualquiera» se respeta", quedaAlElegir(null))
+        assertEquals("ana", quedaAlElegir(persona("luz")))
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños"))), mandado)
+    }
+
+    @Test
+    fun `dos toques en «Reintentar» leen una vez, y la segunda no borra lo que ya se escribió`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.fetchOne("r1") } returns Result.failure(java.net.UnknownHostException("sin red"))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        var tarda = 1_000L
+        coEvery { repo.fetchOne("r1") } coAnswers { kotlinx.coroutines.delay(tarda.also { tarda = 5_000 }); Result.success(reservaParaEditar) }
+        repeat(2) { vm.retryEditLoad(); runCurrent() }
+        advanceTimeBy(1_500)
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        advanceUntilIdle()
+        assertEquals("Cumpleaños", vm.draft.value.internalNotes)
+    }
+
+    @Test
+    fun `D27 - si Android recupera la pantalla, lo que se cambie sobre lo recién leído lleva otra llave`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val llaves = mutableListOf<String>()
+        coEvery { repo.updateReservation(any(), any(), capture(llaves)) } returns Result.failure(ReservationApiException(400, "no"))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1", CreateReservationViewModel.LLAVE_DEL_FORMULARIO to "la-de-antes"))
+        vm.update { it.copy(tableId = "m4") }
+        vm.submit(); advanceUntilIdle()
+        org.junit.Assert.assertNotEquals("la-de-antes", llaves.single())
+    }
+
+    @Test
+    fun `la consulta de horarios de otro día, ya reemplazada, no deja su falla encima de la nueva`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
+        coEvery { repo.productStaff("p1") } returns Result.failure(Exception("sin permiso"))
+        val vm = vmDelGiro("SALON", repo, ajustes = Result.success(porProfesionista))
+        vm.selectProduct(Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 60)); advanceUntilIdle()
+        // El repositorio real se traga la cancelación y contesta `failure`.
+        coEvery { repo.availableSlots(eq(java.time.LocalDate.of(2027, 1, 15)), any(), any(), any(), any(), any(), any()) } coAnswers {
+            runCatching { kotlinx.coroutines.awaitCancellation() }
+        }
+        vm.selectDate(java.time.LocalDate.of(2027, 1, 15)); runCurrent()
+        vm.selectDate(java.time.LocalDate.of(2027, 1, 16)); advanceUntilIdle()
+        assertNull(vm.slotLoadError.value)
+        assertEquals(emptyList<Any>(), vm.availableSlots.value)
+    }
+
+    // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
+
+    private fun TestScope.vmDelGiro(
+        giro: String,
+        repo: ReservationRepository = repoConMesas { Result.success(emptySet()) },
+        estado: Map<String, String> = emptyMap(),
+        mesas: List<com.avoqado.pos.tables.data.Table>? = listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4)),
+        catalogo: List<Product> = emptyList(),
+        ajustes: Result<ReservationSettingsContract> =
+            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90))),
+        repoDeMesas: TablesRepository = mockk(relaxed = true),
+        repoDeClientes: CustomersRepository = mockk(relaxed = true),
+        clientes: Result<List<com.avoqado.pos.customers.data.model.Customer>> = Result.success(emptyList()),
+    ): CreateReservationViewModel {
+        val almacen: SecureStorage = mockk(relaxed = true)
+        every { almacen.venueType } returns giro
+        every { almacen.venueTimezone } returns "America/Mexico_City"
+        val productos: ProductsRepository = mockk(relaxed = true)
+        every { productos.products } returns MutableStateFlow(catalogo)
+        every { productos.getProduct(any()) } answers { catalogo.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
+        coEvery { productos.fetchProducts(any()) } returns Unit
+        coEvery { repoDeClientes.fetchCustomers() } returns clientes
+        coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
+        val staff: StaffRepository = mockk(relaxed = true)
+        coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { repo.reservationSettings() } returns ajustes
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        return CreateReservationViewModel(repo, repoDeClientes, productos, repoDeMesas, staff, mockk(relaxed = true), almacen, SavedStateHandle(estado))
+            .also { advanceUntilIdle() }
+    }
+
+    @Test
+    fun `D1 - en un restaurante el servicio es opcional y la mesa se aparta lo que dicen los Ajustes`() = runTest(dispatcher) {
+        val vm = vmDelGiro("RESTAURANT")
+        assertEquals(true, vm.servicioOpcional.value)
+        assertEquals(90, vm.draft.value.durationMinutes)
+
+        vm.selectProduct(Product(id = "p1", name = "Cena maridaje", type = "SERVICE", duration = 180))
+        assertEquals(180, vm.draft.value.durationMinutes)
+        vm.selectProduct(null)
+        assertEquals(listOf(null, null, null, 90), vm.draft.value.run { listOf(productId, productName, productType, durationMinutes) })
+    }
+
+    @Test
+    fun `D1 - fuera de los giros que reservan mesa sigue obligatorio, también en «Otro» con mesas`() = runTest(dispatcher) {
+        for (giro in listOf("SALON", "OTHER")) assertEquals(giro, false, vmDelGiro(giro).servicioOpcional.value)
+    }
+
+    @Test
+    fun `D1 - sin haber leído los Ajustes no se aparta la mesa con otra duración`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val pedidos = mutableListOf<Int>()
+        coEvery { repo.createReservation(any(), any()) } answers {
+            pedidos += firstArg<com.avoqado.pos.reservations.data.model.CreateReservationRequest>().duration
+            Result.success(reservaParaEditar)
+        }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        vm.update { it.copy(customerId = "c1") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(emptyList<Int>(), pedidos)
+        assertEquals(true, vm.result.value?.isFailure)
+        assertEquals(false, vm.isSubmitting.value)
+
+        coEvery { repo.reservationSettings() } returns
+            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 120)))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(120), pedidos)
+    }
+
+    @Test
+    fun `D1 - al editar no se exige si la reserva ya venía sin servicio, salvo el lugar de una clase`() = runTest(dispatcher) {
+        fun repoCon(r: com.avoqado.pos.reservations.data.model.Reservation): ReservationRepository =
+            repoConMesas { Result.success(emptySet()) }.also { coEvery { it.fetchOne("r1") } returns Result.success(r) }
+        val editar = mapOf("editingId" to "r1")
+
+        val mesa = vmDelGiro("SALON", repoCon(reservaParaEditar), editar)
+        assertEquals(true, mesa.servicioOpcional.value)
+        assertEquals("la duración es la de la reserva", 60, mesa.draft.value.durationMinutes)
+        val lugar = repoCon(reservaParaEditar.copy(classSessionId = "k1"))
+        assertEquals(false, vmDelGiro("RESTAURANT", lugar, editar).servicioOpcional.value)
+        assertEquals("aunque no carguen las mesas", false, vmDelGiro("RESTAURANT", lugar, editar, mesas = null).servicioOpcional.value)
+    }
+
+    @Test
+    fun `D1 - quien llega sin apartar se guarda con la palabra del giro, y quien viene de la espera trae su nombre`() = runTest(dispatcher) {
+        val alLlegar = mapOf("walkin" to "true")
+        assertEquals("Sin reserva", vmDelGiro("BAR", estado = alLlegar).draft.value.guestName)
+        assertEquals("Sin cita", vmDelGiro("SALON", estado = alLlegar).draft.value.guestName)
+        val deLaEspera = mapOf("promoteWaitlistId" to "w1", "prefillCustomerId" to "c1", "prefillGuestName" to "Ana Prueba")
+        val d = vmDelGiro("BAR", estado = deLaEspera).draft.value
+        assertEquals(listOf("Ana Prueba", false, null), listOf(d.customerName, d.isGuest, d.guestName))
     }
 }

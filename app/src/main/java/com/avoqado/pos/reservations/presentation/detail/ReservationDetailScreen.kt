@@ -192,7 +192,8 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt), onContestar = viewModel::contestarAnticipo,
+                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt), cosa = viewModel.cosa,
+                            onContestar = viewModel::contestarAnticipo,
                         )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -223,7 +224,7 @@ fun ReservationDetailScreen(
                                 enabled = state.pendingAction == null,
                             )
                         }
-                        InfoSection("Cita") {
+                        InfoSection(viewModel.cosa.replaceFirstChar(Char::uppercase)) {
                             InfoRow("Fecha", formatter.formatDate(r.startsAt))
                             InfoRow("Hora", "${formatter.formatTime(r.startsAt)} – ${formatter.formatTime(r.endsAt)}")
                             InfoRow("Duración", "${r.duration} min")
@@ -231,11 +232,18 @@ fun ReservationDetailScreen(
                             InfoRow("Servicio", r.displayServiceName)
                             InfoRow("Mesa", r.table?.let { etiquetaDeMesa(it.number) })
                             InfoRow("Personal", r.assignedStaff?.displayName)
+                            if (state.seCambiaEnElPanel) {
+                                Text(
+                                    LA_CLASE_SE_CAMBIA_EN_EL_PANEL,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         InfoSection("Cliente") {
                             InfoRow("Teléfono", r.displayPhone)
                             InfoRow("Email", r.customer?.email ?: r.guestEmail)
-                            InfoRow("Canal", r.channel.displayLabel)
+                            InfoRow("Canal", r.channel.displayLabel(viewModel.cosa))
                         }
                         if (!r.specialRequests.isNullOrBlank() || !r.internalNotes.isNullOrBlank()) {
                             InfoSection("Notas") {
@@ -382,6 +390,9 @@ private fun ActionBar(
         }
     }
 }
+
+/** hz:4088e050:D4 */
+internal const val LA_CLASE_SE_CAMBIA_EN_EL_PANEL = "Es de una clase: se cambia a otra desde el panel, con «Reagendar» en esta reserva."
 
 /** D6 · A: lo que dice el botón mientras espera al SERVIDOR (gris, sin poder tocarlo otra vez). */
 internal const val GUARDANDO = "Guardando…"

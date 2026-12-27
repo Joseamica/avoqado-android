@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.core.domain.textoDePlan
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PlanGate
@@ -76,8 +77,9 @@ fun PriceLabelSheet(
         if (q.isEmpty()) {
             products
         } else {
+            val texto = sinAcentos(q)
             products.filter { p ->
-                listOfNotNull(p.name, p.sku, p.gtin, p.barcode).any { it.contains(q, ignoreCase = true) }
+                sinAcentos(p.name).contains(texto) || listOfNotNull(p.sku, p.gtin, p.barcode).any { it.contains(q, ignoreCase = true) }
             }
         }
     }

@@ -21,6 +21,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.settings.domain.PosMode
@@ -56,6 +57,8 @@ class ReservationDetailViewModel @Inject constructor(
     /** ¿Este aparato tiene la pestaña «Mesas»? */
     val conMesas: Boolean get() = modo.currentMode.value == PosMode.RESTAURANT
 
+    val cosa: String get() = cosaQueSeReserva(secureStorage.venueType)
+
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
 
     private val _state = MutableStateFlow(ReservationDetailUiState(capability = capabilityProvider.get()))
@@ -85,6 +88,10 @@ class ReservationDetailViewModel @Inject constructor(
         reload()
         viewModelScope.launch {
             repository.changes.collect { silentRefresh() }
+        }
+        // hz:4088e050:D6: la hoja ya enseña la hora de hoy; la ficha de atrás también, aunque no se pueda volver a pedir.
+        viewModelScope.launch {
+            repository.yaLaMovieron.collect { (id, e) -> if (id == reservationId) _state.update { it.conLaMasNueva(e.comoEsta(it.reservation)) } }
         }
         // Codex A4 #6: el aviso de una hoja que se cerró a media escritura llega sin volver a pedir la reserva (la API pudo
         // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
@@ -128,7 +135,7 @@ class ReservationDetailViewModel @Inject constructor(
                             error = ServerErrorText.humanize(e),
                         )
                         ServerErrorText.isOffline(e) -> it.copy(isLoading = false, errorSinRed = true, error = TEXTO_SIN_RED_AL_CARGAR)
-                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la cita."))
+                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la reserva."))
                     }
                 }
             }
@@ -201,7 +208,7 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, justCompletedAction = null) }
+        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, yaLaMovieron = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
@@ -248,10 +255,14 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
-                    aviso != null -> current.conLaMasNueva((aviso as? ReservationRepository.AvisoConReserva)?.current).copy(
+                    aviso != null -> current.conLaMasNueva(
+                        (aviso as? ReservationRepository.YaLaMovieronException)?.comoEsta(current.reservation)
+                            ?: (aviso as? ReservationRepository.AvisoConReserva)?.current,
+                    ).copy(
                         pendingAction = null,
                         errorSinRed = true,
                         error = aviso.message,
+                        yaLaMovieron = aviso is ReservationRepository.YaLaMovieronException,
                     )
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
                         pendingAction = null,
@@ -412,9 +423,9 @@ class ReservationDetailViewModel @Inject constructor(
         private const val TAG = "ReservationDetailVM"
 
         /** Sin red al abrir: la cita no se puede leer. Reagendar pide verla con internet (no se escribe sobre una copia vieja). */
-        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
+        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la reserva. Ábrela de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
-        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la reserva antes de cobrarla."
         const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
