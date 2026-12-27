@@ -146,6 +146,9 @@ object PantallaDelPos {
     /** El cobro abierto de Cobrar (la entrada común del botón y de F12). */
     val cobroAbierto = MutableStateFlow(false)
 
+    /** Un importe tecleado en Cobrar que todavía no se agrega: vive en la pantalla y se pierde al salir de ella (hz:9a208117:D1). */
+    val importeTecleado = MutableStateFlow(false)
+
     /** El carrito ligado a una venta con un abono («Saldo pendiente»). */
     val carritoConAbono = MutableStateFlow(false)
 
