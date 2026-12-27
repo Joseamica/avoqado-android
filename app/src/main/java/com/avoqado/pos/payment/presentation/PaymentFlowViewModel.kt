@@ -5509,12 +5509,11 @@ class PaymentFlowViewModel @Inject constructor(
         this.cuentaNacidaDeSaldo = cuentaNacidaDeSaldo?.takeIf { mesaDelCobro == null && it.detalle.id == resumeOrderId }
         // hz:bdd815fd:D5: sólo si la orden que se cobra ES la que leyó la pantalla (una mesa en PAYING la reemplaza arriba).
         // hz:1df30f99:D1: la mesa manda el total con el que se abrió su cobro, de donde sale cada parte; «Pagar» lo cambia por el que relee.
-        // Con saldo sin red no: ése lo armó el aparato y el SERVIDOR puede no conocerlo todavía.
-        saldoQueVioLaPantalla = mesaDelCobro?.let { mesa ->
-            SaldoQueVioLaPantalla(mesa.orderId, cart.totalCents).takeUnless { mesa.isProvisional || mesa.cobroSinRed }
-        } ?: saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
-            resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
-        }
+        // La mesa que se cobra sin red no llega a la terminal (`elegirMetodo`).
+        saldoQueVioLaPantalla = mesaDelCobro?.let { SaldoQueVioLaPantalla(it.orderId, cart.totalCents) }
+            ?: saldoLeidoDeLaCuenta?.takeIf { it >= 0 }?.let { saldo ->
+                resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
+            }
         // 🔴 D13: la foto de la puerta del efectivo, con el saldo que esta pantalla cree que falta (sólo si la trae quien fijó el saldo).
         val ordenAlArrancar = createdOrderId
         saldoAlArrancar = ordenAlArrancar?.let { it to cart.totalCents.toLong() }
@@ -7141,6 +7140,8 @@ class PaymentFlowViewModel @Inject constructor(
                             revisarCobroId = terminalResult.bloqueador?.revisable,
                             volverAMetodosMixtos = esRechazoMixto(terminalResult),
                             rechazoDefinitivoUltimoPago = esRechazoDefinitivoDelUltimoPago(terminalResult, intentoMixto),
+                            // hz:1df30f99:D1: ese importe ya se rechazó; si la cuenta vuelve a subir, «Reintentar» lo cobraría.
+                            sinReintentar = terminalResult.cuentaCambio,
                         )
                     }
                     // 🔴 No se sabe si la tarjeta se cobró. Ni Success ni Error: su propia
@@ -9021,6 +9022,9 @@ class PaymentFlowViewModel @Inject constructor(
                             outcome.message, PaymentErrorSource.TERMINAL, volverAMetodosMixtos = true,
                             rechazoDefinitivoUltimoPago = esRechazoDefinitivoDelUltimoPago(outcome, intentoMixto),
                         )
+                    } else if (outcome.cuentaCambio) {
+                        // hz:1df30f99:D1: se perdió la respuesta del rechazo: se dice igual que si hubiera llegado.
+                        _state.value = PaymentFlowState.Error(outcome.message, PaymentErrorSource.TERMINAL, sinReintentar = true)
                     } else {
                         ofrecerTerminales(total)
                     }
