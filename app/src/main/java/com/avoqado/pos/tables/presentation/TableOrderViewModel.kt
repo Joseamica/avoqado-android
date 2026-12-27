@@ -1014,9 +1014,7 @@ class TableOrderViewModel @Inject constructor(
                 val nacida = com.avoqado.pos.core.data.sync.cuentaNacida(result)
                 val nacioEsta = nacida != null && (nacida.local in session.idsDeLaOrden || nacida.real in session.idsDeLaOrden)
                 if (nacioEsta || ackOrder in session.idsDeLaOrden || localRef in session.idsDeLaOrden) {
-                    // hz:0dc01bdd:D1 (Codex r8): subió sólo el tipo y la cuenta está al día: lo que se debe es lo mismo, así que no se da por vieja.
-                    val sigueAlDia = ack.soloElTipo && ack.isAcked && _chequeAlDia.value
-                    if (!sigueAlDia) marcarCambio()
+                    marcarCambio()
                     if (ack.errorCode == com.avoqado.pos.core.data.sync.SyncOutbox.LOCAL_DRAFT_RECOVERY_FAILED) {
                         draftRecoveryFailed = true
                         showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.")
@@ -1032,7 +1030,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
-                    if (sigueAlDia) viewModelScope.launch { leerTipos(vId, session); leerTrabajo(session) } else loadCheck()
+                    loadCheck()
                     // 27c (11-nov): «cambios sin sincronizar» se quedaba junto a «Pagar $90.00» ya sincronizado. Se quita ESE aviso
                     // (no otro, Codex r2) cuando ESTA cuenta ya no tiene nada en la cola (la fila se guarda antes del acuse).
                     if (_blockedNotice.value?.startsWith("Esta mesa tiene cambios sin sincronizar") == true &&
@@ -1625,13 +1623,16 @@ class TableOrderViewModel @Inject constructor(
         val alPedir = alPedirLaCuenta(vId)
         val confirmadasAlPedir = rondasConfirmadas
         val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
-        val hasta = if (vista != null && vista.orderType != fresca.orderType) hastaDondeTrae(vId, s, fresca, alPedir) else null
         // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
         // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
         val releer = !alDia || vista == null || cuentaCambioEnOtroAparato(vista, fresca)
         // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
-        if (fresca.id != s.orderId || chequeLeido !== vista || tableSession.current()?.orderId != s.orderId || !puedeReleerSola(tableSession.current())) return
-        if (releer) loadCheck() else hasta?.let { quedarseConElTipo(fresca, it, confirmadasAlPedir) }
+        fun nadaSeMovio() = chequeLeido === vista && tableSession.current()?.orderId == s.orderId && puedeReleerSola(tableSession.current())
+        if (!nadaSeMovio()) return
+        if (releer) return loadCheck() // antes de leer nada del disco: esperándolo, «Pagar» se le adelantaba con lo que ya no se debe (Codex r9)
+        if (vista?.orderType == fresca.orderType) return
+        val hasta = hastaDondeTrae(vId, s, fresca, alPedir) ?: return
+        if (nadaSeMovio()) quedarseConElTipo(fresca, hasta, confirmadasAlPedir)
     }
 
     fun toggleHideSent() {

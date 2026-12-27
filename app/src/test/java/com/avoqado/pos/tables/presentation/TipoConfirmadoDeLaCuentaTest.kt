@@ -647,19 +647,39 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals("se queda guardado en el aparato", "DELIVERY", alReabrirSinRed())
     }
 
-    /** Codex r8 #2: el internet vuelve sólo lo que tarda en subir el tipo elegido sin red. */
-    @Test fun `subir el tipo elegido sin internet no quita el cobro si la cuenta ya no se puede leer`() = runTest {
+    /**
+     * Codex r9 #1: la confirmación del tipo trae la versión de AHORA, que puede incluir el descuento de otra caja. Sin poder releerla, no se cobra lo
+     * de antes. El costo, el mismo de cualquier otro cambio que sube de la cola: si el internet se va justo ahí, se cobra cuando vuelve.
+     */
+    @Test fun `al subir el tipo la cuenta se relee y si no se puede no se cobra con lo que se veia`() = runTest {
         val pantalla = mesa4EnPantalla()
         elige(pantalla, "PICKUP")
         tablet.conRed.value = true
+        tablet.cuentas["o1"] = mesa4(total = 200.0, version = 4).copy(orderType = "PICKUP")
         laCuentaNoSePuedeLeer()
         subeLaCola { _, _ -> confirmado() }
         esperarHasta("acabar") { quieta(pantalla) }
         tablet.conRed.value = false
         assertEquals(listOf("UPDATE_DETAILS ACKED"), tablet.enLaCola())
-        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
-        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
         assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+    }
+
+    /** Codex r9 #2: la revisión ya traía la cuenta pagada en otra caja y, mientras leía los tipos del disco, «Pagar» la hacía tirar lo leído. */
+    @Test fun `la revision que ya trae la cuenta pagada no se pierde por tocar Pagar mientras el disco tarda`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        elige(pantalla, "PICKUP")
+        tablet.cuentas["o1"] = mesa4(version = 4).copy(orderType = "PICKUP", status = "COMPLETED", paymentStatus = "PAID")
+        laCuentaNoSePuedeLeer()
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { llego.complete(Unit); puerta.await() }
+        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato() }
+        esperarHasta("leer los tipos del disco") { llego.isCompleted }
+        tablet.conRed.value = false
+        val abrio = try { abreElCobro(pantalla) } finally { puerta.complete(Unit) }
+        assertFalse(abrio)
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
     }
 
     private fun TestScope.revisa(pantalla: TableOrderViewModel) {

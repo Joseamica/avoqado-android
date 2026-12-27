@@ -66,8 +66,6 @@ data class SyncAck(
     val details: JsonObject? = null,
     /** El tipo de la fila que confirma ([SyncIntentTypes]). Lo pone la cola al avisar; el servidor no lo manda. */
     @Transient val tipo: String? = null,
-    /** hz:0dc01bdd:D1: esa fila sólo cambiaba el tipo de pedido ([SyncOutbox.soloCambiaElTipo]): no mueve lo que se debe. */
-    @Transient val soloElTipo: Boolean = false,
 ) {
     /** Sólo el batch enviado y la identidad de su petición pueden aportar el piso. */
     fun latestSeqFor(
