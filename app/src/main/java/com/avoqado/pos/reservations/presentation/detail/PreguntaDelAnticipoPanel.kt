@@ -208,16 +208,8 @@ internal fun PreguntaDelAnticipoPanel(
                 description = antes,
                 onDismiss = { porConfirmar = null },
                 actionButton = {
-                    // Se llama igual que el que la abrió y puede salir debajo del dedo.
-                    val yaVenian = remember { mutableIntStateOf(0) }
-                    PrimaryButton(
-                        text = cual.texto,
-                        // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                        onClick = { porConfirmar = null; onContestar(cual) },
-                        modifier = Modifier.cuenta(yaVenian),
-                        enabled = yaSeAsentaron(listOf(cual), guardando = false, yaVenian.intValue) && isOnline,
-                        fullWidth = true,
-                    )
+                    // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
+                    BotonYaQuieto(cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, dice = cual, enabled = isOnline)
                 },
             ) {}
         }

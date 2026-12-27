@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -362,12 +363,13 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
  * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
  * gris, para que un segundo toque no caiga en otro.
  *
- * hz:0e9fdf20:D4 · con [toques] (los que [cuenta] ahí) también esperan al SALIR, y cada toque vuelve a empezar la espera. En la CPAD, picando
- * «Cobrar» con la red lenta, la pregunta del anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
+ * hz:0e9fdf20:D4 · cada toque que cae ahí en gris ([toques], los que [cuenta]) vuelve a empezar la espera, y con [alSalir] también esperan
+ * recién salidos: quien pica con la red lenta no aprieta lo que aparece debajo del dedo. En la CPAD, picando «Cobrar», la pregunta del
+ * anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
  */
 @Composable
-internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Int? = null): Boolean {
-    var asentados by remember { mutableStateOf(visibles.takeIf { toques == null }) }
+internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Int, alSalir: Boolean = true): Boolean {
+    var asentados by remember { mutableStateOf(visibles.takeUnless { alSalir }) }
     LaunchedEffect(visibles, guardando, toques) {
         if (guardando) asentados = null
         else if (asentados != visibles) {
@@ -381,6 +383,14 @@ internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: In
 /** Los toques que caen aquí, aunque el botón esté en gris: para [yaSeAsentaron]. */
 internal fun Modifier.cuenta(toques: MutableIntState) = pointerInput(toques) {
     awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques.intValue++ }
+}
+
+/** El botón de una ventana que mueve dinero: ver [yaSeAsentaron]. Si cambia lo que [dice] que va a pasar, espera otra vez. */
+@Composable
+internal fun BotonYaQuieto(texto: String, onClick: () -> Unit, dice: Any?, enabled: Boolean = true) {
+    val toques = remember { mutableIntStateOf(0) }
+    val quieto = yaSeAsentaron(listOf(dice), guardando = false, toques.intValue)
+    PrimaryButton(text = texto, onClick = onClick, modifier = Modifier.cuenta(toques), enabled = quieto && enabled, fullWidth = true)
 }
 
 /**
@@ -409,11 +419,13 @@ private fun ActionBar(
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
     ).filter { (accion) -> state.isAllowed(accion) || accion == enCamino } // el tocado se queda, aunque otro aparato mueva la cita
-    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null) // D6 · A: también en gris mientras espera al SERVIDOR
+    val toques = remember { mutableIntStateOf(0) }
+    // D6 · A: también en gris mientras espera al SERVIDOR.
+    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null, toques.intValue, alSalir = false)
     if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
         FlowRow(
-            Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.md),
+            Modifier.cuenta(toques).fillMaxWidth().padding(AvoqadoTheme.spacing.md),
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
         ) {
             acciones.forEach { (accion, texto, alTocar) ->

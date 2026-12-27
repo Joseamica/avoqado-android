@@ -301,8 +301,10 @@ class ReservationDetailViewModel @Inject constructor(
             val apiError = r.exceptionOrNull() as? ReservationApiException
             // hz:0e9fdf20:D4: «cambió de hora» se dice ya con la hora nueva a la vista: la lectura general puede tardar 30 s con la de antes.
             val movida = apiError?.code == "APPOINTMENT_TIME_CHANGED"
-            val conSuHora = if (movida) repository.releer(reservationId).getOrNull() else null
-            sinLeerLaNueva = movida && conSuHora == null
+            // Y si «Deshacer llegada» no se pudo porque ya le cobraron, lo que falta hacer depende de si otra caja ya lo contestó.
+            val yaTienePago = apiError?.code == "CHECK_IN_UNDO_HAS_PAYMENT"
+            val alDia = if (movida || yaTienePago) repository.releer(reservationId).getOrNull() else null
+            sinLeerLaNueva = movida && alDia == null
             if (
                 action == ReservationAction.RESCHEDULE &&
                 payload is ReservationRepository.ActionPayload.Reschedule &&
@@ -376,7 +378,7 @@ class ReservationDetailViewModel @Inject constructor(
                         errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
                         error = ServerErrorText.humanize(r.exceptionOrNull()),
                     )
-                    else -> current.conLaMasNueva(conSuHora).copy(
+                    else -> current.conLaMasNueva(alDia).copy(
                         pendingAction = null,
                         cambioDeHora = current.cambioDeHora || movida,
                         error = if (sinLeerLaNueva) {
@@ -384,7 +386,7 @@ class ReservationDetailViewModel @Inject constructor(
                         } else if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {
-                            current.reservation?.takeIf { apiError?.code == "CHECK_IN_UNDO_HAS_PAYMENT" }?.let(::cobraLoQueFalta)
+                            alDia?.takeIf { yaTienePago }?.let(::cobraLoQueFalta)
                                 ?: yaLaMovieron(apiError?.message)
                                 ?: ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
                         },
@@ -393,7 +395,7 @@ class ReservationDetailViewModel @Inject constructor(
             }
             if ((r.isFailure || quedoMal != null) && cerrado) {
                 _state.value.error?.let {
-                    val releida = (r.exceptionOrNull() as? ReservationRepository.AvisoConReserva)?.current
+                    val releida = alDia ?: (r.exceptionOrNull() as? ReservationRepository.AvisoConReserva)?.current
                     repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
                 }
             }
@@ -416,7 +418,7 @@ class ReservationDetailViewModel @Inject constructor(
 
     /**
      * hz:0e9fdf20:D4: la ficha mandaba a deshacer la llegada porque su cuenta se abrió sin descontar lo que ya pagó, pero esa cuenta ya tiene
-     * un pago. Null si no es ésa, o si ya no falta nada por cobrar.
+     * un pago. [r], recién leída. Null si no es ésa, si ya no falta nada por cobrar o si ya lo contestaron.
      */
     private fun cobraLoQueFalta(r: Reservation): String? = r.unpaidOrder?.takeIf { it.id == r.depositQuestion?.orderWithoutDeposit?.id }?.let {
         "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Si falta algo por cobrar, cóbralo " +

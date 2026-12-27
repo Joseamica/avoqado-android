@@ -92,6 +92,7 @@ import com.avoqado.pos.reservations.presentation.components.ReservationStatusBad
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
+import com.avoqado.pos.reservations.presentation.detail.BotonYaQuieto
 import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
@@ -260,14 +261,7 @@ fun ClassSessionDetailScreen(
             description = "Se cancelarán las reservaciones de los asistentes inscritos.",
             onDismiss = { showCancelConfirm = false },
             actionButton = {
-                PrimaryButton(
-                    text = "Cancelar sesión",
-                    onClick = {
-                        showCancelConfirm = false
-                        viewModel.cancel()
-                    },
-                    fullWidth = true,
-                )
+                BotonYaQuieto("Cancelar sesión", onClick = { showCancelConfirm = false; viewModel.cancel() }, dice = session?.cancelRefunds)
             },
         ) {
             session?.cancelRefunds?.takeIf { it.count > 0 }?.let { LoQueSeDevuelve(it) }
@@ -341,7 +335,9 @@ private fun QuitarDeLaClase(
         description = if (dinero.opciones.isEmpty()) "Se cancelará su reservación." else "Se cancela su reservación y no se puede deshacer.",
         onDismiss = onDismiss,
         actionButton = {
-            PrimaryButton(text = "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = (!hayDinero || r != null) && !dinero.falta, fullWidth = true)
+            BotonYaQuieto(
+                "Quitar", onClick = { onQuitar(dinero.deposit) }, dice = r?.depositDecision, enabled = (!hayDinero || r != null) && !dinero.falta,
+            )
         },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
