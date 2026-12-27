@@ -37,11 +37,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
-import kotlinx.coroutines.delay
 
 /**
  * Aviso ámbar NO bloqueante — el hermano de advertencia de [AvoqadoSuccessToast]
@@ -115,12 +115,10 @@ fun AvoqadoWarningToast(
     // ~2.6s, reaparece) durante los ~50s de reintento. Con la llave nueva, cada mensaje
     // distinto arranca SU PROPIA cuenta — el timer viejo se cancela sin llegar a disparar su
     // `onDismiss` sobre un aviso que, para entonces, ya cambió.
+    val pantalla = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(message, subtitle) {
         visible = true
-        if (!esAccionable) {
-            delay(durationMs)
-            onDismiss()
-        }
+        if (!esAccionable) pantalla.trasVerseEnPantalla(durationMs, onDismiss)
     }
 
     val scale by animateFloatAsState(

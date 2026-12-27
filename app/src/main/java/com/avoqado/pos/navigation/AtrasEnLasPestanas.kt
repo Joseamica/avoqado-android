@@ -14,6 +14,12 @@ import androidx.navigation.compose.composable
 private val SOLO_CONSULTA = setOf("waitlist", "my-class-now", "activate-reservations")
 
 /**
+ * Cierra la pantalla de la mesa y nada más: si el MESERO ya está en otra pestaña cuando el SERVIDOR contesta, no le quita la que está viendo
+ * (hz:dcc82294:D6). Al volver a «Mesas», la mesa que ya no está abierta se cierra sola.
+ */
+internal fun NavController.cerrarLaMesa() { popBackStack("table-order", inclusive = true) }
+
+/**
  * Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. Con [aSuRaiz] se quita la pantalla de consulta que
  * tuviera encima: la bandeja de pedidos la abre la pestaña, no lo de encima (hz:d4b40380:D3).
  */

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -61,7 +62,7 @@ class AvisoDeComandaEnLaEscenaTest {
         val ventanasAntes = PantallaDelPos.ventanasAbiertas.value
         setContent {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
-                LocalView provides View(contexto)) {
+                LocalView provides View(contexto), LocalLifecycleOwner provides RaizDeEscritorio) {
                 AvoqadoTheme {
                     AvisoDeComandaQueNoSalio(enLaLibreta(aviso), reintentando = false, onVolverAImprimir = { toques += "imprimir" },
                         onYaLaCante = { toques += "cantada" }, onOcultar = { toques += "oculta" })
@@ -89,7 +90,7 @@ class AvisoDeComandaEnLaEscenaTest {
         val toques = mutableListOf<String>()
         setContent {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
-                LocalView provides View(contexto)) {
+                LocalView provides View(contexto), LocalLifecycleOwner provides RaizDeEscritorio) {
                 AvoqadoTheme {
                     AvisoDeComandaQueNoSalio(larga, reintentando = false, onVolverAImprimir = { toques += "imprimir" },
                         onYaLaCante = { toques += "cantada" }, onOcultar = { toques += "oculta" })
@@ -106,7 +107,7 @@ class AvisoDeComandaEnLaEscenaTest {
         val antes = PantallaDelPos.ventanasAbiertas.value
         setContent {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
-                LocalView provides View(contexto)) {
+                LocalView provides View(contexto), LocalLifecycleOwner provides RaizDeEscritorio) {
                 AvoqadoTheme { AvisoDeComandaQueNoSalio(aviso, reintentando = false, onVolverAImprimir = {}, onYaLaCante = {}, onOcultar = {}) }
             }
         }
@@ -121,7 +122,7 @@ class AvisoDeComandaEnLaEscenaTest {
         var cantadas = 0
         setContent {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
-                LocalView provides View(contexto)) {
+                LocalView provides View(contexto), LocalLifecycleOwner provides RaizDeEscritorio) {
                 AvoqadoTheme { AvisoDeComandaQueNoSalio(pintada.value, reintentando = false, onVolverAImprimir = {}, onYaLaCante = { cantadas++ }, onOcultar = {}) }
             }
         }

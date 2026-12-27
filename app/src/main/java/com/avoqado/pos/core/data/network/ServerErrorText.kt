@@ -98,13 +98,19 @@ object ServerErrorText {
     }
 
     /**
+     * hz:dcc82294:D6: el cuerpo del error sin gastarlo. `string()` lo deja vacío para el que sigue, y lo leen dos: quien deja el aviso y la
+     * pantalla que lo dice con sus palabras. El segundo se quedaba sin el motivo.
+     */
+    private fun cuerpoDe(error: retrofit2.HttpException): String? = error.response()?.errorBody()?.source()?.peek()?.readUtf8()
+
+    /**
      * El `message` que el server puso en el cuerpo del error, o null si no vino.
      *
-     * El cuerpo sólo se puede leer UNA vez, así que se hace aquí y se atrapa
-     * cualquier fallo: un error al explicar un error no puede tumbar la pantalla.
+     * Se lee sin gastarlo ([cuerpoDe]) y se atrapa cualquier fallo: un error al
+     * explicar un error no puede tumbar la pantalla.
      */
     fun serverMessageFrom(error: retrofit2.HttpException): String? = try {
-        val body = error.response()?.errorBody()?.string()
+        val body = cuerpoDe(error)
         if (body.isNullOrBlank()) {
             null
         } else {
@@ -153,14 +159,11 @@ object ServerErrorText {
      * 🔴 El 409 `ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE` tiene texto propio porque el motivo no
      * basta: con fila enfrente hace falta el siguiente movimiento («cancélalo o espera a que
      * termine»), no el diagnóstico. Todo lo demás conserva el mensaje del server.
-     *
-     * El cuerpo del error sólo se puede leer UNA vez: aquí se lee una sola y de ahí salen el
-     * código y el mensaje.
      */
     fun humanizeCancelacionDeCuenta(error: Throwable?, fallback: String): String {
         if (error !is retrofit2.HttpException) return humanize(error, fallback)
         val body = try {
-            error.response()?.errorBody()?.string()
+            cuerpoDe(error)
         } catch (_: Exception) {
             null
         }

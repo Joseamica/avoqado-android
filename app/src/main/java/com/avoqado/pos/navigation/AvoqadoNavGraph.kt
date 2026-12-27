@@ -757,7 +757,7 @@ private fun MainScaffold(
                 composable("table-order") {
                     com.avoqado.pos.tables.presentation.TableOrderScreen(
                         isTablet = true,
-                        onExit = { navController.popBackStack() },
+                        onExit = { navController.cerrarLaMesa() },
                         onRevisarCobro = { showQuarantineSheet = true },
                         onPagar = {
                             navController.popBackStack()
@@ -1111,7 +1111,7 @@ private fun MainScaffold(
                 composable("table-order") {
                     com.avoqado.pos.tables.presentation.TableOrderScreen(
                         isTablet = false,
-                        onExit = { navController.popBackStack() },
+                        onExit = { navController.cerrarLaMesa() },
                         onRevisarCobro = { showQuarantineSheet = true },
                         onPagar = {
                             navController.popBackStack()
