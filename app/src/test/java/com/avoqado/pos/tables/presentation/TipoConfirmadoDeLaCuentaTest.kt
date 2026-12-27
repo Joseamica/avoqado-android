@@ -321,7 +321,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
     }
 
     /** Codex r5 #3: la mesa se abrió sin poder leer la cuenta; la primera lectura buena es la de reimprimir. */
-    @Test fun `la cuenta que leyo reimprimir se queda aunque no hubiera ninguna guardada`() = runTest {
+    @Test fun `el tipo que leyo reimprimir se queda aunque no hubiera ninguna cuenta guardada`() = runTest {
         laCuentaNoSePuedeLeer()
         tablet.abrirMesa4()
         val pantalla = tablet.pantalla()
@@ -336,24 +336,6 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         laCuentaNoSePuedeLeer()
         assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
         assertEquals("DELIVERY", alReabrirSinRed())
-    }
-
-    /** Codex r6 #2: la ronda ya estaba confirmada y otra caja le separó el flan; la primera lectura buena es la de reimprimir. */
-    @Test fun `reimprimir no deja a la vista la ronda que otra caja ya repartio`() = runTest {
-        laCuentaNoSePuedeLeer()
-        tablet.abrirMesa4()
-        val pantalla = tablet.pantalla()
-        pantalla.loadCheck()
-        esperarHasta("rendirse") { !pantalla.isLoadingCheck.value }
-        tablet.conRed.value = false
-        listOf("Café", "Flan").forEach { pantalla.addProductWithModifiers(com.avoqado.pos.pos.data.model.Product(id = "p-$it", name = it, priceValue = 70.0), 1, emptyList(), null) }
-        val ronda = mandarRonda(pantalla)
-        subeLaCola { _, _ -> confirmado() }
-        assertEquals(listOf("Café", "Flan"), pantalla.queued.value.map { it.item.name })
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(TACOS.copy(productName = "Café", externalId = "sync:$ronda:0"), version = 5)) }
-        pantalla.reprintComandas()
-        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
-        assertEquals(emptyList<String>(), pantalla.queued.value.map { it.item.name })
     }
 
     /** «¡MARCHAR!» con el disco sin contestar: pasan los 3 segundos y se ve qué hoja salió. */
@@ -578,14 +560,17 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(20000, tablet.sesion.current()?.totalCents)
     }
 
-    /** Codex r7 #3 A: el SERVIDOR ya confirmó «Recoger» y el internet se cae ahí mismo. */
-    @Test fun `con el tipo confirmado y sin internet la cuenta se cobra`() = runTest {
+    /**
+     * El SERVIDOR ya confirmó «Recoger» y el internet se cae antes de volver a leer la cuenta. No se cobra lo de antes: el mismo costo de cualquier
+     * otro cambio (dirección del 27-dic: la excepción dura sólo mientras el tipo está por subir).
+     */
+    @Test fun `con el tipo ya confirmado y sin poder releer, la cuenta no se cobra con lo que se veia`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
         coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers { tablet.conRed.value = false; OrderDetailsResponse() }
         elige(pantalla, "PICKUP")
         esperarHasta("confirmarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS ACKED") && quieta(pantalla) }
-        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
-        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
         assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
     }
 
@@ -620,31 +605,12 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
     }
 
-    /** Codex r8 #2: la revisión de cada 10 s encontraba «Recoger» (lo que se eligió aquí), releía la cuenta y ahí se iba el internet. */
-    @Test fun `la revision de cada 10 segundos no quita el cobro porque solo cambio el tipo`() = runTest {
+    @Test fun `el tipo que otra caja pone se ve en la revision y se queda en el aparato`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
-        elige(pantalla, "PICKUP")
-        tablet.cuentas["o1"] = mesa4().copy(orderType = "PICKUP")
-        laCuentaNoSePuedeLeer()
-        revisa(pantalla)
-        tablet.conRed.value = false
-        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
-        assertEquals(24750, tablet.sesion.current()?.totalCents)
-        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
-    }
-
-    /** Vecina: el tipo que puso otra caja sí se ve aquí, y sin releer. */
-    @Test fun `el tipo que otra caja pone se ve en la revision y no quita el cobro`() = runTest {
-        val pantalla = mesa4EnPantalla(sinRed = false)
-        elige(pantalla, "PICKUP")
         tablet.cuentas["o1"] = mesa4().copy(orderType = "DELIVERY")
-        val leidas = tablet.lecturas.get()
         revisa(pantalla)
         dice("DELIVERY", pantalla)
-        assertEquals("sin releer la cuenta", leidas, tablet.lecturas.get())
-        tablet.conRed.value = false
-        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
-        assertEquals("se queda guardado en el aparato", "DELIVERY", alReabrirSinRed())
+        assertEquals("DELIVERY", alReabrirSinRed())
     }
 
     /**
@@ -666,19 +632,36 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
     }
 
-    /** Codex r9 #2: la revisión ya traía la cuenta pagada en otra caja y, mientras leía los tipos del disco, «Pagar» la hacía tirar lo leído. */
-    @Test fun `la revision que ya trae la cuenta pagada no se pierde por tocar Pagar mientras el disco tarda`() = runTest {
+    /** Codex r10 #2: lo que el SERVIDOR dice del dinero se guarda en cuanto llega; saber de qué tipo es va después y no lo detiene. */
+    @Test fun `la cuenta que llega pagada se queda aunque el disco no diga los tipos`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
-        elige(pantalla, "PICKUP")
-        tablet.cuentas["o1"] = mesa4(version = 4).copy(orderType = "PICKUP", status = "COMPLETED", paymentStatus = "PAID")
-        laCuentaNoSePuedeLeer()
+        tablet.cuentas["o1"] = mesa4(version = 4).copy(status = "COMPLETED", paymentStatus = "PAID")
+        val (leidas, puerta) = tablet.lecturas.get() to CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { if (tablet.lecturas.get() > leidas) puerta.await() }
+        pantalla.loadCheck()
+        try { esperarHasta("guardar la cuenta pagada") { pantalla.check.value?.paymentStatus == "PAID" && pantalla.chequeAlDia.value } }
+        finally { puerta.complete(Unit) }
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_YA_PAGADA, pantalla.blockedNotice.value)
+    }
+
+    /** Codex r10 #3: reimprimir leyó la cuenta de antes mientras la revisión traía el descuento de otra caja: no la hace tirarlo. */
+    @Test fun `reimprimir no hace que la revision tire el descuento de otra caja`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
         val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
-        tablet.disco.antesDeLeerLosTipos = { llego.complete(Unit); puerta.await() }
-        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato() }
-        esperarHasta("leer los tipos del disco") { llego.isCompleted }
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } coAnswers {
+            llego.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4(total = 200.0, version = 4))
+        }
+        var reviso = false
+        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
+        esperarHasta("pedir la revisión") { llego.isCompleted }
+        pantalla.reprintComandas()
+        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
+        laCuentaNoSePuedeLeer()
+        puerta.complete(Unit)
+        esperarHasta("revisar") { reviso && !pantalla.isLoadingCheck.value }
         tablet.conRed.value = false
-        val abrio = try { abreElCobro(pantalla) } finally { puerta.complete(Unit) }
-        assertFalse(abrio)
+        assertFalse(abreElCobro(pantalla))
         assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
     }
 

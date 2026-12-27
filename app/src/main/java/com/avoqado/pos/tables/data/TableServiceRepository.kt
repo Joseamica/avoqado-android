@@ -1317,11 +1317,11 @@ class TableServiceRepository @Inject constructor(
             paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
             // hz:0dc01bdd:D1: el SERVIDOR aplica antes el tipo que sigue por subir y la nueva nace con él.
             orderType = tipoDelPedido(syncOutbox.tiposElegidos(venueId, suyas + listOfNotNull(leida.separadaDe?.newLocalOrderId)),
-                borrador.tiposLeidosHasta, leida.orderType), discountAmount = leida.discountAmount, discounts = leida.discounts,
+                borrador.elTipoVisto.hasta, borrador.elTipoVisto.tipo), discountAmount = leida.discountAmount, discounts = leida.discounts,
             serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
             promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            draftStore.save(venueId, nueva, emptyList(), emptyMap(), cachedCheck = cheque, separadaDe = original, leidaHasta = 0) // nada elegido para ella todavía
+            draftStore.save(venueId, nueva, emptyList(), emptyMap(), cachedCheck = cheque, separadaDe = original)
         }
         // La tarjeta de la original trae lo que el aparato leyó del SERVIDOR, no sus rondas «Por sincronizar».
         val contados = renglones.filter { r -> leida.items.any { it.id == r.id } }

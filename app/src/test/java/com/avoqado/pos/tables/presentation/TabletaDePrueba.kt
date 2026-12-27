@@ -348,9 +348,9 @@ internal class TabletaDePrueba {
         TableSyncCoordinator(cola, sesion, repo, storage, disco).start() // al abrir la app, antes de cualquier mesa
     }
 
-    /** Los borradores como los dejaba la versión que no anotaba hasta dónde se había leído. */
+    /** Los borradores como los dejaba la versión que no anotaba qué tipo se había leído. */
     fun borradoresDeLaVersionAnterior() = File(carpeta, "table-round-drafts").listFiles().orEmpty().forEach {
-        it.writeText(it.readText().replace(Regex("\"leidaHasta\":\\d+"), "\"leidaHasta\":null"))
+        it.writeText(it.readText().replace(Regex("\"tipoVisto\":\\{[^}]*\\}"), "\"tipoVisto\":null"))
     }
 
     fun abrir(cuenta: TableSession.Active) { sesion.start(cuenta) }

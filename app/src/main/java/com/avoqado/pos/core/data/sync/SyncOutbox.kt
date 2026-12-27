@@ -67,6 +67,13 @@ data class TipoElegido(val seq: Long, val tipo: String, val confirmado: Boolean)
 internal fun tipoDelPedido(elegidos: List<TipoElegido>, leidaHasta: Long, leido: String?): String? =
     elegidos.lastOrNull { !it.confirmado || it.seq > leidaHasta }?.tipo ?: leido
 
+/**
+ * hz:0dc01bdd:D1: el tipo que trajo la última lectura y hasta qué fila de la cola ya venía en ella. Van juntos y APARTE de la cuenta: lo que se debe
+ * se guarda en cuanto llega, sin esperar a saber esto (Codex r7 a r10: mezclarlos dejaba cobrar un saldo viejo).
+ */
+@kotlinx.serialization.Serializable
+data class TipoVisto(val tipo: String?, val hasta: Long)
+
 /** hz:0dc01bdd:D1: cómo iba la cola al PEDIR una cuenta. La respuesta trae lo ya confirmado; lo que seguía por subir, quizá no. */
 class AlPedirLaCuenta(private val seq: Long, private val porSubir: Set<Long>) {
     /** Al LLEGAR, con lo elegido para esa cuenta: hasta entonces no se sabe con qué otra llave pudo nacer. */
@@ -911,6 +918,9 @@ class SyncOutbox @Inject constructor(
         // igual (Codex b2b-r1 #1): la fila rechazada pone gris, y con el piloto prendido «Marcar resuelta» no la quita hasta borrarla.
         // Lo de cocina no la toca, salvo que el rechazo pruebe que otra caja cambió la cuenta ([LA_CUENTA_CAMBIO]).
         if (!ack.isAcked && (!row.type.noPesaEnLaCuenta() || ack.errorCode in LA_CUENTA_CAMBIO)) runCatching { fotos?.invalidar(row.payloadJson) }
+        // hz:0dc01bdd:D1 (Codex r10): elegir el tipo no la borró. Ya confirmado, sí: el SERVIDOR contesta con la versión de ahora, que puede traer
+        // el descuento de otra caja. La lectura que sigue toma otra.
+        if (ack.isAcked && soloCambiaElTipo(row.type, row.payloadJson)) runCatching { fotos?.invalidar(row.payloadJson) }
         if(ack.status == "REJECTED" && ack.errorCode == "STALE_DEVICE_SEQUENCE") {
             require(row.venueId == venueId && sentDeviceId.isNotBlank() && sentDeviceId == currentDeviceId)
             dao.resolveStaleSequence(ack.id,venueId,row.seq,
