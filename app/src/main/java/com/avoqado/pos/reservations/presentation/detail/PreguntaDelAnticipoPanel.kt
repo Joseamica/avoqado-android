@@ -19,6 +19,7 @@ import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
@@ -83,6 +84,7 @@ internal fun PreguntaDelAnticipoPanel(
     ocupada: Boolean,
     formatter: VenueDateTimeFormatter,
     cosa: String = "cita",
+    conMesas: Boolean = false,
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
     /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
@@ -162,10 +164,16 @@ internal fun PreguntaDelAnticipoPanel(
     val loDescuentaLaCaja = deja != null && "NOT_CHARGED" !in deja && pregunta?.orderWithoutDeposit == null &&
         (r.porLlegar || r.status == ReservationStatus.CHECKED_IN)
     PendingPanel("${r.palabraConMayuscula} sin usar${monto?.let { ": $it" }.orEmpty()} · ¿Qué pasó en la caja?", lines = emptyList(), modifier = Modifier.cuenta(toques)) {
-        pregunta?.orderWithoutDeposit?.let {
+        pregunta?.orderWithoutDeposit?.let { cuenta ->
             Text(
-                "Su cuenta ${it.orderNumber} se abrió sin descontar el ${r.palabra}." +
-                    if (state.canUndoCheckIn) " Si todavía no le cobras, toca «$DESHACER_LLEGADA» y vuelve a marcarla" else "",
+                "Su cuenta ${cuenta.orderNumber} se abrió sin descontar el ${r.palabra}." + when {
+                    state.noSeDeshace == cuenta.id -> " Ya tiene un pago y su llegada ya no se puede deshacer" + listOfNotNull(
+                        r.unpaidOrder?.takeIf { it.id == cuenta.id }?.let { "cobra lo que falta ${dondeSeCobra(it.isTableOrder, conMesas)}" },
+                        "contesta «${RespuestaDelAnticipo.TODO.texto}»".takeIf { RespuestaDelAnticipo.TODO in posibles },
+                    ).joinToString(" y ").let { if (it.isEmpty()) "" else ": $it" }
+                    state.canUndoCheckIn -> " Si todavía no le cobras, toca «$DESHACER_LLEGADA» y vuelve a marcarla"
+                    else -> ""
+                },
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

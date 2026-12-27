@@ -107,8 +107,12 @@ class ReservationRepository @Inject constructor(
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
         api.get(id, venueId, background)
 
-    /** Un repaso que nadie pidió: callado, con su plazo corto, y uno fallido no prende «Sin conexión» en la caja. */
-    suspend fun releer(id: String): Result<Reservation> = api.releer(id)
+    /**
+     * Un repaso que nadie pidió: callado, con su plazo corto, y uno fallido no prende «Sin conexión» en la caja. El plazo va también aquí: el de
+     * la petición no cuenta lo que tarda en renovarse la sesión.
+     */
+    suspend fun releer(id: String): Result<Reservation> =
+        withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) } ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en 5 s"))
 
     /**
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
@@ -189,7 +193,7 @@ class ReservationRepository @Inject constructor(
      * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR.
      */
     private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
-        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
+        val releida = runCatching { releer(id) }.getOrNull()?.getOrNull() ?: return r
         // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio). Codex A6 #2: contra lo que
         // GUARDÓ el SERVIDOR (su respuesta), no contra lo pedido: una cita de duración fija puede quedar con otro fin, legítimo.
         val guardada = r.getOrNull()
@@ -263,7 +267,7 @@ class ReservationRepository @Inject constructor(
             esDudosa(e) -> {
                 // No sabemos si quedó. La llave se queda para el siguiente toque. La relectura es sólo para enseñarla, con el
                 // cliente de reservas (Codex A3 #8): no se deduce nada de ella ni se manda a recargar las demás pantallas.
-                val actual = reservationId?.let { id -> withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) }?.getOrNull() }
+                val actual = reservationId?.let { releer(it).getOrNull() }
                 Result.failure(UnknownOutcomeException(sinSaber, actual))
             }
             else -> {

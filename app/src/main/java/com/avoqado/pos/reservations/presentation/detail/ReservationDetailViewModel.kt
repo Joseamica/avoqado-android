@@ -10,7 +10,6 @@ import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.ProductsRepository
-import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
@@ -128,9 +127,13 @@ class ReservationDetailViewModel @Inject constructor(
             this
         }
 
-    /** Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. */
+    /**
+     * Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. Su copia sólo entra si es posterior: con la
+     * misma fecha manda lo que se acaba de leer, porque cobrar su cuenta en otra caja no mueve la fecha de la reserva.
+     */
     private fun ReservationDetailUiState.conAviso(a: ReservationRepository.Aviso?) =
-        if (a == null) this else conLaMasNueva(a.reserva).copy(error = a.texto, errorSinRed = a.sinRed)
+        if (a == null) this
+        else conLaMasNueva(a.reserva?.takeIf { it.updatedAt > reservation?.updatedAt.orEmpty() }).copy(error = a.texto, errorSinRed = a.sinRed)
 
     fun reload() {
         _state.update { it.copy(isLoading = true, error = null, errorSinRed = false) }
@@ -305,9 +308,7 @@ class ReservationDetailViewModel @Inject constructor(
             val apiError = r.exceptionOrNull() as? ReservationApiException
             // hz:0e9fdf20:D4: «cambió de hora» se dice ya con la hora nueva a la vista: la lectura general puede tardar 30 s con la de antes.
             val movida = apiError?.code == "APPOINTMENT_TIME_CHANGED"
-            // Y si «Deshacer llegada» no se pudo porque ya le cobraron, lo que falta hacer depende de si otra caja ya lo contestó.
-            val yaTienePago = apiError?.code == "CHECK_IN_UNDO_HAS_PAYMENT"
-            val alDia = if (movida || yaTienePago) repository.releer(reservationId).getOrNull() else null
+            val alDia = if (movida) repository.releer(reservationId).getOrNull() else null
             sinLeerLaNueva = movida && alDia == null
             if (
                 action == ReservationAction.RESCHEDULE &&
@@ -389,13 +390,14 @@ class ReservationDetailViewModel @Inject constructor(
                     else -> current.conLaMasNueva(alDia).copy(
                         pendingAction = null,
                         cambioDeHora = current.cambioDeHora || movida,
+                        noSeDeshace = if (apiError?.code != "CHECK_IN_UNDO_HAS_PAYMENT") current.noSeDeshace
+                            else current.reservation?.depositQuestion?.orderWithoutDeposit?.id,
                         error = if (sinLeerLaNueva) {
                             noPudimosLeerLaNueva
                         } else if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {
-                            alDia?.takeIf { yaTienePago }?.let(::cobraLoQueFalta)
-                                ?: yaLaMovieron(apiError?.message)
+                            yaLaMovieron(apiError?.message)
                                 ?: ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
                         },
                     )
@@ -422,16 +424,6 @@ class ReservationDetailViewModel @Inject constructor(
                 viewModelScope.launch { printCheckInComandas(marcada) }
             }
         }
-    }
-
-    /**
-     * hz:0e9fdf20:D4: la ficha mandaba a deshacer la llegada porque su cuenta se abrió sin descontar lo que ya pagó, pero esa cuenta ya tiene
-     * un pago. [r], recién leída. Null si no es ésa, si ya no falta nada por cobrar o si ya lo contestaron.
-     */
-    private fun cobraLoQueFalta(r: Reservation): String? = r.unpaidOrder?.takeIf { it.id == r.depositQuestion?.orderWithoutDeposit?.id }?.let {
-        "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Si falta algo por cobrar, cóbralo " +
-            "${dondeSeCobra(it.isTableOrder, conMesas)}. Después " +
-            (if (_state.value.capability.canCancel) "contesta" else "pide a un gerente que conteste") + " «${RespuestaDelAnticipo.TODO.texto}»."
     }
 
     /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */

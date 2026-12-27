@@ -173,8 +173,12 @@ fun ReservationDetailScreen(
                 state.reservation == null -> Text("No se pudo cargar la reserva", Modifier.align(Alignment.Center))
                 else -> {
                     val r = state.reservation!!
+                    // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
+                    val toques = remember { mutableIntStateOf(0) }
+                    val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques.intValue, alSalir = false)
                     Column(
                         Modifier
+                            .cuenta(toques)
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .widthIn(max = 880.dp)
@@ -205,7 +209,7 @@ fun ReservationDetailScreen(
                                                 consultando = false
                                             }
                                         },
-                                        enabled = isOnline && state.pendingAction == null && !consultando && cobrando == null,
+                                        enabled = isOnline && cobrarQuieto && !consultando && cobrando == null,
                                         shape = RoundedCornerShape(50),
                                     ) {
                                         Text(if (consultando || cobrando != null) TextosDeTarjetas.CONSULTANDO else TextosDeTarjetas.cobrar(cuenta.amountDueCents))
@@ -218,6 +222,7 @@ fun ReservationDetailScreen(
                         }
                         PreguntaDelAnticipoPanel(
                             state, isOnline, ocupada = undoUi.busyId != null, formatter, cosa = viewModel.cosa,
+                            conMesas = viewModel.conMesas,
                             onDecidir = viewModel::decidirDeposito,
                             onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
                             onContestar = { viewModel.contestarAnticipo(it) },
