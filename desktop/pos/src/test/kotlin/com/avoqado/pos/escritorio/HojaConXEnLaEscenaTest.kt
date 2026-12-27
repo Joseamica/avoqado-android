@@ -462,6 +462,7 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         onNodeWithText("Contar billetes y monedas").performClick()
         waitForIdle()
+        mainClock.advanceTimeBy(700) // al entrar, medio segundo sin oír toques (doble clic)
         onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
         onNodeWithContentDescription("Billetes de $1,000").assertIsFocused() // se empieza a teclear sin usar el mouse
         val quinientos = onNodeWithContentDescription("Billetes de $500")
@@ -551,6 +552,7 @@ class HojaConXEnLaEscenaTest {
         fun con(n: Int) { conteo.value = conteo.value.con(cien, n); waitForIdle() }
         fun hay(n: Int) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien)) }
         waitForIdle()
+        mainClock.advanceTimeBy(700)
         campo.performClick()
         mainClock.autoAdvance = false
         campo.performTextInput("1"); campo.performTextInput("6")
@@ -586,6 +588,61 @@ class HojaConXEnLaEscenaTest {
         onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
     }
 
+    /** Codex r5 #6: tan baja que el total solo la llenaba. */
+    @Test
+    fun `en una ventana donde solo cabe el total se sigue viendo lo que se teclea`() = runDesktopComposeUiTest(1280, 92) {
+        contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
+    }
+
+    /** Codex r5 #4: el segundo clic de «Contar billetes y monedas» caía en un «+» y sumaba un billete. */
+    @Test
+    fun `el segundo clic al entrar a contar no suma una pieza`() = runDesktopComposeUiTest(1280, 800) {
+        val doscientos = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_200
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        mainClock.autoAdvance = false
+        contador(conteo)
+        mainClock.advanceTimeBy(150)
+        val mas = onNodeWithContentDescription("Agregar uno: Billetes de $200")
+        mas.performClick()
+        mainClock.advanceTimeBy(700)
+        assertEquals(0, conteo.value.cantidad(doscientos))
+        mas.performClick()
+        mainClock.advanceTimeBy(100)
+        assertEquals(1, conteo.value.cantidad(doscientos))
+    }
+
+    /** Codex r5 #5: en una ventana baja el segundo clic de «Usar este total» caía en la X y tiraba lo contado. */
+    @Test
+    fun `el segundo clic de Usar este total no cierra con la X`() = runDesktopComposeUiTest(1280, 800) {
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = { salidas++ }, antes = null, revisando = false)
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performClick()
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        onNodeWithContentDescription("Agregar uno: Billetes de $500").performClick()
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithText("Usar este total").performClick()
+        mainClock.advanceTimeBy(150)
+        onNodeWithContentDescription("Cerrar").performClick()
+        mainClock.advanceTimeBy(700)
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(0, salidas, "la X tiró lo contado")
+        onNodeWithContentDescription("Cerrar").performClick()
+        waitForIdle()
+        assertEquals(1, salidas)
+    }
+
     /** Visto en una tableta de 8": al abrirse el teclado la pantalla se rearmaba con el campo activo adentro, y tocar otro campo cerraba la app. */
     @Test
     fun `tocar otro campo despues de que el teclado quita altura no truena`() = runDesktopComposeUiTest(1000, 600) {
@@ -598,6 +655,8 @@ class HojaConXEnLaEscenaTest {
                 }
             }
         }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
         for (nuevo in listOf(280, 600, 280)) {
             onNodeWithContentDescription("Billetes de $500").performClick()
             waitForIdle()

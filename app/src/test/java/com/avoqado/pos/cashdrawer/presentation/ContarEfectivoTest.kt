@@ -46,13 +46,14 @@ class ContarEfectivoTest {
     private var cerrando by mutableStateOf(false)
     private var salidas = 0
 
-    private fun abrirCierre(retiros: List<RetiroDelDia> = emptyList()) = rule.setContent {
+    private fun abrirCierre(retiros: List<RetiroDelDia> = emptyList(), cobrado: Int = 0) = rule.setContent {
         AvoqadoTheme {
             CloseDrawerSheet(
                 expectedAmountCents = 777_700,
                 onConfirm = { contado, _, _ -> cierres += contado },
                 onDismiss = { salidas++ },
                 retiros = retiros,
+                efectivoCobradoCents = cobrado,
                 cerrando = cerrando,
             )
         }
@@ -60,7 +61,7 @@ class ContarEfectivoTest {
 
     private fun tocar(texto: String) {
         rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        if (texto == USAR_ESTE_TOTAL) rule.mainClock.advanceTimeBy(700) // al volver, medio segundo sin contestar (doble toque)
+        if (texto == USAR_ESTE_TOTAL || texto == "Cerrar caja") rule.mainClock.advanceTimeBy(700) // medio segundo sin contestar (doble toque)
     }
     private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
     private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
@@ -304,6 +305,27 @@ class ContarEfectivoTest {
         rule.mainClock.autoAdvance = true
         tocar("Cerrar caja")
         rule.runOnIdle { assertEquals(listOf(50_000), cierres); assertEquals(0, salidas) }
+    }
+
+    /** Codex r5 #1: el segundo toque de «Cerrar caja» contestaba «Cerrar con este conteo» sin leer el aviso, o borraba lo contado. */
+    @Test
+    fun `el segundo toque de Cerrar caja no contesta el aviso de conteo sospechoso`() {
+        abrirCierre(cobrado = 50_000)
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $500")
+        tocar(USAR_ESTE_TOTAL)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNode(hasText("Cerrar caja") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(150)
+        rule.onNode(hasText(ConteoSospechoso.CERRAR_ASI) and hasClickAction()).assertIsNotEnabled()
+        rule.onNode(hasText(ConteoSospechoso.VOLVER_A_CONTAR) and hasClickAction()).assertIsNotEnabled()
+        assertEquals(emptyList<Int>(), cierres)
+        rule.mainClock.advanceTimeBy(700)
+        rule.mainClock.autoAdvance = true
+        tocar(ConteoSospechoso.CERRAR_ASI)
+        rule.runOnIdle { assertEquals(listOf(50_000), cierres) }
     }
 
     /** Codex r4 #4: también sin piezas, que es cuando cerraba en $0. */

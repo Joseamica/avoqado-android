@@ -6,7 +6,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 
 /** Lo que tarda el segundo toque de un doble toque. */
@@ -26,4 +30,15 @@ internal fun yaSePudoLeer(loQueSeVe: Any): Boolean {
         ya = true
     }
     return ya
+}
+
+/** Una pantalla con muchos botones que toma el lugar de otra: el primer medio segundo no oye toques (ver [yaSePudoLeer]). El teclado sí. */
+@Composable
+internal fun Modifier.sinElSegundoToque(): Modifier {
+    val ya by rememberUpdatedState(yaSePudoLeer(Unit))
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (!ya) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (!ya) it.consume() }
+        }
+    }
 }

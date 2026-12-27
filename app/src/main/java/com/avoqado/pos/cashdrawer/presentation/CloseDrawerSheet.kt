@@ -122,18 +122,19 @@ fun CloseDrawerSheet(
     // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
     // arrastre, regresa: escondida taparía la app sin verse.
     LaunchedEffect(cerrando, hoja.currentValue) { if (cerrando) hoja.show() }
+    // De regreso de contar, estos botones y la X salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
+    var usos by remember { mutableIntStateOf(0) }
+    val sinRebote = yaSePudoLeer(usos) || usos == 0
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
         sheetState = hoja,
         // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
         conXPropia = cerrando || contando,
+        xApagada = !sinRebote,
         // Atrás y Esc tampoco preguntan: con [alAtras] la hoja no se esconde sola.
         alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        // De regreso de contar, estos botones salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
-        var usos by remember { mutableIntStateOf(0) }
-        val sinRebote = yaSePudoLeer(usos) || usos == 0
         if (contando) {
             ContarEfectivo(
                 conteo = conteo,
@@ -330,6 +331,8 @@ fun CloseDrawerSheet(
     }
 
     sospechaPendiente?.let { sospecha ->
+        // El segundo toque de «Cerrar caja» caía en «Cerrar con este conteo» y cerraba sin leer el aviso.
+        val leido = yaSePudoLeer(sospecha)
         AvoqadoDialog(
             title = ConteoSospechoso.TITULO,
             description = ConteoSospechoso.mensaje(sospecha),
@@ -342,6 +345,7 @@ fun CloseDrawerSheet(
                         amountText = ""
                         conteo = ConteoDeEfectivo()
                     },
+                    enabled = leido,
                     fullWidth = true,
                 )
             },
@@ -351,6 +355,7 @@ fun CloseDrawerSheet(
                         sospechaPendiente = null
                         confirmar()
                     },
+                    enabled = leido,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(

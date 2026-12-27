@@ -73,6 +73,7 @@ import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.sinElSegundoToque
 import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -91,6 +92,9 @@ private val CANTIDAD = Regex("\\d{0,4}")
 
 /** Desde este ancho caben billetes y monedas lado a lado. */
 private val ANCHO_DE_DOS_COLUMNAS = 580.dp
+
+/** El total y un par de renglones: con menos alto que éste no cabrían los dos. */
+private val ALTO_MINIMO = 220.dp
 
 /**
  * Debajo del campo del total: el botón para contar pieza por pieza o, si el total del campo salió de ahí, lo contado y «Editar». Si la
@@ -148,65 +152,69 @@ internal fun ColumnScope.ContarEfectivo(
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
     val boton = remember { FocusRequester() }
     val esEscritorio = LocalEsEscritorio.current
-    Column(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
-        // 🔴 Lo que se desliza es siempre lo mismo. Cambiarlo según el alto rearma la pantalla cuando se abre el teclado, con un campo activo
-        // adentro, y tocar otro campo cerraba la app (visto en una tableta de 8").
+    // Al entrar, el segundo toque de «Contar billetes y monedas» caía en un «+» y sumaba un billete.
+    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth().sinElSegundoToque()) {
+        // 🔴 El árbol es siempre el mismo; sólo cambian medidas. Mover el deslizamiento de lugar según el alto rearma la pantalla cuando se abre
+        // el teclado, con un campo activo adentro, y tocar otro campo cerraba la app (visto en una tableta de 8").
+        // En una ventana tan baja que el total no deja ver la lista, se desliza todo junto.
         Column(
             modifier = Modifier
-                .weight(1f, fill = false)
                 .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .heightIn(max = maxOf(maxHeight, ALTO_MINIMO)),
         ) {
-            // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
-            val aire = if (esEscritorio) spacing.md else 0.dp
-            Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
-                IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                Text(
-                    text = CONTAR_BILLETES,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 52.dp),
-                )
-            }
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
-            ) {
-                val billetes: @Composable ColumnScope.() -> Unit = {
-                    Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, onCambiar)
-                }
-                val monedas: @Composable ColumnScope.() -> Unit = {
-                    Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, onCambiar)
-                }
-                val otro: @Composable ColumnScope.() -> Unit = {
-                    OtroImporte(conteo.otro, campos.last(), boton, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
-                }
-                val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
-                Column {
-                    Text(
-                        text = instruccion,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = if (dosColumnas) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = spacing.xs),
-                    )
-                    if (dosColumnas) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.xxxl)) {
-                            Column(modifier = Modifier.weight(1f)) { billetes(); otro() }
-                            Column(modifier = Modifier.weight(1f), content = monedas)
-                        }
-                    } else {
-                        billetes(); monedas(); otro()
+            Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
+                val aire = if (esEscritorio) spacing.md else 0.dp
+                Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
                     }
+                    Text(
+                        text = CONTAR_BILLETES,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 52.dp),
+                    )
                 }
-                // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
-                LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
+                ) {
+                    val billetes: @Composable ColumnScope.() -> Unit = {
+                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, onCambiar)
+                    }
+                    val monedas: @Composable ColumnScope.() -> Unit = {
+                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, onCambiar)
+                    }
+                    val otro: @Composable ColumnScope.() -> Unit = {
+                        OtroImporte(conteo.otro, campos.last(), boton, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
+                    }
+                    val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
+                    Column {
+                        Text(
+                            text = instruccion,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = if (dosColumnas) TextAlign.Center else TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = spacing.xs),
+                        )
+                        if (dosColumnas) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.xxxl)) {
+                                Column(modifier = Modifier.weight(1f)) { billetes(); otro() }
+                                Column(modifier = Modifier.weight(1f), content = monedas)
+                            }
+                        } else {
+                            billetes(); monedas(); otro()
+                        }
+                    }
+                    // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
+                    LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
+                }
             }
+            BarraDelTotal(conteo.totalCents, boton, onUsar)
         }
-        BarraDelTotal(conteo.totalCents, boton, onUsar)
     }
 }
 

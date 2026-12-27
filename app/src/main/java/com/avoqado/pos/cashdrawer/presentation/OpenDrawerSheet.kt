@@ -71,18 +71,19 @@ fun OpenDrawerSheet(
     val abriendoAhora by rememberUpdatedState(abriendo)
     val contandoAhora by rememberUpdatedState(contando)
     val quitar = { if (contandoAhora) contando = false else onDismiss() }
+    // De regreso de contar, estos botones y la X salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
+    var usos by remember { mutableIntStateOf(0) }
+    val sinRebote = yaSePudoLeer(usos) || usos == 0
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
         // Mientras abre no se esconde (atrás, Esc, arrastrar, tocar fuera ni la X de Windows): quedaba invisible encima del cobro, se
         // tragaba los toques y, si fallaba, nadie veía el error (hz:7bbc2870:D1). Igual que [PayInOutSheet].
         sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(abriendoAhora || contandoAhora || !conteo.vacio) },
         conXPropia = abriendo || contando,
+        xApagada = !sinRebote,
         alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        // De regreso de contar, estos botones salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
-        var usos by remember { mutableIntStateOf(0) }
-        val sinRebote = yaSePudoLeer(usos) || usos == 0
         if (contando) {
             ContarEfectivo(
                 conteo = conteo,
