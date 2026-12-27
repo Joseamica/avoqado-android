@@ -39,6 +39,8 @@ data class ReservationTimeSlot(
     val time: java.time.LocalTime,
     val available: Boolean,
     val reason: String? = null,
+    /** Ids de quien está libre a esa hora. `null`: el SERVIDOR no lo dijo. */
+    val personalLibre: Set<String>? = null,
 ) {
     val isFull: Boolean get() = !available && reason == "FULL"
 }
@@ -329,6 +331,7 @@ class ReservationRepository @Inject constructor(
                         time = VenueTimeZone.at(java.time.Instant.parse(slot.startsAt), zone.id).toLocalTime(),
                         available = slot.available,
                         reason = slot.reason,
+                        personalLibre = slot.availableStaff?.mapTo(mutableSetOf()) { it.id },
                     )
                 }.getOrNull()
             }

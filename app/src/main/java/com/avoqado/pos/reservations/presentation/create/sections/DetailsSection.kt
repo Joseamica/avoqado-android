@@ -61,6 +61,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val tables by viewModel.tables.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
+    val avisoDeHora by viewModel.avisoDeHora.collectAsStateWithLifecycle()
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
@@ -204,6 +205,14 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                                 label = { Text(member.fullName) },
                             )
                         }
+                    }
+                    avisoDeHora?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                        )
                     }
                 }
             }

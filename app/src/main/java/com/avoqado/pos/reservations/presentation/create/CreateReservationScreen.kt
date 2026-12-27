@@ -101,6 +101,7 @@ fun CreateReservationScreen(
     val tables by viewModel.tables.collectAsStateWithLifecycle()
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
     val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
+    val avisoDeHora by viewModel.avisoDeHora.collectAsStateWithLifecycle()
     val editandoClase by viewModel.editandoClase.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
@@ -233,7 +234,11 @@ fun CreateReservationScreen(
                     primaryText = dateTimeSummary(draft),
                     placeholder = dateTimeSummary(draft),
                     enabled = !isEditing && !isSubmitting,
-                    hint = if (editandoClase) LA_CLASE_SE_CAMBIA_EN_EL_PANEL else "Para cambiar fecha u hora usa «Reagendar»".takeIf { isEditing },
+                    hint = when {
+                        editandoClase -> LA_CLASE_SE_CAMBIA_EN_EL_PANEL
+                        isEditing -> "Para cambiar fecha u hora usa «Reagendar»"
+                        else -> avisoDeHora
+                    },
                     onClick = { activeSheet = CreateSheet.DATE_TIME },
                 )
 
@@ -249,6 +254,7 @@ fun CreateReservationScreen(
                     hint = listOfNotNull(
                         avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
                         loQueFaltaSaber(mesasOcupadas).takeIf { draft.tableId != null && mesasOcupadas == MesasOcupadas.NoSeSabe },
+                        avisoDeHora.takeIf { isEditing },
                     ).joinToString(" ").ifEmpty { null },
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )

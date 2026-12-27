@@ -74,6 +74,7 @@ fun DateTimeSection(viewModel: CreateReservationViewModel) {
     // reintento para no mostrar horarios sin confirmar.
     val serverSlots by viewModel.availableSlots.collectAsStateWithLifecycle()
     val slotLoadError by viewModel.slotLoadError.collectAsStateWithLifecycle()
+    val avisoDeHora by viewModel.avisoDeHora.collectAsStateWithLifecycle()
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val usesStaffAwareContract = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
     LaunchedEffect(draft.date, draft.durationMinutes, draft.productId, draft.assignedStaffId, draft.partySize) {
@@ -136,23 +137,24 @@ fun DateTimeSection(viewModel: CreateReservationViewModel) {
             SectionHeader("HORA")
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
         }
-        if (usesStaffAwareContract && slotLoadError != null) {
+        if (slotLoadError != null) {
             item("slots-error") {
                 Column(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md)) {
                     Text(
                         text = slotLoadError.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        color = if (usesStaffAwareContract) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(onClick = viewModel::loadSlots) {
                         Text("Reintentar")
                     }
                 }
             }
-        } else if (usesStaffAwareContract && serverSlots == null) {
+        } else if (serverSlots == null) {
             item("loading-slots") {
                 Text(
-                    text = "Cargando horarios…",
+                    // Sin agenda por personal, abajo siguen las horas de siempre: todavía no se sabe cuáles están libres.
+                    text = if (usesStaffAwareContract) "Cargando horarios…" else "Revisando qué horarios están libres…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.lg),
@@ -165,6 +167,15 @@ fun DateTimeSection(viewModel: CreateReservationViewModel) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.lg),
+                )
+            }
+        } else if (avisoDeHora != null) {
+            item("time-notice") {
+                Text(
+                    text = avisoDeHora.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, bottom = AvoqadoTheme.spacing.md),
                 )
             }
         }

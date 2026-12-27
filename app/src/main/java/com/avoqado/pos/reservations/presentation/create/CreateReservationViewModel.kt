@@ -48,6 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @HiltViewModel
@@ -138,12 +139,15 @@ class CreateReservationViewModel @Inject constructor(
                 _availableSlots.value = emptyList()
                 return@launch
             }
+            // Al editar sin agenda por personal, la hora es fija y la lista sólo dice quién está libre: con la persona o el servicio,
+            // la propia cita ocuparía su hora.
+            val soloQuienEstaLibre = _isEditing.value && !_staffAware.value
             val respuesta = repository.availableSlots(
                 date = d.date,
                 durationMin = d.durationMinutes,
                 zone = zone,
-                productId = d.productId,
-                staffId = d.assignedStaffId,
+                productId = d.productId.takeUnless { soloQuienEstaLibre },
+                staffId = d.assignedStaffId.takeUnless { soloQuienEstaLibre },
                 includeFull = usesStaffAwareAppointment(d),
                 windowSemantics = "base".takeIf { usesStaffAwareAppointment(d) },
             )
@@ -151,11 +155,11 @@ class CreateReservationViewModel @Inject constructor(
             respuesta
                 .onSuccess { _availableSlots.value = it }
                 .onFailure {
-                    if (usesStaffAwareAppointment(d)) {
-                        _slotLoadError.value = "No se pudieron cargar los horarios. Reintenta."
-                    }
+                    _slotLoadError.value =
+                        if (usesStaffAwareAppointment(d)) "No se pudieron cargar los horarios. Reintenta."
+                        else "No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre."
                 }
-            // Legacy: null conserva el fallback estático de la UI. Staff-aware:
+            // Legacy: null conserva el fallback estático de la UI, que dice que no se comprobó. Staff-aware:
             // null + slotLoadError bloquea selección y muestra un reintento.
         }
     }
@@ -198,6 +202,27 @@ class CreateReservationViewModel @Inject constructor(
     /** hz:4088e050:D4: su servicio y su hora son los de la clase; el SERVIDOR no deja cambiarlos. */
     private val _editandoClase = MutableStateFlow(false)
     val editandoClase: StateFlow<Boolean> = _editandoClase.asStateFlow()
+
+    /**
+     * hz:c4dc4b15:D1: la hora elegida ya no está libre. Sólo avisa: decide el SERVIDOR al guardar. Sin la lista no se sabe y no dice nada.
+     * Con agenda por personal ya se pide volver a elegir la hora; quien llegó sin apartar entra a la hora que es.
+     */
+    val avisoDeHora: StateFlow<String?> = combine(_draft, _availableSlots, _staffAware, _editandoClase) { d, lista, porPersonal, deClase ->
+        val hora = d.time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        val enLaLista = lista?.find { it.time == d.time }
+        when {
+            lista == null || porPersonal || deClase -> null
+            // Su propia cita la tiene ocupada: sólo se pregunta por otra persona.
+            _isEditing.value -> "${d.assignedStaffName} no está libre a las $hora.".takeIf {
+                d.assignedStaffId != null && d.assignedStaffId != leida?.assignedStaffId &&
+                    enLaLista?.personalLibre?.contains(d.assignedStaffId) == false
+            }
+            else -> "Las $hora no están entre los horarios disponibles.".takeIf {
+                enLaLista == null && d.channel != ReservationChannel.WALK_IN &&
+                    d.date.atTime(d.time).isAfter(VenueTimeZone.now(zone.id).toLocalDateTime())
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
     val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->

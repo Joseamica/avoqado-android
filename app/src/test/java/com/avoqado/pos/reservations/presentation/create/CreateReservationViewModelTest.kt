@@ -772,6 +772,83 @@ class CreateReservationViewModelTest {
         assertEquals(emptyList<Any>(), vm.availableSlots.value)
     }
 
+    // MARK: - hz:c4dc4b15:D1: se elegía a quien está ocupado y el «no» salía hasta guardar
+
+    private val enero15 = mapOf("date" to "2040-01-15", "time" to "12:00")
+    private fun hora(h: Int, vararg libres: String) =
+        com.avoqado.pos.reservations.data.ReservationTimeSlot(java.time.LocalTime.of(h, 0), available = true, personalLibre = libres.toSet())
+
+    @Test
+    fun `c4dc D1 - al crear, si con esa persona la hora ya no viene lo dice, y con otra hora se quita`() = runTest(dispatcher) {
+        val vm = vmDelGiro("SALON", estado = enero15, horas = { quien ->
+            Result.success(if (quien == "ana") listOf(hora(13, "ana")) else listOf(hora(12), hora(13)))
+        })
+        assertNull(vm.avisoDeHora.value)
+        vm.selectStaff(persona("ana")); advanceUntilIdle()
+        assertEquals("Las 12:00 no están entre los horarios disponibles.", vm.avisoDeHora.value)
+        vm.selectTime(java.time.LocalTime.of(13, 0)); advanceUntilIdle()
+        assertNull(vm.avisoDeHora.value)
+    }
+
+    @Test
+    fun `c4dc D1 - si la lista no llega no inventa el aviso, y las horas de siempre dicen que no se comprobaron`() = runTest(dispatcher) {
+        var falla = true
+        val vm = vmDelGiro("SALON", estado = enero15, horas = {
+            if (falla) Result.failure(java.net.UnknownHostException()) else Result.success(listOf(hora(13)))
+        })
+        assertNull(vm.avisoDeHora.value)
+        assertNull("se quedan las horas de siempre", vm.availableSlots.value)
+        assertEquals("No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre.", vm.slotLoadError.value)
+        falla = false
+        vm.loadSlots(); advanceUntilIdle()
+        assertNull(vm.slotLoadError.value)
+        assertEquals("Las 12:00 no están entre los horarios disponibles.", vm.avisoDeHora.value)
+    }
+
+    @Test
+    fun `c4dc D1 - una hora tocada mientras la lista cargaba se revisa al llegar`() = runTest(dispatcher) {
+        val llega = CompletableDeferred<Unit>()
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val vm = vmDelGiro("SALON", repo, estado = enero15)
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } coAnswers { runCatching { llega.await(); listOf(hora(12)) } }
+        vm.loadSlots(); runCurrent()
+        vm.selectTime(java.time.LocalTime.of(14, 0)); runCurrent()
+        assertNull("mientras carga no se sabe", vm.avisoDeHora.value)
+        assertNull("cargando no es una falla", vm.slotLoadError.value)
+        llega.complete(Unit); advanceUntilIdle()
+        assertEquals("Las 14:00 no están entre los horarios disponibles.", vm.avisoDeHora.value)
+    }
+
+    @Test
+    fun `c4dc D1 - no lo dice con agenda por personal, a quien llegó sin apartar ni de una hora que ya pasó`() = runTest(dispatcher) {
+        val porPersonal = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
+        assertNull(vmDelGiro("SALON", estado = enero15, ajustes = Result.success(porPersonal)).avisoDeHora.value)
+        assertNull(vmDelGiro("SALON", estado = enero15 + ("walkin" to "true")).avisoDeHora.value)
+        assertNull(vmDelGiro("SALON", estado = enero15 + ("date" to "2020-01-15")).avisoDeHora.value)
+    }
+
+    @Test
+    fun `c4dc D1 - al editar sólo lo dice de la persona nueva y si la lista sabe quién está libre a esa hora`() = runTest(dispatcher) {
+        var lista = listOf(hora(10, "beto"))
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(assignedStaffId = "lupe"))
+        val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"), horas = { Result.success(lista) })
+        // La propia cita tiene ocupada a quien ya la atiende: no es un choque.
+        assertNull(vm.avisoDeHora.value)
+        vm.selectStaff(persona("ana")); advanceUntilIdle()
+        assertEquals("ana no está libre a las 10:00.", vm.avisoDeHora.value)
+        // La lista se pide sin la persona ni el servicio: con ellos, la propia cita quitaría su hora.
+        coVerify { repo.availableSlots(java.time.LocalDate.of(2026, 11, 20), 60, any(), null, null, false, null) }
+        vm.selectStaff(persona("beto")); advanceUntilIdle()
+        assertNull(vm.avisoDeHora.value)
+        lista = emptyList()
+        vm.selectStaff(persona("ana")); advanceUntilIdle()
+        assertNull("si la hora no viene, no se sabe", vm.avisoDeHora.value)
+        lista = listOf(hora(10).copy(personalLibre = null))
+        vm.selectStaff(persona("ana")); advanceUntilIdle()
+        assertNull("un SERVIDOR que no dice quién está libre", vm.avisoDeHora.value)
+    }
+
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
 
     private fun TestScope.vmDelGiro(
@@ -785,6 +862,7 @@ class CreateReservationViewModelTest {
         repoDeMesas: TablesRepository = mockk(relaxed = true),
         repoDeClientes: CustomersRepository = mockk(relaxed = true),
         clientes: Result<List<com.avoqado.pos.customers.data.model.Customer>> = Result.success(emptyList()),
+        horas: (persona: String?) -> Result<List<com.avoqado.pos.reservations.data.ReservationTimeSlot>> = { Result.success(emptyList()) },
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
@@ -798,7 +876,7 @@ class CreateReservationViewModelTest {
         val staff: StaffRepository = mockk(relaxed = true)
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
         coEvery { repo.reservationSettings() } returns ajustes
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } answers { horas(arg(4)) }
         return CreateReservationViewModel(repo, repoDeClientes, productos, repoDeMesas, staff, mockk(relaxed = true), almacen, SavedStateHandle(estado))
             .also { advanceUntilIdle() }
     }

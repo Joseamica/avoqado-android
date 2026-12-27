@@ -103,7 +103,7 @@ class ReservationApiTest {
     fun `availability preserves full slots and sends staff aware contract`() = runTest {
         server.enqueue(MockResponse().setBody("""
             {"date":"2026-07-22","slots":[
-              {"startsAt":"2026-07-22T15:00:00.000Z","endsAt":"2026-07-22T16:00:00.000Z","available":true},
+              {"startsAt":"2026-07-22T15:00:00.000Z","endsAt":"2026-07-22T16:00:00.000Z","available":true,"availableStaff":[{"id":"staff-1","firstName":"Ana"}]},
               {"startsAt":"2026-07-22T16:00:00.000Z","endsAt":"2026-07-22T17:00:00.000Z","available":false,"reason":"FULL"}
             ]}
         """.trimIndent()))
@@ -119,6 +119,7 @@ class ReservationApiTest {
 
         assertEquals(2, result.size)
         assertTrue(result[0].available)
+        assertEquals(listOf("staff-1"), result[0].availableStaff?.map { it.id })
         assertFalse(result[1].available)
         assertEquals("FULL", result[1].reason)
         val path = server.takeRequest().path.orEmpty()
