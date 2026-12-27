@@ -560,7 +560,7 @@ class HojaConXEnLaEscenaTest {
         hay(16)
         for ((antes, borra, pone, queda) in listOf(listOf(105, 1, 2, 205), listOf(125, 1, 2, 225), listOf(16, 2, 5, 15))) {
             con(antes)
-            campo.performTextInputSelection(androidx.compose.ui.text.TextRange(borra))
+            campo.performKeyInput { repeat("$antes".length - borra) { pressKey(Key.DirectionLeft) } }
             campo.performKeyInput { pressKey(Key.Backspace) }
             campo.performTextInput("$pone")
             hay(queda)
@@ -580,6 +580,11 @@ class HojaConXEnLaEscenaTest {
         campo.performKeyInput { pressKey(Key.Backspace) }
         campo.performTextInput("5")
         hay(15)
+        campo.performClick() // ya activo
+        waitForIdle()
+        campo.performKeyInput { pressKey(Key.Backspace) }
+        campo.performTextInput("7")
+        hay(17)
         con(4) // al volver con el teclado se sigue desde el final: borrar quita la última cifra
         onNodeWithContentDescription("Billetes de $200").performClick()
         waitForIdle()

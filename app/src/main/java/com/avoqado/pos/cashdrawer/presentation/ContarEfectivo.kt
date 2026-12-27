@@ -56,7 +56,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -308,8 +312,8 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
 /**
  * Un campo de texto común, a propósito: lo que se ve es lo que hay. 🔴 No le pongas «lo primero que tecleas reemplaza la cantidad»: se
  * intentó de tres formas (hz:1d0a1223:D1) y cada una guardaba otro número con quien teclea rápido, pega o corrige con el teclado.
- * Sólo el cursor es suyo: el toque que entra al campo lo deja al final. Caía entre las dos cifras de un «16» y borrar quitaba el 1 (visto en
- * una tableta). Ya adentro, otro toque lo pone donde sea.
+ * Sólo el cursor es suyo: un toque lo deja siempre al final; las flechas lo mueven. Caía entre las dos cifras de un «16» y borrar quitaba
+ * el 1 (visto en una tableta, también con el campo ya activo y el teclado escondido).
  */
 @Composable
 private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, onCambiar: (Int) -> Unit) {
@@ -317,12 +321,14 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
     var valor by remember { mutableStateOf(alFinal(cantidad)) }
     if ((valor.text.toIntOrNull() ?: 0) != cantidad) valor = alFinal(cantidad) // cambió con «+» o «−»
     var enfocado by remember { mutableStateOf(false) }
-    var entrando by remember { mutableStateOf(false) } // el cuadro en que se enfocó: ahí mismo el toque mueve el cursor
-    LaunchedEffect(enfocado) { withFrameNanos { }; entrando = false }
+    var conToque by remember { mutableStateOf(false) } // lo último fue un toque o un clic, no una tecla
     BasicTextField(
         value = valor,
         onValueChange = { nuevo ->
-            if (entrando && nuevo.text == valor.text) return@BasicTextField
+            if (conToque && nuevo.text == valor.text && nuevo.selection.collapsed) {
+                valor = valor.copy(selection = TextRange(valor.text.length))
+                return@BasicTextField
+            }
             // Lo que no es una cantidad se ignora entero: quitarle el punto a un «12.00» pegado lo volvía 1200.
             if (CANTIDAD.matches(nuevo.text)) {
                 valor = nuevo
@@ -336,9 +342,12 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
         modifier = modifier
+            .pointerInput(Unit) {
+                awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) conToque = true }
+            }
+            .onPreviewKeyEvent { conToque = false; false }
             .onFocusChanged {
                 if (enfocado && !it.isFocused) valor = alFinal(cantidad) // «05» queda en «5», y al volver con Tab se sigue desde el final
-                if (!enfocado && it.isFocused) entrando = true
                 enfocado = it.isFocused
             }
             .semantics { contentDescription = nombre },
