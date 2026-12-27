@@ -459,6 +459,7 @@ class HojaConXEnLaEscenaTest {
         onNodeWithText("Contar billetes y monedas").performClick()
         waitForIdle()
         onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
+        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused() // se empieza a teclear sin usar el mouse
         val quinientos = onNodeWithContentDescription("Billetes de $500")
         quinientos.performClick()
         quinientos.performTextInput("4")

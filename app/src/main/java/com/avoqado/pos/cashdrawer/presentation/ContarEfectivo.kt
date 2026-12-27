@@ -139,9 +139,10 @@ internal fun ColumnScope.ContarEfectivo(
     val foco = LocalFocusManager.current
     // Billetes, monedas y «Otro importe», en ese orden: el Enter de WINDOWS y el «Siguiente» del teclado van al que sigue.
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
+    val esEscritorio = LocalEsEscritorio.current
     Column(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
         // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
-        val aire = if (LocalEsEscritorio.current) spacing.md else 0.dp
+        val aire = if (esEscritorio) spacing.md else 0.dp
         Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
             IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
@@ -180,7 +181,7 @@ internal fun ColumnScope.ContarEfectivo(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = if (dosColumnas) TextAlign.Center else TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = spacing.xs),
                 )
                 if (dosColumnas) {
                     Row(horizontalArrangement = Arrangement.spacedBy(spacing.xxxl)) {
@@ -191,6 +192,8 @@ internal fun ColumnScope.ContarEfectivo(
                     billetes(); monedas(); otro()
                 }
             }
+            // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
+            LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
         }
         BarraDelTotal(conteo.totalCents, onUsar)
     }
@@ -377,7 +380,19 @@ private fun BarraDelTotal(totalCents: Int, onUsar: () -> Unit) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
-            Text(ConteoSospechoso.pesos(totalCents), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tinta)
+            // Con letra grande en un teléfono el total no cabría junto al botón: se achica antes que partirse en dos renglones.
+            val total = ConteoSospechoso.pesos(totalCents)
+            var escala by remember(total.length) { mutableStateOf(1f) }
+            Text(
+                text = total,
+                style = MaterialTheme.typography.displaySmall,
+                fontSize = MaterialTheme.typography.displaySmall.fontSize * escala,
+                fontWeight = FontWeight.Bold,
+                color = tinta,
+                maxLines = 1,
+                softWrap = false,
+                onTextLayout = { if (it.didOverflowWidth && escala > 0.5f) escala -= 0.05f },
+            )
         }
         Button(
             onClick = onUsar,
@@ -472,6 +487,6 @@ private fun Moneda(pieza: PiezaDeEfectivo, contado: Boolean) {
             .background(if (contado) centro else palido(centro, 0.38f)),
         contentAlignment = Alignment.Center,
     ) {
-        Cifra(pieza.etiqueta, if (pieza.cents >= 100) 13.dp else 12.dp, if (contado) TINTA_DE_MONEDA else MaterialTheme.colorScheme.onSurfaceVariant)
+        Cifra(pieza.etiqueta, if (pieza.cents >= 100) 13.dp else 12.dp, if (contado) TINTA_DE_MONEDA else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
     }
 }
