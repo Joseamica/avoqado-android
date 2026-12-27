@@ -602,7 +602,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         esperarHasta("guardar el segundo") { tablet.disco.filas.size == 2 }
         tablet.conRed.value = false
         puerta.complete(Unit)
-        esperarHasta("dejar los dos por subir") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING", "UPDATE_DETAILS PENDING") }
+        esperarHasta("dejar los dos por subir") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING", "UPDATE_DETAILS PENDING") && quieta(pantalla) }
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         assertEquals(24750, tablet.sesion.current()?.totalCents)
         assertEquals("DELIVERY", pantalla.tipoDeLaCuenta())
