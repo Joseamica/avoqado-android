@@ -117,7 +117,12 @@ class ReservationRepository @Inject constructor(
         payload: ActionPayload? = null,
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
+        // Un «Sobre-agendar» sin respuesta que se vuelve a tocar es el mismo cambio, ya autorizado: va igual y con su llave (hz:4088e050:D6).
+        @Suppress("NAME_SHADOWING")
+        val payload = (payload as? ActionPayload.Reschedule)?.copy(allowOverCapacity = true)
+            ?.takeIf { llaveViva(Toque(reservationId, action, it)) != null } ?: payload
         val toque = Toque(reservationId, action, payload)
+        val yaSeHabiaMandado = llaveViva(toque) != null
         val deshace = action == ReservationAction.UNDO_CHECK_IN
         // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el SERVIDOR
         // contestaría que ésa ya se deshizo, y habría que tocar dos veces.
@@ -157,7 +162,7 @@ class ReservationRepository @Inject constructor(
             action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" ->
                 Result.failure(YaLaMovieronException(rechazo.message, horarioDeHoy = rechazo.horarioDeHoy))
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
-                comoQuedoAlReagendar(reservationId, payload, r)
+                comoQuedoAlReagendar(reservationId, payload, r, yaSeHabiaMandado)
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
@@ -168,10 +173,17 @@ class ReservationRepository @Inject constructor(
     /**
      * Codex A4 #3: el éxito de reagendar puede ser la respuesta guardada de esa llave (la primera se perdió) aunque otra persona
      * ya haya cancelado o movido la cita. Antes de celebrar se relee: si no quedó en el nuevo horario, o está cancelada, se dice
-     * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR.
+     * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR; si es la de un toque repetido puede ser de hace minutos, y
+     * se dice que no sabemos (hz:4088e050:D6).
      */
-    private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
-        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
+    private suspend fun comoQuedoAlReagendar(
+        id: String,
+        p: ActionPayload.Reschedule,
+        r: Result<Reservation?>,
+        repetido: Boolean,
+    ): Result<Reservation?> {
+        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull()
+            ?: return if (repetido) Result.failure(UnknownOutcomeException(sinSaberSiSeGuardo(ReservationAction.RESCHEDULE))) else r
         // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio). Codex A6 #2: contra lo que
         // GUARDÓ el SERVIDOR (su respuesta), no contra lo pedido: una cita de duración fija puede quedar con otro fin, legítimo.
         val guardada = r.getOrNull()
@@ -198,12 +210,12 @@ class ReservationRepository @Inject constructor(
 
     // ponytail: una llave guardada vence a los 10 min. Así un toque horas después (la reserva ya cambió por otro lado) no recibe
     // la respuesta repetida de entonces; dentro de ese rato, el SERVIDOR responde lo mismo para la misma llave.
-    private fun llaveDe(toque: Toque): Pair<String, Long> {
-        val ahora = reloj()
-        return llaves.compute(toque) { _, viva ->
-            viva?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
-        }!!
-    }
+    private fun llaveDe(toque: Toque): Pair<String, Long> =
+        llaves.compute(toque) { _, viva -> viva?.takeIf(::vigente) ?: (java.util.UUID.randomUUID().toString() to reloj()) }!!
+
+    private fun llaveViva(toque: Toque) = llaves[toque]?.takeIf(::vigente)
+
+    private fun vigente(llave: Pair<String, Long>) = reloj() - llave.second < VIGENCIA_DE_LLAVE_MS
 
     /**
      * Manda UNA vez con la llave, con su tope. Corre aunque la pantalla se cierre (`NonCancellable`): el cambio termina de
@@ -416,15 +428,20 @@ class ReservationRepository @Inject constructor(
     class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
 
     /**
-     * hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba: se elige otra vez, desde el de hoy. [horarioDeHoy] (inicio y
-     * fin) viene en el mismo «no» del SERVIDOR, así que se enseña aunque ya no se pueda releer.
+     * hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba: se elige otra vez, desde el de hoy. [horarioDeHoy] viene en
+     * el mismo «no» del SERVIDOR, así que se enseña aunque ya no se pueda releer.
      */
-    class YaLaMovieronException(message: String, current: Reservation? = null, private val horarioDeHoy: Pair<String, String>? = null) :
+    class YaLaMovieronException(message: String, current: Reservation? = null, private val horarioDeHoy: HorarioDeHoy? = null) :
         AvisoConReserva(message, current) {
-        fun comoEsta(enPantalla: Reservation?): Reservation? =
-            current ?: horarioDeHoy?.let { (inicio, fin) ->
-                enPantalla?.copy(startsAt = inicio, endsAt = fin, duration = Duration.between(Instant.parse(inicio), Instant.parse(fin)).toMinutes().toInt())
-            }
+        /** La más nueva de las que se conocen: un «no» que llega tarde no tapa una lectura posterior. */
+        fun comoEsta(enPantalla: Reservation?): Reservation? = listOfNotNull(
+            horarioDeHoy?.let { hoy ->
+                val minutos = Duration.between(Instant.parse(hoy.startsAt), Instant.parse(hoy.endsAt)).toMinutes().toInt()
+                enPantalla?.copy(startsAt = hoy.startsAt, endsAt = hoy.endsAt, duration = minutos, updatedAt = hoy.updatedAt)
+            },
+            current,
+            enPantalla,
+        ).maxByOrNull { it.updatedAt }
     }
 
     /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */

@@ -533,7 +533,7 @@ class ReservasSoloConInternetTest {
         val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", expectedEndsAt = "2026-11-20T17:00:00.000Z")
         val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
         coEvery { api.reschedule("r1", any(), any()) } returns
-            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = "2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z"))
+            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = deLas1015))
 
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, visto).exceptionOrNull()
 
@@ -542,9 +542,59 @@ class ReservasSoloConInternetTest {
         assertEquals(texto, e!!.message)
         // Codex r1 #4: sin otra petición, que podía fallar y dejar la ficha con la hora vieja.
         coVerify(exactly = 0) { api.releer(any()) }
-        val deHoy = (e as ReservationRepository.YaLaMovieronException).comoEsta(reserva(ReservationStatus.CONFIRMED))
+        val enPantalla = reserva(ReservationStatus.CONFIRMED)
+        val deHoy = (e as ReservationRepository.YaLaMovieronException).comoEsta(enPantalla)
         assertEquals("2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z", deHoy?.startsAt to deHoy?.endsAt)
         assertEquals(90, deHoy?.duration) // la ficha la enseña
+        // Codex r2 #4: el «no» llegó tarde y la pantalla ya leyó otro cambio, más nuevo.
+        val masNueva = enPantalla.copy(startsAt = "2026-11-20T18:00:00.000Z", updatedAt = "2026-11-19T00:00:01.000Z")
+        assertSame(masNueva, e.comoEsta(masNueva))
+    }
+
+    private val deLas1015 = HorarioDeHoy("2026-11-20T16:15:00.000Z", "2026-11-20T17:45:00.000Z", updatedAt = "2026-11-19T00:00:00.000Z")
+
+    /** Codex r2 #3: el siguiente toque iba sin la autorización y con otra llave: si otra persona la había regresado, la volvía a mover. */
+    @Test
+    fun `un Sobre-agendar sin respuesta que se vuelve a tocar va con su permiso y su llave`() = runTest {
+        conRed()
+        val mandados = mutableListOf<Pair<Boolean?, String>>()
+        val lleno = ReservationApiException(409, "Horario lleno", code = "OVER_CAPACITY_CONFIRMATION_REQUIRED")
+        var respuesta: Result<Reservation> = Result.failure(lleno)
+        coEvery { api.reschedule("r1", any(), any()) } answers {
+            mandados += secondArg<com.avoqado.pos.reservations.data.model.RescheduleRequest>().allowOverCapacity to thirdArg()
+            respuesta
+        }
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+        respuesta = Result.failure(SocketTimeoutException("timeout"))
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(allowOverCapacity = true))
+        // Se guardó, pero al releerla ya está otra vez donde estaba.
+        respuesta = Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z"))
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
+
+        assertEquals(listOf(null, true, true), mandados.map { it.first })
+        assertEquals("la misma llave: el SERVIDOR no la mueve otra vez", mandados[1].second, mandados[2].second)
+        assertTrue("$e", e is ReservationRepository.YaLaMovieronException)
+        // Ya contestó: el siguiente vuelve a preguntar si está lleno.
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+        assertEquals(null, mandados.last().first)
+    }
+
+    /** Codex r2 #6: esa respuesta puede ser de hace minutos, y otra persona pudo moverla después. */
+    @Test
+    fun `repetir uno que si se habia guardado, sin poder releer - no sabemos, sin celebrar`() = runTest {
+        conRed()
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.reschedule("r1", any(), any()) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z")),
+        )
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
+
+        assertTrue("$e", e is ReservationRepository.UnknownOutcomeException)
     }
 
     @Test

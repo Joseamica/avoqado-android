@@ -109,6 +109,16 @@ class ReagendarConSuHoraTest {
         assertManda("2026-12-27T02:00:00Z", "2026-12-27T04:30:00Z", minutos = 150, boton = "Reprogramar cita")
     }
 
+    /** Codex r2 #7: una «sin cita» empieza con segundos: elegir 22:30 enseñaba 22:29. */
+    @Test
+    fun `una cita que empieza con segundos termina en el minuto que se eligio, y su duracion es exacta`() {
+        abrir(sabado.copy(startsAt = "2026-12-27T02:00:45.000Z")) // 20:00:45 a 21:30:00
+        assertDice(26, "20:00", "21:30")
+        eligeHora("Fin", 10)
+        assertDice(26, "20:00", "22:30")
+        assertManda("2026-12-27T02:00:45Z", "2026-12-27T04:30:45Z", minutos = 150)
+    }
+
     @Test
     fun `mover una cita manda lo que ya duraba`() {
         abrir()

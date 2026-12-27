@@ -46,6 +46,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -285,7 +286,7 @@ private data class Horario(
     /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope]: 8 h, o lo que ya duraba. */
     fun terminaA(hora: LocalTime): Horario {
         fun hasta(dia: Long) = Duration.between(
-            enSuZona(inicio),
+            enSuZona(inicio).truncatedTo(ChronoUnit.MINUTES),
             VenueTimeZone.fromLocalDateTime(inicio.with(hora).plusDays(dia), zona, finEnSuZona.offset),
         ).toMinutes()
         val hoy = hasta(0)
@@ -294,10 +295,10 @@ private data class Horario(
     }
 }
 
-/** De sus dos horas y no de `duration`, que es una copia. */
+/** De sus dos horas y no de `duration`, que es una copia. Entre los minutos que se ven: con segundos (una sin cita) faltaba uno. */
 private fun Reservation.horario(zona: ZoneId): Horario? {
     val inicio = VenueDateTimeFormatter.parseIso(startsAt) ?: return null
     val fin = VenueDateTimeFormatter.parseIso(endsAt) ?: return null
     val enLaZona = VenueTimeZone.at(inicio, zona.id)
-    return Horario(enLaZona.toLocalDateTime(), Duration.between(inicio, fin).toMinutes(), zona.id, enLaZona.offset)
+    return Horario(enLaZona.toLocalDateTime(), Duration.between(inicio.truncatedTo(ChronoUnit.MINUTES), fin.truncatedTo(ChronoUnit.MINUTES)).toMinutes(), zona.id, enLaZona.offset)
 }
