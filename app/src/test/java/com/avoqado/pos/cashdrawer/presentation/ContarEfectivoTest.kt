@@ -118,7 +118,9 @@ class ContarEfectivoTest {
 
         tocar(CONTAR_BILLETES)
         campo("Billetes de $50").assertTextContains("1")
-        campo("Volver").performClick()
+        campo("Volver").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertTrue("«Volver» regresa a la hoja", hay("Conteo real"))
         atras()
         rule.runOnIdle { assertEquals("sin contar, «atrás» la cierra", 1, salidas) }
     }
