@@ -3577,6 +3577,8 @@ class PaymentFlowViewModel @Inject constructor(
                 // La llave es de este intento y basta para NO cobrado; un cobro sí exige su orden.
                 val nuncaLlego = estado != null && estado.orderId.isNullOrBlank() && estado.terminalId.isNullOrBlank()
                 if ((comprobado || nuncaLlego) && desenlace?.outcome is CardChargeOutcome.NotCharged) {
+                    // Codex r2 #1: el servicio guarda aparte su pendiente; sin soltarlo, el siguiente cobro ni salía. Antes de cerrar el intento.
+                    terminalPaymentService.soltarLlaveSiEs(intento.llave)
                     rechazado = (desenlace.outcome as CardChargeOutcome.NotCharged).message
                     releerLaCuenta = true
                 }
@@ -4023,9 +4025,9 @@ class PaymentFlowViewModel @Inject constructor(
             val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf {
                 motivo == LecturaMixta.SALDO_CAMBIO ||
                     // Al volver la red el total cambiaba en silencio. Un aviso que ya está en pantalla (de su propio pago) no se tapa.
-                    // «Listo, puedes cobrar» sí: con otro saldo ya no es cierto (hz:736a17d8:D6).
+                    // El «ya puedes cobrar» que pidió esta relectura sí: con otro saldo ya no es cierto (hz:736a17d8:D6).
                     motivo == LecturaMixta.RECONEXION && cuenta.faltaCents != faltabaEnPantalla &&
-                    _avisoPagoMixto.value.let { it == null || it == CancelacionDeCobro.DECLARACION_LISTO }
+                    _avisoPagoMixto.value.let { it == null || it == aviso || it == CancelacionDeCobro.DECLARACION_LISTO }
             }
             listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
             if (registroEnEstaMesa && preparacionDeMesa.value.numerosAutorizados.isNotEmpty()) {

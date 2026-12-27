@@ -695,7 +695,7 @@ class PagoMixtoViewModelTest {
         val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
         publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-otra-caja", 40_000)))
         coEvery { terminal.resolveOutcome(llaves.single(), any(), any()) } returns
-            TerminalPaymentResult.Error("No se cobró la tarjeta.", requestId = llaves.single())
+            TerminalPaymentResult.Error("Un cajero confirmó que no se cobró. Puedes volver a cobrar.", requestId = llaves.single())
 
         vm.recheckCardCharge()
         runCurrent()
@@ -703,6 +703,7 @@ class PagoMixtoViewModelTest {
         assertNull("${vm.state.value}", vm.preparacionDeMesa.value.intento)
         assertEquals("se cerró sin releer", 60_000, vm.estadoDeLaCuenta.value?.faltaCents)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
+        assertEquals("La cuenta cambió: ahora faltan $600.00", vm.avisoPagoMixto.value)
     }
 
     // Codex r1 #1: igual cuando la mesera pidió cancelarla y consta que no se cobró.
@@ -742,12 +743,24 @@ class PagoMixtoViewModelTest {
                     orderId = orden, terminalId = terminalId),
                 sinRespuesta = false,
             )
+            // Como el servicio real: mientras guarde ese pendiente, ningún cobro de la mesa sale (Codex r2 #1).
+            var pendiente: String? = "k-tarjeta"
+            every { terminal.soltarLlaveSiEs("k-tarjeta") } answers { pendiente = null }
+            val enviados = mutableListOf<Pair<String, Int>>()
+            coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+                pendiente?.let { TerminalPaymentResult.Undetermined("Sin respuesta", requestId = it, inherited = true) }
+                    ?: TerminalPaymentResult.Undetermined("Sin respuesta", requestId = arg(10)).also { enviados += arg<String>(10) to arg<Int>(1) }
+            }
             val vm = modelo()
             abrir(vm, prepararMedios = true)
             runCurrent()
 
             assertEquals("orden $orden: ${vm.state.value}", libre, vm.preparacionDeMesa.value.intento == null)
             assertEquals("orden $orden", libre, vm.state.value == PaymentFlowState.SelectingPaymentMethod(100_000))
+            vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+            runCurrent()
+            assertEquals("orden $orden: ${vm.state.value}", if (libre) listOf(100_000) else emptyList<Int>(), enviados.map { it.second })
+            assertTrue(enviados.none { it.first == "k-tarjeta" })
         }
     }
 
