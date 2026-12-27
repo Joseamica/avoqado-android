@@ -61,7 +61,10 @@ class ContarEfectivoTest {
 
     private fun tocar(texto: String) {
         rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        if (texto in listOf(CONTAR_BILLETES, "Editar", USAR_ESTE_TOTAL, "Cerrar caja")) rule.mainClock.advanceTimeBy(700) // medio segundo sin contestar (doble toque)
+        if (texto in listOf(CONTAR_BILLETES, "Editar", USAR_ESTE_TOTAL, "Cerrar caja")) {
+            rule.waitForIdle() // primero cambia la pantalla: hasta entonces no empieza a contar
+            rule.mainClock.advanceTimeBy(700) // medio segundo sin contestar (doble toque)
+        }
     }
     private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
     private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
