@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +63,9 @@ fun CancelReservationSheet(
     }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
+    val toques = remember { mutableIntStateOf(0) }
+    val asentada = yaSeAsentaron(listOf(r == null), guardando = false, toques.intValue)
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
         Column(
@@ -126,8 +130,8 @@ fun CancelReservationSheet(
                         ),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio,
-                modifier = Modifier.fillMaxWidth(),
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && asentada,
+                modifier = Modifier.fillMaxWidth().cuenta(toques),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
             ) {

@@ -14,9 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -49,7 +46,7 @@ internal val Reservation.porLlegar: Boolean get() = status == ReservationStatus.
  * él deja contestar (hz:0e9fdf20:D4); uno anterior sólo manda [Reservation.depositQuestion] y se decide aquí, como en D1.
  */
 internal fun respuestasPosibles(r: Reservation, c: ReservationsCapability): List<RespuestaDelAnticipo> {
-    if (!c.canUpdate) return emptyList()
+    if (!c.canUpdate || r.loQueDiceSuBanco != null) return emptyList()
     r.depositDecision?.options?.let { deja ->
         return RespuestaDelAnticipo.entries.filter {
             when (it) {
@@ -95,7 +92,7 @@ internal fun PreguntaDelAnticipoPanel(
     val r = state.reservation ?: return
     val pregunta = r.depositQuestion
     val deja = r.depositDecision?.options
-    if (pregunta == null && deja.isNullOrEmpty()) return
+    if (r.loQueDiceSuBanco != null || (pregunta == null && deja.isNullOrEmpty())) return
     val posibles = state.respuestasDelAnticipo
     val destinos = destinosPosibles(r, state.capability)
     val monto = r.montoQueSePregunta
@@ -133,18 +130,15 @@ internal fun PreguntaDelAnticipoPanel(
     // Con la ventana abierta, otro aparato contestó o movió la cita: lo que decía ya no es cierto.
     LaunchedEffect(posibles, sinRegreso, r.startsAt) { porConfirmar = null }
     var siVino by remember(r.id, r.status) { mutableStateOf(false) }
-    var toques by remember { mutableIntStateOf(0) }
-    val cuentaToques = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques++ }
-    }
+    val toques = remember { mutableIntStateOf(0) }
     val decidiendo = destinos.isNotEmpty() && !(siVino && posibles.isNotEmpty())
     // Lo que se VE: el segundo toque de «Sí vino» no cae en «Todavía no le cobramos», que ahí marca la llegada sin confirmar.
-    val libre = yaSeAsentaron(if (decidiendo) destinos else posibles, state.pendingAction != null, toques) && isOnline && !ocupada
+    val libre = yaSeAsentaron(if (decidiendo) destinos else posibles, state.pendingAction != null, toques.intValue) && isOnline && !ocupada
 
     if (decidiendo) {
         // Nada marcado de antes: si cambia la cita o lo que se puede contestar, se vuelve a elegir.
         var elegido by remember(r.id, r.status, destinos) { mutableStateOf<DestinoDelDeposito?>(null) }
-        PendingPanel(r.queHacemosConSuDinero, lines = emptyList(), modifier = cuentaToques) {
+        PendingPanel(r.queHacemosConSuDinero, lines = emptyList(), modifier = Modifier.cuenta(toques)) {
             if (puedeDecidir(r, state.capability)) {
                 DestinoDelDepositoOpciones(r, destinos, elegido, onElegir = { elegido = it }, enabled = libre)
                 PrimaryButton(
@@ -167,7 +161,7 @@ internal fun PreguntaDelAnticipoPanel(
     // Una mesa sin servicio no tiene cuenta que abrir con él descontado: lo descuenta quien cobra.
     val loDescuentaLaCaja = deja != null && "NOT_CHARGED" !in deja && pregunta?.orderWithoutDeposit == null &&
         (r.porLlegar || r.status == ReservationStatus.CHECKED_IN)
-    PendingPanel("${r.palabraConMayuscula} sin usar${monto?.let { ": $it" }.orEmpty()} · ¿Qué pasó en la caja?", lines = emptyList(), modifier = cuentaToques) {
+    PendingPanel("${r.palabraConMayuscula} sin usar${monto?.let { ": $it" }.orEmpty()} · ¿Qué pasó en la caja?", lines = emptyList(), modifier = Modifier.cuenta(toques)) {
         pregunta?.orderWithoutDeposit?.let {
             Text(
                 "Su cuenta ${it.orderNumber} se abrió sin descontar el ${r.palabra}." +
@@ -214,8 +208,16 @@ internal fun PreguntaDelAnticipoPanel(
                 description = antes,
                 onDismiss = { porConfirmar = null },
                 actionButton = {
-                    // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                    PrimaryButton(text = cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, enabled = isOnline, fullWidth = true)
+                    // Se llama igual que el que la abrió y puede salir debajo del dedo.
+                    val yaVenian = remember { mutableIntStateOf(0) }
+                    PrimaryButton(
+                        text = cual.texto,
+                        // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
+                        onClick = { porConfirmar = null; onContestar(cual) },
+                        modifier = Modifier.cuenta(yaVenian),
+                        enabled = yaSeAsentaron(listOf(cual), guardando = false, yaVenian.intValue) && isOnline,
+                        fullWidth = true,
+                    )
                 },
             ) {}
         }

@@ -72,7 +72,7 @@ internal val Reservation.queHacemosConSuDinero: String
 
 /** Viva se decide al cancelarla o al marcar que no vino; si ya llegó, lo que queda es la caja. */
 internal fun destinosPosibles(r: Reservation, c: ReservationsCapability): List<DestinoDelDeposito> =
-    if (r.status != ReservationStatus.NO_SHOW && r.status != ReservationStatus.CANCELLED) {
+    if (r.loQueDiceSuBanco != null || (r.status != ReservationStatus.NO_SHOW && r.status != ReservationStatus.CANCELLED)) {
         emptyList()
     } else {
         r.depositDecision?.options.orEmpty().destinos().filter { it != DestinoDelDeposito.SETTLED || c.canUpdate }

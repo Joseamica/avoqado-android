@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -79,7 +83,8 @@ fun ReservationDetailScreen(
     onClose: () -> Unit,
     onEdit: () -> Unit = {},
     onReschedule: () -> Unit,
-    onCancel: () -> Unit,
+    /** Con la hora que enseña la ficha: la hoja la lee por su cuenta, y si ya es otra no se cancela con la que nadie vio. */
+    onCancel: (startsAt: String) -> Unit,
     formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
     /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
@@ -153,7 +158,7 @@ fun ReservationDetailScreen(
                     },
                     onReschedule = onReschedule,
                     onEdit = onEdit,
-                    onCancel = onCancel,
+                    onCancel = { onCancel(r.startsAt) },
                 )
             }
         },
@@ -288,7 +293,7 @@ fun ReservationDetailScreen(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if (vista.depositStatus == DepositStatus.PAID && vista.refundStatus == null) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
+                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
             actionButton = {
                 // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
@@ -357,7 +362,7 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
  * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
  * gris, para que un segundo toque no caiga en otro.
  *
- * hz:0e9fdf20:D4 · con [toques] (los que han caído ahí) también esperan al SALIR, y cada toque vuelve a empezar la espera. En la CPAD, picando
+ * hz:0e9fdf20:D4 · con [toques] (los que [cuenta] ahí) también esperan al SALIR, y cada toque vuelve a empezar la espera. En la CPAD, picando
  * «Cobrar» con la red lenta, la pregunta del anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
  */
 @Composable
@@ -371,6 +376,11 @@ internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: In
         }
     }
     return !guardando && visibles == asentados
+}
+
+/** Los toques que caen aquí, aunque el botón esté en gris: para [yaSeAsentaron]. */
+internal fun Modifier.cuenta(toques: MutableIntState) = pointerInput(toques) {
+    awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques.intValue++ }
 }
 
 /**

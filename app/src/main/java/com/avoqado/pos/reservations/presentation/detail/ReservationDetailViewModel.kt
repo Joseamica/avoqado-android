@@ -68,6 +68,9 @@ class ReservationDetailViewModel @Inject constructor(
 
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
 
+    /** hz:0e9fdf20:D4 · la hoja de cancelar: la hora que enseñaba la ficha al abrirla. Null en la ficha. */
+    private val horaDeLaFicha: String? = savedStateHandle["startsAt"]
+
     private val _state = MutableStateFlow(ReservationDetailUiState(capability = capabilityProvider.get()))
     val state: StateFlow<ReservationDetailUiState> = _state.asStateFlow()
 
@@ -116,7 +119,7 @@ class ReservationDetailViewModel @Inject constructor(
      */
     private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
         if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) {
-            copy(reservation = nueva, cambioDeHora = cambioDeHora || (reservation != null && nueva.startsAt != reservation.startsAt))
+            copy(reservation = nueva, cambioDeHora = cambioDeHora || nueva.startsAt != (reservation?.startsAt ?: horaDeLaFicha ?: nueva.startsAt))
         } else {
             this
         }
@@ -169,11 +172,12 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     /**
-     * hz:0e9fdf20:D4: con su pago pendiente, el cliente pudo pagar y otra caja abrir su cuenta sin descontarlo, y esta ficha no saberlo. Se
-     * relee al tocar «Cobrar»: false si ya no toca cobrar [cuenta], o si no se pudo leer (y lo dice).
+     * hz:0e9fdf20:D4: con su pago pendiente (o vencida su liga) el cliente pudo pagar y otra caja abrir su cuenta sin descontarlo, y esta ficha
+     * no saberlo. Se relee al tocar «Cobrar»: false si ya no toca cobrar [cuenta], o si no se pudo leer (y lo dice).
      */
     suspend fun sePuedeCobrar(cuenta: CuentaSinCobrar): Boolean {
-        if (_state.value.reservation?.depositStatus != DepositStatus.PENDING) return true
+        val puedeEntrar = _state.value.reservation?.depositStatus.let { it == DepositStatus.PENDING || it == DepositStatus.EXPIRED }
+        if (!puedeEntrar) return true
         val leida = repository.releer(reservationId)
         currentCoroutineContext().ensureActive() // salió de la ficha: ese toque se olvida, sin aviso
         val e = leida.exceptionOrNull()
@@ -239,10 +243,17 @@ class ReservationDetailViewModel @Inject constructor(
         super.onCleared()
     }
 
+    private var sinLeerLaNueva = false
+    private val noPudimosLeerLaNueva get() = "La $cosa cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla."
+
     /** hz:0e9fdf20:D4: la hoja de cancelar se cierra porque la cita cambió de hora. Lo dice la ficha, donde se ve la nueva. */
     fun avisarQueCambioDeHora() {
         val r = _state.value.reservation ?: return
         cerrado = true
+        if (sinLeerLaNueva) {
+            repository.dejarAviso(reservationId, ReservationRepository.Aviso(noPudimosLeerLaNueva, sinRed = true))
+            return
+        }
         val que = if (depositoAlCancelar(r.depositDecision, null).falta) "decir qué hacemos con su dinero" else "cancelarla"
         repository.dejarAviso(reservationId, ReservationRepository.Aviso("La $cosa cambió de hora. Revísala antes de $que.", sinRed = true, r))
     }
@@ -288,6 +299,10 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val r = repository.runAction(reservationId, action, payload)
             val apiError = r.exceptionOrNull() as? ReservationApiException
+            // hz:0e9fdf20:D4: «cambió de hora» se dice ya con la hora nueva a la vista: la lectura general puede tardar 30 s con la de antes.
+            val movida = apiError?.code == "APPOINTMENT_TIME_CHANGED"
+            val conSuHora = if (movida) repository.releer(reservationId).getOrNull() else null
+            sinLeerLaNueva = movida && conSuHora == null
             if (
                 action == ReservationAction.RESCHEDULE &&
                 payload is ReservationRepository.ActionPayload.Reschedule &&
@@ -361,10 +376,12 @@ class ReservationDetailViewModel @Inject constructor(
                         errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
                         error = ServerErrorText.humanize(r.exceptionOrNull()),
                     )
-                    else -> current.copy(
+                    else -> current.conLaMasNueva(conSuHora).copy(
                         pendingAction = null,
-                        cambioDeHora = current.cambioDeHora || apiError?.code == "APPOINTMENT_TIME_CHANGED",
-                        error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
+                        cambioDeHora = current.cambioDeHora || movida,
+                        error = if (sinLeerLaNueva) {
+                            noPudimosLeerLaNueva
+                        } else if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {
                             current.reservation?.takeIf { apiError?.code == "CHECK_IN_UNDO_HAS_PAYMENT" }?.let(::cobraLoQueFalta)
@@ -402,8 +419,9 @@ class ReservationDetailViewModel @Inject constructor(
      * un pago. Null si no es ésa, o si ya no falta nada por cobrar.
      */
     private fun cobraLoQueFalta(r: Reservation): String? = r.unpaidOrder?.takeIf { it.id == r.depositQuestion?.orderWithoutDeposit?.id }?.let {
-        "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Cobra lo que falta ${dondeSeCobra(it.isTableOrder, conMesas)} y luego " +
-            "contesta «${RespuestaDelAnticipo.TODO.texto}»."
+        "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Si falta algo por cobrar, cóbralo " +
+            "${dondeSeCobra(it.isTableOrder, conMesas)}. Después " +
+            (if (_state.value.capability.canCancel) "contesta" else "pide a un gerente que conteste") + " «${RespuestaDelAnticipo.TODO.texto}»."
     }
 
     /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */
