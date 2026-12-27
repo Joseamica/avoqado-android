@@ -4824,6 +4824,32 @@ class PaymentFlowViewModelTest {
         assertSoloQuedaCancelar()
     }
 
+    /** La consulta automática trae el [desenlace] y el toque en «Volver a consultar» llega después: la pantalla que ya se ve se queda. */
+    private fun TestScope.toqueTardioEnVolverAConsultar(desenlace: TerminalPaymentResult) {
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns desenlace
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Undetermined("No pudimos confirmar el cobro.", "req-1"))
+        viewModel.recheckCardCharge(automatica = true)
+        advanceUntilIdle()
+        val visto = viewModel.state.value
+        assertTrue("montaje: $visto", visto is PaymentFlowState.Success || visto is PaymentFlowState.Error)
+
+        viewModel.recheckCardCharge()
+        advanceUntilIdle()
+        assertEquals(visto, viewModel.state.value)
+    }
+
+    /** Volvía a «Seleccionar terminal» con el importe de la parte ya pagada: el cliente podía pagarla otra vez (Codex r3). */
+    @Test
+    fun `P1 D1 un toque tardio en Volver a consultar no quita el cobro aprobado`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Success(paymentId = "pago-1", requestId = "req-1"))
+    }
+
+    @Test
+    fun `D1 un toque tardio en Volver a consultar no quita el aviso de que la cuenta cambio`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-1", cuentaCambio = true))
+    }
+
     private fun carritoDeSaldoPendiente(cents: Int) = CartState(
         items = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents)),
     )

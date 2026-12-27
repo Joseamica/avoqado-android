@@ -9070,7 +9070,8 @@ class PaymentFlowViewModel @Inject constructor(
         val pending = cobroSinConfirmarEnPantalla()
         if (pending == null) {
             // Sin solicitud no hay a quién preguntar: la automática no mueve la pantalla por su cuenta.
-            if (automatica) return
+            // hz:1df30f99:D1: ni un toque tardío, cuando la consulta ya trajo el desenlace: quitaba el cobro aprobado y volvía a ofrecer la terminal.
+            if (automatica || enPantalla == null) return
             // Ya no hay nada pendiente que consultar: consta que no hay cargo vivo.
             if (fromPreviousSale) enterInitialState(currentBaseAmount()) else ofrecerTerminales(total)
             return
