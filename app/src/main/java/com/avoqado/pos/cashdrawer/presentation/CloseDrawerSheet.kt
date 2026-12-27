@@ -291,7 +291,7 @@ fun CloseDrawerSheet(
                     val sospecha = ConteoSospechoso.evaluar(contadoCents() ?: 0, retiros, efectivoCobradoCents, fondoCents())
                     if (sospecha != null) sospechaPendiente = sospecha else confirmar()
                 },
-                enabled = sinRebote && CierreConFondo.puedeCerrar(contadoCents(), conFondo, fondoTecleado(), cerrando),
+                enabled = CierreConFondo.puedeCerrar(contadoCents(), conFondo, fondoTecleado(), cerrando) && sinRebote,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Error,

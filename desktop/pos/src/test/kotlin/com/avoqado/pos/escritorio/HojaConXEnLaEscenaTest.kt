@@ -513,7 +513,7 @@ class HojaConXEnLaEscenaTest {
         val conteo = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo(otro = "113456.78").con(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_500, 20)
         setContent {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 1.3f)) {
-                MaterialTheme {
+                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                     androidx.compose.foundation.layout.Column {
                         ContarEfectivo(conteo, "", onCambiar = {}, onVolver = {}, onUsar = {})
                     }
@@ -524,14 +524,16 @@ class HojaConXEnLaEscenaTest {
         for (importe in listOf("$123,456.78", "$10,000")) { // el total y el de los 20 billetes de $500 (Codex r2 #6)
             val medidas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             onNodeWithText(importe).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
-            assertEquals(false, medidas.single().hasVisualOverflow, "$importe sale cortado")
+            // No `hasVisualOverflow`: compara con todo el ancho que le ofrecieron y dice «cortado» aunque quepa.
+            val medida = medidas.single()
+            assertTrue(medida.lineCount == 1 && medida.multiParagraph.maxIntrinsicWidth <= medida.layoutInput.constraints.maxWidth, "$importe sale cortado")
         }
         assertTrue(onNodeWithText("Usar este total").getUnclippedBoundsInRoot().bottom.value <= 640f, "el botón quedó fuera")
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f) = setContent {
         CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides true) {
-            MaterialTheme {
+            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                 androidx.compose.foundation.layout.Column {
                     ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
                 }
@@ -586,5 +588,23 @@ class HojaConXEnLaEscenaTest {
         campo.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
         val ancho = campo.getUnclippedBoundsInRoot().let { it.right.value - it.left.value } - 8f // el aire de los lados
         assertTrue(medidas.single().multiParagraph.maxIntrinsicWidth <= ancho, "1234 mide ${medidas.single().multiParagraph.maxIntrinsicWidth} y caben $ancho")
+    }
+
+    /** Codex r3 #1: con un clic de verdad, 16 quedaba en 6; y al volver a un renglón, 4 y luego 5 es 5, no 45. */
+    @Test
+    fun `con un clic la cantidad se reemplaza y no pierde cifras`() = runDesktopComposeUiTest(1280, 800) {
+        val cien = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_100
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(cien, 4))
+        contador(conteo)
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithContentDescription("Billetes de $100").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $100").performTextInput("1")
+        mainClock.advanceTimeBy(200)
+        onNodeWithContentDescription("Billetes de $100").performTextInput("6")
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(16, conteo.value.cantidad(cien))
     }
 }

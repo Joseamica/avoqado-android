@@ -258,7 +258,7 @@ private fun Renglones(
                     cantidad = n,
                     nombre = nombre,
                     modifier = Modifier
-                        .width(48.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) // cuatro cifras caben también con letra grande
+                        .width(54.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) // cuatro cifras caben también con letra grande
                         .focusRequester(campos[pieza.ordinal])
                         .focusProperties { next = campos[pieza.ordinal + 1] },
                 ) { nueva -> onCambiar { it.con(pieza, nueva) } }
@@ -418,7 +418,6 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
     val spacing = AvoqadoTheme.spacing
     val fondo = MaterialTheme.colorScheme.inverseSurface
     val tinta = MaterialTheme.colorScheme.inverseOnSurface
-    val total = ConteoSospechoso.pesos(totalCents)
     // Si no caben lado a lado (letra grande en un teléfono), el botón pasa abajo: el total nunca se corta.
     FlowRow(
         modifier = Modifier
@@ -434,10 +433,8 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
         Column(modifier = Modifier.align(Alignment.CenterVertically).padding(end = spacing.md)) {
             Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
             Text(
-                text = total,
+                text = ConteoSospechoso.pesos(totalCents),
                 style = MaterialTheme.typography.displaySmall,
-                // «$12,345.67» cabe a su tamaño; de ahí en adelante se achica para medir lo mismo.
-                fontSize = MaterialTheme.typography.displaySmall.fontSize * (10f / total.length).coerceAtMost(1f),
                 fontWeight = FontWeight.Bold,
                 color = tinta,
                 maxLines = 1,
