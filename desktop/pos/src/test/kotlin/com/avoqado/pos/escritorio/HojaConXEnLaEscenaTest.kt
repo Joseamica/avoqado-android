@@ -571,6 +571,15 @@ class HojaConXEnLaEscenaTest {
             campo.performTextInput(encima)
             hay(encima.toInt())
         }
+        // Visto en una tableta: al tocar «16» el cursor caía en medio y borrar quitaba el 1.
+        con(16)
+        onNodeWithContentDescription("Billetes de $200").performClick()
+        waitForIdle()
+        campo.performClick()
+        waitForIdle()
+        campo.performKeyInput { pressKey(Key.Backspace) }
+        campo.performTextInput("5")
+        hay(15)
         con(4) // al volver con el teclado se sigue desde el final: borrar quita la última cifra
         onNodeWithContentDescription("Billetes de $200").performClick()
         waitForIdle()
