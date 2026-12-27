@@ -36,9 +36,12 @@ class ReagendarSinRedTest {
     @Before fun s() { Dispatchers.setMain(dispatcher) }
     @After fun t() { Dispatchers.resetMain() }
 
+    private val yaLaMovieron = MutableSharedFlow<Pair<String, ReservationRepository.YaLaMovieronException>>()
+
     private fun vm(repo: ReservationRepository) = run {
         io.mockk.every { repo.tomarAviso(any()) } returns null
         io.mockk.every { repo.avisosDeHojas } returns MutableSharedFlow()
+        io.mockk.every { repo.yaLaMovieron } returns yaLaMovieron
     }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { ReservationsCapability(true, true, true, true) },
@@ -162,6 +165,51 @@ class ReagendarSinRedTest {
         assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, v.state.value.error)
         assertEquals(true, v.state.value.errorSinRed)
         assertEquals("enseña la reserva releída, no la de antes", ahora, v.state.value.reservation)
+    }
+
+    /** hz:4088e050:D6. */
+    @Test
+    fun `ya la habian movido - lo dice en gris, ensena la de hoy y avisa a la hoja`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        every { repo.changes } returns MutableSharedFlow()
+        coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
+        val hoy = cita().copy(startsAt = "2026-11-20T16:15:00.000Z", endsAt = "2026-11-20T17:15:00.000Z", updatedAt = "2026-11-19T00:00:00.000Z")
+        val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
+        coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
+            Result.failure(ReservationRepository.YaLaMovieronException(texto, horarioDeHoy = com.avoqado.pos.reservations.data.HorarioDeHoy(hoy.startsAt, hoy.endsAt, hoy.updatedAt)))
+
+        val v = vm(repo)
+        advanceUntilIdle()
+        v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
+        advanceUntilIdle()
+
+        assertEquals(texto, v.state.value.error)
+        assertEquals(listOf(true, true), listOf(v.state.value.errorSinRed, v.state.value.yaLaMovieron))
+        assertEquals(hoy, v.state.value.reservation)
+
+        // El siguiente intento empieza de cero: si vuelve a pasar, la hoja se entera otra vez.
+        coEvery { repo.runAction("r1", any(), any()) } returns Result.success(hoy)
+        v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
+        advanceUntilIdle()
+        assertEquals(false, v.state.value.yaLaMovieron)
+    }
+
+    /** Codex r4 #7: la hoja ya enseñaba las 10:15 y, sin poder releer, la ficha de atrás seguía en las 10:00. */
+    @Test
+    fun `la ficha de atras tambien ensena el horario de hoy, sin aviso y sin volver a pedirla`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        every { repo.changes } returns MutableSharedFlow()
+        coEvery { repo.fetchOne("r1", any()) } returnsMany listOf(Result.success(cita()), Result.failure(java.net.ConnectException("sin red")))
+        val v = vm(repo)
+        advanceUntilIdle()
+        val de = { hora: String -> ReservationRepository.YaLaMovieronException("Ya la habían movido", horarioDeHoy = com.avoqado.pos.reservations.data.HorarioDeHoy("2026-11-20T$hora:15:00.000Z", "2026-11-20T$hora:45:00.000Z", "2026-11-19T00:00:00.000Z")) }
+
+        yaLaMovieron.emit("otra" to de("20"))
+        yaLaMovieron.emit("r1" to de("16"))
+        advanceUntilIdle()
+
+        assertEquals("2026-11-20T16:15:00.000Z", v.state.value.reservation?.startsAt)
+        assertEquals(null, v.state.value.error)
     }
 
     @Test

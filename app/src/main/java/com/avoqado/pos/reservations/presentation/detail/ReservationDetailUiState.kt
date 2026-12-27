@@ -22,6 +22,8 @@ data class ReservationDetailUiState(
      * nunca en rojo.
      */
     val errorSinRed: Boolean = false,
+    /** hz:4088e050:D6, con [error]: otra persona la movió mientras se reagendaba. La hoja regresa al horario de hoy. */
+    val yaLaMovieron: Boolean = false,
     val justCompletedAction: ReservationAction? = null,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
     val cuentaCancelada: String? = null,
