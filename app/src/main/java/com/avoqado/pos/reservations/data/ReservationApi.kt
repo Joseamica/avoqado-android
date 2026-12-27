@@ -363,6 +363,8 @@ class ReservationApiException(
     val required: String? = null,
     /** ¿El SERVIDOR ofrece el PIN de gerente para ese permiso? Lo mismo que lee `ForbiddenInterceptor`. */
     val overridable: Boolean = false,
+    /** hz:4088e050:D6: inicio y fin que tiene hoy la reserva, en el 409 APPOINTMENT_TIME_CHANGED. */
+    val horarioDeHoy: Pair<String, String>? = null,
 ) : Exception(message)
 
 /** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
@@ -388,6 +390,11 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull
             ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
+        horarioDeHoy = details?.let { d ->
+            val inicio = (d["startsAt"] as? JsonPrimitive)?.contentOrNull
+            val fin = (d["endsAt"] as? JsonPrimitive)?.contentOrNull
+            if (inicio != null && fin != null) inicio to fin else null
+        },
         existing = (details?.get("existing") as? JsonObject)?.let { e ->
             val id = e["id"]?.jsonPrimitive?.contentOrNull
             val folio = e["confirmationCode"]?.jsonPrimitive?.contentOrNull

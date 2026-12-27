@@ -66,10 +66,11 @@ fun RescheduleSheet(
     var partio by remember { mutableStateOf<Reservation?>(null) }
     fun elige(nuevo: Horario) {
         if (elegido == null) partio = reservation
+        viewModel.consumeError() // era de la hora anterior
         elegido = nuevo
     }
     val horario = elegido ?: reservation?.horario(venueTimezone)
-    val isValid = horario != null && horario.minutos in 1..horario.tope
+    val isValid = horario != null && horario.minutos > 0
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
     val cambio = horario != reservation?.horario(venueTimezone)
 
@@ -146,8 +147,7 @@ fun RescheduleSheet(
                 // Si el envío falla (sin red o «no sabemos si se guardó»: D6), el aviso se pinta DENTRO de
                 // la confirmación de pantalla completa: si no, quedaba tapado y se volvía a tocar (Codex r2 #1). No se cierra:
                 // se conservan el canal y el mensaje que se escribieron (Codex r3 #3).
-                // El de «ya la habían movido» se queda en la hoja: aquí ya se eligió otra vez (hz:4088e050:D6).
-                aviso = state.error.takeUnless { state.yaLaMovieron },
+                aviso = state.error,
                 avisoSinRed = state.errorSinRed,
                 sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
                 onConfirm = { channel, message ->
@@ -240,11 +240,7 @@ fun RescheduleSheet(
             }
             if (horario != null && !isValid) {
                 Spacer(Modifier.padding(4.dp))
-                Text(
-                    if (horario.minutos <= 0) "La hora de fin debe ser posterior a la hora de inicio"
-                    else "La ${viewModel.cosa} puede durar hasta ${enHoras(horario.tope)}",
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Text("La hora de fin debe ser posterior a la hora de inicio", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.padding(12.dp))
             Button(
@@ -262,9 +258,6 @@ fun RescheduleSheet(
     }
 }
 
-private fun enHoras(minutos: Long): String =
-    listOfNotNull("${minutos / 60} h".takeIf { minutos >= 60 }, "${minutos % 60} min".takeIf { minutos % 60 > 0 }).joinToString(" ")
-
 private enum class TimeSlot { START, END }
 
 /** En la hora del negocio. Guarda la duración y no el fin: el fin se mueve con el inicio y puede caer al día siguiente. */
@@ -274,6 +267,7 @@ private data class Horario(
     val zona: String,
     /** El de la reserva: la noche que se atrasa el reloj, la 1:30 pasa dos veces, y se queda en la suya. */
     val desfase: ZoneOffset,
+    /** Hasta cuánto se entiende que un fin más temprano es del día siguiente. Cuánto puede durar lo dice el SERVIDOR (cambia con el negocio). */
     val tope: Long = maxOf(8 * 60L, minutos),
 ) {
     fun enSuZona(hora: LocalDateTime): ZonedDateTime = VenueTimeZone.fromLocalDateTime(hora, zona, desfase)
@@ -288,7 +282,7 @@ private data class Horario(
         return if (minutos > 0) movido else movido.terminaA(fin.toLocalTime())
     }
 
-    /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope] del SERVIDOR: 8 h, o lo que ya duraba. */
+    /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope]: 8 h, o lo que ya duraba. */
     fun terminaA(hora: LocalTime): Horario {
         fun hasta(dia: Long) = Duration.between(
             enSuZona(inicio),

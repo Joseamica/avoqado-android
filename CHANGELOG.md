@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Fixed
+- **Ya se puede alargar o acortar una sola cita al reagendar (ANDROID y WINDOWS, hz:4088e050:D3).** En un negocio que agenda por profesionista el
+  «Fin» salía apagado. Ahora se elige, el SERVIDOR revisa que la profesionista esté libre y el precio no cambia. Necesita el SERVIDOR que ya
+  recibe la duración: con uno anterior, la cita conserva la suya. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Si otra persona ya había movido la reserva, reagendar no la regresa (ANDROID y WINDOWS, hz:4088e050:D6).** Con la hoja o el calendario
+  atrasados se guardaba encima sin avisar. Ahora dice «Ya la habían movido: ahora es…», no guarda nada y enseña el horario de hoy. También al
+  arrastrarla. Pasar una cita a otro día en la vista de Semana conserva lo que dura el día en que cambia el reloj. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Al apuntar una reserva, cada mesa dice para cuántas personas es y si está ocupada (ANDROID y WINDOWS, hz:dfe25992:D27).** Salían todas iguales y
   RECEPCIÓN se enteraba al guardar. Ahora primero van las libres donde cabe el grupo y al final, en gris, las que otra reserva necesita a esa hora
   («Mesa 5 · Ocupada»), que se pueden elegir con aviso. Sin red lo dice y no marca ninguna. «Editar» manda sólo lo que cambió: ya no regresa la mesa

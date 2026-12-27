@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -152,9 +154,8 @@ class ReservationRepository @Inject constructor(
         val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
         val rechazo = r.exceptionOrNull() as? ReservationApiException
         return when {
-            action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" -> Result.failure(
-                YaLaMovieronException(rechazo.message, withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(reservationId) }?.getOrNull()),
-            )
+            action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" ->
+                Result.failure(YaLaMovieronException(rechazo.message, horarioDeHoy = rechazo.horarioDeHoy))
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
@@ -181,7 +182,7 @@ class ReservationRepository @Inject constructor(
         return when {
             releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->
                 Result.failure(AvisoConReserva(REAGENDADA_PERO_CANCELADA, releida))
-            !enElNuevoHorario -> Result.failure(AvisoConReserva(NO_QUEDO_EN_ESE_HORARIO, releida))
+            !enElNuevoHorario -> Result.failure(YaLaMovieronException(NO_QUEDO_EN_ESE_HORARIO, releida))
             else -> r
         }
     }
@@ -414,8 +415,17 @@ class ReservationRepository @Inject constructor(
     /** El SERVIDOR dijo que ya estaba así (`outcome = already`): no se cambió nada y no se repiten efectos (la comanda). */
     class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
 
-    /** hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba. No se guardó nada: se elige otra vez, desde el de hoy. */
-    class YaLaMovieronException(message: String, current: Reservation?) : AvisoConReserva(message, current)
+    /**
+     * hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba: se elige otra vez, desde el de hoy. [horarioDeHoy] (inicio y
+     * fin) viene en el mismo «no» del SERVIDOR, así que se enseña aunque ya no se pueda releer.
+     */
+    class YaLaMovieronException(message: String, current: Reservation? = null, private val horarioDeHoy: Pair<String, String>? = null) :
+        AvisoConReserva(message, current) {
+        fun comoEsta(enPantalla: Reservation?): Reservation? =
+            current ?: horarioDeHoy?.let { (inicio, fin) ->
+                enPantalla?.copy(startsAt = inicio, endsAt = fin, duration = Duration.between(Instant.parse(inicio), Instant.parse(fin)).toMinutes().toInt())
+            }
+    }
 
     /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
     class UnknownOutcomeException(message: String, current: Reservation? = null) : AvisoConReserva(message, current)

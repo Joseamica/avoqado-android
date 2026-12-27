@@ -59,6 +59,7 @@ class ReagendarConSuHoraTest {
         every { state } returns estado
         every { overCapacityConfirmation } returns MutableStateFlow(null)
         every { cosa } returns "reserva"
+        every { consumeError() } answers { estado.update { it.copy(error = null, errorSinRed = false) } }
     }
 
     private fun llega(reserva: Reservation) = estado.update { it.copy(isLoading = false, reservation = reserva) }
@@ -115,13 +116,23 @@ class ReagendarConSuHoraTest {
         assertManda("2026-12-27T01:00:00Z", "2026-12-27T02:30:00Z", minutos = 90)
     }
 
+    /** Codex r1 #10: el tope no es el mismo en todos los negocios (con agenda por profesionista cabe más de 8 h): lo dice el SERVIDOR. */
     @Test
-    fun `mas de lo que acepta el SERVIDOR no deja continuar y dice cuanto cabe`() {
+    fun `una cita de todo el dia se manda, y si no cabe lo dice el SERVIDOR`() {
         abrir(sabado.copy(startsAt = "2026-12-26T14:00:00.000Z", endsAt = "2026-12-26T15:00:00.000Z")) // 08:00 a 09:00
         eligeHora("Inicio", 1)
         eligeHora("Fin", 11) // 01:00 a 11:00
-        rule.onNodeWithText("La reserva puede durar hasta 8 h").assertExists()
-        rule.onNodeWithText("Continuar").assertIsNotEnabled()
+        assertManda("2026-12-26T07:00:00Z", "2026-12-26T17:00:00Z", minutos = 600)
+    }
+
+    /** En la tablet, el 26-dic: al elegir otra hora, la confirmación seguía diciendo el error de la hora anterior. */
+    @Test
+    fun `elegir otra hora quita el error de la anterior`() {
+        abrir()
+        eligeHora("Fin", 10)
+        estado.update { it.copy(error = "El profesionista no está disponible en ese horario") }
+        eligeHora("Fin", 9)
+        rule.onNodeWithText("El profesionista no está disponible en ese horario").assertDoesNotExist()
     }
 
     private fun assertDice(dia: Int, inicio: String, fin: String) {
@@ -232,7 +243,7 @@ class ReagendarConSuHoraTest {
 
         eligeHora("Fin", 9)
         rule.onNodeWithText("Continuar").performClick()
-        rule.onAllNodesWithText("Ya la habían movido", substring = true).assertCountEquals(1) // en la hoja; en la confirmación ya no
+        rule.onNodeWithText("Ya la habían movido", substring = true).assertDoesNotExist() // ya se eligió otra vez
         rule.onNode(hasText("Reprogramar reserva") and hasClickAction()).performClick()
         val segundo = mandados().last()
         assertEquals(hoy.startsAt to hoy.endsAt, segundo.expectedStartsAt to segundo.expectedEndsAt)

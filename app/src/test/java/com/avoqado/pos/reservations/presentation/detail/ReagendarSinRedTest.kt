@@ -173,7 +173,7 @@ class ReagendarSinRedTest {
         val hoy = cita().copy(startsAt = "2026-11-20T16:15:00.000Z", endsAt = "2026-11-20T17:15:00.000Z")
         val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(ReservationRepository.YaLaMovieronException(texto, hoy))
+            Result.failure(ReservationRepository.YaLaMovieronException(texto, horarioDeHoy = hoy.startsAt to hoy.endsAt))
 
         val v = vm(repo)
         advanceUntilIdle()

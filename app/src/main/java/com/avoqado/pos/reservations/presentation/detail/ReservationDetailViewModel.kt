@@ -251,7 +251,10 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
-                    aviso != null -> current.conLaMasNueva((aviso as? ReservationRepository.AvisoConReserva)?.current).copy(
+                    aviso != null -> current.conLaMasNueva(
+                        (aviso as? ReservationRepository.YaLaMovieronException)?.comoEsta(current.reservation)
+                            ?: (aviso as? ReservationRepository.AvisoConReserva)?.current,
+                    ).copy(
                         pendingAction = null,
                         errorSinRed = true,
                         error = aviso.message,

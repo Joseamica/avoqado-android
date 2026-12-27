@@ -533,16 +533,18 @@ class ReservasSoloConInternetTest {
         val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", expectedEndsAt = "2026-11-20T17:00:00.000Z")
         val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
         coEvery { api.reschedule("r1", any(), any()) } returns
-            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED"))
-        val hoy = reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-20T16:15:00.000Z")
-        coEvery { api.releer("r1") } returns Result.success(hoy)
+            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = "2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z"))
 
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, visto).exceptionOrNull()
 
         coVerify { api.reschedule("r1", match { it.expectedStartsAt == visto.expectedStartsAt && it.expectedEndsAt == visto.expectedEndsAt }, any()) }
         assertTrue("$e", e is ReservationRepository.YaLaMovieronException)
         assertEquals(texto, e!!.message)
-        assertSame(hoy, (e as ReservationRepository.AvisoConReserva).current)
+        // Codex r1 #4: sin otra petición, que podía fallar y dejar la ficha con la hora vieja.
+        coVerify(exactly = 0) { api.releer(any()) }
+        val deHoy = (e as ReservationRepository.YaLaMovieronException).comoEsta(reserva(ReservationStatus.CONFIRMED))
+        assertEquals("2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z", deHoy?.startsAt to deHoy?.endsAt)
+        assertEquals(90, deHoy?.duration) // la ficha la enseña
     }
 
     @Test
@@ -567,7 +569,8 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
-        assertTrue(e is ReservationRepository.AvisoConReserva)
+        // Codex r1 #5: igual que el 409, cierra la confirmación, que todavía propone la hora de antes.
+        assertTrue(e is ReservationRepository.YaLaMovieronException)
         assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 
