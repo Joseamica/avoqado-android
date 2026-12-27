@@ -578,10 +578,11 @@ class ReservationDetailViewModelTest {
         }
 
     @Test
-    fun `Codex A4 6 - el aviso de una hoja cerrada llega a la ficha abierta sin volver a pedirla a la red`() = runTest(dispatcher) {
+    fun `Codex A4 6 - el aviso de una hoja cerrada llega a la ficha abierta aunque la red no conteste`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.releer("r1") } returns Result.failure(java.net.SocketTimeoutException("timeout"))
         val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
         val vm = buildVm(repo, avisosDeHojas = avisos)
         advanceUntilIdle()
@@ -595,6 +596,26 @@ class ReservationDetailViewModelTest {
         assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
         assertEquals(ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
         coVerify(exactly = 1) { repo.fetchOne("r1") }
+    }
+
+    /** Codex, caja r8 #2: volvió a entrar mientras contestaba, y otra caja cobró el resto: con la misma fecha, seguía «Cobrar $200». */
+    @Test
+    fun `P1 al llegar el aviso con la ficha abierta, su cuenta queda como esta ahora`() = runTest(dispatcher) {
+        val conDeuda = yaLlego.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        val repo = repoCon(conDeuda)
+        coEvery { repo.releer("r1") } returns Result.success(yaLlego)
+        val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+        val vm = buildVm(repo, avisosDeHojas = avisos)
+        advanceUntilIdle()
+        assertEquals("o1", vm.state.value.cuentaSinCobrar?.id)
+        every { repo.tomarAviso("r1") } returnsMany
+            listOf(ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, reserva = yaLlego), null)
+
+        avisos.tryEmit("r1")
+        advanceUntilIdle()
+
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
+        assertNull(vm.state.value.cuentaSinCobrar)
     }
 
     /** Cobrar el resto en otra caja no mueve la fecha de la reserva: la copia del aviso, con la misma, regresaba «Falta cobrar $200». */

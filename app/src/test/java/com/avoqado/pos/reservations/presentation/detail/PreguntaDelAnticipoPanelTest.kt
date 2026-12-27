@@ -183,19 +183,22 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNodeWithText(seAbrio).assertExists()
     }
 
-    /** hz:0e9fdf20:D4: el SERVIDOR no dejó deshacer la llegada porque esa cuenta ya tiene un pago. */
-    @Test fun `su cuenta ya tiene un pago - en vez de deshacer dice donde cobrar lo que falta y que contestar`() {
+    /**
+     * hz:0e9fdf20:D4: el SERVIDOR no dejó deshacer la llegada porque esa cuenta ya tiene un pago. No le sugiere «Le cobramos todo»: si ya le
+     * regresaron una parte en Transacciones, el cliente recibiría dos veces su anticipo (Codex, caja r8 #1).
+     */
+    @Test fun `su cuenta ya tiene un pago - en vez de deshacer dice donde cobrar lo que falta, sin elegirle la respuesta`() {
         val yaTiene = "Su cuenta RES-77 se abrió sin descontar el anticipo. Ya tiene un pago y su llegada ya no se puede deshacer"
         val r = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
         estado.update { it.copy(noSeDeshace = "o1") }
         pintar(r)
-        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta «Le cobramos todo»").assertExists()
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta aquí qué pasó").assertExists()
 
         ficha(r.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000, isTableOrder = true)))
-        rule.onNodeWithText("$yaTiene: cobra lo que falta en Mesas, en un aparato que esté en ese modo y contesta «Le cobramos todo»").assertExists()
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Mesas, en un aparato que esté en ese modo y contesta aquí qué pasó").assertExists()
         // Otra caja terminó de cobrarla.
         ficha(r.copy(unpaidOrder = null))
-        rule.onNodeWithText("$yaTiene: contesta «Le cobramos todo»").assertExists()
+        rule.onNodeWithText("$yaTiene: contesta aquí qué pasó").assertExists()
         // Quien no puede devolver no tiene esa respuesta: abajo se lo manda con un gerente.
         ficha(r)
         estado.update { it.copy(capability = todo.copy(canCancel = false)) }
