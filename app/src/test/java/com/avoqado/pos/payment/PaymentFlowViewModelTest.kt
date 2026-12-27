@@ -4767,6 +4767,111 @@ class PaymentFlowViewModelTest {
         }
     }
 
+    // MARK: - hz:1df30f99:D1 · una parte de la mesa manda lo que faltaba según la mesa
+
+    private fun verificaParteDeLaMesa(veces: Int, importe: Int, faltaba: Int?) = coVerify(exactly = veces) {
+        terminalPaymentService.sendPaymentToTerminal(
+            terminalId = "t1", amountCents = importe, tipCents = any(), rating = any(), orderId = "orden-de-la-mesa",
+            processedByStaffId = any(), customerId = any(), deLaBandeja = any(), expectedBalanceBeforeCents = null,
+            expectedRemainingCents = faltaba,
+        )
+    }
+
+    private fun TestScope.cobrarParteDeLaMesa(
+        mesa: com.avoqado.pos.tables.data.TableSession.Active,
+        respuesta: TerminalPaymentResult = TerminalPaymentResult.Error("Terminal offline"),
+    ) {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns respuesta
+        sesionDeMesa.start(mesa)
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+    }
+
+    /**
+     * Otra caja bajó la cuenta con «Partes iguales» abierto: sin lo que vio la pantalla, el SERVIDOR aceptaba la parte de antes y el
+     * cliente pagaba de más. Va la cuenta ENTERA que vio la mesa, no la parte, y «Reintentar» manda la misma.
+     */
+    @Test
+    fun `P1 D1 Partes iguales de una mesa manda la parte como importe y la cuenta entera como lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 15000, faltaba = 30000)
+
+        viewModel.retry()
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        verificaParteDeLaMesa(veces = 2, importe = 15000, faltaba = 30000)
+    }
+
+    @Test
+    fun `P1 D1 Otro importe de una mesa tambien manda lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 12000)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 12000, faltaba = 30000)
+    }
+
+    private val cambioDeLaCuenta = "La cuenta M-1 cambió mientras se cobraba: ahora falta \$90.00. No se cobró la tarjeta."
+
+    private fun assertSoloQuedaCancelar() {
+        val error = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(cambioDeLaCuenta, error.message)
+        assertTrue("ese importe ya no se vuelve a mandar", error.sinReintentar)
+        viewModel.retry()
+        assertEquals("«Reintentar» no hace nada", error, viewModel.state.value)
+    }
+
+    /** Si la cuenta volvía a subir, «Reintentar» cobraba la parte que ya se había rechazado. */
+    @Test
+    fun `D1 si la cuenta de la mesa cambio solo se puede cancelar`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-412", noSeCreo = true, cuentaCambio = true))
+        assertSoloQuedaCancelar()
+    }
+
+    /** La respuesta del rechazo se perdió y la consulta la trajo: antes volvía al selector de terminales sin decir nada. */
+    @Test
+    fun `D1 el aviso de que la cuenta cambio sale aunque se pierda la respuesta`() = runTest {
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns
+            TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-1", cuentaCambio = true)
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Undetermined("No pudimos confirmar el cobro.", "req-1"))
+        assertTrue(viewModel.state.value is PaymentFlowState.Undetermined)
+
+        viewModel.recheckCardCharge(automatica = true)
+        advanceUntilIdle()
+        assertSoloQuedaCancelar()
+    }
+
+    /** La consulta automática trae el [desenlace] y el toque en «Volver a consultar» llega después: la pantalla que ya se ve se queda. */
+    private fun TestScope.toqueTardioEnVolverAConsultar(desenlace: TerminalPaymentResult) {
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns desenlace
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Undetermined("No pudimos confirmar el cobro.", "req-1"))
+        viewModel.recheckCardCharge(automatica = true)
+        advanceUntilIdle()
+        val visto = viewModel.state.value
+        assertTrue("montaje: $visto", visto is PaymentFlowState.Success || visto is PaymentFlowState.Error)
+
+        viewModel.recheckCardCharge()
+        advanceUntilIdle()
+        assertEquals(visto, viewModel.state.value)
+    }
+
+    /** Volvía a «Seleccionar terminal» con el importe de la parte ya pagada: el cliente podía pagarla otra vez (Codex r3). */
+    @Test
+    fun `P1 D1 un toque tardio en Volver a consultar no quita el cobro aprobado`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Success(paymentId = "pago-1", requestId = "req-1"))
+    }
+
+    @Test
+    fun `D1 un toque tardio en Volver a consultar no quita el aviso de que la cuenta cambio`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-1", cuentaCambio = true))
+    }
+
     private fun carritoDeSaldoPendiente(cents: Int) = CartState(
         items = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents)),
     )
