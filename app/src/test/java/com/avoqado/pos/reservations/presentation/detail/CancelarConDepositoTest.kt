@@ -238,6 +238,7 @@ class CancelarConDepositoTest {
         coEvery { api.releer("r1") } returns Result.success(leida)
         coEvery { api.cancel("r1", capture(mandados), any()) } coAnswers { contesta() }
         val deLaFicha = modelo()
+        coEvery { api.get("r1", any(), any()) } returns Result.success(leida) // la hoja lee después que la ficha
         val deLaHoja = modelo(r.startsAt)
         rule.setContent {
             AvoqadoTheme {
@@ -563,6 +564,7 @@ class CancelarConDepositoTest {
         cambia(alNoVenir.copy(depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
         boton(NO_VINO.texto).performScrollTo().performClick()
         rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(1_100)
         botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
     }
