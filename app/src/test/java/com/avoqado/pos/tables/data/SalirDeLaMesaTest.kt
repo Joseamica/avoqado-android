@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA
 import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
 import com.avoqado.pos.tables.domain.CARGO_EN_CAMINO
 import com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO
@@ -55,11 +56,13 @@ class SalirDeLaMesaTest {
         /** Lo que pasa mientras se lee la cola, y en cuanto una fila quedó escrita (con su id). */
         var alLeerLaCola: () -> Unit = {}
         var alEncolar: (String) -> Unit = {}
+        var alBuscarSuSeparacion: () -> Unit = {}
+        val canjes = mutableListOf<RedeemPointsRequest>()
 
         private val outbox = mockk<SyncOutbox>(relaxed = true).also { o ->
             every { o.deviceId } returns "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
             coEvery { o.trabajoEnCamino(any(), any()) } returns false
-            coEvery { o.separacionEnCamino(any(), any()) } returns false
+            coEvery { o.separacionEnCamino(any(), any()) } answers { alBuscarSuSeparacion(); false }
             coEvery { o.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
             coEvery { o.filasSinResolverDeLaOrden(any(), any()) } answers { alLeerLaCola(); enCola.toList() }
             coEvery { o.anotarHechoEnLinea(any(), any(), any()) } returns Unit
@@ -88,7 +91,7 @@ class SalirDeLaMesaTest {
             coEvery { api.removeOrderDiscount(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.removeServiceCharge(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.applyOrderCoupon(venue, any(), any()) } coAnswers { atiende(); ok }
-            coEvery { api.redeemLoyaltyPoints(venue, any(), any()) } coAnswers { atiende(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
+            coEvery { api.redeemLoyaltyPoints(venue, any(), any()) } coAnswers { canjes += thirdArg<RedeemPointsRequest>(); atiende(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
             coEvery { api.compWholeOrderEsperando(venue, any(), any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.applyServiceCharge(venue, any(), any(), any(), any()) } coAnswers { atiende(); ok }
         }
@@ -400,6 +403,61 @@ class SalirDeLaMesaTest {
             tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = porMesas) { throw sinRespuesta }
             assertTrue(a.intent, m.encolados.isEmpty())
             assertEquals(a.intent, noSeSabe, m.avisos())
+        }
+    }
+
+    /** Codex r2 #2: el envío ya no se corta al salir. Si entra otra persona antes de que salga, se iría con la sesión de ella. */
+    @Test fun `solo en linea - entra otra persona antes de que salga la peticion - no se manda a su nombre`() = runTest {
+        for (a in soloEnLinea.dropLast(2)) { // las dos con PIN ya llevan el sello de quien tocó
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            m.alBuscarSuSeparacion = { m.sesion.sincronizarContexto("beto", venue) }
+            assertTrue(a.intent, a.toca(m.repo, venue, "orden-1").isFailure)
+            assertEquals(a.intent, 0, m.peticiones)
+            assertEquals(a.dijoQueNo(ENTRO_OTRA_PERSONA), m.avisos())
+        }
+    }
+
+    /**
+     * Codex r2 #1: el canje entró, se perdió la respuesta y el MESERO, con la cuenta ya releída, toca «Canjear» otra vez. Sale el MISMO canje con su
+     * llave: el SERVIDOR contesta cómo quedó el primero y no gasta más puntos.
+     */
+    @Test fun `puntos - sin respuesta, el siguiente toque pregunta por ese canje y no hace otro`() = runTest {
+        suspend fun Mundo.canjea(puntos: Int, version: Int) = repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", puntos, puntos / 100.0, version)
+        val intermediario: () -> Unit = { throw http(429, "Too many requests") }
+        for (seFue in listOf<() -> Unit>({ throw sinRespuesta }, { throw http(500, "Error") }, intermediario)) {
+            val m = Mundo()
+            m.contesta = { seFue() }
+            assertTrue(m.canjea(500, 3).isFailure)
+            assertTrue(m.canjea(200, 4).isFailure) // sigue sin saberse
+            m.contesta = { throw http(403, "Sin permiso") } // la puerta no dice nada del primero
+            assertTrue(m.canjea(200, 4).isFailure)
+            m.contesta = {}
+            assertTrue(m.canjea(200, 4).isSuccess)
+            assertEquals("cuatro veces el mismo", 1, m.canjes.toSet().size)
+            assertEquals(500 to 3, m.canjes.first().let { it.points to it.expectedVersion })
+            assertTrue(m.canjea(200, 4).isSuccess) // ya se supo: éste es otro
+            assertEquals(200 to 4, m.canjes.last().let { it.points to it.expectedVersion })
+            assertEquals(2, m.canjes.map { it.httpOperation!!.id }.toSet().size)
+        }
+    }
+
+    @Test fun `puntos - lo que ya se sabe, lo de otra persona o una recompensa quitada no se repite`() = runTest {
+        suspend fun Mundo.canjea(clienta: String = "lupita") = repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", clienta, 500, 5.0, 3)
+        val conRecibo = retrofit2.HttpException(retrofit2.Response.error<Any>(409, """{"message":"La cuenta cambió","code":"LOYALTY_OFFER_CHANGED","httpOperation":{"outcome":"REJECTED"}}""".toResponseBody()))
+        for ((que, entre) in listOf<Pair<String, suspend (Mundo) -> Unit>>(
+            "el SERVIDOR dijo que no" to { m -> m.contesta = { throw conRecibo }; m.canjea() },
+            "entró otra persona" to { m -> m.contesta = { throw sinRespuesta }; m.canjea(); m.sesion.sincronizarContexto("beto", venue) },
+            "se quitó la recompensa" to { m -> m.contesta = { throw sinRespuesta }; m.canjea(); m.contesta = {}; m.repo.removeOrderDiscount(venue, "orden-1", "od1") },
+            "era de otra clienta" to { m -> m.contesta = { throw sinRespuesta }; m.canjea("ana") },
+            "sin permiso y nada pendiente" to { m -> m.contesta = { throw http(403, "Sin permiso") }; m.canjea() },
+        )) {
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            entre(m)
+            m.contesta = {}
+            assertTrue(que, m.canjea().isSuccess)
+            assertEquals(que, 2, m.canjes.map { it.httpOperation!!.id }.toSet().size)
         }
     }
 

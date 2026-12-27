@@ -174,6 +174,8 @@ class TableServiceRepository @Inject constructor(
         val enCamino = try { syncOutbox.separacionEnCamino(venueId, orderId) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
         if (enCamino) throw if (admiteCola) PorLaCola() else IllegalStateException(com.avoqado.pos.tables.domain.ESPERA_A_QUE_SE_SINCRONICE)
+        // hz:4df35876:D1: el envío sigue vivo al salir de la mesa. Si mientras se leía la cola entró otra persona, saldría con la sesión de ella.
+        currentCoroutineContext()[FilaDeLaCola]?.let { if (it.quien != quienToca()) throw IllegalStateException(com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA) }
     }
 
     /**
@@ -1203,7 +1205,7 @@ class TableServiceRepository @Inject constructor(
         venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
         /** D39: el canje sube la versión: el de una respuesta perdida no se vuelve a canjear con la cuenta de antes. Mesas, desde hz:4df35876:D1. */
         expectedVersion: Int? = null,
-        /** D39 r10: el intento del canje (Pedidos; Mesas, todavía no). Viaja como la llave del SERVIDOR si el aparato tiene identidad UUID. */
+        /** D39 r10: el intento del canje. Viaja como la llave del SERVIDOR si el aparato tiene identidad UUID. */
         operationId: String? = null,
     ): Result<RedeemPointsData> = runCatching {
         detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
@@ -1213,7 +1215,8 @@ class TableServiceRepository @Inject constructor(
                 ?: error("Respuesta del canje sin datos")
         } catch (e: retrofit2.HttpException) {
             if (e.code() !in 400..499) throw e
-            throw canjeRechazadoDe(runCatching { e.response()?.errorBody()?.string() }.getOrNull(), conLlave = llave != null)
+            val transitorio = com.avoqado.pos.payment.data.OrderRepository.esTransitorio(e)
+            throw canjeRechazadoDe(runCatching { e.response()?.errorBody()?.string() }.getOrNull(), conLlave = llave != null, transitorio = transitorio)
         }
     }.onFailure { Log.e(TAG, "❌ redeemLoyaltyPoints failed: ${it.message}") }
 
@@ -1472,21 +1475,23 @@ class TableServiceRepository @Inject constructor(
      */
     private suspend fun <T> aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String,
         enCamino: String = com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO, siNo: String,
+        /** La mesa que se tocó, por si su cuenta ya no está en el plano (la cobró otra caja). */ etiqueta: String? = null,
         envio: suspend (quien: Pair<Long, String?>, eraLocal: Boolean) -> Result<T>): Result<T> {
         val quien = quienToca()
         val eraLocal = esIdLocal(orderId)
-        val mesa = _tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
-            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) + ": " } }.orEmpty()
+        val mesa = (_tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
+            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) } }
+            ?: etiqueta ?: tableSession.current()?.takeIf { orderId in it.idsDeLaOrden }?.etiqueta)?.let { "$it: " }.orEmpty()
         val gesto = Triple(venueId, orderId, id)
         if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
-        val fila = FilaDeLaCola()
+        val fila = FilaDeLaCola(quien)
         val resultado = try {
             withContext(kotlinx.coroutines.NonCancellable + fila) { envio(quien, eraLocal) }
         } finally { enElAire.remove(gesto) }
         val e = resultado.exceptionOrNull()
         val aviso = when {
             // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN), o la contestó un intermediario: no se sabe si se hizo.
-            e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar() ||
+            e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar() || e is CanjeRechazado && e.transitorio ||
                 e is retrofit2.HttpException && com.avoqado.pos.payment.data.OrderRepository.esTransitorio(e)) ->
                 com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR to AvisosDeMesa.Tipo.NEUTRAL
             e != null -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
@@ -1505,13 +1510,13 @@ class TableServiceRepository @Inject constructor(
     fun hayAlgoEnElAire(venueId: String, ids: Set<String>): Boolean = enElAire.any { it.first == venueId && it.second in ids }
 
     /** hz:4df35876:D1: lo que va sólo en línea a propósito (nunca a la cola) también termina y dice qué pasó si el MESERO sale de la mesa. */
-    private suspend fun soloEnLinea(venueId: String, orderId: String, id: String, siNo: String, envio: suspend () -> Unit): Result<Unit> =
-        aunqueSalgaDeLaMesa(venueId, orderId, id, siNo = siNo) { _, _ ->
+    private suspend fun soloEnLinea(venueId: String, orderId: String, id: String, siNo: String, etiqueta: String? = null, envio: suspend () -> Unit): Result<Unit> =
+        aunqueSalgaDeLaMesa(venueId, orderId, id, siNo = siNo, etiqueta = etiqueta) { _, _ ->
             runCatching { detrasDeSuSeparacion(venueId, orderId, admiteCola = false); envio() }.onFailure { Log.e(TAG, "❌ $siNo: ${it.message}") }
         }
 
-    /** La fila de la cola donde quedó lo que manda [aunqueSalgaDeLaMesa]: su aviso se quita cuando ELLA se resuelve, no cuando la cola se vacía. */
-    private class FilaDeLaCola(@Volatile var id: String? = null) : kotlin.coroutines.AbstractCoroutineContextElement(FilaDeLaCola) {
+    /** La fila de la cola donde quedó lo que manda [aunqueSalgaDeLaMesa]: su aviso se quita cuando ELLA se resuelve, no cuando la cola se vacía. [quien] = quién tocó. */
+    private class FilaDeLaCola(val quien: Pair<Long, String?>, @Volatile var id: String? = null) : kotlin.coroutines.AbstractCoroutineContextElement(FilaDeLaCola) {
         companion object Key : kotlin.coroutines.CoroutineContext.Key<FilaDeLaCola>
     }
     private suspend fun quedoEnLaFila(id: String) { currentCoroutineContext()[FilaDeLaCola]?.id = id }
@@ -1624,7 +1629,10 @@ class TableServiceRepository @Inject constructor(
 
     /** Quita un descuento aplicado de la cuenta. */
     suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> =
-        soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") { apiService.removeOrderDiscount(venueId, orderId, orderDiscountId) }
+        soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") {
+            apiService.removeOrderDiscount(venueId, orderId, orderDiscountId)
+            canjesSinRespuesta.remove(venueId to orderId) // pudo ser esa recompensa: el siguiente canje ya es otro
+        }
 
     /**
      * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
@@ -1688,8 +1696,8 @@ class TableServiceRepository @Inject constructor(
     }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
-    suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> =
-        soloEnLinea(venueId, orderId, "ITEM $itemId", "No se pudo dar de cortesía") { apiService.compOrderItem(venueId, orderId, itemId, CompItemRequest(reason)) }
+    suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String, etiqueta: String? = null): Result<Unit> =
+        soloEnLinea(venueId, orderId, "ITEM $itemId", "No se pudo dar de cortesía", etiqueta) { apiService.compOrderItem(venueId, orderId, itemId, CompItemRequest(reason)) }
 
     /** «Anular producto»: quita UN renglón enviado. Sólo en línea, como la cortesía (no se encola). Devuelve la versión nueva. */
     suspend fun voidItem(venueId: String, orderId: String, itemId: String, reason: String, version: Int? = null): Result<Int?> = runCatching {
@@ -1701,11 +1709,32 @@ class TableServiceRepository @Inject constructor(
     suspend fun voidItemDeLaMesa(venueId: String, orderId: String, itemId: String, reason: String): Result<Int?> =
         aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ -> voidItem(venueId, orderId, itemId, reason) }
 
-    /** El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda». */
+    private class CanjeMandado(val quien: Pair<Long, String?>, val customerId: String, val points: Int, val monto: Double, val version: Int?,
+        val llave: String = java.util.UUID.randomUUID().toString())
+
+    /** El canje de cada cuenta (sucursal, cuenta) del que no se sabe si entró, tal cual se mandó. */
+    private val canjesSinRespuesta = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, CanjeMandado>()
+
+    /**
+     * El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda».
+     *
+     * Con uno de esta cuenta sin respuesta, el siguiente toque manda ÉSE, con su llave (como «Reintentar el canje» de Pedidos): el SERVIDOR contesta
+     * cómo quedó y no gasta puntos dos veces. El de otra persona (su llave es suya) o el de otra clienta no se repite.
+     */
     suspend fun redeemLoyaltyPointsDeLaMesa(venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
         /** La de la cuenta que enseñó la ventana. */ version: Int? = null): Result<RedeemPointsData> =
-        aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { _, _ ->
-            redeemLoyaltyPoints(venueId, orderId, customerId, points, expectedDiscountAmount, version)
+        aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { quien, _ ->
+            val cual = venueId to orderId
+            val enDuda = canjesSinRespuesta[cual]?.takeIf { it.quien == quien && it.customerId == customerId }
+            val canje = enDuda ?: CanjeMandado(quien, customerId, points, expectedDiscountAmount, version)
+            redeemLoyaltyPoints(venueId, orderId, canje.customerId, canje.points, canje.monto, canje.version, canje.llave).also { r ->
+                val e = r.exceptionOrNull()
+                when {
+                    // Un «no» sin recibo es de la puerta (permiso, plan): dice de este envío, no del que se quedó sin respuesta.
+                    e == null || e is CanjeRechazado && !e.transitorio && (e.definitivo || enDuda == null) -> canjesSinRespuesta.remove(cual)
+                    e is CanjeRechazado || e is java.io.IOException || e is retrofit2.HttpException -> canjesSinRespuesta[cual] = canje
+                }
+            }
         }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */

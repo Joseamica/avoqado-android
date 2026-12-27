@@ -856,7 +856,7 @@ data class RedeemPointsRequest(
     val expectedVersion: Int? = null,
     /**
      * D39 r10 (founder, «Sí, de raíz»): la llave del canje, una por intento y la misma en cada reenvío. El SERVIDOR guarda su recibo: un
-     * reenvío espera al primero y recibe SU desenlace, nunca un rechazo que no dice si entró. Sin llave (Mesas) la llave NO viaja: el
+     * reenvío espera al primero y recibe SU desenlace, nunca un rechazo que no dice si entró. Sin llave (un aparato sin identidad UUID) NO viaja: el
      * SERVIDOR rechaza un `httpOperation: null` (`parseHttpOperation`).
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -890,19 +890,21 @@ const val LOYALTY_OFFER_CHANGED = "LOYALTY_OFFER_CHANGED"
  * el que trae el recibo del SERVIDOR (`httpOperation.outcome = REJECTED`): un 4xx de la puerta (permiso, plan) antes de la llave no dice
  * nada del primer envío, que pudo entrar.
  */
-class CanjeRechazado(val code: String?, override val message: String, val definitivo: Boolean = true, val conLlave: Boolean = false) : Exception(message) {
+class CanjeRechazado(val code: String?, override val message: String, val definitivo: Boolean = true, val conLlave: Boolean = false,
+    /** Lo contestó un intermediario (408, 429, su HTML), no nuestra API: no se sabe si se hizo (Mesas, hz:4df35876:D1). */
+    val transitorio: Boolean = false) : Exception(message) {
     val ofertaCambio: Boolean get() = code == LOYALTY_OFFER_CHANGED
 }
 
 private val jsonDelRechazo = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
 /** PURA: el cuerpo de un rechazo del canje → su código y mensaje (vacíos si no se puede leer). */
-fun canjeRechazadoDe(cuerpo: String?, conLlave: Boolean = false): CanjeRechazado {
+fun canjeRechazadoDe(cuerpo: String?, conLlave: Boolean = false, transitorio: Boolean = false): CanjeRechazado {
     val raiz = runCatching { cuerpo?.let { jsonDelRechazo.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject } }.getOrNull()
     fun texto(o: kotlinx.serialization.json.JsonObject?, llave: String) =
         (o?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     val recibo = texto(raiz?.get("httpOperation") as? kotlinx.serialization.json.JsonObject, "outcome") == "REJECTED"
-    return CanjeRechazado(texto(raiz, "code"), texto(raiz, "message").orEmpty(), definitivo = !conLlave || recibo, conLlave = conLlave)
+    return CanjeRechazado(texto(raiz, "code"), texto(raiz, "message").orEmpty(), definitivo = !conLlave || recibo, conLlave = conLlave, transitorio = transitorio)
 }
 
 // MARK: - Cobros por servicio (propina automática por grupo, descorche…)

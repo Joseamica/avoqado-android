@@ -1109,6 +1109,7 @@ class TableOrderViewModel @Inject constructor(
     /** «La cuenta cambió: revisa los puntos.» tras un 409 del candado de la oferta; null = nada que avisar. Va antes de los `init`: [decirLoPendiente]
      *  corre al nacer la pantalla. */
     private val _avisoDelCanje = MutableStateFlow<String?>(null)
+    private val lectorDeLaVentana = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
     val avisoDelCanje: StateFlow<String?> = _avisoDelCanje.asStateFlow()
 
     /** Lo que falta por leer de ESTA cuenta: se tocó antes de salir y volver a entrar, o se tapó con otro mensaje o con otra cuenta. */
@@ -3411,7 +3412,7 @@ class TableOrderViewModel @Inject constructor(
         _recompensasAbiertas.value = false
         if (_avisoDelCanje.value == null) return
         _avisoDelCanje.value = null
-        if (_actionMessage.value == null) lector.seLeyo() // lo leyó en la ventana; con otro mensaje encima, el lector dice ése
+        lectorDeLaVentana.seLeyo()
         decirLoPendiente()
     }
 
@@ -3430,7 +3431,8 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("canjear puntos")) return
         val customerId = _check.value?.customerId ?: return
-        val version = _lectura.value?.takeIf { it.orderId == session.orderId }?.version
+        // Sin la lectura de ESTA cuenta (acaba de cambiar en otro aparato) no hay oferta: la ventana ya dice «Leyendo los puntos del cliente…».
+        val version = (_lectura.value.paraLaCuenta(_check.value) ?: return).version
         cerrarRecompensas()
         viewModelScope.gesto {
             mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPointsDeLaMesa(vId, session.orderId, customerId, points, montoMostrado, version) } }.fold(
@@ -3447,7 +3449,7 @@ class TableOrderViewModel @Inject constructor(
                     if (e is com.avoqado.pos.tables.data.CanjeRechazado && e.ofertaCambio) {
                         _avisoDelCanje.value = "La cuenta cambió: revisa los puntos."
                         _recompensasAbiertas.value = true
-                        lector.seDice(lector.mios()) // lo dice la ventana; si la mesa se está cerrando y no se alcanza a leer, el plano
+                        lectorDeLaVentana.seDice(lectorDeLaVentana.mios()) // si la mesa se está cerrando y no se alcanza a leer, lo dice el plano
                     } else {
                         showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo canjear los puntos"), hint = e.dineroSinSubir)
                     }

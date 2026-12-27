@@ -237,7 +237,7 @@ class TableOrderAvisoSinRedTest {
     @Test
     fun `D28 cortesia de UN articulo con PIN que pierde la respuesta - gris, no la cruz roja, y relee la cuenta`() = runTest {
         enLinea.value = true
-        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        coEvery { repository.compItem(any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
         val s = vm()
         relecturaSinRed()
         advanceUntilIdle()
@@ -253,7 +253,7 @@ class TableOrderAvisoSinRedTest {
     @Test
     fun `D28 cortesia de UN articulo que falla sin la marca - rojo con su texto, como hoy`() = runTest {
         enLinea.value = true
-        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(IllegalStateException("El artículo ya es cortesía")) }
+        coEvery { repository.compItem(any(), any(), any(), any(), any()) } answers { Result.failure(IllegalStateException("El artículo ya es cortesía")) }
         val s = vm()
         relecturaSinRed()
         advanceUntilIdle()

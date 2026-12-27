@@ -68,7 +68,7 @@ class AnularProductoEnviadoTest {
         vm.voidSentItem("line", "El cliente cambió de parecer"); advanceUntilIdle()
 
         coVerify(exactly = 1) { repo.voidItemDeLaMesa("a", "o", "line", "El cliente cambió de parecer") }
-        coVerify(exactly = 0) { repo.compItem(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.compItem(any(), any(), any(), any(), any()) }
         assertEquals(9, session.current()?.version)
         assertEquals("Producto cancelado — El cliente cambió de parecer", vm.actionMessage.value)
         assertFalse(vm.actionIsError.value)

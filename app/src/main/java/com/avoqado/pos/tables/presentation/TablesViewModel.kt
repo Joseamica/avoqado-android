@@ -1034,7 +1034,7 @@ class TablesViewModel @Inject constructor(
         viewModelScope.gesto {
             _actionState.value = TableActionState.Working
             motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@gesto }
-            mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
+            mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason, table.etiqueta) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
                     enSuHoja(table, TableActionState.Success("Producto de cortesía — $reason"))

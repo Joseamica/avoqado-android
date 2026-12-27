@@ -622,8 +622,8 @@ class CortesiaYCargoConPinTest {
             advanceUntilIdle()
             when {
                 fallo == null || cual == "otra cuenta" -> sinAvisos(caso)
-                fallo is IOException -> avisoGris(caso, NO_SE_PUDO_CONFIRMAR)
-                else -> { assertEquals(caso, "${boton.siNo}: La cuenta ya tiene un pago", vm.actionMessage.value); assertTrue(caso, vm.actionIsError.value) }
+                fallo is IOException -> avisoGris(caso, "Mesa 5: $NO_SE_PUDO_CONFIRMAR")
+                else -> { assertEquals(caso, "Mesa 5: ${boton.siNo}: La cuenta ya tiene un pago", vm.actionMessage.value); assertTrue(caso, vm.actionIsError.value) }
             }
             assertEquals("$caso: ni el plano", planos, m.planos)
             assertFalse("$caso: ni relee la otra cuenta", deJuan.id in m.lecturas)
