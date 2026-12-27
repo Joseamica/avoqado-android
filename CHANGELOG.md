@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
+  si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
+  tableta se cerraba sin leerse. Ahora sus botones esperan un segundo y sólo se cierra con un botón, la ✕ o Atrás. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo

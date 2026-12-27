@@ -8,13 +8,17 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -431,5 +435,52 @@ class PaqueteAlInscribirTest {
         val antes = lecturas
         soloInscribir()
         assertEquals(antes + 1, lecturas)
+    }
+
+    // hz:0e9fdf20:D22: quien pica con la red lenta no aprieta lo que sale debajo del dedo: apartaba otro lugar y descontaba otra clase.
+
+    @Test fun `P1 la ventana recien salida no toma los toques que ya venian`() {
+        for ((pregunta, boton) in listOf(
+            YaSeConto("Ya tiene lugar en esta clase.", aMano = false) to "Agregar otro lugar",
+            YaSeConto("¿Fue por esta clase?", aMano = true) to "No, usar su paquete",
+        )) {
+            val antes = pedidas.size
+            val respuesta: suspend () -> Result<ClassSessionAttendee> = {
+                if (pedidas.size == antes + 1) Result.failure(pregunta) else Result.success(ClassSessionAttendee(id = "r2"))
+            }
+            if (antes == 0) abrir(respuesta = respuesta) else { contesta = respuesta; abrirHoja() }
+            soloInscribir()
+            repeat(12) {
+                compose.onNodeWithText(boton).performClick()
+                compose.mainClock.advanceTimeBy(350)
+            }
+            assertEquals(boton, antes + 1, pedidas.size)
+
+            compose.mainClock.advanceTimeBy(1_100)
+            compose.onNodeWithText(boton).performClick()
+            compose.waitForIdle()
+            assertEquals(boton, true, pedidas.last().addAnother)
+            assertEquals(boton, antes + 2, pedidas.size)
+        }
+    }
+
+    /** En un teléfono, el «+» de la tercera queda debajo de «Agregar otro lugar»; en una tableta, justo afuera de la ventana. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 en un telefono, picar el mas no aparta otro lugar`() = picarElMasDeLaTercera()
+    @Test fun `P1 en una tableta, picar el mas no cierra la ventana sin leerse`() = picarElMasDeLaTercera()
+
+    private fun picarElMasDeLaTercera() {
+        clientas = (1..8).map { ana.copy(id = "c$it", firstName = "Ana$it") }
+        clase = clase.copy(acceptsPackages = true)
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase, con su paquete «8 clases».", aMano = false))
+        val mas = compose.onAllNodesWithContentDescription("Solo inscribir")[2]
+        val dedo = mas.fetchSemanticsNode().boundsInWindow.center
+        mas.tocar()
+        repeat(12) {
+            compose.onNode(isDialog()).performTouchInput { click(dedo) }
+            compose.mainClock.advanceTimeBy(350)
+        }
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        seLee("Ana3 G. ya estaba en esta clase")
     }
 }

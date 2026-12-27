@@ -95,7 +95,9 @@ import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetai
 import com.avoqado.pos.reservations.presentation.detail.BotonYaQuieto
 import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
+import com.avoqado.pos.reservations.presentation.detail.cuenta
 import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
+import com.avoqado.pos.reservations.presentation.detail.yaSeAsentaron
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -388,7 +390,12 @@ private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
     }
 }
 
-/** hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido». */
+/**
+ * hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido».
+ *
+ * hz:0e9fdf20:D22: sale mientras siguen picando «+» con la red lenta. En un teléfono el dedo cae en «Agregar otro lugar» (apartaba otro lugar y
+ * descontaba otra clase) y en una tableta, afuera (la cerraba sin leerse): los botones esperan un segundo y tocar afuera no la cierra.
+ */
 @Composable
 private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
     val sinCaja = aviso.principal.cobra && !puedeCobrar
@@ -397,11 +404,14 @@ private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean
         title = aviso.titulo,
         description = aviso.texto,
         onDismiss = onCerrar,
+        dismissOnClickOutside = false,
         actionButton = {
-            Column(Modifier.fillMaxWidth()) {
-                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, fullWidth = true)
+            val toques = remember { mutableIntStateOf(0) }
+            val quietos = yaSeAsentaron(listOf(aviso), guardando = false, toques.intValue)
+            Column(Modifier.cuenta(toques).fillMaxWidth()) {
+                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = quietos, fullWidth = true)
                 aviso.otro?.takeUnless { sinCaja }?.let { otro ->
-                    TextButton(onClick = { onBoton(otro) }, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
+                    TextButton(onClick = { onBoton(otro) }, enabled = quietos, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
                 }
             }
         },
