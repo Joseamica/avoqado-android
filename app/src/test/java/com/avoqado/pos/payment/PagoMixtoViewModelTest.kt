@@ -373,6 +373,27 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(120_000), vm.state.value)
     }
 
+    /** hz:736a17d8:D1 (Codex r3 #1): la caja dijo «yo pregunto», se cerró y al volver recupera el cobro: con su ticket, sí pregunta. */
+    @Test fun `la tarjeta que liquido con la app cerrada se recupera con su ticket por calificar`() = runTest {
+        simularDiscoDePreparacion()
+        val base = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))!!
+        val numero = base.pagos.single().numero
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, base.copy(
+            numerosAutorizados = listOf(numero), saldoBaseEsperadoCents = 100_000,
+            intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-tarjeta", 100_000, 0, 100_000, operadorId = "staff-1"),
+        ), 0L))
+        coEvery { terminal.consultarEstado("k-tarjeta", "venue-1", any()) } returns ConsultaDeEstado(
+            ChargeStatusProbe.Known("COMPLETED", inProgress = false, paymentId = "p-1", orderId = "orden-1", terminalId = "terminal-1", receiptAccessKey = "tk"),
+            sinRespuesta = false,
+        )
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true, detalle = cuenta(pagado = 100_000, falta = 0, pagos = listOf(
+            OrderDetailPayment(id = "p-1", amount = 1000.0, status = "COMPLETED", method = "CREDIT_CARD"))))
+        runCurrent()
+
+        assertEquals("tk", (vm.state.value as PaymentFlowState.Success).receiptAccessKey)
+    }
+
     // Opción B (founder, 29-nov): al finalizar dos efectivos juntos, un cambio por pago («$100 a quien pagó $400 con $500»).
     @Test fun `PREPARAR Finalizar con dos efectivos ensena el cambio de cada uno`() = runTest {
         simularDiscoDePreparacion()

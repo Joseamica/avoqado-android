@@ -3572,6 +3572,7 @@ class PaymentFlowViewModel @Inject constructor(
         fun sigue(): Boolean = _state.value === leyendo && preparacionDeMesa.value === foto &&
             secureStorage.generacion == sesion && sigueLaAperturaMixta(apertura, generacion, contexto)
         var rechazado: String? = null
+        var llaveDelTicket: String? = null
         // D6 (Codex r3): el «no se cobró» de la tarjeta llega DESPUÉS de leer la cuenta; esa lectura ya no sirve para cobrar.
         var releerLaCuenta = false
         val id = try {
@@ -3587,7 +3588,7 @@ class PaymentFlowViewModel @Inject constructor(
                     rechazado = (desenlace.outcome as CardChargeOutcome.NotCharged).message
                     releerLaCuenta = true
                 }
-                (desenlace?.outcome as? CardChargeOutcome.Charged)?.paymentId?.takeIf { comprobado }
+                (desenlace?.outcome as? CardChargeOutcome.Charged)?.takeIf { comprobado }?.also { llaveDelTicket = it.receiptAccessKey }?.paymentId
             } else if (forma != null && forma !is FormaPreparadaDeMesa.Tarjeta) {
                 kotlinx.coroutines.withTimeoutOrNull(500) {
                     val pago = (cashPaymentRepository.pagoDelServidor(intento.llave) ?: syncOutbox.pagoDelServidor(intento.llave))
@@ -3635,6 +3636,7 @@ class PaymentFlowViewModel @Inject constructor(
                     changeAmount = pago.cambioCents ?: 0,
                     roundingCents = pago.redondeoCents,
                     paymentId = pago.paymentId,
+                    receiptAccessKey = llaveDelTicket,
                 )
                 // Ya se cobró, se publica el respaldo para leer el recibo de la mesa sin abrir el cajón ni volver a cobrar.
                 val parte = IntentoDeParteMixta(apertura, generacion, contexto, cuenta, null)
