@@ -856,7 +856,7 @@ data class RedeemPointsRequest(
     val expectedVersion: Int? = null,
     /**
      * D39 r10 (founder, «Sí, de raíz»): la llave del canje, una por intento y la misma en cada reenvío. El SERVIDOR guarda su recibo: un
-     * reenvío espera al primero y recibe SU desenlace, nunca un rechazo que no dice si entró. Sin llave (un aparato sin identidad UUID) NO viaja: el
+     * reenvío espera al primero y recibe SU desenlace, nunca un rechazo que no dice si entró. Sin llave (Mesas) la llave NO viaja: el
      * SERVIDOR rechaza un `httpOperation: null` (`parseHttpOperation`).
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)

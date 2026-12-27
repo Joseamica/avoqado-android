@@ -164,7 +164,7 @@ class MesasConPinEnLaRedTest {
         val seis: List<suspend () -> Result<Any?>> = listOf(
             { repo.compItem("v", "o1", "i1", "Cumpleaños") }, { repo.voidItemDeLaMesa("v", "o1", "i1", "Error") },
             { repo.removeOrderDiscount("v", "o1", "od1") }, { repo.removeServiceCharge("v", "o1", "osc1") },
-            { repo.applyOrderCoupon("v", "o1", "CUMPLE20") }, { repo.redeemLoyaltyPointsDeLaMesa("v", "o1", "c1", 100, 10.0) })
+            { repo.applyOrderCoupon("v", "o1", "CUMPLE20") }, { repo.redeemLoyaltyPointsDeLaMesa("v", "o1", "c1", 100, 10.0, 1) })
         val pidePin = json("""{"error":"Forbidden","message":"No","required":"orders:comp","userRole":"WAITER","overridable":true}""", 403)
         responde = { sesion++; pidePin }
         seis.forEach { assertTrue(it().isFailure) }

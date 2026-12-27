@@ -3431,8 +3431,9 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("canjear puntos")) return
         val customerId = _check.value?.customerId ?: return
-        // Sin la lectura de ESTA cuenta (acaba de cambiar en otro aparato) no hay oferta: la ventana ya dice «Leyendo los puntos del cliente…».
-        val version = (_lectura.value.paraLaCuenta(_check.value) ?: return).version
+        // Sin la lectura de ESTA cuenta (acaba de cambiar en otro aparato) no hay oferta: la ventana ya dice «Leyendo los puntos del cliente…». La
+        // versión es lo que impide canjear dos veces sobre la misma cuenta: sin ella no se manda.
+        val version = _lectura.value.paraLaCuenta(_check.value)?.version ?: return
         cerrarRecompensas()
         viewModelScope.gesto {
             mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPointsDeLaMesa(vId, session.orderId, customerId, points, montoMostrado, version) } }.fold(
@@ -3447,6 +3448,7 @@ class TableOrderViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     if (e is com.avoqado.pos.tables.data.CanjeRechazado && e.ofertaCambio) {
+                        if (lector.diceAlgo) borrarMensaje() // la ventana lo va a tapar: se dice al cerrarla
                         _avisoDelCanje.value = "La cuenta cambió: revisa los puntos."
                         _recompensasAbiertas.value = true
                         lectorDeLaVentana.seDice(lectorDeLaVentana.mios()) // si la mesa se está cerrando y no se alcanza a leer, lo dice el plano

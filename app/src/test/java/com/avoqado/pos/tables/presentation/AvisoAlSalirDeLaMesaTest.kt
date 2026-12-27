@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.tables.data.AvisosDeMesa
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetailResponse
@@ -658,6 +659,23 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             if (!seCierra) { mesa.cerrarRecompensas(); runCurrent(); assertNull("ya lo leyó en la ventana", mesa.actionMessage.value) }
             mesa.viewModelScope.cancel()
             assertEquals(if (seCierra) listOf("Mesa 4: No se pudo canjear los puntos: Cambió") else emptyList(), leer(tablet.planoDeMesas()))
+        }
+    }
+
+    /** Codex r3 #4: el «no» de lo que tocó antes ya estaba en la mesa y el 409 abre la ventana encima: atrás nadie lo lee. Se dice al cerrarla. */
+    @Test fun `puntos - la ventana tapa el aviso que ya se decia - se lee al cerrarla`() = runTest {
+        for (seCierra in listOf(false, true)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(soloEnLinea.last())
+            tablet.sesion.avisos.dejar(AvisosDeMesa.Aviso("Mesa 4: No se pudo quitar el descuento: Ya no está", AvisosDeMesa.Tipo.RECHAZO, SUCURSAL, "o1"))
+            esperarHasta("decir el de antes") { mesa.actionMessage.value != null }
+            puerta.complete { throw HttpException(Response.error<Any>(409, """{"message":"Cambió","code":"LOYALTY_OFFER_CHANGED"}""".toResponseBody())) }
+            esperarHasta("abrir la ventana") { mesa.recompensasAbiertas.value && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true } }
+            runCurrent()
+            assertNull("detrás de la ventana no corre su tiempo", mesa.actionMessage.value)
+            if (!seCierra) { mesa.cerrarRecompensas(); assertEquals(listOf("Mesa 4: No se pudo quitar el descuento: Ya no está"), leer(mesa)) }
+            mesa.viewModelScope.cancel()
+            assertEquals(!seCierra, leer(tablet.planoDeMesas()).isEmpty())
         }
     }
 

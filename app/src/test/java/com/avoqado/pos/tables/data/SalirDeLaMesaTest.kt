@@ -120,7 +120,7 @@ class SalirDeLaMesaTest {
         Accion("quitar un descuento", "No se pudo quitar el descuento") { r, v, o -> r.removeOrderDiscount(v, o, "od1") },
         Accion("quitar un cobro por servicio", "No se pudo quitar el cobro") { r, v, o -> r.removeServiceCharge(v, o, "sc1") },
         Accion("cupón", "No se pudo aplicar el cupón") { r, v, o -> r.applyOrderCoupon(v, o, "CUMPLE20") },
-        Accion("puntos", "No se pudo canjear los puntos") { r, v, o -> r.redeemLoyaltyPointsDeLaMesa(v, o, "lupita", 100, 10.0) },
+        Accion("puntos", "No se pudo canjear los puntos") { r, v, o -> r.redeemLoyaltyPointsDeLaMesa(v, o, "lupita", 100, 10.0, 1) },
         Accion("cortesía de la cuenta con PIN", "No se pudo dar la cortesía") { r, v, o -> r.cortesiaEnLinea(v, o, "Cumpleaños", 3, 45_000, "tok", 1) },
         Accion("cobro por servicio con PIN", "No se pudo aplicar el cobro", CARGO_EN_CAMINO) { r, v, o -> r.cargoEnLinea(v, o, "sc1", 4_500, "tok", 1) },
     )
@@ -419,45 +419,17 @@ class SalirDeLaMesaTest {
     }
 
     /**
-     * Codex r2 #1: el canje entró, se perdió la respuesta y el MESERO, con la cuenta ya releída, toca «Canjear» otra vez. Sale el MISMO canje con su
-     * llave: el SERVIDOR contesta cómo quedó el primero y no gasta más puntos.
+     * Codex r2 #1 y r3 #1-#3: el canje se quedó sin respuesta y el MESERO vuelve a tocar «Canjear» con la cuenta ya releída. Sale lo que elige AHORA y
+     * con la versión que está viendo; el intento anterior ni se repite ni cambia sus puntos. Que no entren dos sobre la misma versión lo cuida el SERVIDOR.
      */
-    @Test fun `puntos - sin respuesta, el siguiente toque pregunta por ese canje y no hace otro`() = runTest {
-        suspend fun Mundo.canjea(puntos: Int, version: Int) = repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", puntos, puntos / 100.0, version)
-        val intermediario: () -> Unit = { throw http(429, "Too many requests") }
-        for (seFue in listOf<() -> Unit>({ throw sinRespuesta }, { throw http(500, "Error") }, intermediario)) {
+    @Test fun `puntos - sin respuesta, el siguiente toque manda lo que se elige ahora con la version que se ve`() = runTest {
+        for (seFue in listOf<() -> Unit>({ throw sinRespuesta }, { throw http(500, "Error") }, { throw http(429, "Too many requests") })) {
             val m = Mundo()
             m.contesta = { seFue() }
-            assertTrue(m.canjea(500, 3).isFailure)
-            assertTrue(m.canjea(200, 4).isFailure) // sigue sin saberse
-            m.contesta = { throw http(403, "Sin permiso") } // la puerta no dice nada del primero
-            assertTrue(m.canjea(200, 4).isFailure)
+            assertTrue(m.repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", 500, 5.0, 3).isFailure)
             m.contesta = {}
-            assertTrue(m.canjea(200, 4).isSuccess)
-            assertEquals("cuatro veces el mismo", 1, m.canjes.toSet().size)
-            assertEquals(500 to 3, m.canjes.first().let { it.points to it.expectedVersion })
-            assertTrue(m.canjea(200, 4).isSuccess) // ya se supo: éste es otro
-            assertEquals(200 to 4, m.canjes.last().let { it.points to it.expectedVersion })
-            assertEquals(2, m.canjes.map { it.httpOperation!!.id }.toSet().size)
-        }
-    }
-
-    @Test fun `puntos - lo que ya se sabe, lo de otra persona o una recompensa quitada no se repite`() = runTest {
-        suspend fun Mundo.canjea(clienta: String = "lupita") = repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", clienta, 500, 5.0, 3)
-        val conRecibo = retrofit2.HttpException(retrofit2.Response.error<Any>(409, """{"message":"La cuenta cambió","code":"LOYALTY_OFFER_CHANGED","httpOperation":{"outcome":"REJECTED"}}""".toResponseBody()))
-        for ((que, entre) in listOf<Pair<String, suspend (Mundo) -> Unit>>(
-            "el SERVIDOR dijo que no" to { m -> m.contesta = { throw conRecibo }; m.canjea() },
-            "entró otra persona" to { m -> m.contesta = { throw sinRespuesta }; m.canjea(); m.sesion.sincronizarContexto("beto", venue) },
-            "se quitó la recompensa" to { m -> m.contesta = { throw sinRespuesta }; m.canjea(); m.contesta = {}; m.repo.removeOrderDiscount(venue, "orden-1", "od1") },
-            "era de otra clienta" to { m -> m.contesta = { throw sinRespuesta }; m.canjea("ana") },
-            "sin permiso y nada pendiente" to { m -> m.contesta = { throw http(403, "Sin permiso") }; m.canjea() },
-        )) {
-            val m = Mundo()
-            m.sesion.sincronizarContexto("ana", venue)
-            entre(m)
-            m.contesta = {}
-            assertTrue(que, m.canjea().isSuccess)
-            assertEquals(que, 2, m.canjes.map { it.httpOperation!!.id }.toSet().size)
+            assertTrue(m.repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", 200, 2.0, 4).isSuccess)
+            assertEquals(listOf(RedeemPointsRequest("lupita", 500, 5.0, 3), RedeemPointsRequest("lupita", 200, 2.0, 4)), m.canjes)
         }
     }
 

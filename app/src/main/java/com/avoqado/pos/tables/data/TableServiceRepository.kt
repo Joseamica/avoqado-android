@@ -1205,7 +1205,7 @@ class TableServiceRepository @Inject constructor(
         venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
         /** D39: el canje sube la versión: el de una respuesta perdida no se vuelve a canjear con la cuenta de antes. Mesas, desde hz:4df35876:D1. */
         expectedVersion: Int? = null,
-        /** D39 r10: el intento del canje. Viaja como la llave del SERVIDOR si el aparato tiene identidad UUID. */
+        /** D39 r10: el intento del canje (sólo Pedidos). Viaja como la llave del SERVIDOR si el aparato tiene identidad UUID. */
         operationId: String? = null,
     ): Result<RedeemPointsData> = runCatching {
         detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
@@ -1629,10 +1629,7 @@ class TableServiceRepository @Inject constructor(
 
     /** Quita un descuento aplicado de la cuenta. */
     suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> =
-        soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") {
-            apiService.removeOrderDiscount(venueId, orderId, orderDiscountId)
-            canjesSinRespuesta.remove(venueId to orderId) // pudo ser esa recompensa: el siguiente canje ya es otro
-        }
+        soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") { apiService.removeOrderDiscount(venueId, orderId, orderDiscountId) }
 
     /**
      * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
@@ -1709,32 +1706,16 @@ class TableServiceRepository @Inject constructor(
     suspend fun voidItemDeLaMesa(venueId: String, orderId: String, itemId: String, reason: String): Result<Int?> =
         aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ -> voidItem(venueId, orderId, itemId, reason) }
 
-    private class CanjeMandado(val quien: Pair<Long, String?>, val customerId: String, val points: Int, val monto: Double, val version: Int?,
-        val llave: String = java.util.UUID.randomUUID().toString())
-
-    /** El canje de cada cuenta (sucursal, cuenta) del que no se sabe si entró, tal cual se mandó. */
-    private val canjesSinRespuesta = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, CanjeMandado>()
-
     /**
      * El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda».
      *
-     * Con uno de esta cuenta sin respuesta, el siguiente toque manda ÉSE, con su llave (como «Reintentar el canje» de Pedidos): el SERVIDOR contesta
-     * cómo quedó y no gasta puntos dos veces. El de otra persona (su llave es suya) o el de otra clienta no se repite.
+     * Con la respuesta perdida, otro canje sólo entra sobre la cuenta ya releída, con la primera recompensa y el saldo nuevo a la vista: el SERVIDOR
+     * compara [version]. Por eso no guarda ni repite el intento anterior (Codex r3: repetirlo gastaba puntos que ya nadie había elegido).
      */
     suspend fun redeemLoyaltyPointsDeLaMesa(venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
-        /** La de la cuenta que enseñó la ventana. */ version: Int? = null): Result<RedeemPointsData> =
-        aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { quien, _ ->
-            val cual = venueId to orderId
-            val enDuda = canjesSinRespuesta[cual]?.takeIf { it.quien == quien && it.customerId == customerId }
-            val canje = enDuda ?: CanjeMandado(quien, customerId, points, expectedDiscountAmount, version)
-            redeemLoyaltyPoints(venueId, orderId, canje.customerId, canje.points, canje.monto, canje.version, canje.llave).also { r ->
-                val e = r.exceptionOrNull()
-                when {
-                    // Un «no» sin recibo es de la puerta (permiso, plan): dice de este envío, no del que se quedó sin respuesta.
-                    e == null || e is CanjeRechazado && !e.transitorio && (e.definitivo || enDuda == null) -> canjesSinRespuesta.remove(cual)
-                    e is CanjeRechazado || e is java.io.IOException || e is retrofit2.HttpException -> canjesSinRespuesta[cual] = canje
-                }
-            }
+        /** La de la cuenta que enseñó la ventana. */ version: Int): Result<RedeemPointsData> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { _, _ ->
+            redeemLoyaltyPoints(venueId, orderId, customerId, points, expectedDiscountAmount, version)
         }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
