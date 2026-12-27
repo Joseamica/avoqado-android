@@ -117,7 +117,7 @@ class PlanoSinConfirmarTest {
     }
 
     @Test fun `cortesia de un articulo con PIN que pierde la respuesta - gris y recarga`() = runTest {
-        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        coEvery { repository.compItem(any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
         val subject = vm()
         try {
             subject.compItem(mesa1, "i1", "quemado")

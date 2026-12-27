@@ -288,7 +288,7 @@ class HojaDeLaMesaConAbonosTest {
             subject.bulkAsignar(listOf(mesa), "s-2") { ok, fail, motivo -> dijo += Triple(ok, fail, motivo) }; advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
         assertEquals(listOf(Triple(1, 1, "Mesa 4: $MESA_COBRO_SIN_SINCRONIZAR"), true to "Cuenta movida", Triple(1, 0, null)), dijo)
-        coVerify(exactly = 0) { repository.compItem(any(), any(), any(), any()); repository.compWholeOrder(any(), "o1", any()) }
+        coVerify(exactly = 0) { repository.compItem(any(), any(), any(), any(), any()); repository.compWholeOrder(any(), "o1", any()) }
         coVerify(exactly = 1) { repository.compWholeOrder(venue, "o5", "Error") }
     }
 

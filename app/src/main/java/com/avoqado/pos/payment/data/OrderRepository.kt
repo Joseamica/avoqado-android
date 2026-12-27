@@ -425,6 +425,10 @@ class OrderRepository @Inject constructor(
             return false
         }
 
+        /** [isTransient4xx] de una respuesta de Retrofit. `peek`: quien sigue puede leer el cuerpo otra vez. */
+        fun esTransitorio(e: retrofit2.HttpException): Boolean = isTransient4xx(e.code(), e.response()?.errorBody()?.contentType()?.toString(),
+            e.response()?.headers()?.get("ngrok-error-code"), e.response()?.errorBody()?.source()?.peek()?.readUtf8())
+
         /**
          * Rumbo A (hz:ca384958:D3): cómo se lee la respuesta de la cotización. PURA. 2xx = la cotización (`quote`). 5xx, 429 o lo que
          * contesta un intermediario = sin respuesta («Reintentar»); 502/504 cuentan como sin red. Otro 4xx = el «no» del alta, con su

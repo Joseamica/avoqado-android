@@ -75,7 +75,7 @@ class CuponDeMesaTest {
     private fun revisionDelCupon(): String {
         val cupon = cupon().replace(Regex("""\s+"""), " ")
         val revisa = cupon.indexOf("if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR, " +
-            "CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch")
+            "CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@gesto")
         assertTrue("el cupón sale sin revisar la cuenta", revisa in 0 until cupon.indexOf("repository.applyOrderCoupon("))
         return fuente("TableOrderViewModel.kt").substringAfter("private suspend fun cuentaSinPendientes(").substringBefore("\n    }\n")
     }

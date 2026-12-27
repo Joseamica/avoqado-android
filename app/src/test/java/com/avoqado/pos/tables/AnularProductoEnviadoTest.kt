@@ -60,15 +60,15 @@ class AnularProductoEnviadoTest {
     @After fun cleanup() { vm.viewModelScope.cancel() }
 
     @Test fun anulaElRenglonConSuMotivoYGuardaLaVersionDelServidor() = runTest {
-        coEvery { repo.voidItem("a", "o", "line", "El cliente cambió de parecer") } returns Result.success(9)
+        coEvery { repo.voidItemDeLaMesa("a", "o", "line", "El cliente cambió de parecer") } returns Result.success(9)
         // La relectura de después no trae versión: la que queda es la que devolvió la anulación.
         coEvery { repo.getOrderDetail(any(), any()) } returnsMany listOf(Result.success(detalle), Result.success(detalle.copy(version = null, items = detalle.items.drop(1))))
         vm.loadCheck(); advanceUntilIdle()
 
         vm.voidSentItem("line", "El cliente cambió de parecer"); advanceUntilIdle()
 
-        coVerify(exactly = 1) { repo.voidItem("a", "o", "line", "El cliente cambió de parecer") }
-        coVerify(exactly = 0) { repo.compItem(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repo.voidItemDeLaMesa("a", "o", "line", "El cliente cambió de parecer") }
+        coVerify(exactly = 0) { repo.compItem(any(), any(), any(), any(), any()) }
         assertEquals(9, session.current()?.version)
         assertEquals("Producto cancelado — El cliente cambió de parecer", vm.actionMessage.value)
         assertFalse(vm.actionIsError.value)
@@ -81,7 +81,7 @@ class AnularProductoEnviadoTest {
 
         vm.voidSentItem("line", "Error de entrada"); advanceUntilIdle()
 
-        coVerify(exactly = 0) { repo.voidItem(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.voidItemDeLaMesa(any(), any(), any(), any()) }
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any()) }
         assertEquals("Sin conexión — cancelar un producto enviado necesita internet; se habilita al volver la señal", vm.mensajeSinRed.value)
         assertFalse(vm.actionIsError.value)
@@ -90,7 +90,7 @@ class AnularProductoEnviadoTest {
     @Test fun elRechazoDelServidorSeDiceTalCual() = runTest {
         val cuerpo = """{"success":false,"message":"Es el único producto de la cuenta. Para quitarlo usa «Cancelar cuenta», o manda primero lo que lo reemplaza y luego cancélalo.","code":"ORDER_ITEM_VOID_LAST_ITEM"}"""
         val http = retrofit2.HttpException(retrofit2.Response.error<Any>(400, cuerpo.toResponseBody("application/json".toMediaTypeOrNull())))
-        coEvery { repo.voidItem(any(), any(), any(), any()) } returns Result.failure(http)
+        coEvery { repo.voidItemDeLaMesa(any(), any(), any(), any()) } returns Result.failure(http)
         vm.loadCheck(); advanceUntilIdle()
 
         vm.voidSentItem("line", "Error de entrada"); advanceUntilIdle()
@@ -102,7 +102,7 @@ class AnularProductoEnviadoTest {
 
     @Test fun sinRespuestaDelServidorNoDiceQueNoSeAnulo() = runTest {
         // Codex r1 #9: el aparato creía tener red y la llamada se cortó: no se sabe si el SERVIDOR lo anuló.
-        coEvery { repo.voidItem(any(), any(), any(), any()) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+        coEvery { repo.voidItemDeLaMesa(any(), any(), any(), any()) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
         vm.loadCheck(); advanceUntilIdle()
 
         vm.voidSentItem("line", "Error de entrada"); advanceUntilIdle()
@@ -115,7 +115,7 @@ class AnularProductoEnviadoTest {
     @Test fun un504DelIntermediarioTampocoDiceQueNoSeAnulo() = runTest {
         // Codex r4 #5: el SERVIDOR pudo guardarlo y el intermediario contestó 504: gris «no supimos», nunca rojo.
         val http = retrofit2.HttpException(retrofit2.Response.error<Any>(504, "".toResponseBody("text/plain".toMediaTypeOrNull())))
-        coEvery { repo.voidItem(any(), any(), any(), any()) } returns Result.failure(http)
+        coEvery { repo.voidItemDeLaMesa(any(), any(), any(), any()) } returns Result.failure(http)
         vm.loadCheck(); advanceUntilIdle()
 
         vm.voidSentItem("line", "Error de entrada"); advanceUntilIdle()
