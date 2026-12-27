@@ -46,6 +46,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import java.time.temporal.ChronoUnit
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -62,18 +63,18 @@ fun RescheduleSheet(
     val reservation = state.reservation
 
     // Mientras no se toque nada es el horario de la reserva (null si aún no llega); lo elegido no lo pisa una recarga.
-    var elegido by remember { mutableStateOf<Horario?>(null) }
-    // hz:4088e050:D6: la reserva de la que partió lo elegido. El SERVIDOR no guarda si alguien ya le cambió el horario.
-    var partio by remember { mutableStateOf<Reservation?>(null) }
+    // hz:4088e050:D6: va junto con la reserva como se veía al elegir. Una sola foto: es la que se enseña como «Original» y la que se manda como
+    // lo que se veía (el SERVIDOR no guarda si ya no es ésa).
+    var elegido by remember { mutableStateOf<Pair<Horario, Reservation>?>(null) }
+    val foto = elegido?.second ?: reservation
     fun elige(nuevo: Horario) {
-        if (elegido == null) partio = reservation
         viewModel.consumeError() // era de la hora anterior
-        elegido = nuevo
+        elegido = nuevo to (foto ?: return)
     }
-    val horario = elegido ?: reservation?.horario(venueTimezone)
+    val horario = elegido?.first ?: reservation?.horario(venueTimezone)
     val isValid = horario != null && horario.minutos > 0
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
-    val cambio = horario != reservation?.horario(venueTimezone)
+    val cambio = horario != foto?.horario(venueTimezone)
 
     var showDatePicker by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf<TimeSlot?>(null) }
@@ -137,9 +138,10 @@ fun RescheduleSheet(
     }
 
     pendingConfirm?.let { (newStarts, newEnds) ->
-        if (reservation != null) {
+        val intento = remember { UUID.randomUUID().toString() }
+        if (reservation != null && foto != null) {
             RescheduleConfirmSheet(
-                reservation = reservation,
+                reservation = foto,
                 cosa = viewModel.cosa,
                 newStarts = newStarts,
                 newEnds = newEnds,
@@ -160,12 +162,19 @@ fun RescheduleSheet(
                             notificationChannel = channel,
                             customMessage = message,
                             duration = Duration.between(newStarts, newEnds).toMinutes().toInt(),
-                            expectedStartsAt = partio?.startsAt,
-                            expectedEndsAt = partio?.endsAt,
+                            expectedStartsAt = foto.startsAt,
+                            expectedEndsAt = foto.endsAt,
+                            intento = intento,
                         ),
                     )
                 },
-                onDismiss = { if (state.pendingAction != ReservationAction.RESCHEDULE) pendingConfirm = null },
+                onDismiss = {
+                    if (state.pendingAction != ReservationAction.RESCHEDULE) {
+                        pendingConfirm = null
+                        // Mientras confirmaba se supo que ya está en otra hora (se perdió la respuesta, o la movió alguien): se elige desde ésa.
+                        if (reservation.horario(venueTimezone) != foto.horario(venueTimezone)) elegido = null
+                    }
+                },
             )
         }
     }

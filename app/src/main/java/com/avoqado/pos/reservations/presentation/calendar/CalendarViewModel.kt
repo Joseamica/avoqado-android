@@ -179,6 +179,7 @@ class CalendarViewModel @Inject constructor(
 
     private data class PendingRescheduleRetry(
         val vista: Reservation,
+        val intento: String,
         val newStarts: ZonedDateTime,
         val newEnds: ZonedDateTime,
         val channel: RescheduleNotificationChannel?,
@@ -191,6 +192,7 @@ class CalendarViewModel @Inject constructor(
     fun reschedule(
         /** Como se veía al arrastrarla: si alguien ya le cambió el horario, el SERVIDOR no guarda (hz:4088e050:D6). */
         vista: Reservation,
+        intento: String,
         newStarts: ZonedDateTime,
         newEnds: ZonedDateTime,
         channel: RescheduleNotificationChannel?,
@@ -201,6 +203,7 @@ class CalendarViewModel @Inject constructor(
         performReschedule(
             PendingRescheduleRetry(
                 vista,
+                intento,
                 newStarts,
                 newEnds,
                 channel,
@@ -225,6 +228,7 @@ class CalendarViewModel @Inject constructor(
                     allowOverCapacity = true.takeIf { allowOverCapacity },
                     expectedStartsAt = request.vista.startsAt,
                     expectedEndsAt = request.vista.endsAt,
+                    intento = request.intento,
                 ),
             )
             _rescheduleSubmitting.value = false

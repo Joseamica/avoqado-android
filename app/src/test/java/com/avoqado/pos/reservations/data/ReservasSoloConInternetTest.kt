@@ -551,6 +551,46 @@ class ReservasSoloConInternetTest {
 
     private val deLas1015 = HorarioDeHoy("2026-11-20T16:15:00.000Z", "2026-11-20T17:45:00.000Z", updatedAt = "2026-11-19T00:00:00.000Z")
 
+    /** Codex r4 #7: la ficha de atrás lo enseña sin volver a pedirla. */
+    @Test
+    fun `si ya la movieron, lo oye quien tenga abierta esa reserva`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.failure(ReservationApiException(409, "Ya la habían movido", code = "APPOINTMENT_TIME_CHANGED", horarioDeHoy = deLas1015))
+        val oido = mutableListOf<Pair<String, ReservationRepository.YaLaMovieronException>>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.yaLaMovieron.collect { oido += it } }
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+        advanceUntilIdle()
+        oye.cancel()
+
+        assertEquals("r1", oido.single().first)
+        assertEquals(deLas1015.startsAt, oido.single().second.comoEsta(reserva(ReservationStatus.CONFIRMED))?.startsAt)
+    }
+
+    /**
+     * Codex r4 #3: A la movió y perdió la respuesta, B la regresó y A YA LO VIO: moverla otra vez es otro cambio. Con la llave de antes, el
+     * SERVIDOR contestaba el éxito viejo sin moverla. Repetir el mismo intento sí lleva la misma.
+     */
+    @Test
+    fun `repetir la misma decision lleva su llave, y otra decision igual lleva otra`() = runTest {
+        conRed()
+        val llaves = mutableListOf<String>()
+        coEvery { api.reschedule("r1", any(), any()) } answers {
+            llaves += thirdArg<String>()
+            Result.failure(SocketTimeoutException("timeout"))
+        }
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", intento = "i1")
+
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
+        repo.runAction("r1", ReservationAction.RESCHEDULE, visto.copy(intento = "i2"))
+
+        assertEquals(llaves[0], llaves[1])
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[2])
+    }
+
     /** Codex r3 #1: el siguiente toque puede ser de otra persona, y el cupo pudo cambiar: el SERVIDOR vuelve a preguntar si está lleno. */
     @Test
     fun `el Sobre-agendar de un toque no se hereda al siguiente`() = runTest {

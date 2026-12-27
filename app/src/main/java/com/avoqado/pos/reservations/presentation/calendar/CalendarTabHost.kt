@@ -58,6 +58,7 @@ import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,8 +79,6 @@ fun CalendarTabHost(
     var pendingReschedule by remember {
         mutableStateOf<Triple<Reservation, ZonedDateTime, ZonedDateTime>?>(null)
     }
-    // Como se veía al arrastrarla. Aparte de la confirmación, que enseña la releída: repetir el mismo toque lleva los mismos datos.
-    var arrastrada by remember { mutableStateOf<Reservation?>(null) }
     var rescheduleSuccessLabel by remember { mutableStateOf<String?>(null) }
     // D6 · B (Codex A2 #6): si reagendar falla, la confirmación se queda abierta (con su canal y su mensaje) y el aviso adentro.
     var rescheduleAviso by remember { mutableStateOf<String?>(null) }
@@ -159,7 +158,6 @@ fun CalendarTabHost(
             }
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
-                arrastrada = r
             }
             val avisos = listOfNotNull(
                 "No se pudieron cargar las clases.".takeIf { state.faltanSoloClases },
@@ -201,6 +199,7 @@ fun CalendarTabHost(
     }
 
     pendingReschedule?.let { (reservation, newStarts, newEnds) ->
+        val intento = remember { UUID.randomUUID().toString() }
         RescheduleConfirmSheet(
             reservation = reservation,
             cosa = viewModel.cosa,
@@ -213,7 +212,8 @@ fun CalendarTabHost(
             sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
             onConfirm = { channel, message ->
                 viewModel.reschedule(
-                    vista = arrastrada ?: reservation,
+                    vista = reservation,
+                    intento = intento,
                     newStarts = newStarts,
                     newEnds = newEnds,
                     channel = channel,
@@ -229,10 +229,10 @@ fun CalendarTabHost(
                         rescheduleAviso = null
                         scope.launch { snackbar.showSnackbar(error.message.orEmpty(), duration = SnackbarDuration.Long) }
                     } else if (error != null) {
-                        // Codex A3 #9: sin saber si se guardó, la confirmación sigue a la reserva como la releyó el SERVIDOR
-                        // (si ya llegó, «Reprogramar cita» se apaga), sin deducir nada de ella.
+                        // Codex A3 #9: sin saber si se guardó, si la releída ya llegó o se canceló, «Reprogramar cita» se apaga. Su hora no
+                        // cambia la confirmación: sigue siendo la que se veía al arrastrarla, que es la que se manda (hz:4088e050:D6).
                         (error as? ReservationRepository.AvisoConReserva)?.current?.let { releida ->
-                            pendingReschedule = pendingReschedule?.copy(first = releida)
+                            pendingReschedule = pendingReschedule?.let { it.copy(first = it.first.copy(status = releida.status)) }
                         }
                         rescheduleAvisoSinRed = error is ReservationRepository.AvisoNeutro ||
                             (error is SesionSinRenovar && !error.motivo.startsWith("servidor:"))

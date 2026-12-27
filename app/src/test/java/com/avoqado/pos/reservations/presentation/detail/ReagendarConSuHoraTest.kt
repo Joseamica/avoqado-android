@@ -237,6 +237,52 @@ class ReagendarConSuHoraTest {
         assertEquals(sabado.startsAt to sabado.endsAt, mandados().single().let { it.expectedStartsAt to it.expectedEndsAt })
     }
 
+    /** Codex r4 #1: tras una respuesta perdida la confirmación enseñaba las 23:00 y mandaba que se veían las 20:00. */
+    @Test
+    fun `la confirmacion ensena como Original el mismo horario que manda`() {
+        abrir()
+        eligeHora("Inicio", 7)
+        llega(deNoche)
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNodeWithText("20:00 a 21:30", substring = true).assertExists()
+        rule.onNodeWithText("23:00", substring = true).assertDoesNotExist()
+    }
+
+    /** Codex r4 #1: si mientras confirmaba se supo que ya está en otra hora, al cancelar se vuelve a elegir desde ésa. */
+    @Test
+    fun `cancelar la confirmacion cuando ya se sabe otra hora regresa a la hoja con la de hoy`() {
+        abrir()
+        eligeHora("Inicio", 7)
+        rule.onNodeWithText("Continuar").performClick()
+        llega(deNoche)
+        rule.onNodeWithText("Cancelar").performClick()
+        assertDice(26, "23:00", "00:30 (día siguiente)")
+        rule.onNodeWithText("Continuar").assertIsNotEnabled()
+
+        eligeDia(19)
+        assertManda("2026-12-20T05:00:00Z", "2026-12-20T06:30:00Z")
+        assertEquals(deNoche.startsAt to deNoche.endsAt, mandados().single().let { it.expectedStartsAt to it.expectedEndsAt })
+    }
+
+    /** Codex r4 #3 y dirección: con la llave de antes, el SERVIDOR contestaba el éxito viejo a una decisión nueva. */
+    @Test
+    fun `cancelar conserva lo elegido, y confirmar otra vez es otra decision - volver a tocar sin cerrar es la misma`() {
+        abrir()
+        eligeHora("Inicio", 7)
+        val reprogramar = { rule.onNode(hasText("Reprogramar reserva") and hasClickAction()).performClick() }
+        rule.onNodeWithText("Continuar").performClick()
+        reprogramar()
+        reprogramar() // sin respuesta: la confirmación sigue abierta
+        rule.onNodeWithText("Cancelar").performClick()
+        assertDice(26, "19:00", "20:30")
+        rule.onNodeWithText("Continuar").performClick()
+        reprogramar()
+
+        val (uno, dos, tres) = mandados().map { it.intento }
+        assertEquals(uno, dos)
+        org.junit.Assert.assertNotEquals(uno, tres)
+    }
+
     @Test
     fun `ya la habian movido - regresa a la hoja con el horario de hoy, y lo que se elija parte de ahi`() {
         abrir()

@@ -64,6 +64,11 @@ class ReservationRepository @Inject constructor(
     )
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
+    private val _yaLaMovieron = MutableSharedFlow<Pair<String, YaLaMovieronException>>(extraBufferCapacity = 8)
+
+    /** hz:4088e050:D6: el id y el horario de hoy que trajo el «ya la habían movido»: lo enseñan todas las fichas abiertas de esa reserva. */
+    val yaLaMovieron: SharedFlow<Pair<String, YaLaMovieronException>> = _yaLaMovieron.asSharedFlow()
+
     /** Para quien cambia algo del SERVIDOR por fuera de este repositorio (el «Sí llegó» de la cuarentena). */
     fun notifyChanged() {
         _changes.tryEmit(Unit)
@@ -162,7 +167,7 @@ class ReservationRepository @Inject constructor(
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
             else -> r
-        }
+        }.also { final -> (final.exceptionOrNull() as? YaLaMovieronException)?.let { _yaLaMovieron.tryEmit(reservationId to it) } }
     }
 
     /**
@@ -389,6 +394,8 @@ class ReservationRepository @Inject constructor(
             val expectedStartsAt: String? = null,
             val expectedEndsAt: String? = null,
             val duration: Int? = null,
+            /** Cuál decisión es: una por cada vez que se abre la confirmación. No se manda: repetirla lleva la misma llave, y otra igual, otra. */
+            val intento: String? = null,
         ) : ActionPayload {
             fun toRequest() = RescheduleRequest(
                 startsAt,

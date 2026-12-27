@@ -207,7 +207,7 @@ class CalendarViewModelTest {
         val vm = CalendarViewModel(repo, classRepo, storage, connectivity)
         advanceUntilIdle()
         var finalSuccess: Boolean? = null
-        vm.reschedule(stub("r1", ReservationStatus.CONFIRMED), starts, ends, null, null) { success, _ -> finalSuccess = success }
+        vm.reschedule(stub("r1", ReservationStatus.CONFIRMED), "i1", starts, ends, null, null) { success, _ -> finalSuccess = success }
         advanceUntilIdle()
 
         assertNotNull(vm.rescheduleOverCapacityConfirmation.value)
@@ -223,7 +223,7 @@ class CalendarViewModelTest {
         coVerify(exactly = 1) {
             repo.runAction("r1", ReservationAction.RESCHEDULE, match {
                 it is ReservationRepository.ActionPayload.Reschedule && it.allowOverCapacity == true &&
-                    it.expectedStartsAt == arrastrada.startsAt && it.expectedEndsAt == arrastrada.endsAt
+                    it.expectedStartsAt == arrastrada.startsAt && it.expectedEndsAt == arrastrada.endsAt && it.intento == "i1"
             })
         }
     }

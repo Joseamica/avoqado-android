@@ -89,6 +89,10 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.changes.collect { silentRefresh() }
         }
+        // hz:4088e050:D6: la hoja ya enseña la hora de hoy; la ficha de atrás también, aunque no se pueda volver a pedir.
+        viewModelScope.launch {
+            repository.yaLaMovieron.collect { (id, e) -> if (id == reservationId) _state.update { it.conLaMasNueva(e.comoEsta(it.reservation)) } }
+        }
         // Codex A4 #6: el aviso de una hoja que se cerró a media escritura llega sin volver a pedir la reserva (la API pudo
         // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
         viewModelScope.launch {
