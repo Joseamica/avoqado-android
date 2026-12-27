@@ -601,6 +601,7 @@ class CortesiaYCargoConPinTest {
     }
 
     /** El sello sólo se compara antes de mandar: un 200 puede volver cuando ya entró otra persona, o con otra cuenta en la pantalla. */
+    /** Desde hz:4df35876:D1 el «no» o el «no se sabe» es de la cuenta: lo lee quien la esté viendo, nunca quien ve otra. El 200, nadie. */
     @Test fun `la respuesta llega con otra persona o con otra cuenta en la pantalla - no se toca la pantalla nueva`() {
         val respuestas = listOf(null, IOException("sin red"), rechazo(400, """{"error":"La cuenta ya tiene un pago"}"""), SesionCambiada())
         val cambios = listOf(caso("otra persona") { sello++ }, caso("otra cuenta") { pasarADeJuan() })
@@ -614,7 +615,11 @@ class CortesiaYCargoConPinTest {
             val planos = m.planos
             llega.complete(Unit)
             advanceUntilIdle()
-            sinAvisos(caso)
+            when {
+                fallo == null || cual == "otra cuenta" -> sinAvisos(caso)
+                fallo is IOException -> avisoGris(caso, NO_SE_PUDO_CONFIRMAR)
+                else -> { assertEquals(caso, "${boton.siNo}: La cuenta ya tiene un pago", vm.actionMessage.value); assertTrue(caso, vm.actionIsError.value) }
+            }
             assertEquals("$caso: ni el plano", planos, m.planos)
             assertFalse("$caso: ni relee la otra cuenta", deJuan.id in m.lecturas)
             // De regreso en la cuenta, sólo se repite con el mismo PIN lo que se quedó sin respuesta.

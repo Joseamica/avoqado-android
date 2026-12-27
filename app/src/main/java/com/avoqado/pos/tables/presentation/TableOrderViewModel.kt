@@ -2627,7 +2627,7 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("la cortesía de un producto enviado")) return
-        viewModelScope.launch {
+        viewModelScope.gesto {
             mutarCuenta(vId, session) { mutar { repository.compItem(vId, session.orderId, itemId, reason)  }}.fold(
                 onSuccess = {
                     showMessage("Producto de cortesía — $reason")
@@ -2649,8 +2649,8 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("cancelar un producto enviado")) return
-        viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.voidItem(vId, session.orderId, itemId, reason) } }.fold(
+        viewModelScope.gesto {
+            mutarCuenta(vId, session) { mutar { repository.voidItemDeLaMesa(vId, session.orderId, itemId, reason) } }.fold(
                 onSuccess = { version ->
                     // La versión que devolvió el SERVIDOR: sin ella, el siguiente Enviar daría 409 hasta releer la cuenta.
                     if (version != null && tableSession.contextoActual() == contextoDeSesion && tableSession.current()?.orderId == session.orderId)
@@ -2823,7 +2823,8 @@ class TableOrderViewModel @Inject constructor(
         if (ahora == null || ahora.llave != visto.llave) { pin.olvidar(visto.llave); showError(TextosDeMesaConPin.CUENTA_CAMBIO); return }
         val error = ahora.enviar(token, sello).exceptionOrNull()
 
-        // También un 200 puede volver ya con otra persona o con otra cuenta en la pantalla: a ella no se le dice nada.
+        // También un 200 puede volver ya con otra persona o con otra cuenta en la pantalla: aquí no se dice nada. Lo que no se pudo o no se
+        // supo queda en el aviso de la cuenta (hz:4df35876:D1).
         if (error is SesionCambiada || pin.sello() != sello) { pin.olvidarTodo(); return }
         val aqui = sigueAqui()
         if (error == null) {
@@ -2949,10 +2950,10 @@ class TableOrderViewModel @Inject constructor(
         // Codex r2 #5: ni con otro cupón validándose: el segundo se mediría contra una cuenta que ya no es.
         if (_aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
         _aplicandoCupon.value = true
-        viewModelScope.launch {
+        viewModelScope.gesto {
             try {
                 if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR,
-                        CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch
+                        CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@gesto
                 val resultado = mutarCuenta(vId, session, pasaConCupon = true, pasaConDinero = true) {
                     mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) }
                 }
@@ -3421,8 +3422,8 @@ class TableOrderViewModel @Inject constructor(
         if (!requireOnline("canjear puntos")) return
         val customerId = _check.value?.customerId ?: return
         cerrarRecompensas()
-        viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPoints(vId, session.orderId, customerId, points, montoMostrado)  }}.fold(
+        viewModelScope.gesto {
+            mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPointsDeLaMesa(vId, session.orderId, customerId, points, montoMostrado)  }}.fold(
                 onSuccess = { aplicado ->
                     // `showMessage`, no `_actionMessage`: un rechazo anterior dejaba el éxito pintado como error (Codex android r8 #3).
                     showMessage(
@@ -3436,6 +3437,7 @@ class TableOrderViewModel @Inject constructor(
                     if (e is com.avoqado.pos.tables.data.CanjeRechazado && e.ofertaCambio) {
                         _avisoDelCanje.value = "La cuenta cambió: revisa los puntos."
                         _recompensasAbiertas.value = true
+                        lector.dichos() // lo dice la ventana
                     } else {
                         showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo canjear los puntos"), hint = e.dineroSinSubir)
                     }

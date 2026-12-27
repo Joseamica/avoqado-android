@@ -1030,17 +1030,17 @@ class TablesViewModel @Inject constructor(
         val order = table.primaryCheck ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
-        viewModelScope.launch {
+        viewModelScope.gesto {
             _actionState.value = TableActionState.Working
-            motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@launch }
+            motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@gesto }
             mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
                     enSuHoja(table, TableActionState.Success("Producto de cortesía — $reason"))
                 },
                 onFailure = { e ->
-                    repository.refresh(vId)
                     errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e, table.id, order.id)
+                    repository.refresh(vId) // después de decirlo (hz:dcc82294:D6)
                 },
             )
         }

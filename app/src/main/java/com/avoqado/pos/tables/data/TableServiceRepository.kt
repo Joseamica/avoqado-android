@@ -1174,19 +1174,18 @@ class TableServiceRepository @Inject constructor(
     /** Permisos 4e-5 (hz:1c2e2347:D7): el mismo cobro con el PIN de un gerente, hasta [hastaCentavos]. Nunca se encola ([cortesiaEnLinea]). */
     suspend fun cargoEnLinea(
         venueId: String, orderId: String, serviceChargeId: String, hastaCentavos: Int, autorizacion: String, sello: Long,
-    ): Result<Unit> = runCatching {
-        val r = apiService.applyServiceCharge(venueId, orderId,
-            ApplyServiceChargeRequest(serviceChargeId, autorizacion = autorizacion, hastaCentavos = hastaCentavos),
-            errorLocal = "1", sello = SelloDePeticion(sello))
-        check(r.success) { "El SERVIDOR no confirmó el cobro por servicio" }
+    ): Result<Unit> = aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO, "No se pudo aplicar el cobro") { _, _ ->
+        runCatching {
+            val r = apiService.applyServiceCharge(venueId, orderId,
+                ApplyServiceChargeRequest(serviceChargeId, autorizacion = autorizacion, hastaCentavos = hastaCentavos),
+                errorLocal = "1", sello = SelloDePeticion(sello))
+            check(r.success) { "El SERVIDOR no confirmó el cobro por servicio" }
+        }
     }
 
     /** Quita un cobro por servicio aplicado. */
-    suspend fun removeServiceCharge(venueId: String, orderId: String, orderServiceChargeId: String): Result<Unit> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.removeServiceCharge(venueId, orderId, orderServiceChargeId)
-        Unit
-    }.onFailure { Log.e(TAG, "❌ removeServiceCharge failed: ${it.message}") }
+    suspend fun removeServiceCharge(venueId: String, orderId: String, orderServiceChargeId: String): Result<Unit> =
+        soloEnLinea(venueId, orderId, orderServiceChargeId, "No se pudo quitar el cobro") { apiService.removeServiceCharge(venueId, orderId, orderServiceChargeId) }
 
     /** Recompensas: saldo de puntos del cliente adjunto al cheque. */
     suspend fun getCustomerLoyalty(venueId: String, customerId: String, orderId: String?): Result<CustomerLoyalty> = runCatching {
@@ -1462,8 +1461,8 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
-     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos; desde hz:dcc82294:D4, cobros por servicio; y desde
-     * hz:dcc82294:D6, todo lo de la cuenta que se encola menos «Separar» (su ventana tapa la barra).
+     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos; desde hz:dcc82294:D4, cobros por servicio; desde
+     * hz:dcc82294:D6, todo lo de la cuenta que se encola menos «Separar» (su ventana tapa la barra); y desde hz:4df35876:D1, lo que va sólo en línea.
      *
      * Lo que no se pudo ([siNo] y el motivo), no se supo o quedó en la cola se deja SIEMPRE en [TableSession.avisos]: la mesa lo dice y lo quita al
      * leerse; si se cerró o nadie la ve, lo dice el plano. Con la pantalla ya cerrada, quien llamó no sigue (regresaría al plano desde otra pantalla
@@ -1500,6 +1499,12 @@ class TableServiceRepository @Inject constructor(
         currentCoroutineContext().ensureActive()
         return resultado
     }
+
+    /** hz:4df35876:D1: lo que va sólo en línea a propósito (nunca a la cola) también termina y dice qué pasó si el MESERO sale de la mesa. */
+    private suspend fun soloEnLinea(venueId: String, orderId: String, id: String, siNo: String, envio: suspend () -> Unit): Result<Unit> =
+        aunqueSalgaDeLaMesa(venueId, orderId, id, siNo = siNo) { _, _ ->
+            runCatching { detrasDeSuSeparacion(venueId, orderId, admiteCola = false); envio() }.onFailure { Log.e(TAG, "❌ $siNo: ${it.message}") }
+        }
 
     /** La fila de la cola donde quedó lo que manda [aunqueSalgaDeLaMesa]: su aviso se quita cuando ELLA se resuelve, no cuando la cola se vacía. */
     private class FilaDeLaCola(@Volatile var id: String? = null) : kotlin.coroutines.AbstractCoroutineContextElement(FilaDeLaCola) {
@@ -1605,21 +1610,17 @@ class TableServiceRepository @Inject constructor(
      * usos y la compra mínima, y sin red no hay con qué. Si la respuesta se pierde, el segundo toque recibe «Este cupón ya está en la cuenta»
      * y la pantalla relee la cuenta; nunca se pone dos veces.
      */
-    suspend fun applyOrderCoupon(venueId: String, orderId: String, codigo: String): Result<Unit> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.applyOrderCoupon(venueId, orderId, ApplyOrderCouponRequest(codigo.trim().uppercase()))
-        Unit
-    }.onFailure { Log.e(TAG, "❌ applyOrderCoupon failed: ${it.message}") }
+    suspend fun applyOrderCoupon(venueId: String, orderId: String, codigo: String): Result<Unit> =
+        soloEnLinea(venueId, orderId, "COUPON", "No se pudo aplicar el cupón") {
+            apiService.applyOrderCoupon(venueId, orderId, ApplyOrderCouponRequest(codigo.trim().uppercase()))
+        }
 
     /** D4: ¿el fallo fue de red? (para decir «necesita internet» en vez de un error genérico). */
     fun esFalloDeRed(e: Throwable): Boolean = isNetworkError(e)
 
     /** Quita un descuento aplicado de la cuenta. */
-    suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.removeOrderDiscount(venueId, orderId, orderDiscountId)
-        Unit
-    }.onFailure { Log.e(TAG, "❌ removeOrderDiscount failed: ${it.message}") }
+    suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> =
+        soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") { apiService.removeOrderDiscount(venueId, orderId, orderDiscountId) }
 
     /**
      * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
@@ -1653,10 +1654,12 @@ class TableServiceRepository @Inject constructor(
      */
     suspend fun cortesiaEnLinea(
         venueId: String, orderId: String, reason: String, version: Int, hastaCentavos: Int, autorizacion: String, sello: Long,
-    ): Result<Unit> = runCatching {
-        val cuerpo = CompItemRequest(reason, autorizacion, version, hastaCentavos)
-        val r = apiService.compWholeOrderEsperando(venueId, orderId, cuerpo, SelloDePeticion(sello))
-        check(r.success) { "El SERVIDOR no confirmó la cortesía" }
+    ): Result<Unit> = aunqueSalgaDeLaMesa(venueId, orderId, "COMP_ORDER", siNo = "No se pudo dar la cortesía") { _, _ ->
+        runCatching {
+            val cuerpo = CompItemRequest(reason, autorizacion, version, hastaCentavos)
+            val r = apiService.compWholeOrderEsperando(venueId, orderId, cuerpo, SelloDePeticion(sello))
+            check(r.success) { "El SERVIDOR no confirmó la cortesía" }
+        }
     }
 
     /**
@@ -1681,17 +1684,24 @@ class TableServiceRepository @Inject constructor(
     }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
-    suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.compOrderItem(venueId, orderId, itemId, CompItemRequest(reason))
-        Unit
-    }.onFailure { Log.e(TAG, "❌ compItem failed: ${it.message}") }
+    suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> =
+        soloEnLinea(venueId, orderId, "ITEM $itemId", "No se pudo dar de cortesía") { apiService.compOrderItem(venueId, orderId, itemId, CompItemRequest(reason)) }
 
     /** «Anular producto»: quita UN renglón enviado. Sólo en línea, como la cortesía (no se encola). Devuelve la versión nueva. */
     suspend fun voidItem(venueId: String, orderId: String, itemId: String, reason: String, version: Int? = null): Result<Int?> = runCatching {
         detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
         apiService.voidOrderItem(venueId, orderId, itemId, VoidItemRequest(reason, version)).data?.version
     }.onFailure { Log.e(TAG, "❌ voidItem failed: ${it.message}") }
+
+    /** Lo mismo desde Mesas: termina y dice qué pasó aunque se salga (hz:4df35876:D1). El mismo producto no se regala y se cancela a la vez. */
+    suspend fun voidItemDeLaMesa(venueId: String, orderId: String, itemId: String, reason: String): Result<Int?> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ -> voidItem(venueId, orderId, itemId, reason) }
+
+    /** El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda». */
+    suspend fun redeemLoyaltyPointsDeLaMesa(venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double): Result<RedeemPointsData> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { _, _ ->
+            redeemLoyaltyPoints(venueId, orderId, customerId, points, expectedDiscountAmount)
+        }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
     suspend fun cancelarEnLinea(

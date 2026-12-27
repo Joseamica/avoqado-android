@@ -64,7 +64,7 @@ class MesasConPinEnLaRedTest {
         }
         val api = Retrofit.Builder()
             .baseUrl(server.url("/api/v1/").newBuilder().host("127.0.0.1").build())
-            .client(OkHttpClient.Builder().addInterceptor(AuthInterceptor(storage)).addInterceptor(ForbiddenInterceptor(ErrorNotifier(), teclado)).build())
+            .client(OkHttpClient.Builder().addInterceptor(AuthInterceptor(storage)).addInterceptor(ForbiddenInterceptor(ErrorNotifier(), teclado) { it == sesion }).build())
             .addConverterFactory(NetworkModule.provideJson().asConverterFactory("application/json".toMediaType()))
             .build()
             .create(ApiService::class.java)
@@ -154,6 +154,26 @@ class MesasConPinEnLaRedTest {
         responde = { json("""{"success":false}""") }
         assertEquals("sin un «sí» del SERVIDOR no se da por hecha", cadaUna(true), lasTres.map { (nombre, accion) -> nombre to accion().isFailure })
         verify { cola wasNot Called }
+    }
+
+    /**
+     * hz:4df35876:D1: el envío ya no se corta al salir de la mesa, así que puede contestar con otra persona adentro: ni se le pide a ella el PIN de un
+     * gerente por lo que tocó otro, ni sale a su nombre.
+     */
+    @Test fun `lo que va solo en linea - pide PIN cuando ya entró otra persona - ni teclado ni reenvío`() = runBlocking {
+        val seis: List<suspend () -> Result<Any?>> = listOf(
+            { repo.compItem("v", "o1", "i1", "Cumpleaños") }, { repo.voidItemDeLaMesa("v", "o1", "i1", "Error") },
+            { repo.removeOrderDiscount("v", "o1", "od1") }, { repo.removeServiceCharge("v", "o1", "osc1") },
+            { repo.applyOrderCoupon("v", "o1", "CUMPLE20") }, { repo.redeemLoyaltyPointsDeLaMesa("v", "o1", "c1", 100, 10.0) })
+        val pidePin = json("""{"error":"Forbidden","message":"No","required":"orders:comp","userRole":"WAITER","overridable":true}""", 403)
+        responde = { sesion++; pidePin }
+        seis.forEach { assertTrue(it().isFailure) }
+        assertEquals(0, tecladosViejos)
+        assertEquals("una petición cada una", seis.size, server.requestCount)
+        // Con la misma persona sí se pide y se reenvía, como siempre.
+        responde = { if (it.getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) == null) pidePin else json("""{"success":true}""") }
+        assertTrue(repo.compItem("v", "o1", "i1", "Cumpleaños").isSuccess)
+        assertEquals(1, tecladosViejos)
     }
 
     // MARK: - Liberar la mesa
