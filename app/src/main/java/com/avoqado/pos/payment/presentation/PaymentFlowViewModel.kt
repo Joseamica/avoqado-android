@@ -2427,7 +2427,7 @@ class PaymentFlowViewModel @Inject constructor(
     private var comandaMandada = false
 
     /**
-     * 🔴 hz:bdd815fd:D5: la orden y lo que le faltaba según la pantalla que abrió ESTE cobro ([startPaymentFlow], `saldoLeidoDeLaCuenta`).
+     * 🔴 hz:bdd815fd:D5: la orden y lo que le faltaba según la pantalla que abrió ESTE cobro ([startPaymentFlow]: `saldoLeidoDeLaCuenta` o la mesa).
      * Se fija al arrancar y no cambia en los reintentos del mismo cobro (la terminal no estaba, el 412): si se releyera, el abono que
      * entró en medio pasaría. Se suelta en cuanto este cobro registra dinero: lo que falta cambió por él mismo y un envío posterior
      * lo frenaría sin razón. Nunca la columna guardada del SERVIDOR (la de D53): la pantalla enseña otra cuenta (`saldoPorCobrar`).
@@ -5291,8 +5291,8 @@ class PaymentFlowViewModel @Inject constructor(
         /**
          * 🔴 hz:bdd815fd:D5: lo que faltaba de [resumeOrderId] según la pantalla que abrió este cobro («Pedidos → Cobrar»: el
          * `preBillBalance.remainingBalanceCents` que le dio el SERVIDOR). Viaja como `expectedRemainingCents` en cada envío de ESTE cobro a
-         * la terminal: si un abono entró en medio, el SERVIDOR no cobra (412). null = como siempre (venta nueva, mesa, partes 2..N, cuyo
-         * saldo arma el aparato y no viene de una lectura del SERVIDOR).
+         * la terminal: si un abono entró en medio, el SERVIDOR no cobra (412). null = como siempre (venta nueva, partes 2..N, cuyo
+         * saldo arma el aparato y no viene de una lectura del SERVIDOR). Una mesa no lo usa: manda el total de su apertura (hz:1df30f99:D1).
          */
         saldoLeidoDeLaCuenta: Int? = null,
         /**
@@ -5508,7 +5508,11 @@ class PaymentFlowViewModel @Inject constructor(
         continuaVentaPartida = mesaDelCobro == null && !resumeOrderId.isNullOrBlank()
         this.cuentaNacidaDeSaldo = cuentaNacidaDeSaldo?.takeIf { mesaDelCobro == null && it.detalle.id == resumeOrderId }
         // hz:bdd815fd:D5: sólo si la orden que se cobra ES la que leyó la pantalla (una mesa en PAYING la reemplaza arriba).
-        saldoQueVioLaPantalla = saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
+        // hz:1df30f99:D1: la mesa manda el total con el que se abrió su cobro, de donde sale cada parte; «Pagar» lo cambia por el que relee.
+        // Con saldo sin red no: ése lo armó el aparato y el SERVIDOR puede no conocerlo todavía.
+        saldoQueVioLaPantalla = mesaDelCobro?.let { mesa ->
+            SaldoQueVioLaPantalla(mesa.orderId, cart.totalCents).takeUnless { mesa.isProvisional || mesa.cobroSinRed }
+        } ?: saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
             resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
         }
         // 🔴 D13: la foto de la puerta del efectivo, con el saldo que esta pantalla cree que falta (sólo si la trae quien fijó el saldo).

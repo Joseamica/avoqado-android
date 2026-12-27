@@ -4745,6 +4745,58 @@ class PaymentFlowViewModelTest {
         }
     }
 
+    // MARK: - hz:1df30f99:D1 · una parte de la mesa manda lo que faltaba según la mesa
+
+    private fun verificaParteDeLaMesa(veces: Int, importe: Int, faltaba: Int?) = coVerify(exactly = veces) {
+        terminalPaymentService.sendPaymentToTerminal(
+            terminalId = "t1", amountCents = importe, tipCents = any(), rating = any(), orderId = "orden-de-la-mesa",
+            processedByStaffId = any(), customerId = any(), deLaBandeja = any(), expectedBalanceBeforeCents = null,
+            expectedRemainingCents = faltaba,
+        )
+    }
+
+    private fun TestScope.cobrarParteDeLaMesa(mesa: com.avoqado.pos.tables.data.TableSession.Active) {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal offline")
+        sesionDeMesa.start(mesa)
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+    }
+
+    /**
+     * Otra caja bajó la cuenta con «Partes iguales» abierto: sin lo que vio la pantalla, el SERVIDOR aceptaba la parte de antes y el
+     * cliente pagaba de más. Va la cuenta ENTERA que vio la mesa, no la parte, y «Reintentar» manda la misma.
+     */
+    @Test
+    fun `P1 D1 Partes iguales de una mesa manda la parte como importe y la cuenta entera como lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 15000, faltaba = 30000)
+
+        viewModel.retry()
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        verificaParteDeLaMesa(veces = 2, importe = 15000, faltaba = 30000)
+    }
+
+    @Test
+    fun `P1 D1 Otro importe de una mesa tambien manda lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 12000)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 12000, faltaba = 30000)
+    }
+
+    /** El saldo sin internet lo arma el aparato y puede traer rondas que el SERVIDOR no conoce: no se le dice «esto leí». */
+    @Test
+    fun `D1 una mesa con saldo armado en el aparato no manda lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando().copy(cobroSinRed = true))
+        verificaParteDeLaMesa(veces = 0, importe = 15000, faltaba = 30000)
+    }
+
     private fun carritoDeSaldoPendiente(cents: Int) = CartState(
         items = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents)),
     )
