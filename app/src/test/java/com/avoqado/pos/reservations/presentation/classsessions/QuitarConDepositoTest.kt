@@ -140,6 +140,7 @@ class QuitarConDepositoTest {
     private fun enVentana(texto: String): SemanticsNodeInteraction =
         rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
     private fun tocar(texto: String) {
+        rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
         enVentana(texto).performClick()
         rule.waitForIdle()
     }
@@ -368,7 +369,39 @@ class QuitarConDepositoTest {
         sale("Se devuelven \$900.00 en total de 3 reservas pagadas en línea.")
         noSale(SIN_PRESENTARSE)
         nadaMarcado(0)
+        rule.mainClock.advanceTimeBy(1_100)
         enVentana("Cancelar sesión").assertIsEnabled()
+
+        // Paga otro con la ventana ya quieta: hay que alcanzar a leer lo nuevo.
+        laClase = clase(devoluciones(4, "1200"))
+        vm.refresh(background = true)
+        rule.waitForIdle()
+        sale("Se devuelven \$1,200.00 en total de 4 reservas pagadas en línea.")
+        enVentana("Cancelar sesión").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(1_100)
+        enVentana("Cancelar sesión").assertIsEnabled()
+    }
+
+    /** Los dos se llaman igual que el que abrió su ventana, y según las notas o la lista pueden salir debajo del dedo. */
+    @Test fun `P1 los toques que abren la ventana no cancelan la clase ni quitan a nadie`() {
+        fun picar(texto: String) = repeat(6) {
+            enVentana(texto).performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        lee("Ana López", seDevuelve())
+        abrir(clase(devoluciones(1, "300")))
+        coEvery { api.cancel("s1") } returns Result.success(clase(""","status":"CANCELLED"""))
+        abrirCancelar()
+        picar("Cancelar sesión")
+        coVerify(exactly = 0) { api.cancel("s1") }
+        rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+
+        abrirQuitar()
+        picar("Quitar")
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to "REFUND"), quitadas)
     }
 
     @Test fun `cancelar la clase con una sola pagada, que ademas no se presento`() {

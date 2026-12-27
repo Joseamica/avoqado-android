@@ -431,6 +431,31 @@ class ReservationDetailViewModelTest {
         }
     }
 
+    /** hz:0e9fdf20:D4 · Codex, caja r6 #2: salieron de la ficha a media respuesta y volvieron a entrar, todavía con la hora de antes. */
+    @Test
+    fun `P1 se cierra la ficha mientras contesta y la cita ya era otra hora - el aviso lleva la reserva con la nueva`() = runTest(dispatcher) {
+        for (alDia in listOf(stub(ReservationStatus.CONFIRMED).copy(startsAt = "2026-04-29T18:00:00.000Z"), null)) {
+            val repo: ReservationRepository = mockk(relaxed = true)
+            every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+            coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+            coEvery { repo.releer("r1") } returns (alDia?.let { Result.success(it) } ?: Result.failure(java.net.SocketTimeoutException("timeout")))
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation?>>()
+            coEvery { repo.runAction("r1", ReservationAction.NO_SHOW, any()) } coAnswers { respuesta.await() }
+            val almacen = androidx.lifecycle.ViewModelStore()
+            val ficha = buildVm(repo).also { almacen.put("ficha", it) }
+            advanceUntilIdle()
+
+            ficha.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento("KEEP", false, "2026-04-29T16:00:00.000Z"))
+            advanceUntilIdle()
+            almacen.clear()
+            respuesta.complete(Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = "APPOINTMENT_TIME_CHANGED")))
+            advanceUntilIdle()
+
+            val texto = if (alDia != null) "Lo del SERVIDOR." else "La reserva cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla."
+            io.mockk.verify(exactly = 1) { repo.dejarAviso("r1", ReservationRepository.Aviso(texto, sinRed = false, alDia)) }
+        }
+    }
+
     @Test
     fun `Codex A3 10 - la ficha ensena al abrirse el aviso que dejo una hoja cerrada`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
@@ -847,8 +872,9 @@ class ReservationDetailViewModelTest {
             unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000),
             depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")),
         )
-        suspend fun dice(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT", puede: ReservationsCapability = capProvider.get()): String? {
+        suspend fun dice(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT", puede: ReservationsCapability = capProvider.get(), releida: Reservation? = r): String? {
             val repo = repoCon(r)
+            coEvery { repo.releer("r1") } returns (releida?.let { Result.success(it) } ?: Result.failure(java.net.SocketTimeoutException("timeout")))
             coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
                 Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = code))
             val vm = buildVm(repo, capability = puede)
@@ -872,6 +898,11 @@ class ReservationDetailViewModelTest {
         assertEquals("ya no falta nada por cobrar", "Lo del SERVIDOR.", dice(sinDescontar.copy(unpaidOrder = null)))
         assertEquals("salió con lo que pagó descontado", "Lo del SERVIDOR.", dice(sinDescontar.copy(depositQuestion = null)))
         assertEquals("otro rechazo", "Lo del SERVIDOR.", dice(sinDescontar, code = "OTRO"))
+
+        // Con la ventana abierta otra caja terminó de cobrar y ya lo contestó: no se manda a nadie a contestar lo que ya no se pregunta.
+        val yaContestada = sinDescontar.copy(unpaidOrder = null, depositQuestion = null, refundStatus = "PENDING")
+        assertEquals("ya lo contestaron", "Lo del SERVIDOR.", dice(sinDescontar, releida = yaContestada))
+        assertEquals("no se sabe cómo quedó", "Lo del SERVIDOR.", dice(sinDescontar, releida = null))
     }
 
     @Test

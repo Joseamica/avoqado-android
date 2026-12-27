@@ -213,6 +213,26 @@ class BotonesDeLaCitaPantallaTest {
         assertEnGrisYLuegoNo(seVa = "Marcar llegada", quedan = llego)
     }
 
+    /** Quien pica «Confirmar» con la red lenta sigue picando en gris: «Marcar llegada» abre su cuenta y descuenta lo que pagó. */
+    @Test
+    fun `los toques que siguen cayendo en gris no marcan la llegada`() {
+        rule.mainClock.autoAdvance = false
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CONFIRM) }
+        rule.mainClock.advanceTimeBy(3_000)
+        estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
+        rule.mainClock.advanceTimeBy(100)
+        repeat(6) {
+            rule.onNodeWithText("Marcar llegada").performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.runAction(ReservationAction.CHECK_IN, any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.onNodeWithText("Marcar llegada").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        verify(exactly = 1) { vm.runAction(ReservationAction.CHECK_IN, any()) }
+    }
+
     /** «Guardando…» mide distinto que el botón que se tocó: al fallar, los demás regresan a su lugar aunque la cita siga igual. */
     @Test
     fun `si falla tambien quedan un segundo en gris`() {
