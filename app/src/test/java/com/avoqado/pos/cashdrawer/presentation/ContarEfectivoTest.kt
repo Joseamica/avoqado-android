@@ -129,6 +129,9 @@ class ContarEfectivoTest {
         campo("Volver").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertTrue("«Volver» regresa a la hoja", hay("Conteo real"))
+        rule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertEquals("un «atrás» pegado a la flecha no tira lo contado", 0, salidas) }
+        rule.mainClock.advanceTimeBy(700)
         atras()
         rule.runOnIdle { assertEquals("sin contar, «atrás» la cierra", 1, salidas) }
     }
@@ -156,6 +159,7 @@ class ContarEfectivoTest {
         campo(OTRO_IMPORTE).performTextInput("7.5")
         estado.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("$47.50").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(700) // la pantalla es nueva: sus botones esperan otra vez
         tocar(USAR_ESTE_TOTAL)
         tocar("Cerrar caja")
         rule.runOnIdle { cerrando = true }
