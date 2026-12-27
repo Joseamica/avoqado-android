@@ -13,6 +13,8 @@ import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.payment.data.AlmacenEnPreferencias
 import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.payment.data.PayLaterRow
+import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
+import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.printing.data.PrefsComoAlmacen
@@ -76,6 +78,22 @@ class PreferenciasTrasCorteDeLuzTest {
     @Test fun `el cobro con tarjeta que se le mando a la terminal`() {
         assertTrue(SecureStorage(app).persistPendingCardCharge("cobro-1", "cuenta-1", "{}"))
         assertTrue(trasElCorte("avoqado_secure_prefs"), "cobro-1" in trasElCorte("avoqado_secure_prefs"))
+    }
+
+    /** hz:dcc82294:D6 (auditoría r3 #3): Ana la eligió, junta la cuenta y entra Beto antes de la respuesta: se borraba la de Beto y no la de ella. */
+    @Test fun `la cuenta cambio de tamano - se olvida la propina sin cobrar de todos, no la de quien ya preparo pagos`() {
+        val s = SecureStorage(app)
+        s.venueId = "v1"
+        fun de(quien: String): PreparacionDeMesa? { s.userId = quien; return s.leerPreparacionDeMesa("v1", "o1") }
+        fun guarda(quien: String, plan: PreparacionDeMesa) { s.userId = quien; assertTrue(quien, s.guardarPreparacionDeMesa("v1", "o1", null, plan)) }
+        val conPagos = PreparacionDeMesa(propinaPendienteCents = 700).agregar(5_000, FormaPreparadaDeMesa.Efectivo(null))!!
+        guarda("ana", PreparacionDeMesa(propinaPendienteCents = 900))
+        guarda("carla", conPagos)
+        val deCarla = de("carla")
+        s.userId = "beto"
+        s.olvidarPropinaSinCobrar("v1", "o1")
+        assertEquals(PreparacionDeMesa(revision = 2), de("ana"))
+        assertEquals("con pagos preparados ya cuentan con ella", deCarla, de("carla"))
     }
 
     @Test fun `la llave con la que se emite un vale`() {

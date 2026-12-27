@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas: lo que ya tocaste no se pierde al salir de la mesa (ANDROID y WINDOWS, hz:dcc82294:D6).** Con el internet lento, si el mesero movía,
+  asignaba, juntaba, dividía por puesto o cancelaba una cuenta, le daba cortesía o un descuento, o cambiaba su nombre, comensales, tipo o cliente, y
+  tocaba «Mesas» antes de que terminara, el cambio se perdía sin decir nada. Ahora termina de enviarse y, si falla la conexión, queda guardado y sube
+  solo, una vez. En el plano sale «Mesa 5: Se aplicará al sincronizar» o por qué no se pudo; ese aviso espera hasta que alguien lo lee, aunque la mesa se
+  cierre, lo tape otro mensaje, cambies de cuenta o entre otra persona, y no se repite. Volver a tocar lo mismo mientras espera dice «Ese cambio
+  todavía se está guardando. Espera un momento.». Y si ya estás en otra pestaña cuando termina, ya no te quita la pantalla que estás viendo. Si
+  cancelas, asignas, das cortesía o juntas varias cuentas y fallan por razones distintas, las dice todas, cada una con su mesa; y si a la mitad entra otra
+  persona con su PIN, lo que falta no se hace a su nombre: dice «Mesa 5: Entró otra persona antes de este cambio: no se hizo.». Los avisos rojos y
+  grises de toda la app ya no se van mientras está en segundo plano o minimizada: al volver los alcanzas a leer. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
   «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. Al vender una tarjeta de regalo se cierra con la X,
   como hoy. iOS: no aplica (es una tecla de la PC).
@@ -16,6 +26,8 @@
 - **Los demás buscadores ya no distinguen acentos (ANDROID y WINDOWS, hz:f240839f:D10).** En Promociones, Catálogo, el servicio de una cita, existencias,
   conteos, etiquetas, transferencias y compras (artículo, proveedor y lista), «cafe» no encontraba «Café…». Ahora sí, con o sin internet; los códigos se
   comparan igual que antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La reserva de una clase ya no ofrece «Reagendar» (ANDROID y WINDOWS, hz:4088e050:D4).** Siempre se rechazaba: una clase se cambia por otra desde el
+  panel. La ficha y «Editar» lo dicen, y en «Editar» su «Servicio» sale apagado. Las citas conservan su botón. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al apuntar una reserva, cada mesa dice para cuántas personas es y si está ocupada (ANDROID y WINDOWS, hz:dfe25992:D27).** Salían todas iguales y
   RECEPCIÓN se enteraba al guardar. Ahora primero van las libres donde cabe el grupo y al final, en gris, las que otra reserva necesita a esa hora
   («Mesa 5 · Ocupada»), que se pueden elegir con aviso. Sin red lo dice y no marca ninguna. «Editar» manda sólo lo que cambió: ya no regresa la mesa

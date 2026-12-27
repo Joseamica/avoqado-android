@@ -65,12 +65,16 @@ data class ReservationDetailUiState(
         get() = reservation?.noShowCorrection?.takeIf { it.isOpen }?.pending
             ?.map { UndoNoShowTexts.pending(it, cita = reservation.noEsDeClase) }.orEmpty()
 
+    /** Sin «Reagendar» en una reserva de clase, se dice dónde se cambia a quien la podría cambiar. */
+    val seCambiaEnElPanel: Boolean get() = reservation?.noEsDeClase == false && isAllowed(ReservationAction.UPDATE)
+
     fun isAllowed(action: ReservationAction): Boolean {
         val r = reservation ?: return false
         if (!ReservationStateMachine.canExecute(r.status, action)) return false
         return when (action) {
             ReservationAction.CANCEL -> capability.canCancel
-            ReservationAction.RESCHEDULE -> capability.canUpdate
+            // hz:4088e050:D4: la hora de una clase es la de su clase; el SERVIDOR pide moverla a otra, y eso hoy sólo lo hace el panel.
+            ReservationAction.RESCHEDULE -> capability.canUpdate && r.noEsDeClase
             else -> capability.canUpdate
         }
     }
