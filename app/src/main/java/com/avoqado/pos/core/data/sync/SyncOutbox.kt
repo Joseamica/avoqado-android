@@ -76,6 +76,8 @@ data class TipoVisto(val tipo: String?, val hasta: Long)
 
 /** hz:0dc01bdd:D1: cómo iba la cola al PEDIR una cuenta. La respuesta trae lo ya confirmado; lo que seguía por subir, quizá no. */
 class AlPedirLaCuenta(private val seq: Long, private val porSubir: Set<Long>) {
+    /** Cuándo: de dos lecturas manda la que se pidió después, llegue cuando llegue (Codex r11). */
+    val pedidaEn: Long = System.nanoTime()
     /** Al LLEGAR, con lo elegido para esa cuenta: hasta entonces no se sabe con qué otra llave pudo nacer. */
     fun leidaHasta(elegidos: List<TipoElegido>): Long = elegidos.firstOrNull { it.seq in porSubir }?.let { it.seq - 1 } ?: seq
 }
@@ -491,16 +493,24 @@ class SyncOutbox @Inject constructor(
 
     /** La ronda llegó o el servidor la rechazó: su red de seguridad sobra; lo que esperaba detrás ya puede salir. */
     suspend fun descartar(venueId: String, id: String) {
-        withContext(NonCancellable) { dao.descartar(id) }
+        withContext(NonCancellable) { elTipoYaNoEspera(venueId, id); dao.descartar(id) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
     }
 
     /** hz:0dc01bdd:D1: lo retenido entró en línea: queda confirmado, como si lo hubiera subido la cola, y lo de detrás ya puede salir. */
     suspend fun confirmar(venueId: String, id: String) {
-        withContext(NonCancellable) { dao.resolve(id, SyncIntentEntity.STATUS_ACKED, null, null, null) }
+        withContext(NonCancellable) { elTipoYaNoEspera(venueId, id); dao.resolve(id, SyncIntentEntity.STATUS_ACKED, null, null, null) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
+    }
+
+    /**
+     * hz:0dc01bdd:D1: elegir el tipo no borró la foto de la mesa, porque mientras está por subir no mueve lo que se debe. En cuanto deja de estarlo
+     * (lo aceptaron, lo rechazaron o un 500) sí: el SERVIDOR ya contestó, y eso puede traer lo de otra caja. Por la cola lo hace [conservarAck].
+     */
+    private suspend fun elTipoYaNoEspera(venueId: String, id: String) {
+        runCatching { dao.findForVenue(venueId, id) }.getOrNull()?.takeIf { soloCambiaElTipo(it.type, it.payloadJson) }?.let { fila -> runCatching { fotos?.invalidar(fila.payloadJson) } }
     }
 
     /** hz:28d26371:D2: los cobros por servicio que escribió esta corrida de la app y que ningún envío de la cola ha llevado. */

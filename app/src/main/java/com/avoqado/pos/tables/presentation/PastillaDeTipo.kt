@@ -62,8 +62,8 @@ internal fun PastillaDeTipo(orderType: String?, onClick: () -> Unit) {
 /** hz:0dc01bdd:D3: la ventana «Tipo de pedido». Sin saber el [actual] no se abre: «Guardar» escribiría uno que nadie eligió. */
 @Composable
 internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (String) -> Unit) {
-    if (actual == null) return
     var tocado by remember { mutableStateOf<String?>(null) } // sin tocar nada, sigue a la cuenta: otra caja pudo cambiarla
+    if (actual == null) return // después de recordarlo: si el tipo deja de saberse un instante, no se olvida lo que se tocó
     val elegido = tocado ?: actual
     AvoqadoDialog(
         title = TIPO_DE_PEDIDO,

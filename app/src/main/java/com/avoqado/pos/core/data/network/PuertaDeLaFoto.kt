@@ -22,8 +22,8 @@ import okio.Buffer
  * (`POST …/kds/orders/{id}/finish`, hz:6ee38407:D2 R3-1): sólo cambia la preparación de la comanda, nunca el saldo de una cuenta, y su
  * cuerpo de un solo uso contaría como que menciona todas las mesas.
  *
- * Los detalles de la cuenta (`POST …/orders/{id}/details`) que sólo cambian su tipo de pedido (hz:0dc01bdd:D1) también borran al VOLVER: sin
- * respuesta el cambio sigue por subir y no mueve lo que se debe; ya contestado, bien o mal, la cuenta se vuelve a leer.
+ * Los detalles de la cuenta (`POST …/orders/{id}/details`) que sólo cambian su tipo de pedido (hz:0dc01bdd:D1) no la borran aquí: siempre salen
+ * con su fila en la cola, y la foto muere cuando esa fila deja de estar por subir ([SyncOutbox.elTipoYaNoEspera]).
  */
 class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -39,12 +39,11 @@ class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
         val response = try { chain.proceed(request) } catch (e: Throwable) { fotos.terminarEscritura(escritura); throw e }
         // hz:4e87da3e:D9: un 401 es un rechazo de la SESIÓN antes de tocar la cuenta (la de quien salió en un «Cambiar usuario», o una
         // que ya se cerró): la ronda no se aplicó y la foto sigue siendo verdad. Igual que el 409, no la borra.
-        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401)) ||
-            soloTipo && (response.code in 200..299 || response.code in 400..499 && response.code != 401 && response.code != 403) // sin sesión o sin permiso no dice nada de la cuenta
+        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401))
         // Lo que ya pasó no se convierte en falla de red: si el disco no deja borrar, la foto queda muerta y la respuesta sigue
         // tal cual (un 4xx es rechazo y la ronda no queda pendiente sumando).
         fotos.terminarEscritura(escritura, borrar)
-        if (borrar && escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "Foto borrada al volver (${response.code}) $ruta")
+        if (borrar && escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "Foto borrada al volver la ronda (${response.code}) $ruta")
         return response
     }
 

@@ -997,8 +997,8 @@ class TableOrderViewModel @Inject constructor(
                 if (ack.status == "REJECTED") {
                     soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                     // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
-                    if (ack.tipo == "UPDATE_DETAILS") viewModelScope.launch { leerTipos(vId, session) } // hz:0dc01bdd:D1: el rechazado deja de valer
-                    if (ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
+                    // hz:0dc01bdd:D1: el tipo rechazado deja de valer, y lo que se debía también (casi siempre, otra caja la cobró).
+                    if (ack.tipo == "UPDATE_DETAILS" || ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
                     else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
                 }
                 // hz:fa553db3:D1: lo de cocina es del producto, no de la cuenta (como en TableSyncCoordinator): releerla por eso tumbaba el
@@ -2892,6 +2892,8 @@ class TableOrderViewModel @Inject constructor(
     private var naceEnElLocal by mutableStateOf<String?>(null)
     /** (cuenta, lo leído). Sin él, el tipo de la cuenta guardada y todo lo elegido aquí le gana. */
     private var tipoVisto by mutableStateOf<Pair<String, TipoVisto>?>(null)
+    /** Cuándo se pidió la lectura que trajo [tipoVisto]; 0 = la guardada. */
+    private var tipoPedidoEn = 0L
     private val leyendoTipos = Mutex()
     /** El tipo que «Guardar» todavía está escribiendo en la cola. La pastilla ya lo enseña; lo que sale a cocina espera a [termino]. */
     private class GuardandoTipo(val cuenta: String, val tipo: String) { val termino = CompletableDeferred<Unit>() }
@@ -2921,9 +2923,11 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun anotarElTipo(vId: String, s: TableSession.Active, leida: OrderDetail, alPedir: AlPedirLaCuenta?): TipoVisto {
         val elegidos = leerTipos(vId, s, leida)
         val antes = vistoEn(s, leida)
+        if (alPedir != null && alPedir.pedidaEn < tipoPedidoEn && tipoVisto?.first == leida.id) return antes // ya llegó una más nueva (Codex r11)
         val visto = TipoVisto(leida.orderType, elegidos?.let { alPedir?.leidaHasta(it) } ?: antes.hasta)
-        if (venueId == vId && tableSession.current()?.orderId == leida.id && visto.hasta >= antes.hasta) {
+        if (venueId == vId && tableSession.current()?.orderId == leida.id) {
             tipoVisto = leida.id to visto
+            tipoPedidoEn = alPedir?.pedidaEn ?: tipoPedidoEn
             if (draftScope == vId to leida.id) runCatching { persistDraft(tipo = visto) }
         }
         return visto

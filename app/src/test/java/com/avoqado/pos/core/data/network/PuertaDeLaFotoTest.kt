@@ -127,11 +127,9 @@ class PuertaDeLaFotoTest {
         assertFalse(fotoAlLlegar.last()); assertNull(enDisco("order-F"))
     }
 
-    /** hz:6ee38407:D2 R3-1: «Terminar comanda» (cuerpo de un solo uso) sólo toca la cocina: ninguna foto de mesa se borra, salga o no. */
     /** hz:0dc01bdd:D1: el cuerpo es el de la app (los null son «sin cambio»). */
-    @Test fun `D1 cambiar sólo el tipo de pedido sin que conteste no borra la foto, y con comensales si`() {
+    @Test fun `D1 cambiar sólo el tipo de pedido no la borra aqui sino al salir de la cola, y con comensales si`() {
         tomar()
-        respuesta = { MockResponse().setResponseCode(503) }
         post("orders/order-F/details", """{"name":null,"notes":null,"covers":null,"customerId":null,"orderType":"PICKUP"}""")
         assertNotNull(enDisco("order-F"))
         for (body in listOf("""{"covers":8,"orderType":"PICKUP"}""", """{"customerId":"c1"}""")) {
@@ -140,16 +138,7 @@ class PuertaDeLaFotoTest {
         }
     }
 
-    /** Codex r4 #1: «La cuenta ya está cerrada» dice que otra caja la cobró. Sin borrar la foto, sin internet se ofrecía cobrarla otra vez. */
-    @Test fun `D1 en cuanto el SERVIDOR contesta el tipo la foto se borra, y sin respuesta o sin permiso se queda`() {
-        for ((codigo, queda) in listOf(200 to false, 400 to false, 404 to false, 409 to false, 401 to true, 403 to true, 503 to true)) {
-            tomar()
-            respuesta = { MockResponse().setResponseCode(codigo).setBody("{}") }
-            post("orders/order-F/details", """{"orderType":"PICKUP"}""")
-            assertEquals("$codigo", queda, enDisco("order-F") != null)
-        }
-    }
-
+    /** hz:6ee38407:D2 R3-1: «Terminar comanda» (cuerpo de un solo uso) sólo toca la cocina: ninguna foto de mesa se borra, salga o no. */
     @Test fun `D2 R3-1 Terminar comanda de cocina no borra fotos de mesas, con 200 ni con 4xx`() {
         val unSoloUso = object : RequestBody() {
             override fun contentType() = "application/json".toMediaType()

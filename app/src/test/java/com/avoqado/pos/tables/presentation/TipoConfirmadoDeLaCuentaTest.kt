@@ -665,6 +665,43 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
     }
 
+    /**
+     * Codex r11 #1: otra caja la cobró y la cola lo supo por un rechazo sin datos de la cuenta. El gerente toca «Marcar resuelta» ya sin internet:
+     * lo que se veía sigue sin servir para cobrar.
+     */
+    @Test fun `marcar resuelto el rechazo del tipo no deja cobrar con lo que se veia`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        tablet.conRed.value = true
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada") }
+        esperarHasta("enterarse") { quieta(pantalla) }
+        tablet.conRed.value = false
+        tablet.cola.dismissRejected(SUCURSAL, tablet.disco.filas.single().id)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
+    }
+
+    /** Codex r11 #3: la respuesta de reimprimir se tardó y llegó después de otra más nueva: la cocina lee la nueva. */
+    @Test fun `una reimpresion que llega tarde no regresa el tipo de antes`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "PICKUP"))
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        var veces = 0
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } coAnswers {
+            if (++veces == 1) { llego.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4().copy(orderType = "PICKUP")) }
+            else OrderDetailResponse(order = mesa4().copy(orderType = "DELIVERY"))
+        }
+        pantalla.reprintComandas()
+        esperarHasta("pedir la cuenta para reimprimir") { llego.isCompleted }
+        tablet.cuentas["o1"] = mesa4().copy(orderType = "DELIVERY")
+        revisa(pantalla)
+        dice("DELIVERY", pantalla)
+        puerta.complete(Unit)
+        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
+        assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
+        assertEquals("DELIVERY", alReabrirSinRed())
+    }
+
     private fun TestScope.revisa(pantalla: TableOrderViewModel) {
         var reviso = false
         pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
