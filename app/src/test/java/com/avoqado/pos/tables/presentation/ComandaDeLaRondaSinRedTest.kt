@@ -198,7 +198,7 @@ class ComandaDeLaRondaSinRedTest {
         assertEquals("mientras sigue por subir, vale", "TAKEOUT", mesa.tipoDeLaCuenta())
 
         elegido = null // lo rechazado ya no cuenta
-        acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuenta = "local-1")); advanceUntilIdle()
+        acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuentas = setOf("local-1"))); advanceUntilIdle()
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
 
         assertEquals(listOf("Mesa 5" to "Mesa 5"), loQueLeyoLaCocina())
@@ -247,7 +247,7 @@ class ComandaDeLaRondaSinRedTest {
             mesa.updateDetails(orderType = "TAKEOUT")
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); advanceUntilIdle()
             elegido = null
-            acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuenta = "o-1")); advanceUntilIdle()
+            acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuentas = setOf("o-1"))); advanceUntilIdle()
         }
 
         assertEquals(listOf("DINE_IN", "TAKEOUT", "DINE_IN"), vistos)
@@ -349,7 +349,7 @@ class ComandaDeLaRondaSinRedTest {
         coEvery { repository.updateOrderDetails(any(), any(), any(), any()) } coAnswers { respuesta.await() }
         mesa.updateDetails(name = "Ana"); advanceUntilIdle()
         elegido = null
-        acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuenta = "o-1")); advanceUntilIdle()
+        acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS", cuentas = setOf("o-1"))); advanceUntilIdle()
         respuesta.complete(Result.failure(java.io.IOException("sin red"))); advanceUntilIdle()
 
         assertEquals("Mesa 5" to "Mesa 5", mandaUnCafe(mesa))

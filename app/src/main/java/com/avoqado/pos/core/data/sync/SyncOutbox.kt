@@ -635,7 +635,7 @@ class SyncOutbox @Inject constructor(
                 tableDrafts.promote(venueId, (local as JsonPrimitive).content, resolved)
             }
             conservarAck(ack, row, venueId, savedDevice, savedDevice)
-            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
+            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch, tipo = row.type, cuentas = cuentasDe(row)))
             return false
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.w(TAG, "La recuperación sigue esperando: ${error.message}"); return false }
@@ -838,7 +838,7 @@ class SyncOutbox @Inject constructor(
                             // el próximo trigger (timer/reconexión) reintenta.
                             sawRetry = true
                             Log.d(TAG, "🔁 Intent ${ack.id} RETRY (${ack.errorCode}) — sigue pendiente, reintentaré")
-                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
+                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuentas = cuentasDe(row)))
                             break
                         }
                         if (ack.isAcked && row.type in CREAN_CUENTA) {
@@ -855,7 +855,7 @@ class SyncOutbox @Inject constructor(
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
                                 val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave] }.getOrNull()
                                 val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { llave to it }).toMap())
-                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
+                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type, cuentas = cuentasDe(row)))
                                 Log.e(TAG, "No se pudo guardar el cambio de identidad de la mesa", e)
                                 sawRetry = true
                                 break
@@ -872,7 +872,7 @@ class SyncOutbox @Inject constructor(
                             break
                         }
                         resueltos++
-                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
+                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuentas = cuentasDe(row)))
                         if (!ack.isAcked) {
                             Log.w(TAG, "🚫 Intent ${ack.id} RECHAZADO: ${ack.errorCode} — ${ack.message}")
                         }
@@ -1212,6 +1212,12 @@ class SyncOutbox @Inject constructor(
     }.getOrNull()
 
     suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
+
+    /** hz:0dc01bdd:D1: [SyncAck.cuentas]. La que nació sin internet sigue en la cola con su llave de aquí, aunque ya se abra por la del SERVIDOR. */
+    private suspend fun cuentasDe(row: SyncIntentEntity): Set<String> = if (row.type != "UPDATE_DETAILS") emptySet() else withContext(Dispatchers.IO) {
+        val cuenta = cuentaDeLaRonda(row.payloadJson) ?: return@withContext emptySet()
+        runCatching { setOf(cuenta, tableDrafts.loadResolved(row.venueId, cuenta).first) }.getOrDefault(emptySet())
+    }
 
     private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> =
         expandirAlias(ids, payloads) { local -> tableDrafts.loadResolved(venueId, local).first }

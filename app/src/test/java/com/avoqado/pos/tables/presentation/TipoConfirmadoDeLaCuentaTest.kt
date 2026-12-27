@@ -710,6 +710,27 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(24750, tablet.sesion.current()?.totalCents)
     }
 
+    /** Codex r13 #1: nació sin internet y se reabrió por su folio. La cola la sigue llamando por su llave de aquí, y el rechazo sí es de ésta. */
+    @Test fun `el rechazo del tipo de una cuenta que nacio sin internet la alcanza aunque se reabra por su folio`() = runTest {
+        abrirSinRed()
+        elige(tablet.pantalla().also { it.loadCheck() }, "PICKUP")
+        tablet.cuentas["o9"] = mesa4().copy(id = "o9", orderNumber = "1009")
+        tablet.sincronizar { tipo, _ -> if (tipo == "OPEN_TABLE") SyncAck("", "ACKED", result = json("""{"localOrderId":"local-1","orderId":"o9","orderNumber":"1009","version":3}""")) else null }
+        esperarHasta("subir la apertura") { tablet.enLaCola() == listOf("OPEN_TABLE ACKED", "UPDATE_DETAILS PENDING") }
+        tablet.encender()
+        tablet.abrir(TableSession.Active("m4", "4", "Salón", "o9", "1009", 3, 24750, TableSession.Mode.ORDERING))
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        esperarHasta("leer la cuenta") { pantalla.check.value?.id == "o9" && quieta(pantalla) }
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada") }
+        esperarHasta("enterarse") { quieta(pantalla) }
+        tablet.conRed.value = false
+        tablet.cola.dismissRejected(SUCURSAL, tablet.disco.filas.last().id)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
+    }
+
     /** Codex r11 #3: la respuesta de reimprimir se tardó y llegó después de otra más nueva: la cocina lee la nueva. */
     @Test fun `una reimpresion que llega tarde no regresa el tipo de antes`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "PICKUP"))

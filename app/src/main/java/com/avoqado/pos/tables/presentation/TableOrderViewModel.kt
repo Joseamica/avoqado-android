@@ -998,7 +998,7 @@ class TableOrderViewModel @Inject constructor(
                     soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                     // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
                     // hz:0dc01bdd:D1: el tipo rechazado deja de valer, y lo que se debía también (casi siempre, otra caja la cobró).
-                    if (ack.tipo == "UPDATE_DETAILS" && ack.cuenta in llavesDeSuTipo(session) || ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
+                    if (ack.tipo == "UPDATE_DETAILS" && (ack.cuentas.isEmpty() || ack.cuentas.any { it in llavesDeSuTipo(session) }) || ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
                     else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
                 }
                 // hz:fa553db3:D1: lo de cocina es del producto, no de la cuenta (como en TableSyncCoordinator): releerla por eso tumbaba el
