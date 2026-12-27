@@ -488,13 +488,26 @@ class HojaConXEnLaEscenaTest {
         onNodeWithContentDescription("Billetes de $100").performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertEquals(0, salidas, "Esc regresa a «Cerrar caja»")
-        onNodeWithText("Conteo real ($)").assertExists()
+        val titulo = onNodeWithText("Conteo real ($)")
+        val alto = titulo.getUnclippedBoundsInRoot().top
+
+        // Con algo contado, tocar fuera o la rueda tampoco la tiran (Codex r1 #3); Esc sí, que es a propósito.
+        titulo.performMouseInput { moveTo(center); scroll(-30f) }
+        titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-300f, 0f)) }
+        waitForIdle()
+        assertEquals(0, salidas, "tocar fuera tiró lo contado")
+        assertEquals(alto, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
+        onNodeWithText("Cancelar").assertDoesNotExist() // en WINDOWS está la X
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(1)
+        titulo.performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(1, salidas)
     }
 
     /** hz:1d0a1223:D1, Codex r1 #6: en un teléfono de 320 dp con la letra al 130 % el total perdía los centavos. */
     @Test
     fun `el total contado se lee completo en un telefono angosto con letra grande`() = runDesktopComposeUiTest(320, 640) {
-        val conteo = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo(otro = "123456.78")
+        val conteo = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo(otro = "113456.78").con(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_500, 20)
         setContent {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 1.3f)) {
                 MaterialTheme {
@@ -505,9 +518,11 @@ class HojaConXEnLaEscenaTest {
             }
         }
         waitForIdle()
-        val medidas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-        onNodeWithText("$123,456.78").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
-        assertEquals(false, medidas.single().hasVisualOverflow, "el total sale cortado")
+        for (importe in listOf("$123,456.78", "$10,000")) { // el total y el de los 20 billetes de $500 (Codex r2 #6)
+            val medidas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            onNodeWithText(importe).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
+            assertEquals(false, medidas.single().hasVisualOverflow, "$importe sale cortado")
+        }
         assertTrue(onNodeWithText("Usar este total").getUnclippedBoundsInRoot().bottom.value <= 640f, "el botón quedó fuera")
     }
 }

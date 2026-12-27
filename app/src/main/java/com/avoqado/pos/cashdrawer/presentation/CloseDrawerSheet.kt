@@ -26,7 +26,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +45,7 @@ import com.avoqado.pos.cashdrawer.data.RetiroDelDia
 import com.avoqado.pos.cashdrawer.data.SospechaDeConteo
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
@@ -85,11 +85,10 @@ fun CloseDrawerSheet(
      * informa (lo que cobraron sin red llegará después del corte); vacía si la lectura falló o no hay ninguna.
      */
     actividadDeOtrosAparatos: List<String> = emptyList(),
-    /** hz:1d0a1223:D1: lo contado pieza por pieza. «Caja» pone el suyo, que sobrevive a cerrar la hoja sin querer. */
-    cuenta: MutableState<ConteoDeEfectivo> = rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) },
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
-    var conteo by cuenta
+    // hz:1d0a1223:D1: contar pieza por pieza, opcional. Vive y muere con la hoja: guardado fuera de ella podía aparecer en otro turno.
+    var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
     var contando by rememberSaveable { mutableStateOf(false) }
     var noteText by rememberSaveable { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
@@ -115,9 +114,9 @@ fun CloseDrawerSheet(
     // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
     val cerrandoAhora by rememberUpdatedState(cerrando)
     val contandoAhora by rememberUpdatedState(contando)
-    // Contando, «atrás» y Esc regresan a la hoja, y arrastrar o tocar fuera no la bajan: se perdería la cuenta.
+    // Contando, «atrás» y Esc regresan a la hoja. Contando o con algo contado, arrastrar o tocar fuera no la bajan: se perdería la cuenta.
     val quitar = { if (contandoAhora) contando = false else if (!cerrandoAhora) onDismiss() }
-    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora) }
+    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora || !conteo.vacio) }
     // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
     // arrastre, regresa: escondida taparía la app sin verse.
     LaunchedEffect(cerrando, hoja.currentValue) { if (cerrando) hoja.show() }
@@ -150,7 +149,7 @@ fun CloseDrawerSheet(
                 .imePadding()
                 .fillMaxWidth()
                 // La rueda del mouse baja la hoja sin «soltarla», así que nada la regresa (Codex r3 #2): mientras guarda no le llega.
-                .then(if (cerrando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
+                .then(if (cerrando || !conteo.vacio) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Cerrar caja» sigue al alcance con el interruptor y el fondo a la vista.
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
@@ -304,6 +303,12 @@ fun CloseDrawerSheet(
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+            if (!conteo.vacio && !LocalEsEscritorio.current) {
+                // Con algo contado, tocar fuera ya no la cierra: la salida tiene que verse (en WINDOWS está la X).
+                TextButton(onClick = quitar, enabled = !cerrando, modifier = Modifier.fillMaxWidth().padding(top = AvoqadoTheme.spacing.sm)) {
+                    Text("Cancelar", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             // W2 (prueba en la D3): con el botón gris la cajera sabe que su toque sí entró y no toca otra vez.

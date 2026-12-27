@@ -514,7 +514,6 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
         onDismiss = onCerrar,
         antes = antes,
         revisando = revisando,
-        cuenta = viewModel.cuenta,
     )
 }
 
@@ -532,7 +531,6 @@ private fun CerrarCajaDesdeCaja(viewModel: CashDrawerViewModel) {
         actividadDeOtrosAparatos = produceState(emptyList<String>()) { value = viewModel.actividadDeOtrosAparatos() }.value,
         onConfirm = viewModel::cerrarCaja,
         onDismiss = viewModel::quitarHojaDeCierre,
-        cuenta = viewModel.cuenta,
     )
 }
 

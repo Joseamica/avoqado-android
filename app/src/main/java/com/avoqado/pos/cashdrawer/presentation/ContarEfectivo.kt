@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -59,6 +61,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -91,12 +95,11 @@ internal val ConteoSaver = Saver<ConteoDeEfectivo, ArrayList<String>>(
 private val CANTIDAD = Regex("\\d{0,4}")
 
 /** Desde este ancho caben billetes y monedas lado a lado. */
-private val ANCHO_DE_DOS_COLUMNAS = 540.dp
+private val ANCHO_DE_DOS_COLUMNAS = 580.dp
 
 /**
  * Debajo del campo del total: el botón para contar pieza por pieza o, si el total del campo salió de ahí, lo contado y «Editar». Si la
- * cajera escribe otro total a mano, el resumen se va: nunca contradice al número. Si la hoja se cerró con una cuenta hecha, el botón la
- * ofrece y el campo sigue vacío. [totalCents] es null con el campo vacío.
+ * cajera escribe otro total a mano, el resumen se va: nunca contradice al número. [totalCents] es null con el campo vacío.
  */
 @Composable
 internal fun LlamadaAContar(conteo: ConteoDeEfectivo, totalCents: Int?, enabled: Boolean, onContar: () -> Unit) {
@@ -123,7 +126,7 @@ internal fun LlamadaAContar(conteo: ConteoDeEfectivo, totalCents: Int?, enabled:
         modifier = Modifier.fillMaxWidth().padding(top = AvoqadoTheme.spacing.sm).heightIn(min = 48.dp),
     ) {
         Text(
-            text = if (conteo.vacio) CONTAR_BILLETES else "Seguir contando · ${ConteoSospechoso.pesos(conteo.totalCents)}",
+            text = CONTAR_BILLETES,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
         )
@@ -220,6 +223,7 @@ private fun Encabezado(texto: String) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Renglones(
     titulo: String,
@@ -232,16 +236,17 @@ private fun Renglones(
     piezas.forEach { pieza ->
         val n = conteo.cantidad(pieza)
         val nombre = "$titulo de ${pieza.etiqueta}"
-        Row(
+        // Con letra grande en un teléfono el importe no cabe junto a su cantidad: baja a su propio renglón en vez de cortarse.
+        FlowRow(
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.Center,
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
-            Box(modifier = Modifier.width(72.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.align(Alignment.CenterVertically).width(72.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
                 if (pieza.esBillete) Billete(pieza, contado = n > 0) else Moneda(pieza, contado = n > 0)
             }
             Row(
-                modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { onCambiar { it.con(pieza, it.cantidad(pieza) - 1) } }
@@ -262,7 +267,7 @@ private fun Renglones(
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.End,
                 maxLines = 1,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.align(Alignment.CenterVertically).weight(1f),
             )
         }
     }
@@ -296,14 +301,16 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
     var valor by remember { mutableStateOf(TextFieldValue(texto)) }
     if (valor.text != texto) valor = TextFieldValue(texto, TextRange(texto.length)) // cambió con «+» o «−»
     var enfocado by remember { mutableStateOf(false) }
+    var porToque by remember { mutableStateOf(false) }
     LaunchedEffect(enfocado) {
-        if (!enfocado) return@LaunchedEffect
-        // Teclear corrige la cantidad en vez de agregarle cifras. El toque que lo enfoca acomoda el cursor después, así que se repite;
-        // pero si ya empezó a teclear no se toca: seleccionaría su primera cifra y la siguiente la borraría (16 quedaba en 6).
-        val alEntrar = valor.text
-        valor = valor.copy(selection = TextRange(0, alEntrar.length))
-        delay(50)
-        if (valor.text == alEntrar) valor = valor.copy(selection = TextRange(0, alEntrar.length))
+        if (!enfocado) {
+            porToque = false
+            return@LaunchedEffect
+        }
+        // Teclear corrige la cantidad en vez de agregarle cifras. El toque que lo enfoca acomoda el cursor después: sólo entonces se espera.
+        // Con Tab o «Siguiente», esperar seleccionaba la primera cifra recién tecleada y la siguiente la borraba (16 quedaba en 6).
+        if (porToque) delay(50)
+        valor = valor.copy(selection = TextRange(0, valor.text.length))
     }
     BasicTextField(
         value = valor,
@@ -322,6 +329,12 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
         modifier = modifier
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    porToque = true
+                }
+            }
             .onFocusChanged { enfocado = it.isFocused }
             .semantics { contentDescription = nombre },
         decorationBox = { campo -> EnElCampo(enfocado, "0".takeIf { texto.isEmpty() }, Alignment.Center, campo) },

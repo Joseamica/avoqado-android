@@ -1,14 +1,11 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import android.os.SystemClock
 import android.util.Log
-import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
@@ -26,7 +23,6 @@ import com.avoqado.pos.cashdrawer.domain.AccesoAlRetiro
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
-import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.domain.puedeRetirar
@@ -1074,23 +1070,10 @@ class CashDrawerViewModel @Inject constructor(
     /** Arrastrar, tocar fuera, Atrás, Esc y la X. Mientras guarda no la quita: si falla, lo contado sigue ahí. */
     fun quitarHojaDeCierre() { if (!_cerrandoCaja.value) _hojaDeCierre.value = null }
 
-    /**
-     * hz:1d0a1223:D1: lo contado pieza por pieza en «Abrir caja» o «Cerrar caja». Vive aquí para que cerrar la hoja sin querer, o girar, no
-     * obligue a contar otra vez. Empieza de cero al salir de «Caja» y cuando la caja se abre o se cierra, aquí o en otro aparato.
-     */
-    val cuenta = mutableStateOf(ConteoDeEfectivo())
-
-    init {
-        viewModelScope.launch {
-            _currentSession.map { it == null }.distinctUntilChanged().drop(1).collect { cuenta.value = ConteoDeEfectivo() }
-        }
-    }
-
     /** Quien salió de «Caja» no encuentra al volver ni la ventana ni «Retira $…» de una caja ya cerrada. El cierre en camino sigue. */
     private fun olvidarElCierre() {
         _hojaDeCierre.value = null
         _corteALaVista.value = null
-        cuenta.value = ConteoDeEfectivo()
     }
 
     private var seGiroA = 0L

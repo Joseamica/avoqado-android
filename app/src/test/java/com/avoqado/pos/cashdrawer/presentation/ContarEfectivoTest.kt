@@ -198,7 +198,7 @@ class ContarEfectivoTest {
             }
         }
         tocar(CONTAR_BILLETES)
-        assertTrue(hay("sin los $1,461.00 que ya se cobraron"))
+        assertTrue(hay("cuenta el fondo sin esos $1,461.00"))
         repeat(5) { mas("Billetes de $100") }
         tocar(USAR_ESTE_TOTAL)
         assertTrue("la hoja sigue diciendo con cuánto empieza", hay("la caja empieza con $1,961.00"))
@@ -278,23 +278,40 @@ class ContarEfectivoTest {
         rule.onNodeWithText("Conteo real ($)").assertTextContains("21474836.47")
     }
 
-    /** Desde un cobro: cerrar la hoja sin querer conserva lo contado; si la caja abrió, la siguiente vez empieza de cero. */
+    /** Codex r1 #3 y r2 #1 a #3: con algo contado, sólo se sale a propósito; y lo contado nunca pasa a otra apertura ni a otro cierre. */
     @Test
-    fun `desde un cobro lo contado sigue ahi solo si la caja no abrio`() {
-        val pidiendo = HojaDeAbrirCaja.Estado.Pidiendo(llave = "cobro", nombre = "Barra", revisando = false)
-        var estado by mutableStateOf<HojaDeAbrirCaja.Estado?>(pidiendo)
-        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(estado, onAbrir = { estado = null }, onCerrar = { estado = null }) } }
+    fun `con algo contado sale Cancelar y al salir no queda nada`() {
+        var abierta by mutableStateOf(true)
+        rule.setContent {
+            AvoqadoTheme { if (abierta) OpenDrawerSheet(onConfirm = {}, onDismiss = { abierta = false }, antes = null, revisando = false) }
+        }
+        assertFalse("sin contar, la hoja es la de siempre", hay("Cancelar"))
         tocar(CONTAR_BILLETES)
         mas("Billetes de $500")
         tocar(USAR_ESTE_TOTAL)
-        atras()
-        rule.runOnIdle { assertEquals(null, estado); estado = pidiendo }
-        tocar("Seguir contando · $500.00")
-        tocar(USAR_ESTE_TOTAL)
-        tocar("Abrir caja")
-        rule.runOnIdle { assertEquals(null, estado); estado = pidiendo }
+        tocar("Cancelar")
+        rule.runOnIdle { assertFalse(abierta); abierta = true }
         rule.waitForIdle()
-        assertTrue(hay(CONTAR_BILLETES))
-        assertFalse(hay("Seguir contando"))
+        assertFalse(hay("Cancelar"))
+        tocar(CONTAR_BILLETES)
+        rule.onNodeWithText("$0.00").assertIsDisplayed()
+    }
+
+    /** Codex r2 #4: corregir 1 a 16 empieza con la misma cifra que ya estaba. */
+    @Test
+    fun `corregir rapido con la misma primera cifra no la pierde`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $100")
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        campo("Billetes de $100").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        campo("Billetes de $100").performTextInput("1")
+        rule.mainClock.advanceTimeBy(200)
+        campo("Billetes de $100").performTextInput("6")
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("$1,600.00").assertIsDisplayed()
     }
 }
