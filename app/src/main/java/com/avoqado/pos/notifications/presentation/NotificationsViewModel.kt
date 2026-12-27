@@ -7,8 +7,11 @@ import com.avoqado.pos.notifications.data.NotificationsRepository
 import com.avoqado.pos.notifications.data.model.AppNotification
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -18,7 +21,8 @@ class NotificationsViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
 ) : ViewModel() {
 
-    val notifications = repository.notifications
+    val notifications: StateFlow<List<AppNotification>> = repository.avisos.map { it?.lista.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.avisos.value?.lista.orEmpty())
 
     /** Sube cada vez que alguien entra, también con su propio PIN. */
     val generacionDeSesion: StateFlow<Long> get() = secureStorage.generacionDeSesion
@@ -29,9 +33,6 @@ class NotificationsViewModel @Inject constructor(
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
-
-    val unreadCount: Int
-        get() = repository.unreadCount
 
     fun refresh() {
         viewModelScope.launch {

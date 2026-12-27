@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.components
 
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ fun ActionSheetCenter(
             modifier = Modifier
                 .widthIn(min = 280.dp, max = 420.dp)
                 .padding(horizontal = 24.dp)
+                .cuentaComoUso()
                 .anilloDeFoco(),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

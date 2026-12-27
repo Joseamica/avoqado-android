@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.model.StockItem
@@ -46,8 +47,9 @@ fun ProductPickerSheet(
             if (q.isEmpty()) {
                 products
             } else {
+                val texto = sinAcentos(q)
                 products.filter { stock ->
-                    stock.name.contains(q, ignoreCase = true) ||
+                    sinAcentos(stock.name).contains(texto) ||
                         (stock.sku?.contains(q, ignoreCase = true) == true)
                 }
             }

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -90,10 +91,13 @@ fun StockCountReviewView(
     var searchText by remember { mutableStateOf("") }
     var showNoteField by remember { mutableStateOf(false) }
 
-    val filteredItems = if (searchText.isBlank()) countItems
-    else countItems.filter {
-        it.productName.contains(searchText, ignoreCase = true) ||
-            (it.sku?.contains(searchText, ignoreCase = true) == true)
+    val filteredItems = remember(countItems, searchText) {
+        val texto = sinAcentos(searchText)
+        if (searchText.isBlank()) countItems
+        else countItems.filter {
+            sinAcentos(it.productName).contains(texto) ||
+                (it.sku?.contains(searchText, ignoreCase = true) == true)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

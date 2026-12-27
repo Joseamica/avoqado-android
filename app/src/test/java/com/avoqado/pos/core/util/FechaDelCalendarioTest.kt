@@ -29,7 +29,14 @@ class FechaDelCalendarioTest {
         TimeZone.setDefault(mexico)
         val inicial = FechaDelCalendario.aMilisDelPicker(LocalDate.of(2026, 10, 9))
         assertEquals(nueveDeOctubreDelPicker, inicial)
-        assertEquals(LocalDate.of(2026, 10, 9), FechaDelCalendario.deMilisDelPicker(inicial))
+        assertEquals(LocalDate.of(2026, 10, 9), FechaDelCalendario.deMilisDelPicker(inicial!!))
+    }
+
+    /** Con el reloj de la caja mal puesto: Material cierra la app si el año que se le da no está en su calendario. */
+    @Test
+    fun `una fecha fuera de 1900 a 2100 abre el calendario sin elegir`() {
+        assertEquals(listOf(null, null), listOf(1899, 2101).map { FechaDelCalendario.aMilisDelPicker(LocalDate.of(it, 1, 1)) })
+        assertEquals(listOf(true, true), listOf(1900, 2100).map { FechaDelCalendario.aMilisDelPicker(LocalDate.of(it, 12, 31)) != null })
     }
 
     @Test
@@ -37,7 +44,7 @@ class FechaDelCalendarioTest {
         for (zona in listOf("America/Mexico_City", "America/Tijuana", "Pacific/Kiritimati", "Pacific/Pago_Pago", "UTC")) {
             TimeZone.setDefault(TimeZone.getTimeZone(zona))
             val fecha = LocalDate.of(2026, 3, 1)
-            assertEquals("zona $zona", fecha, FechaDelCalendario.deMilisDelPicker(FechaDelCalendario.aMilisDelPicker(fecha)))
+            assertEquals("zona $zona", fecha, FechaDelCalendario.deMilisDelPicker(FechaDelCalendario.aMilisDelPicker(fecha)!!))
         }
     }
 

@@ -1,6 +1,5 @@
 package com.avoqado.pos.reports.presentation
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.util.FechaDelCalendario
 import com.avoqado.pos.designsystem.components.CircleBackButton
+import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -41,6 +41,9 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +55,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
@@ -69,7 +74,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -93,7 +97,6 @@ import com.avoqado.pos.reports.data.model.ReportPeriod
 import com.avoqado.pos.reports.data.model.SalesSummaryReport
 import com.avoqado.pos.reports.data.model.TopProduct
 import androidx.compose.runtime.remember
-import java.util.Calendar
 import java.util.Locale
 
 // MARK: - File-level constants
@@ -469,8 +472,9 @@ private fun PeriodSelectorSection(
 
 // MARK: - Custom Date Picker
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomDatePickerSection(
+internal fun CustomDatePickerSection(
     startDateMillis: Long,
     endDateMillis: Long,
     onStartDateChanged: (Long) -> Unit,
@@ -480,12 +484,33 @@ private fun CustomDatePickerSection(
 ) {
     val spacing = AvoqadoTheme.spacing
     val cornerRadius = AvoqadoTheme.cornerRadius
-    val context = LocalContext.current
     val dateFormatter = remember {
         java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US)
     }
     fun formatDate(epochMillis: Long): String =
         com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(epochMillis)).format(dateFormatter)
+
+    // El calendario de la casa y no el de Android: lo que se toca en aquél no llega al reloj del bloqueo (hz:f240839f:D11).
+    var eligeDesde by remember { mutableStateOf<Boolean?>(null) }
+    eligeDesde?.let { desde ->
+        val dia = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(if (desde) startDateMillis else endDateMillis)).toLocalDate()
+        // Con `remember` y no `rememberDatePickerState`: éste guarda lo elegido al girar la tableta y se lo daba al otro botón.
+        val estado = remember(desde) { DatePickerState(Locale.getDefault(), initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(dia)) }
+        AvoqadoDatePickerDialog(
+            onDismissRequest = { eligeDesde = null },
+            confirmButton = {
+                TextButton(enabled = estado.selectedDateMillis != null, onClick = {   // null = fecha a medio escribir
+                    estado.selectedDateMillis?.let(FechaDelCalendario::deMilisDelPicker)?.let {
+                        val zona = java.util.TimeZone.getTimeZone(com.avoqado.pos.core.util.VenueTimeZone.current)
+                        if (desde) onStartDateChanged(FechaDelCalendario.inicioDelDia(it.year, it.monthValue - 1, it.dayOfMonth, zona))
+                        else onEndDateChanged(FechaDelCalendario.finDelDia(it.year, it.monthValue - 1, it.dayOfMonth, zona))
+                    }
+                    eligeDesde = null
+                }) { Text("Aceptar") }
+            },
+            dismissButton = { TextButton(onClick = { eligeDesde = null }) { Text("Cancelar") } },
+        ) { DatePicker(state = estado) }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -518,22 +543,7 @@ private fun CustomDatePickerSection(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             shape = RoundedCornerShape(cornerRadius.md),
                         )
-                        .clickable {
-                            val tz = java.util.TimeZone.getTimeZone(
-                                com.avoqado.pos.core.util.VenueTimeZone.current,
-                            )
-                            val cal = Calendar.getInstance(tz)
-                            cal.timeInMillis = startDateMillis
-                            DatePickerDialog(
-                                context,
-                                { _, year, month, day ->
-                                    onStartDateChanged(FechaDelCalendario.inicioDelDia(year, month, day, tz))
-                                },
-                                cal.get(Calendar.YEAR),
-                                cal.get(Calendar.MONTH),
-                                cal.get(Calendar.DAY_OF_MONTH),
-                            ).show()
-                        }
+                        .clickable { eligeDesde = true }
                         .padding(spacing.md),
                 ) {
                     Column {
@@ -562,22 +572,7 @@ private fun CustomDatePickerSection(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             shape = RoundedCornerShape(cornerRadius.md),
                         )
-                        .clickable {
-                            val tz = java.util.TimeZone.getTimeZone(
-                                com.avoqado.pos.core.util.VenueTimeZone.current,
-                            )
-                            val cal = Calendar.getInstance(tz)
-                            cal.timeInMillis = endDateMillis
-                            DatePickerDialog(
-                                context,
-                                { _, year, month, day ->
-                                    onEndDateChanged(FechaDelCalendario.finDelDia(year, month, day, tz))
-                                },
-                                cal.get(Calendar.YEAR),
-                                cal.get(Calendar.MONTH),
-                                cal.get(Calendar.DAY_OF_MONTH),
-                            ).show()
-                        }
+                        .clickable { eligeDesde = false }
                         .padding(spacing.md),
                 ) {
                     Column {
