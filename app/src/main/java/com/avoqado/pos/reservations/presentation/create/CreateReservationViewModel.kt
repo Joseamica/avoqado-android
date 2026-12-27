@@ -224,6 +224,18 @@ class CreateReservationViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /**
+     * hz:c4dc4b15:D1: la lista viene en camino o no llegó, y las horas de siempre siguen a la vista: se dice que no están comprobadas.
+     * `null` en los caminos donde [avisoDeHora] tampoco habla.
+     */
+    val horasSinComprobar: StateFlow<String?> = combine(
+        _draft, _availableSlots, _slotLoadError, _staffAware, _editandoClase,
+    ) { d, lista, falla, porPersonal, deClase ->
+        val laDeSiempre = _isEditing.value && (d.assignedStaffId == null || d.assignedStaffId == leida?.assignedStaffId)
+        if (lista != null || porPersonal || deClase || laDeSiempre || d.channel == ReservationChannel.WALK_IN) null
+        else falla ?: "Revisando qué horarios están libres…"
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
     val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
         if (editando) deMesa else reservaMesas(secureStorage.venueType)

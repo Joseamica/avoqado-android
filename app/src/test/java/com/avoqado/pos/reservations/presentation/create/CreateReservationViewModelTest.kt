@@ -798,10 +798,10 @@ class CreateReservationViewModelTest {
         })
         assertNull(vm.avisoDeHora.value)
         assertNull("se quedan las horas de siempre", vm.availableSlots.value)
-        assertEquals("No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre.", vm.slotLoadError.value)
+        assertEquals("No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre.", vm.horasSinComprobar.value)
         falla = false
         vm.loadSlots(); advanceUntilIdle()
-        assertNull(vm.slotLoadError.value)
+        assertNull(vm.horasSinComprobar.value)
         assertEquals("Las 12:00 no están entre los horarios disponibles.", vm.avisoDeHora.value)
     }
 
@@ -814,7 +814,7 @@ class CreateReservationViewModelTest {
         vm.loadSlots(); runCurrent()
         vm.selectTime(java.time.LocalTime.of(14, 0)); runCurrent()
         assertNull("mientras carga no se sabe", vm.avisoDeHora.value)
-        assertNull("cargando no es una falla", vm.slotLoadError.value)
+        assertEquals("Revisando qué horarios están libres…", vm.horasSinComprobar.value)
         llega.complete(Unit); advanceUntilIdle()
         assertEquals("Las 14:00 no están entre los horarios disponibles.", vm.avisoDeHora.value)
     }
@@ -825,6 +825,10 @@ class CreateReservationViewModelTest {
         assertNull(vmDelGiro("SALON", estado = enero15, ajustes = Result.success(porPersonal)).avisoDeHora.value)
         assertNull(vmDelGiro("SALON", estado = enero15 + ("walkin" to "true")).avisoDeHora.value)
         assertNull(vmDelGiro("SALON", estado = enero15 + ("date" to "2020-01-15")).avisoDeHora.value)
+        // Ahí tampoco se dice que las horas no se comprobaron.
+        val noLlega = { _: String? -> Result.failure<List<com.avoqado.pos.reservations.data.ReservationTimeSlot>>(java.net.UnknownHostException()) }
+        assertNull(vmDelGiro("SALON", estado = enero15, ajustes = Result.success(porPersonal), horas = noLlega).horasSinComprobar.value)
+        assertNull(vmDelGiro("SALON", estado = enero15 + ("walkin" to "true"), horas = noLlega).horasSinComprobar.value)
     }
 
     @Test
@@ -847,6 +851,11 @@ class CreateReservationViewModelTest {
         lista = listOf(hora(10).copy(personalLibre = null))
         vm.selectStaff(persona("ana")); advanceUntilIdle()
         assertNull("un SERVIDOR que no dice quién está libre", vm.avisoDeHora.value)
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(java.net.UnknownHostException())
+        vm.selectStaff(persona("ana")); advanceUntilIdle()
+        assertEquals("No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre.", vm.horasSinComprobar.value)
+        vm.selectStaff(persona("lupe")); advanceUntilIdle()
+        assertNull("con quien ya la atiende no hay nada que comprobar", vm.horasSinComprobar.value)
     }
 
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
