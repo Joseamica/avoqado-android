@@ -55,24 +55,27 @@ internal fun RewardsDialog(
             ?: motivo.orEmpty(),
         onDismiss = onDismiss,
         actionButton = {
-            PrimaryButton(
-                text = "Canjear",
-                onClick = { onRedeem(points, loyalty?.valorDelCanje(points) ?: 0.0) },
-                // Sólo con la lectura fresca de ESTA cuenta y sin motivo para no canjear: sin red, programa apagado, pocos puntos…
-                // (Codex android r2 #4, r6 #1 y #3).
-                enabled = motivo == null && points <= maximo && loyalty?.puedeCanjear(points, enLinea) == true,
-                fullWidth = true,
-            )
+            Column {
+                // Pegado al botón: el contenido se recorta en una ventana baja y esto no (hz:4df35876:D1, Codex r5 #1).
+                yaEnLaCuenta(aplicados).takeIf { loyalty != null }?.let { ya ->
+                    Text(text = ya, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                }
+                PrimaryButton(
+                    text = "Canjear",
+                    onClick = { onRedeem(points, loyalty?.valorDelCanje(points) ?: 0.0) },
+                    // Sólo con la lectura fresca de ESTA cuenta y sin motivo para no canjear: sin red, programa apagado, pocos puntos…
+                    // (Codex android r2 #4, r6 #1 y #3).
+                    enabled = motivo == null && points <= maximo && loyalty?.puedeCanjear(points, enLinea) == true,
+                    fullWidth = true,
+                )
+            }
         },
     ) {
             Column {
                 if (aviso != null) {
                     // «La cuenta cambió: revisa los puntos.» (409 del candado de la oferta): lo de abajo ya es la oferta nueva.
                     Text(text = aviso, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                }
-                yaEnLaCuenta(aplicados).takeIf { loyalty != null }?.let { ya ->
-                    Text(text = ya, style = MaterialTheme.typography.bodyMedium)
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 }
                 if (loyalty != null && loyalty.canRedeem) {
