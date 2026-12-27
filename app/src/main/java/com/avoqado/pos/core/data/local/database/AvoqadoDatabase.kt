@@ -43,8 +43,10 @@ import com.avoqado.pos.reservations.data.PendingReservationActionEntity
         KdsTicketLocalEntity::class,
         // v20 — máquina de efectivo (fase 1a): los intentos de cobro en la QuickPay; la tabla ES su cola (R4-1)
         com.avoqado.pos.maquina.CobroEnMaquinaEntity::class,
+        // v29 — las checadas guardadas sin internet (hz:45c542ef:D4); la tabla ES su cola
+        com.avoqado.pos.timeclock.data.ChecadaPendienteEntity::class,
     ],
-    version = 28,
+    version = 29,
     exportSchema = true,
 )
 abstract class AvoqadoDatabase : RoomDatabase() {
@@ -61,4 +63,5 @@ abstract class AvoqadoDatabase : RoomDatabase() {
     abstract fun entregasKdsPendientesDao(): EntregasKdsPendientesDao
     abstract fun kdsTicketsLocalesDao(): KdsTicketsLocalesDao
     abstract fun cobrosEnMaquinaDao(): com.avoqado.pos.maquina.CobroEnMaquinaDao
+    abstract fun checadasPendientesDao(): com.avoqado.pos.timeclock.data.ChecadasPendientesDao
 }

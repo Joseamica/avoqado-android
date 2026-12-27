@@ -406,6 +406,14 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+    /** v29 — las checadas del reloj guardadas sin internet (hz:45c542ef:D4). Tabla nueva: nada que migrar. `MigracionDeLasChecadasTest`. */
+    val MIGRATION_28_29 = object : Migration(28, 29) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(com.avoqado.pos.timeclock.data.ChecadasPendientesSql.CREAR_TABLA)
+            db.execSQL(com.avoqado.pos.timeclock.data.ChecadasPendientesSql.CREAR_INDICE)
+        }
+    }
+
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {

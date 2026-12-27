@@ -15,6 +15,7 @@ import com.avoqado.pos.orders.di.PedidosModule
 import com.avoqado.pos.payment.di.CancelacionDeCobroModule
 import com.avoqado.pos.referrals.di.ReferralsModule
 import com.avoqado.pos.reservations.di.ReservationModule
+import com.avoqado.pos.timeclock.di.TimeClockModule
 import com.google.inject.AbstractModule
 import com.google.inject.Binding
 import com.google.inject.Guice
@@ -25,11 +26,11 @@ import com.google.inject.spi.ProvisionListener
 import dagger.hilt.android.qualifiers.ApplicationContext
 import okhttp3.OkHttpClient
 
-/** Los 10 @Module de Hilt de la app (DatabaseModule, MaquinaModule y DactilarModule = reemplazos de escritorio con el mismo nombre) + el contexto. */
+/** Los 11 @Module de Hilt de la app (DatabaseModule, MaquinaModule y DactilarModule = reemplazos de escritorio con el mismo nombre) + el contexto. */
 object Inyector {
     val modulosDeLaApp: Array<Class<*>> = arrayOf(
         NetworkModule::class.java, DatabaseModule::class.java, StorageModule::class.java, ReservationModule::class.java,
-        CancelacionDeCobroModule::class.java, ReferralsModule::class.java, InventoryModule::class.java,
+        CancelacionDeCobroModule::class.java, ReferralsModule::class.java, InventoryModule::class.java, TimeClockModule::class.java,
         MaquinaModule::class.java, PedidosModule::class.java, DactilarModule::class.java,
     )
 
