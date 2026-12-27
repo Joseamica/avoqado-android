@@ -44,7 +44,7 @@ data class VerificadorDePin(
 
     /** Comparación de tiempo constante. Cuesta ~0.2 s en una D3 con [VUELTAS]: se llama fuera del hilo principal. */
     fun coincide(pin: String): Boolean = runCatching {
-        MessageDigest.isEqual(derivar(pin, decodificar(sal), vueltas), decodificar(hash))
+        MessageDigest.isEqual(pbkdf2(pin, decodificar(sal), vueltas), decodificar(hash))
     }.getOrDefault(false)
 
     companion object {
@@ -74,7 +74,7 @@ data class VerificadorDePin(
          */
         fun derivar(pin: String, aleatorio: SecureRandom = SecureRandom(), vueltas: Int = VUELTAS): PinDerivado {
             val sal = ByteArray(16).also(aleatorio::nextBytes)
-            return PinDerivado(codificar(sal), codificar(derivar(pin, sal, vueltas)), vueltas)
+            return PinDerivado(codificar(sal), codificar(pbkdf2(pin, sal, vueltas)), vueltas)
         }
 
         fun leer(crudo: String?): VerificadorDePin? =
@@ -82,7 +82,8 @@ data class VerificadorDePin(
 
         fun escribir(v: VerificadorDePin): String = JSON.encodeToString(serializer(), v)
 
-        private fun derivar(pin: String, sal: ByteArray, vueltas: Int): ByteArray {
+        /** Sólo el PBKDF2: también lo usa la memoria del reloj checador (`MemoriaDelChecador`), con su propia sal. */
+        internal fun pbkdf2(pin: String, sal: ByteArray, vueltas: Int): ByteArray {
             val spec = PBEKeySpec(pin.toCharArray(), sal, vueltas, 256)
             try {
                 return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded

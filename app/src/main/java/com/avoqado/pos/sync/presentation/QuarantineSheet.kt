@@ -102,6 +102,9 @@ fun QuarantineSheet(
     val cuentasPagarDespues by viewModel.cuentasPagarDespues.collectAsState()
     val paquetesPorRevisar by viewModel.paquetesPorRevisar.collectAsState()
     val entregandoPaquete by viewModel.entregandoPaquete.collectAsState()
+    val checadasPorRevisar by viewModel.checadasPorRevisar.collectAsState()
+    val reintentandoChecada by viewModel.reintentandoChecada.collectAsState()
+    var checadaPorDescartar by androidx.compose.runtime.remember { mutableStateOf<com.avoqado.pos.timeclock.data.ChecadaPendienteEntity?>(null) }
     var paquetePorDescartar by androidx.compose.runtime.remember { mutableStateOf<com.avoqado.pos.customers.data.PendingGrant?>(null) }
     val reintentandoCuenta by viewModel.reintentandoCuenta.collectAsState()
     val mesaDeCadaOperacion by viewModel.mesaDeCadaOperacion.collectAsState()
@@ -188,7 +191,7 @@ fun QuarantineSheet(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = AvoqadoTheme.spacing.xxl, vertical = AvoqadoTheme.spacing.lg),
                 ) {
-                    if (historial.canRead && revisiones.isEmpty() && (revisadas || (items.isEmpty() && failedPayments.isEmpty() && failedReservations.isEmpty() && cancelaciones.isEmpty() && cobrosInterrumpidos.isEmpty() && cuentasPagarDespues.isEmpty() && paquetesPorRevisar.isEmpty() && deOtrasSucursales.isEmpty()))) {
+                    if (historial.canRead && revisiones.isEmpty() && (revisadas || (items.isEmpty() && failedPayments.isEmpty() && failedReservations.isEmpty() && cancelaciones.isEmpty() && cobrosInterrumpidos.isEmpty() && cuentasPagarDespues.isEmpty() && paquetesPorRevisar.isEmpty() && checadasPorRevisar.isEmpty() && deOtrasSucursales.isEmpty()))) {
                         item {
                             Text(
                                 if (revisadas) "No hay cobros revisados." else "No hay operaciones pendientes de revisión.",
@@ -311,6 +314,21 @@ fun QuarantineSheet(
                                         onClick = { paquetePorDescartar = paquete },
                                         enabled = entregandoPaquete != paquete.id,
                                     )
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                        // hz:45c542ef:D4: checadas hechas sin internet que el servidor no aceptó. Nunca se van solas: son horas de alguien.
+                        if (checadasPorRevisar.isNotEmpty()) item { SeccionDeRevision("Checadas") }
+                        items(checadasPorRevisar, key = { "checada-${it.llave}" }) { checada ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                                Text(com.avoqado.pos.timeclock.data.tituloDeChecada(checada), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(formatTime(checada.ocurrioAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(com.avoqado.pos.timeclock.data.motivoDeChecada(checada.ultimoCodigo, checada.ultimoMensaje), style = MaterialTheme.typography.bodyMedium)
+                                if (viewModel.canResolve) {
+                                    AccionDeRevision(text = "Reintentar", onClick = { viewModel.reintentarChecada(checada.llave) },
+                                        enabled = reintentandoChecada == null, isLoading = reintentandoChecada == checada.llave, principal = true)
+                                    AccionDeRevision(text = "Descartar", onClick = { checadaPorDescartar = checada }, enabled = reintentandoChecada != checada.llave)
                                 }
                             }
                             HorizontalDivider()
@@ -528,6 +546,21 @@ fun QuarantineSheet(
                 com.avoqado.pos.designsystem.components.PrimaryButton(text = "Descartar", onClick = {
                     viewModel.descartarPaquete(paquete.id)
                     paquetePorDescartar = null
+                })
+            },
+        ) {}
+    }
+
+    checadaPorDescartar?.let { checada ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "¿Descartar esta checada?",
+            onDismiss = { checadaPorDescartar = null },
+            description = "${com.avoqado.pos.timeclock.data.tituloDeChecada(checada)}, ${formatTime(checada.ocurrioAt)}. Se borra de este aparato y " +
+                "no cuenta en sus horas: anótala antes si hay que pagársela.",
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(text = "Descartar", onClick = {
+                    viewModel.descartarChecada(checada.llave)
+                    checadaPorDescartar = null
                 })
             },
         ) {}

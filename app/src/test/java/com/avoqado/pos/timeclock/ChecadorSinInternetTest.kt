@@ -1,0 +1,337 @@
+package com.avoqado.pos.timeclock
+
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.RendirseRapido
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.dactilar.AlmacenEnMemoria
+import com.avoqado.pos.inventory.data.RespuestaHttp
+import com.avoqado.pos.timeclock.data.ChecadaPendienteEntity
+import com.avoqado.pos.timeclock.data.ChecadaRegistrada
+import com.avoqado.pos.timeclock.data.ColaDeChecadas
+import com.avoqado.pos.timeclock.data.DESCANSO_PIDE_INTERNET
+import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
+import com.avoqado.pos.timeclock.data.ErrorDelServidor
+import com.avoqado.pos.timeclock.data.MemoriaDelChecador
+import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.SinRespuesta
+import com.avoqado.pos.timeclock.data.TimeEntryRepository
+import com.avoqado.pos.timeclock.data.TipoDeChecada
+import com.avoqado.pos.timeclock.data.TransporteDeChecadas
+import com.avoqado.pos.timeclock.data.TransporteHttpDeChecadas
+import com.avoqado.pos.timeclock.data.turnoAcabado
+import com.avoqado.pos.timeclock.data.model.StaffData
+import io.mockk.every
+import io.mockk.mockk
+import java.io.IOException
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Identificarse y checar cuando no hay internet (hz:45c542ef:D4): la caja reconoce a quien ya puso su PIN aquí, con lo último que dijo el
+ * SERVIDOR más lo que checó después; y guarda la checada antes de mandarla.
+ */
+class ChecadorSinInternetTest {
+    private val server = MockWebServer().apply { start() }
+    private var hayRed = true
+    private val client = OkHttpClient.Builder().addInterceptor { chain ->
+        if (!hayRed) throw IOException("Failed to connect to /10.0.0.1:3000")
+        val original = chain.request()
+        chain.proceed(original.newBuilder().url(server.url(original.url.encodedPath)).build())
+    }.build()
+    private val memoria = MemoriaDelChecador(AlmacenEnMemoria())
+    private val dao = ChecadasSobreSqlite()
+    private var contesta: (ChecadaPendienteEntity) -> RespuestaHttp = { RespuestaHttp(0, "") }
+    private val cola = ColaDeChecadas(
+        dao,
+        object : TransporteDeChecadas {
+            override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean) = contesta(fila)
+        },
+        memoria,
+        mockk<ConnectivityMonitor> {
+            every { isConnected } returns MutableStateFlow(false)
+            every { isServerReachable } returns MutableStateFlow(false)
+        },
+    )
+    private var ahora = Instant.parse("2026-12-25T18:00:00Z")   // 12:00 en México
+    private var sinMover = 0L
+    private val repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, client, memoria, cola).apply {
+        reloj = { ahora.toEpochMilli() }
+        relojQueNadieMueve = { sinMover }
+    }
+
+    init { memoria.ahora = { ahora.toEpochMilli() } }
+
+    @After fun apagar() = server.shutdown()
+
+    private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana") =
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz","role":"WAITER","roleDisplayName":"Mesera"},"requireClockInPhoto":true,
+               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null}}""" }}
+               ${firma?.let { ""","firma":"$it"""" }.orEmpty()}}""",
+        ))
+    private fun rechazaIdentify(status: Int, code: String? = null, mensaje: String = "PIN inválido") = server.enqueue(
+        MockResponse().setResponseCode(status).setBody("""{"success":false,"message":"$mensaje"${code?.let { ""","code":"$it"""" }.orEmpty()}}"""),
+    )
+    private suspend fun identificada() = repo.identifyStaff(PIN).getOrThrow()
+
+    // MARK: - Identificarse
+
+    @Test fun `sin internet reconoce a quien ya puso su PIN aqui, con su ultimo turno`() = runBlocking {
+        contestaIdentify(turno = "te-1", descanso = true)
+        val conInternet = identificada()
+        assertFalse(conInternet.sinInternet)
+        assertEquals("firma-ana", conInternet.firma)
+        assertNotNull("Con 5 s para conectar, no 30: hay alguien enfrente", server.takeRequest().getHeader(RendirseRapido.HEADER))
+
+        hayRed = false
+        val sinInternet = identificada()
+        assertEquals(
+            StaffData(
+                id = "ana", name = "Ana Ruiz", role = "WAITER", roleDisplayName = "Mesera", clockedIn = true, onBreak = true,
+                clockInTime = "2026-12-25T15:00:00.000Z", requireClockInPhoto = true, entryId = "te-1", firma = "firma-ana", descanso = "b-1",
+                sinInternet = true,
+            ),
+            sinInternet,
+        )
+    }
+
+    @Test fun `quien nunca ha puesto su PIN aqui no puede, y se lo dice`() = runBlocking {
+        hayRed = false
+        val error = repo.identifyStaff(PIN).exceptionOrNull()
+        assertTrue(error is SinRespuesta)
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, error?.message)
+    }
+
+    @Test fun `un SERVIDOR que truena, o un portal del WiFi, cuentan como sin internet`() = runBlocking {
+        contestaIdentify()
+        identificada()
+        rechazaIdentify(503, mensaje = "Mantenimiento")
+        assertTrue(identificada().sinInternet)
+        server.enqueue(MockResponse().setBody("<html>Acepta los términos</html>"))
+        assertTrue(identificada().sinInternet)
+    }
+
+    @Test fun `un PIN que el SERVIDOR rechaza deja de servir sin internet, y otros rechazos no lo tocan`() = runBlocking {
+        contestaIdentify()
+        identificada()
+        rechazaIdentify(429, mensaje = "Demasiados intentos")
+        rechazaIdentify(403, "ATTENDANCE_DISABLED", "Apagada")
+        repeat(2) { assertTrue(repo.identifyStaff(PIN).exceptionOrNull() is ErrorDelServidor) }
+        assertNotNull(memoria.buscar("venue-1", PIN))
+
+        rechazaIdentify(401)
+        repo.identifyStaff(PIN)
+        assertNull(memoria.buscar("venue-1", PIN))
+
+        contestaIdentify()
+        identificada()
+        rechazaIdentify(409, "HUELLA_PIN_VIEJO", "Escribe tu PIN")
+        repo.identifyStaff(PIN)
+        assertNull(memoria.buscar("venue-1", PIN))
+    }
+
+    @Test fun `con un SERVIDOR sin firma todo sigue como hoy`() = runBlocking {
+        contestaIdentify(firma = null)
+        assertNull(identificada().firma)
+        hayRed = false
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff(PIN).exceptionOrNull()?.message)
+    }
+
+    @Test fun `cinco PIN sin reconocer seguidos esperan 30 segundos`() = runBlocking {
+        contestaIdentify()
+        identificada()
+        hayRed = false
+        repeat(5) { assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff("111$it").exceptionOrNull()?.message) }
+        sinMover = 29_999
+        assertEquals("Ni el PIN bueno: si no, el quinto intento diría cuál es", ESPERA_30_SEGUNDOS, repo.identifyStaff(PIN).exceptionOrNull()?.message)
+        sinMover = 30_000
+        assertTrue(identificada().sinInternet)
+    }
+
+    @Test fun `lo que checo aqui y el SERVIDOR no contesta cambia lo que ve, con y sin internet`() = runBlocking {
+        contestaIdentify()
+        val ana = identificada()
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN)
+
+        contestaIdentify()   // el SERVIDOR todavía no sabe de esa Entrada
+        val conInternet = identificada()
+        assertTrue(conInternet.clockedIn)
+        assertNull(conInternet.entryId)
+        assertEquals(dao.todas().single().llave, conInternet.llaveEntrada)
+        hayRed = false
+        assertEquals(conInternet.llaveEntrada, identificada().llaveEntrada)
+    }
+
+    @Test fun `sin internet, un turno de ayer que nadie cerro ofrece Entrada`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        identificada()
+        hayRed = false
+        ahora = Instant.parse("2026-12-26T15:00:00Z")   // 9:00 del día siguiente
+        val ana = identificada()
+        assertFalse(ana.clockedIn)
+        assertNull(ana.entryId)
+    }
+
+    @Test fun `cuando se acaba un turno que nadie cerro`() {
+        // Entró a las 9:00 (México): a las 4:00 del día siguiente.
+        assertFalse(turnoAcabado("2026-12-25T15:00:00Z", Instant.parse("2026-12-26T09:59:00Z")))
+        assertTrue(turnoAcabado("2026-12-25T15:00:00Z", Instant.parse("2026-12-26T10:00:00Z")))
+        // Entró a las 22:00: trabaja de noche, por lo menos 12 h.
+        assertFalse(turnoAcabado("2026-12-26T04:00:00Z", Instant.parse("2026-12-26T15:59:00Z")))
+        assertTrue(turnoAcabado("2026-12-26T04:00:00Z", Instant.parse("2026-12-26T16:00:00Z")))
+        assertFalse("Una hora que no se entiende no cierra nada", turnoAcabado("ayer", Instant.parse("2026-12-26T16:00:00Z")))
+    }
+
+    // MARK: - Checar
+
+    @Test fun `cada checada se guarda con su persona, su firma y el turno del que habla`() = runBlocking {
+        val adentro = StaffData(id = "ana", name = "Ana Ruiz", clockedIn = true, entryId = "te-1", firma = "firma-ana")
+        assertEquals(ChecadaRegistrada(guardadaAqui = true, sinConexion = true), repo.checar(adentro, TipoDeChecada.SALIDA, PIN, nota = "n".repeat(600)).getOrThrow())
+        repo.checar(adentro.copy(id = "beto", entryId = null, llaveEntrada = "e-1"), TipoDeChecada.FIN_DESCANSO, PIN)
+        repo.checar(adentro.copy(id = "caro"), TipoDeChecada.ENTRADA, PIN, foto = byteArrayOf(7))
+
+        val (salida, descanso, entrada) = dao.todas()
+        assertEquals(listOf("venue-1", "ana", "Ana Ruiz", "SALIDA", "firma-ana", "te-1", null), salida.run { listOf(venueId, staffId, nombre, tipo, firma, timeEntryId, llaveEntrada) })
+        assertEquals("Lo más que acepta el SERVIDOR", 500, salida.nota?.length)
+        assertEquals(ahora.toEpochMilli(), salida.ocurrioAt)
+        assertEquals(null to "e-1", descanso.timeEntryId to descanso.llaveEntrada)
+        assertEquals("«Marcar entrada» con un turno abierto en la hoja no nombra ése", null to null, entrada.timeEntryId to entrada.llaveEntrada)
+        assertEquals(listOf<Byte>(7), entrada.foto?.toList())
+        assertEquals(3, dao.todas().map { it.llave }.toSet().size)
+        assertTrue("El PIN nunca se guarda con la checada", dao.todas().none { PIN in it.toString() })
+    }
+
+    // MARK: - Iniciar descanso: lo único que pide internet
+
+    private fun empiezaElDescanso(turno: String = "te-1") = server.enqueue(MockResponse().setBody(
+        """{"success":true,"timeEntry":{"id":"$turno","clockInTime":"2026-12-25T15:00:00.000Z","status":"ON_BREAK","activeBreak":{"id":"b-7"}}}""",
+    ))
+
+    @Test fun `el descanso que empieza aqui se puede terminar aqui sin internet`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        server.takeRequest()
+        empiezaElDescanso()
+        assertEquals(ChecadaRegistrada(), repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").getOrThrow())
+        val salio = server.takeRequest()
+        assertTrue(salio.path!!.endsWith("/time-clock/break/start"))
+        assertEquals("La del toque", "k-9", Json.parseToJsonElement(salio.body.readUtf8()).jsonObject["llave"]?.jsonPrimitive?.content)
+        assertEquals("No pasa por la fila", 0, dao.todas().size)
+
+        hayRed = false
+        val sinInternet = identificada()
+        assertTrue("La caja ya sabe que está en descanso", sinInternet.onBreak)
+        repo.checar(sinInternet, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("b-7", dao.todas().single().descanso)
+        assertFalse(identificada().onBreak)
+    }
+
+    @Test fun `si se pierde la respuesta del inicio, el regreso lo nombra con la llave del toque (Codex c8 #1)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        hayRed = false
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").isFailure)
+
+        val sinInternet = identificada()
+        assertFalse("No sabe si empezó: no dice que está en descanso", sinInternet.onBreak)
+        repo.checar(sinInternet, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("k-9", dao.todas().single().descanso)
+    }
+
+    @Test fun `si en otro aparato salio y volvio a entrar, el regreso es del turno en que empezo el descanso (Codex c5 #4)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        empiezaElDescanso(turno = "te-2")
+        repo.iniciarDescanso(ana, PIN, "meal").getOrThrow()
+
+        hayRed = false
+        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("te-2" to "b-7", dao.todas().single().let { it.timeEntryId to it.descanso })
+    }
+
+    @Test fun `antes de iniciar un descanso sube lo que esa persona tenia guardado`() = runBlocking {
+        contestaIdentify(turno = "te-1", descanso = true)
+        val ana = identificada()
+        server.takeRequest()
+        contesta = { RespuestaHttp(0, "") }
+        repo.checar(ana, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals(1, dao.todas().size)
+
+        assertEquals(DESCANSO_PIDE_INTERNET, repo.iniciarDescanso(ana, PIN, "meal").exceptionOrNull()?.message)
+        assertEquals("Si su regreso no ha subido, el inicio ni sale: el SERVIDOR diría que sigue en descanso", 1, server.requestCount)
+
+        contesta = { RespuestaHttp(201, """{"success":true,"timeEntryId":"te-1"}""") }
+        empiezaElDescanso()
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal").isSuccess)
+        assertEquals(0, dao.todas().size)
+    }
+
+    @Test fun `una checada que el SERVIDOR ya rechazo no le impide empezar su descanso`() = runBlocking {
+        contesta = { RespuestaHttp(409, """{"message":"Ya tienes entrada.","code":"YA_TIENE_ENTRADA"}""") }
+        val ana = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1", firma = "f")
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN)
+        empiezaElDescanso()
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal").isSuccess)
+    }
+
+    @Test fun `sin firma, o si el disco no deja guardar, va por las rutas de siempre`() = runBlocking {
+        val adentro = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1")
+        server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"totalHours":"7.5"}}"""))
+        assertEquals(ChecadaRegistrada(horas = 7.5), repo.checar(adentro, TipoDeChecada.SALIDA, PIN).getOrThrow())
+        val vieja = server.takeRequest()
+        assertTrue(vieja.path!!.endsWith("/time-clock/clock-out"))
+        assertEquals("te-1", Json.parseToJsonElement(vieja.body.readUtf8()).jsonObject["timeEntryId"]?.jsonPrimitive?.content)
+
+        dao.guarda = false
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        assertEquals(ChecadaRegistrada(), repo.checar(adentro.copy(firma = "f"), TipoDeChecada.FIN_DESCANSO, PIN).getOrThrow())
+        assertTrue(server.takeRequest().path!!.endsWith("/time-clock/break/end"))
+    }
+
+    @Test fun `lo que rechaza se puede quitar de la fila`() = runBlocking {
+        contesta = { RespuestaHttp(409, """{"message":"Ya tienes entrada registrada.","code":"YA_TIENE_ENTRADA"}""") }
+        val error = repo.checar(StaffData(id = "ana", name = "Ana", firma = "f"), TipoDeChecada.ENTRADA, PIN).exceptionOrNull() as ErrorDelServidor
+        repo.olvidarChecada(error.llave!!)
+        assertEquals(0, dao.todas().size)
+    }
+
+    // MARK: - Lo que viaja
+
+    @Test fun `la peticion lleva la checada con los nombres del SERVIDOR`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"success":true,"timeEntryId":"te-1"}"""))
+        val fila = ChecadaPendienteEntity(
+            llave = "k-1", venueId = "venue-9", staffId = "ana", nombre = "Ana", tipo = "FIN_DESCANSO", ocurrioAt = Instant.parse("2026-12-25T15:02:03Z").toEpochMilli(),
+            firma = "f-1", timeEntryId = "te-1", llaveEntrada = "e-1", descanso = "b-1", nota = "ya",
+        )
+        val r = TransporteHttpDeChecadas(client).enviar(fila, byteArrayOf(1, 2), 4_000, conPrisa = false)
+
+        assertEquals(201, r.code)
+        val pedida = server.takeRequest()
+        assertTrue("A la sucursal de la fila, no a la de la sesión", pedida.path!!.endsWith("/mobile/venues/venue-9/time-clock/registrar"))
+        assertNull("De fondo no tiene prisa", pedida.getHeader(RendirseRapido.HEADER))
+        assertEquals(
+            Json.parseToJsonElement("""{"tipo":"FIN_DESCANSO","llave":"k-1","firma":"f-1","ocurrioAt":"2026-12-25T15:02:03Z","edadMs":4000,"timeEntryId":"te-1",
+                "descanso":"b-1","nota":"ya","checkInPhoto":"AQI="}"""),
+            Json.parseToJsonElement(pedida.body.readUtf8()),
+        )
+
+        hayRed = false
+        assertEquals(RespuestaHttp(0, ""), TransporteHttpDeChecadas(client).enviar(fila, null, null, conPrisa = true))
+    }
+
+    private companion object { const val PIN = "2468" }
+}
