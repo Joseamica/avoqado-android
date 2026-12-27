@@ -22,8 +22,6 @@ sealed class ChargeStatusProbe {
         val status: String,
         val inProgress: Boolean,
         val paymentId: String? = null,
-        /** La llave del ticket: sin ella un cobro recuperado se queda sin QR y sin calificación. */
-        val receiptAccessKey: String? = null,
         val cancelDisposition: String? = null,
         /** `CHARGED` · `NOT_CHARGED` · `UNRESOLVED`, o lo que el servidor agregue después. */
         val outcome: String? = null,
@@ -42,6 +40,8 @@ sealed class ChargeStatusProbe {
         /** La orden del cobro según el servidor: completa una intención de cancelar que no la conocía. */
         val orderId: String? = null,
         val terminalId: String? = null,
+        /** La llave del ticket: sin ella un cobro recuperado se queda sin QR y sin calificación. */
+        val receiptAccessKey: String? = null,
     ) : ChargeStatusProbe()
 
     /** 404: no se encontró la solicitud; no demuestra ausencia de cargo. */
