@@ -81,7 +81,7 @@ fun ActivateReservationsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    "Permite a tu negocio recibir citas, manejar clases y administrar tu calendario desde Avoqado.",
+                    "Permite a tu negocio recibir reservas, manejar clases y administrar tu calendario desde Avoqado.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(

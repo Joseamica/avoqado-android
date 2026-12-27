@@ -583,6 +583,38 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `D7 - si los clientes no cargaron no es que no haya, y al abrir la lista se piden otra vez sin perder al recien creado`() = runTest(dispatcher) {
+        val repoDeClientes: CustomersRepository = mockk(relaxed = true)
+        val vm = vmDelGiro("RESTAURANT", repoDeClientes = repoDeClientes, clientes = Result.failure(Exception("sin red")))
+        assertEquals(false, vm.clientesLeidos.value)
+
+        val ana = com.avoqado.pos.customers.data.model.Customer(id = "ana", firstName = "Ana")
+        coEvery { repoDeClientes.createCustomer(any()) } returns Result.success(ana)
+        vm.createCustomer(mockk(relaxed = true)); advanceUntilIdle()
+        assertEquals("crear uno no carga a los demás", false, vm.clientesLeidos.value)
+
+        // La consulta salió antes de que Ana existiera: llega sin ella.
+        coEvery { repoDeClientes.fetchCustomers(background = true) } returns
+            Result.success(listOf(com.avoqado.pos.customers.data.model.Customer(id = "beto", firstName = "Beto")))
+        vm.preguntarClientes(); advanceUntilIdle()
+        assertEquals(true, vm.clientesLeidos.value)
+        assertEquals(listOf("ana", "beto"), vm.customers.value.map { it.id })
+
+        vm.preguntarClientes(); advanceUntilIdle()
+        coVerify(exactly = 1) { repoDeClientes.fetchCustomers(background = true) }
+    }
+
+    /** hz:4088e050:D4: el SERVIDOR no deja cambiarle el servicio ni la hora: son los de su clase. */
+    @Test
+    fun `al editar sabe si la reserva es de una clase`() = runTest(dispatcher) {
+        for ((clase, esDeClase) in listOf(null to false, "clase-1" to true)) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(classSessionId = clase))
+            assertEquals(esDeClase, vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1")).editandoClase.value)
+        }
+    }
+
+    @Test
     fun `D27 - al editar viaja sólo lo que cambió - una nota no quita la mesa que otra persona acaba de poner`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
@@ -751,6 +783,8 @@ class CreateReservationViewModelTest {
         ajustes: Result<ReservationSettingsContract> =
             Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90))),
         repoDeMesas: TablesRepository = mockk(relaxed = true),
+        repoDeClientes: CustomersRepository = mockk(relaxed = true),
+        clientes: Result<List<com.avoqado.pos.customers.data.model.Customer>> = Result.success(emptyList()),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
@@ -759,8 +793,7 @@ class CreateReservationViewModelTest {
         every { productos.products } returns MutableStateFlow(catalogo)
         every { productos.getProduct(any()) } answers { catalogo.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
         coEvery { productos.fetchProducts(any()) } returns Unit
-        val repoDeClientes: CustomersRepository = mockk(relaxed = true)
-        coEvery { repoDeClientes.fetchCustomers() } returns Result.success(emptyList())
+        coEvery { repoDeClientes.fetchCustomers() } returns clientes
         coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
         val staff: StaffRepository = mockk(relaxed = true)
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())

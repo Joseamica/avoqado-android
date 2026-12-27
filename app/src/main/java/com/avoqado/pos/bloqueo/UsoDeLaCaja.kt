@@ -15,8 +15,8 @@ fun Modifier.cuentaComoUso(candado: CandadoDePantalla): Modifier = this
     .pointerInput(candado) {
         awaitPointerEventScope {
             while (true) {
-                awaitPointerEvent(PointerEventPass.Initial)
-                candado.actividad()
+                val toque = awaitPointerEvent(PointerEventPass.Initial)
+                candado.actividad(dedoPuesto = toque.changes.any { it.pressed })
             }
         }
     }

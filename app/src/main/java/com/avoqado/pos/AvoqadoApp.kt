@@ -36,6 +36,9 @@ class AvoqadoApp : Application() {
     /** Rappi/Uber: imprime solo y avisa el pedido de reparto desde cualquier pantalla (vive con el PROCESO, como el de arriba). */
     @Inject lateinit var vigilanteDeReparto: com.avoqado.pos.kds.data.VigilanteDeReparto
 
+    /** El número de «Alertas» y la franja de una reserva de mesa en línea (vive con el PROCESO, como los de arriba). */
+    @Inject lateinit var vigilanteDeAvisos: com.avoqado.pos.notifications.data.VigilanteDeAvisos
+
     /**
      * 🔴 Las cancelaciones de cobro se reproducen desde el ARRANQUE DEL PROCESO, no desde la
      * pantalla de cobro ni desde la sesión: una cancelación que quedó a medias cuando la app murió
@@ -61,6 +64,7 @@ class AvoqadoApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(refrescoDelCatalogo)
         ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDePedidosEnLinea)
         ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDeReparto)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDeAvisos)
         // Hydrate the global venue timezone holder so DTO-level formatters
         // (TransactionModel.timeDisplay etc.) work from the very first compose.
         VenueTimeZone.set(secureStorage.venueTimezone)

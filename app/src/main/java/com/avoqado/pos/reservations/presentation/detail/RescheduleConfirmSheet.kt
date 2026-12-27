@@ -172,6 +172,7 @@ fun RescheduleConfirmSheet(
                         title = queEs,
                         datetime = formatSlot(
                             VenueTimeZone.at(ZonedDateTime.parse(reservation.startsAt).toInstant(), venueZone.id),
+                            VenueTimeZone.at(ZonedDateTime.parse(reservation.endsAt).toInstant(), venueZone.id),
                         ),
                         textColor = MaterialTheme.colorScheme.onSurface,
                     )
@@ -181,7 +182,7 @@ fun RescheduleConfirmSheet(
                         pillColor = SUCCESS_GREEN.copy(alpha = 0.15f),
                         pillTextColor = SUCCESS_GREEN,
                         title = queEs,
-                        datetime = formatSlot(newStarts),
+                        datetime = formatSlot(newStarts, newEnds),
                         textColor = SUCCESS_GREEN,
                     )
 
@@ -335,8 +336,9 @@ private fun ChannelSelector(
     }
 }
 
-private fun formatSlot(zdt: ZonedDateTime): String {
-    val day = zdt.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
-    val time = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
-    return "$day, $time"
+private fun formatSlot(inicio: ZonedDateTime, fin: ZonedDateTime): String {
+    val day = inicio.format(DateTimeFormatter.ofPattern("EEE, d 'de' MMM 'de' yyyy", Locale("es", "MX")))
+    val hora = DateTimeFormatter.ofPattern("HH:mm")
+    val otroDia = if (fin.toLocalDate() > inicio.toLocalDate()) " (día siguiente)" else ""
+    return "$day, ${inicio.format(hora)} a ${fin.format(hora)}$otroDia"
 }
