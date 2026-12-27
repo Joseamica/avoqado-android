@@ -13,19 +13,25 @@ import com.avoqado.pos.reservations.data.model.Reservation
 object CanalDeAviso {
     data class Opcion(val valor: RescheduleNotificationChannel, val texto: String, val ayuda: String? = null)
 
-    val OPCIONES: List<Opcion> = listOf(
+    private val OPCIONES: List<Opcion> = listOf(
         Opcion(RescheduleNotificationChannel.push, "WhatsApp o correo (el que tenga)", "Por WhatsApp si tiene teléfono; si no tiene, por correo."),
         Opcion(RescheduleNotificationChannel.whatsapp, "Sólo WhatsApp"),
         Opcion(RescheduleNotificationChannel.email, "Sólo correo"),
         Opcion(RescheduleNotificationChannel.none, "Sin notificación"),
     )
 
-    /** Lo que viene marcado: el aviso que sí le llega; sin teléfono ni correo, «Sin notificación» (como el DASHBOARD). */
-    fun porOmision(reservation: Reservation): RescheduleNotificationChannel {
-        val tieneTelefono = !(reservation.customer?.phone ?: reservation.guestPhone).isNullOrBlank()
-        val tieneCorreo = !(reservation.customer?.email ?: reservation.guestEmail).isNullOrBlank()
-        return if (tieneTelefono || tieneCorreo) RescheduleNotificationChannel.push else RescheduleNotificationChannel.none
+    /** La primera opción es la predeterminada y la última permite guardar sin avisar. */
+    fun opciones(reservation: Reservation): List<Opcion> {
+        val tieneTelefono = !reservation.customer?.phone.isNullOrBlank() || !reservation.guestPhone.isNullOrBlank()
+        val tieneCorreo = !reservation.customer?.email.isNullOrBlank() || !reservation.guestEmail.isNullOrBlank()
+        return OPCIONES.filter { opcion ->
+            when (opcion.valor) {
+                RescheduleNotificationChannel.push -> tieneTelefono || tieneCorreo
+                RescheduleNotificationChannel.whatsapp -> tieneTelefono
+                RescheduleNotificationChannel.email -> tieneCorreo
+                RescheduleNotificationChannel.none -> true
+                RescheduleNotificationChannel.sms -> false
+            }
+        }
     }
-
-    fun opcion(valor: RescheduleNotificationChannel): Opcion = OPCIONES.firstOrNull { it.valor == valor } ?: OPCIONES.first()
 }
