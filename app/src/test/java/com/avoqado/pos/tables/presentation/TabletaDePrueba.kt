@@ -138,6 +138,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     @Volatile var antesDeLeerLosTipos: suspend () -> Unit = {}
     /** El disco se llenó: nada nuevo se puede escribir en la cola. */
     @Volatile var lleno = false
+    /** La app ya murió: la respuesta que venía en camino no alcanza a soltar su fila. */
+    @Volatile var apagado = false
     /** La cola no se puede leer (escribir sí): nunca quiere decir «no hay nada». */
     @Volatile var ilegible = false
     private val ultima = AtomicLong()
@@ -206,7 +208,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun pendingFifo(venueId: String, limit: Int) = de(venueId, STATUS_PENDING, STATUS_HELD).take(limit)
     override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int, despuesDe: Long) =
         de(venueId, STATUS_PENDING, STATUS_HELD).filter { (it.type == "KDS_ITEM_PROGRESS") == preparationLane && it.seq > despuesDe }.take(limit)
-    override suspend fun soltar(id: String): Int = if (findById(id)?.status == STATUS_HELD) { cambiar(id) { it.copy(status = STATUS_PENDING) }; 1 } else 0
+    override suspend fun soltar(id: String): Int = if (!apagado && findById(id)?.status == STATUS_HELD) { cambiar(id) { it.copy(status = STATUS_PENDING) }; 1 } else 0
     override suspend fun descartar(id: String): Int {
         val estaba = findById(id)?.status in setOf(STATUS_PENDING, STATUS_HELD)
         if (estaba) enDisco.update { todas -> todas.filterNot { it.id == id } }

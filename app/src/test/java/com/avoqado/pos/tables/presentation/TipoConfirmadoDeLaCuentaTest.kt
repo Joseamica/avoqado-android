@@ -14,7 +14,6 @@ import io.mockk.verify
 import java.net.UnknownHostException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -45,10 +44,23 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { tablet.lecturas.incrementAndGet(); throw UnknownHostException("sin red") }
     }
 
+    /** Lo mismo que espera «Pagar»: ningún cambio de la cuenta va en camino (el tipo no cuenta como cambio de dinero). */
+    private fun quieta(pantalla: TableOrderViewModel) = !pantalla.isLoadingCheck.value && !pantalla.hayMutacionEnVuelo &&
+        !tablet.repo.hayAlgoEnElAire(SUCURSAL, tablet.sesion.current()?.idsDeLaOrden.orEmpty())
+
     private fun TestScope.elige(pantalla: TableOrderViewModel, tipo: String) {
         val filas = tablet.disco.filas.size
         pantalla.updateDetails(orderType = tipo)
-        esperarHasta("guardar el tipo en la cola") { tablet.disco.filas.size > filas && !pantalla.hayMutacionEnVuelo && !pantalla.isLoadingCheck.value }
+        esperarHasta("guardar el tipo en la cola") { tablet.disco.filas.size > filas && quieta(pantalla) }
+    }
+
+    /** «Recoger» ya salió al SERVIDOR y la respuesta no llega: lo que devuelve la contesta. */
+    private fun TestScope.elTipoSaleYNoContesta(pantalla: TableOrderViewModel): CompletableDeferred<Unit> {
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); puerta.await(); OrderDetailsResponse() }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el tipo") { llego.isCompleted }
+        return puerta
     }
 
     private fun TestScope.subeLaCola(contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {
@@ -169,7 +181,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         laCuentaNoSePuedeLeer()
         val planos = tablet.planos.get()
         pantalla.updateDetails(orderType = "DELIVERY")
-        esperarHasta("guardar el segundo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
+        esperarHasta("guardar el segundo") { tablet.disco.filas.size == 2 && tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
         val subieron = mutableListOf<String?>()
         subeLaCola { _, payload -> subieron += tipo(payload); confirmado() }
         assertEquals(listOf<String?>("PICKUP", "DELIVERY"), subieron)
@@ -201,10 +213,12 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
     /** El SERVIDOR lo aplicó y la app murió esperando la respuesta. */
     @Test fun `la app muere antes de la respuesta y el tipo sigue`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
-        val llego = CompletableDeferred<Unit>()
-        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); awaitCancellation() }
-        pantalla.updateDetails(orderType = "PICKUP")
-        esperarHasta("mandar el tipo") { llego.isCompleted }
+        val puerta = elTipoSaleYNoContesta(pantalla)
+        tablet.disco.apagado = true // muere aquí: lo que siguiera ya no llega al disco
+        puerta.completeExceptionally(UnknownHostException("sin red"))
+        esperarHasta("soltar la petición") { quieta(pantalla) }
+        assertEquals(listOf("UPDATE_DETAILS HELD"), tablet.enLaCola())
+        tablet.disco.apagado = false
         assertEquals("PICKUP", alReabrirSinRed())
     }
 
@@ -375,7 +389,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         dice("DINE_IN", pantalla)
         pantalla.updateDetails(orderType = "DELIVERY")
         assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
-        esperarHasta("guardarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") && !pantalla.hayMutacionEnVuelo }
+        esperarHasta("guardarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") && quieta(pantalla) }
         dice("DELIVERY", pantalla)
     }
 
@@ -429,14 +443,12 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
 
     // MARK: - Lo elegido se escribe antes de tocar la red (dirección 3)
 
-    /** El MESERO lo guarda con el WiFi lento y se sale de la mesa: la petición se corta y nadie sabe si llegó. */
+    /** El MESERO lo guarda con el WiFi lento y se sale de la mesa: el envío termina aunque nadie lo mire, y su respuesta se pierde. */
     @Test fun `salirse de la mesa a media peticion no pierde el tipo`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
-        val llego = CompletableDeferred<Unit>()
-        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); awaitCancellation() }
-        pantalla.updateDetails(orderType = "PICKUP")
-        esperarHasta("mandar el tipo") { llego.isCompleted }
+        val puerta = elTipoSaleYNoContesta(pantalla)
         pantalla.viewModelScope.cancel()
+        puerta.completeExceptionally(UnknownHostException("sin red"))
         esperarHasta("dejarlo en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") }
         assertEquals("PICKUP", alReabrirSinRed())
     }
@@ -563,7 +575,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
 
         tablet.conRed.value = false
         puerta.complete(Unit)
-        esperarHasta("guardar el tipo en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") }
+        esperarHasta("guardar el tipo en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") && quieta(pantalla) }
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         assertEquals(20000, tablet.sesion.current()?.totalCents)
     }
@@ -573,7 +585,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla(sinRed = false)
         coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers { tablet.conRed.value = false; OrderDetailsResponse() }
         elige(pantalla, "PICKUP")
-        esperarHasta("confirmarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS ACKED") }
+        esperarHasta("confirmarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS ACKED") && quieta(pantalla) }
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         assertEquals(24750, tablet.sesion.current()?.totalCents)
         assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
