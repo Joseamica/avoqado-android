@@ -1041,7 +1041,7 @@ class TablesViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e, table.id, order.id)
-                    repository.refresh(vId) // después de decirlo (hz:dcc82294:D6)
+                    viewModelScope.launch { repository.refresh(vId) } // aparte: con la hoja cerrada, el aviso se dice al acabar este toque
                 },
             )
         }

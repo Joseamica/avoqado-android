@@ -786,6 +786,23 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         assertEquals(listOf("Mesa 4: No se pudo dar de cortesía: Ya es cortesía"), leer(tablet.planoDeMesas()))
     }
 
+    /** SAMSUNG, 27-dic: con el SERVIDOR colgado, el plano también tarda 30 s en releerse; el aviso no lo espera (salía a los 60 s del toque). */
+    @Test fun `cortesia de un producto desde el plano - cierra la hoja y el plano no contesta - lo dice sin esperarlo`() = runTest {
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val puerta = soloEnLineaTarda()
+        val plano = tablet.planoDeMesas()
+        plano.startPolling(); runCurrent()
+        plano.selectTable("m4")
+        plano.compItem(plano.selectedTable()!!, "i1", "Cumpleaños")
+        esperarHasta("mandar la cortesía") { pedidas == 1 }
+        plano.selectTable(null)
+        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        puerta.complete { throw java.net.SocketTimeoutException("timeout") }
+        esperarHasta("decirlo") { plano.actionMessage.value != null }
+        assertEquals("Mesa 4: $NO_SE_PUDO_CONFIRMAR", plano.actionMessage.value)
+        plano.viewModelScope.cancel()
+    }
+
     /** Auditoría r6 #4: si la que cambió de lugar es la que recibe, el aviso nombraba a la que se iba a juntar. */
     @Test fun `juntar - si se movió la cuenta que recibe, el aviso nombra a ésa`() = runTest {
         val destino = DiningTable("m6", "6", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o6", "1006", total = 10.0)))
