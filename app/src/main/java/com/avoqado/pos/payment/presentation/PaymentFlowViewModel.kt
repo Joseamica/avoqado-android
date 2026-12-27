@@ -801,6 +801,13 @@ class PaymentFlowViewModel @Inject constructor(
 
     private val NO_TRAS_EL_CANDADO_DE_LA_LLAVE = setOf("ORDER_KEY_RELEASED")
 
+    /** Quien compra sólo un paquete de clases todavía no recibe nada: no se le pregunta en ninguna pantalla (hz:736a17d8:D1). */
+    private fun soloPaquetes() = cartState?.items.orEmpty().let { it.isNotEmpty() && it.all { r -> r.type is CartItemType.CreditPack } }
+
+    /** Lo que decide esta caja; en qué pantalla y cuántas preguntas, lo dice el SERVIDOR con el ticket. */
+    private fun estaVentaSeCalifica() =
+        settings.showReviewScreen && !cuentaDeTarjetas.value && origenDelCobro.pideCalificacionYPropina && !soloPaquetes()
+
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
      * ella se pregunta si el cobro sucedió; sin intentos no salió ninguno. false = no se pudo guardar y el cobro no debe salir.
@@ -2333,7 +2340,8 @@ class PaymentFlowViewModel @Inject constructor(
                         // Ya pagado (founder, 25-dic-2026). Sin llave (en cola, sin red) no hay ticket que calificar; un pedido de
                         // plataforma y la cuenta de tarjetas de regalo no preguntan, igual que con la propina.
                         ticketPorCalificar = st.receiptAccessKey?.takeIf {
-                            it.isNotBlank() && settings.showReviewScreen && !cuentaDeTarjetas.value && origenDelCobro.pideCalificacionYPropina
+                            // Un abono con saldo de tarjeta de regalo no es la venta terminada, tampoco en las cuentas que sí llevan su ticket.
+                            it.isNotBlank() && estaVentaSeCalifica() && ultimoCobroConSaldo?.takeIf { r -> r.paymentId == st.paymentId && r.orderRemaining > 0 } == null
                         },
                     )
 
@@ -7089,6 +7097,7 @@ class PaymentFlowViewModel @Inject constructor(
                     expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents
                         ?: loQueFaltabaEnPantalla(createdOrderId),
                     requestIdPreparado = intentoMixto?.preparado?.llave,
+                    posHandlesReview = (soloPaquetes() || estaVentaSeCalifica() && customerDisplay.customerCapturesInput.value).takeIf { it },
                 )
                 if (generation == paymentGeneration || aperturaMixta == null) recordarIntentoDeCobro(terminalResult)
                 if (terminalResult is TerminalPaymentResult.Success && terminalResult.alreadyRecovered) return

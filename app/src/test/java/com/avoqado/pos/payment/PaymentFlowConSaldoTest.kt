@@ -2013,6 +2013,20 @@ class PaymentFlowConSaldoTest {
         assertNull(subject.cobroParcialConSaldo)
     }
 
+    /** hz:736a17d8:D1 (Codex r2 #3): mientras falte pagar no se le pide la calificación; al liquidar, sí. */
+    @Test fun elAbonoConSaldoNoPideLaCalificacionHastaLiquidar()=runTest {
+        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=true,showTipScreen=false)
+        val vistos=mutableListOf<com.avoqado.pos.customerdisplay.CustomerContent>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { pantallaDelCliente.content.collect { vistos+=it } }
+        for ((falta,ticket) in listOf(20 to null,0 to "tk")) {
+            cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+            val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(falta).replace("\"paymentId\":\"p\"","\"paymentId\":\"p\",\"receiptAccessKey\":\"tk\"")))
+            assertTrue(subject.cobrarConSaldo(identified,8000-falta*100) is DesenlaceDeCobro.Cobrado)
+            advanceUntilIdle()
+            assertEquals("falta $falta",ticket,vistos.filterIsInstance<com.avoqado.pos.customerdisplay.CustomerContent.Done>().last().ticketPorCalificar)
+        }
+    }
+
     /** hz:d97109a2:D2: una cuenta de «Pagar después» con un abono de $20 en efectivo (no nació de un saldo). */
     private val cuentaConAbonoEnEfectivo=cuentaDeUnAbono.copy(
         payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p0",20.0,0.0,"COMPLETED","CASH")))
