@@ -34,7 +34,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
     private var intents=0
     private val table=DiningTable("t","1",openOrders=listOf(OpenCheckSummary("o",total=100.0)))
     private val source=DiningTable("t2","2",openOrders=listOf(OpenCheckSummary("source",total=50.0)))
-    private val detalle=OrderDetail(version=1,"o",total=100.0,customerId="customer",items=listOf(
+    private val detalle=OrderDetail("o",version=1,total=100.0,customerId="customer",items=listOf(
         OrderDetailItem(id="line",productName="A",quantity=1,unitPrice=50.0,total=50.0,seat=1),
         OrderDetailItem(id="line2",productName="B",quantity=1,unitPrice=50.0,total=50.0,seat=2)))
     private fun pending() {
