@@ -1454,4 +1454,25 @@ class TerminalPaymentServiceHttpTest {
         assertTrue(body.getBoolean("skipReview"))
         assertEquals("new-exchange-order",body.getString("orderId"))
     }
+
+    /** hz:736a17d8:D1 (Codex r2 #2): la terminal ya no preguntó; sin la llave recuperada el cliente se quedaba sin estrellas y sin QR. */
+    @Test
+    fun `si se pierde la respuesta del cobro la consulta trae tambien la llave del ticket`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        enqueue(200, """{"status":"COMPLETED","inProgress":false,"paymentId":"pay-1","receiptAccessKey":"ticket-1"}""")
+        val r = service.sendPaymentToTerminal("terminal", amountCents = 125) as TerminalPaymentResult.Success
+        assertEquals("pay-1" to "ticket-1", r.paymentId to r.receiptAccessKey)
+    }
+
+    /** hz:736a17d8:D1: sólo viaja cuando la caja se encarga de la calificación; si no, el cuerpo es el de siempre. */
+    @Test
+    fun `quien pregunta la calificacion viaja solo si es la caja`() = runBlocking {
+        for ((aviso, esperado) in listOf(true to true, null to null)) {
+            enqueue(200, """{"success":true,"paymentId":"pay-$aviso","status":"completed"}""")
+            service.sendPaymentToTerminal("terminal", amountCents = 125, posHandlesReview = aviso)
+            // Entre un cobro y otro hay consultas sin cuerpo: aquí sólo importa el envío.
+            val envio = generateSequence { server.takeRequest() }.first { it.method == "POST" }.body.readUtf8()
+            assertEquals(esperado, org.json.JSONObject(envio).opt("posHandlesReview"))
+        }
+    }
 }

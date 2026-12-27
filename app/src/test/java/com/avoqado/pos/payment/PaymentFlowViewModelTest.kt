@@ -7278,9 +7278,9 @@ class PaymentFlowViewModelTest {
         backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { customerDisplay.content.collect { vistos += it } }
         coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
             Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = "ticket-1"))
-        fun cobra(ajustes: TpvSettings, apertura: String): CustomerContent.Done {
+        fun cobra(ajustes: TpvSettings, apertura: String, cart: CartState = cartConImporteTecleado()): CustomerContent.Done {
             every { tpvSettingsRepository.getCurrentSettings() } returns ajustes
-            viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = apertura)
+            viewModel.startPaymentFlow(cart, apertura = apertura)
             assertTrue("nada antes de cobrar: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
             viewModel.confirmCashCustom(2000)
             advanceUntilIdle()
@@ -7288,6 +7288,38 @@ class PaymentFlowViewModelTest {
         }
         assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-1").ticketPorCalificar)
         assertNull("apagada no pregunta", cobra(TpvSettings(showReviewScreen = false, showTipScreen = false), "a-2").ticketPorCalificar)
+        // hz:736a17d8:D1: quien compra sólo un paquete de clases todavía no recibe nada.
+        assertNull("sólo un paquete", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-3", soloUnPaquete).ticketPorCalificar)
+        val conAgua = soloUnPaquete.copy(items = soloUnPaquete.items + cartConImporteTecleado().items)
+        assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-4", conAgua).ticketPorCalificar)
+        // Entrega a domicilio: enfrente está el repartidor. Con puro «Otro importe» el SERVIDOR no se entera del tipo; lo dice la caja.
+        assertNull("entrega", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-5", cartConImporteTecleado().copy(orderType = "DELIVERY")).ticketPorCalificar)
+    }
+
+    private val soloUnPaquete = CartState(items = listOf(CartItem(type = CartItemType.CreditPack("pack-1"), name = "10 clases", unitPrice = 1000)))
+
+    /** hz:736a17d8:D1: la caja que cobra dice si ella pregunta, para que la terminal no pregunte lo mismo. */
+    @Test
+    fun `la caja avisa a la terminal que ella se encarga de la calificacion solo cuando de verdad la va a preguntar`() = runTest {
+        val avisos = mutableListOf<Boolean?>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } answers { avisos += arg<Boolean?>(11); TerminalPaymentResult.Error("Terminal timeout") }
+        fun manda(prendida: Boolean, elClienteToca: Boolean, cart: CartState = cartConImporteTecleado()): Boolean? {
+            every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = prendida, showTipScreen = false)
+            customerDisplay.setPresenting(elClienteToca); customerDisplay.setCustomerCaptureEnabled(elClienteToca); customerDisplay.setTouchCapable(elClienteToca)
+            val antes = avisos.size
+            viewModel.startPaymentFlow(cart, apertura = "a-$antes")
+            viewModel.selectPaymentMethod(PaymentMethod.CARD)
+            viewModel.selectTerminalAndPay("t1")
+            advanceUntilIdle()
+            assertEquals(antes + 1, avisos.size)
+            return avisos.last()
+        }
+        assertEquals(true, manda(prendida = true, elClienteToca = true))
+        assertNull("una sola pantalla: pregunta la terminal", manda(prendida = true, elClienteToca = false))
+        assertNull("apagada en la caja: decide la terminal", manda(prendida = false, elClienteToca = true))
+        assertEquals("sólo un paquete: nadie pregunta", true, manda(prendida = true, elClienteToca = false, cart = soloUnPaquete))
     }
 
     @Test

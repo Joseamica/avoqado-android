@@ -73,7 +73,7 @@ private const val REDONDEO = 1.3f
 /**
  * Las 5 estrellas de la calificación. [seleccion] es cuántas van pintadas; mientras el dedo aprieta una, se pintan hasta esa
  * (en la 2.ª pantalla el toque ya manda la calificación, así el cliente ve qué eligió). La que se pinta da un brinquito.
- * [tamano] es el tope: si las 5 no caben a lo ancho, se encogen parejo (hz:e37ffebf:D2: en 360 dp la quinta no se veía).
+ * [de]: su pregunta, para el lector de pantalla cuando hay más de una. [tamano] es el tope: si las 5 no caben a lo ancho, se encogen parejo (hz:e37ffebf:D2: en 360 dp la quinta no se veía).
  */
 @Composable
 fun EstrellasDeCalificacion(
@@ -84,6 +84,7 @@ fun EstrellasDeCalificacion(
     colorLleno: Color,
     colorVacio: Color,
     modifier: Modifier = Modifier,
+    de: String? = null,
 ) {
     val toques = remember { List(5) { MutableInteractionSource() } }
     val apretada = toques.mapIndexed { i, fuente -> if (fuente.collectIsPressedAsState().value) i + 1 else 0 }.maxOrNull() ?: 0
@@ -99,7 +100,7 @@ fun EstrellasDeCalificacion(
             )
             Icon(
                 imageVector = EstrellaRedonda,
-                contentDescription = "$n estrellas",
+                contentDescription = de?.let { "$it: $n estrellas" } ?: "$n estrellas",
                 tint = color,
                 modifier = Modifier
                     .weight(1f, fill = false)

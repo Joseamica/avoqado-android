@@ -134,7 +134,7 @@ class CuandoSuenaElNoCobroTest {
     @Test
     fun `P1 la terminal rechaza - la pantalla queda roja y suena`() = runTest {
         val m = vm()
-        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), posHandlesReview = any()) } returns
             TerminalPaymentResult.Error("Tarjeta rechazada", requestId = "req-1")
         m.startPaymentFlow(cart)
         m.selectPaymentMethod(PaymentMethod.CARD)
@@ -149,7 +149,7 @@ class CuandoSuenaElNoCobroTest {
     @Test
     fun `P1 no se cobro y nadie rechazo - la pantalla queda gris y no suena`() = runTest {
         val m = vm()
-        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), posHandlesReview = any()) } returns
             TerminalPaymentResult.Error("No se confirmó el cobro", requestId = "req-1", sinCobroNiRechazo = true)
         m.startPaymentFlow(cart)
         m.selectPaymentMethod(PaymentMethod.CARD)
