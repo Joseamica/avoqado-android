@@ -105,6 +105,7 @@ class DepositoEnLaFichaTest {
                 ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
             }
         }
+        rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
     }
 
     /** La ficha cambia y pasa el segundo en gris. */

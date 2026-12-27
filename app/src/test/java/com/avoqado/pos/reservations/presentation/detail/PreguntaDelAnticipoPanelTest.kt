@@ -81,13 +81,14 @@ class PreguntaDelAnticipoPanelTest {
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
     }
 
-    private fun pintar(r: Reservation = cita, c: ReservationsCapability = todo) {
+    private fun pintar(r: Reservation = cita, c: ReservationsCapability = todo, asentada: Boolean = true) {
         estado.update { it.copy(reservation = r, capability = c) }
         rule.setContent {
             AvoqadoTheme {
                 ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
             }
         }
+        if (asentada) rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
     }
 
     private fun ficha(r: Reservation) {
@@ -209,6 +210,7 @@ class PreguntaDelAnticipoPanelTest {
                 PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, formatter = VenueDateTimeFormatter(reloj), ahora = { ahora.toEpochMilli() }) { contestadas += it }
             }
         }
+        rule.mainClock.advanceTimeBy(1_100)
         ahora = empieza.minusSeconds(60 * 60)
         boton(TODAVIA_NO.texto).performClick()
         rule.onNode(isDialog()).assertDoesNotExist()
@@ -354,6 +356,31 @@ class PreguntaDelAnticipoPanelTest {
         boton(SOLO_LO_QUE_FALTABA.texto).assertIsNotEnabled()
         rule.mainClock.advanceTimeBy(1_200)
         boton(SOLO_LO_QUE_FALTABA.texto).assertIsEnabled()
+    }
+
+    /** CPAD, 27-dic: «Cobrar» relee, su pago ya entró y la pregunta sale en ese lugar: el siguiente toque la contestó y abrió el cobro completo. */
+    @Test fun `P1 la pregunta que sale donde estaba Cobrar no toma los toques que ya venian`() {
+        val llego = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN)
+        pintar(llego.copy(depositQuestion = null))
+        ficha(llego)
+        repeat(12) {
+            boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+
+        rule.mainClock.advanceTimeBy(1_100)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+    }
+
+    @Test fun `P1 al abrir la ficha con la pregunta tampoco`() {
+        pintar(cita.copy(status = CHECKED_IN), asentada = false)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
     }
 
     @Test fun `sin red salen apagadas y dicen por que`() {

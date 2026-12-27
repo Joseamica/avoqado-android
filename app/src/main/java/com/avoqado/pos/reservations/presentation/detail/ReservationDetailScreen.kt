@@ -356,12 +356,19 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
 /**
  * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
  * gris, para que un segundo toque no caiga en otro.
+ *
+ * hz:0e9fdf20:D4 · con [toques] (los que han caído ahí) también esperan al SALIR, y cada toque vuelve a empezar la espera. En la CPAD, picando
+ * «Cobrar» con la red lenta, la pregunta del anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
  */
 @Composable
-internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean): Boolean {
-    var asentados by remember { mutableStateOf<List<T>?>(visibles) }
-    LaunchedEffect(visibles, guardando) {
-        asentados = if (guardando) null else { delay(1_000); visibles }
+internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Int? = null): Boolean {
+    var asentados by remember { mutableStateOf(visibles.takeIf { toques == null }) }
+    LaunchedEffect(visibles, guardando, toques) {
+        if (guardando) asentados = null
+        else if (asentados != visibles) {
+            delay(1_000)
+            asentados = visibles
+        }
     }
     return !guardando && visibles == asentados
 }
