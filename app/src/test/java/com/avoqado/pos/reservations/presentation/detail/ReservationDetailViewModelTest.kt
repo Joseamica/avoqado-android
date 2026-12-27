@@ -585,7 +585,7 @@ class ReservationDetailViewModelTest {
         val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
         val vm = buildVm(repo, avisosDeHojas = avisos)
         advanceUntilIdle()
-        val releida = stub(ReservationStatus.CANCELLED)
+        val releida = stub(ReservationStatus.CANCELLED).copy(updatedAt = "2026-04-29T10:08:00.000Z")
         every { repo.tomarAviso("r1") } returns ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, reserva = releida)
 
         avisos.tryEmit("otra-reserva")
@@ -595,6 +595,18 @@ class ReservationDetailViewModelTest {
         assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
         assertEquals(ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
         coVerify(exactly = 1) { repo.fetchOne("r1") }
+    }
+
+    /** Cobrar el resto en otra caja no mueve la fecha de la reserva: la copia del aviso, con la misma, regresaba «Falta cobrar $200». */
+    @Test
+    fun `P1 al volver a abrir la ficha, la copia del aviso no pisa lo que se acaba de leer con la misma fecha`() = runTest(dispatcher) {
+        val repo = repoCon(yaLlego)
+        val conDeuda = yaLlego.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        val vm = buildVm(repo, aviso = ReservationRepository.Aviso("Lo del SERVIDOR.", sinRed = false, reserva = conDeuda))
+        advanceUntilIdle()
+
+        assertEquals("Lo del SERVIDOR.", vm.state.value.error)
+        assertNull(vm.state.value.cuentaSinCobrar)
     }
 
     @Test
@@ -855,7 +867,6 @@ class ReservationDetailViewModelTest {
         val porque = "Esta reserva ya tiene un cobro: mientras lo tenga, la llegada no se puede deshacer."
         coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
             Result.failure(ReservationApiException(409, porque, code = "CHECK_IN_UNDO_HAS_PAYMENT"))
-        coEvery { repo.releer("r1") } returns Result.success(yaLlego)
         val vm = buildVm(repo)
         advanceUntilIdle()
 
@@ -867,44 +878,27 @@ class ReservationDetailViewModelTest {
         assertNull(vm.state.value.justCompletedAction)
     }
 
-    /** La ficha manda a deshacer la llegada, pero le cobraron una parte: se dice por dónde se sale. */
+    /** hz:0e9fdf20:D4 (r7): el aviso dice sólo lo que contestó el SERVIDOR; qué hacer lo dice el recuadro, con la reserva de ahora. */
     @Test
-    fun `no se deshizo porque ya tiene un pago, y su cuenta se abrio sin descontar lo que pago - dice que hacer`() = runTest(dispatcher) {
+    fun `no se deshizo porque ya tiene un pago - guarda que esa cuenta ya no se deshace, y no vuelve a leer para decirlo`() = runTest(dispatcher) {
         val sinDescontar = yaLlego.copy(
             unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000),
             depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")),
         )
-        suspend fun dice(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT", puede: ReservationsCapability = capProvider.get(), releida: Reservation? = r): String? {
+        suspend fun queda(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT"): Pair<String?, String?> {
             val repo = repoCon(r)
-            coEvery { repo.releer("r1") } returns (releida?.let { Result.success(it) } ?: Result.failure(java.net.SocketTimeoutException("timeout")))
             coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
                 Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = code))
-            val vm = buildVm(repo, capability = puede)
+            val vm = buildVm(repo)
             testScheduler.advanceUntilIdle()
             vm.undoCheckIn(r)
             testScheduler.advanceUntilIdle()
-            return vm.state.value.error
+            coVerify(exactly = 0) { repo.releer(any()) }
+            return vm.state.value.run { error to noSeDeshace }
         }
-        fun queHacer(donde: String, quien: String = "contesta") =
-            "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Si falta algo por cobrar, cóbralo $donde. " +
-                "Después $quien «Le cobramos todo»."
-        assertEquals(queHacer("en Más › Cuentas"), dice(sinDescontar))
-        val enMesa = sinDescontar.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000, isTableOrder = true))
-        assertEquals(queHacer("en Mesas, en un aparato que esté en ese modo"), dice(enMesa))
-        modo.value = PosMode.RESTAURANT
-        assertEquals(queHacer("en Mesas"), dice(enMesa))
-
-        // Esa respuesta devuelve dinero: sin permiso de cancelar, a esta caja no le sale.
-        assertEquals(queHacer("en Mesas", "pide a un gerente que conteste"), dice(enMesa, puede = capProvider.get().copy(canCancel = false)))
-
-        assertEquals("ya no falta nada por cobrar", "Lo del SERVIDOR.", dice(sinDescontar.copy(unpaidOrder = null)))
-        assertEquals("salió con lo que pagó descontado", "Lo del SERVIDOR.", dice(sinDescontar.copy(depositQuestion = null)))
-        assertEquals("otro rechazo", "Lo del SERVIDOR.", dice(sinDescontar, code = "OTRO"))
-
-        // Con la ventana abierta otra caja terminó de cobrar y ya lo contestó: no se manda a nadie a contestar lo que ya no se pregunta.
-        val yaContestada = sinDescontar.copy(unpaidOrder = null, depositQuestion = null, refundStatus = "PENDING")
-        assertEquals("ya lo contestaron", "Lo del SERVIDOR.", dice(sinDescontar, releida = yaContestada))
-        assertEquals("no se sabe cómo quedó", "Lo del SERVIDOR.", dice(sinDescontar, releida = null))
+        assertEquals("Lo del SERVIDOR." to "o1", queda(sinDescontar))
+        assertEquals("salió con lo que pagó descontado", "Lo del SERVIDOR." to null, queda(sinDescontar.copy(depositQuestion = null)))
+        assertEquals("otro rechazo", "Lo del SERVIDOR." to null, queda(sinDescontar, code = "OTRO"))
     }
 
     @Test

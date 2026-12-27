@@ -24,6 +24,11 @@ data class ReservationDetailUiState(
     val errorSinRed: Boolean = false,
     /** hz:4088e050:D6, con [error]: otra persona la movió mientras se reagendaba. La hoja regresa al horario de hoy. */
     val yaLaMovieron: Boolean = false,
+    /**
+     * hz:0e9fdf20:D4: la cuenta (id) cuya llegada el SERVIDOR no dejó deshacer porque ya tiene un pago. Lo dice el recuadro de la pregunta y no
+     * el aviso: así siempre habla de la reserva que se está viendo, aunque otra caja la cobre o la conteste mientras tanto.
+     */
+    val noSeDeshace: String? = null,
     val justCompletedAction: ReservationAction? = null,
     /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
     val cambioDeHora: Boolean = false,

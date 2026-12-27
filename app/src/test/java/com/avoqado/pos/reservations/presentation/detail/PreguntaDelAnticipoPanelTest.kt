@@ -39,6 +39,7 @@ import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.SOL
 import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODAVIA_NO
 import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODO
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -180,6 +181,56 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNodeWithText(seAbrio).assertExists()
         ficha(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, checkInMethod = "PASS"))
         rule.onNodeWithText(seAbrio).assertExists()
+    }
+
+    /** hz:0e9fdf20:D4: el SERVIDOR no dejó deshacer la llegada porque esa cuenta ya tiene un pago. */
+    @Test fun `su cuenta ya tiene un pago - en vez de deshacer dice donde cobrar lo que falta y que contestar`() {
+        val yaTiene = "Su cuenta RES-77 se abrió sin descontar el anticipo. Ya tiene un pago y su llegada ya no se puede deshacer"
+        val r = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        estado.update { it.copy(noSeDeshace = "o1") }
+        pintar(r)
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta «Le cobramos todo»").assertExists()
+
+        ficha(r.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000, isTableOrder = true)))
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Mesas, en un aparato que esté en ese modo y contesta «Le cobramos todo»").assertExists()
+        // Otra caja terminó de cobrarla.
+        ficha(r.copy(unpaidOrder = null))
+        rule.onNodeWithText("$yaTiene: contesta «Le cobramos todo»").assertExists()
+        // Quien no puede devolver no tiene esa respuesta: abajo se lo manda con un gerente.
+        ficha(r)
+        estado.update { it.copy(capability = todo.copy(canCancel = false)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas").assertExists()
+        rule.onNodeWithText(SI_LE_COBRARON_TODO).assertExists()
+        // Se deshizo y se marcó otra vez: es otra cuenta.
+        ficha(r.copy(depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o2", "RES-78"))))
+        rule.onNodeWithText("Su cuenta RES-78 se abrió sin descontar el anticipo. Si todavía no le cobras, toca «Deshacer llegada» y vuelve a marcarla").assertExists()
+    }
+
+    @Test fun `P1 Cobrar, que sale donde estaba la pregunta, no toma los toques que ya venian`() {
+        val conCuenta = cita.copy(status = CHECKED_IN, depositQuestion = null, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000))
+        rule.mainClock.autoAdvance = false
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CHECK_IN, respuestaElegida = TODAVIA_NO) }
+        rule.mainClock.advanceTimeBy(3_000)
+        estado.update { it.copy(pendingAction = null, reservation = conCuenta) }
+        rule.mainClock.advanceTimeBy(100)
+        repeat(6) {
+            boton("Cobrar \$500.00").performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        coVerify(exactly = 0) { vm.sePuedeCobrar(any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        boton("Cobrar \$500.00").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        coVerify(exactly = 1) { vm.sePuedeCobrar(any()) }
+    }
+
+    @Test fun `Cobrar que ya estaba al abrir la ficha no espera`() {
+        rule.mainClock.autoAdvance = false
+        pintar(cita.copy(status = CHECKED_IN, depositQuestion = null, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000)), asentada = false)
+        rule.mainClock.advanceTimeBy(100)
+        boton("Cobrar \$500.00").assertIsEnabled()
     }
 
     @Test fun `sin permiso de editar no hay botones y manda con un gerente`() {
