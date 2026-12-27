@@ -568,9 +568,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         esperarHasta("mandar el tipo") { llego.isCompleted }
 
         tablet.cuentas["o1"] = mesa4(total = 200.0, version = 4)
-        var reviso = false
-        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
-        esperarHasta("revisar lo de otra caja") { reviso && !pantalla.isLoadingCheck.value }
+        revisa(pantalla)
         assertEquals(200.0, pantalla.check.value?.total)
 
         tablet.conRed.value = false
@@ -606,5 +604,67 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         assertEquals(24750, tablet.sesion.current()?.totalCents)
         assertEquals("DELIVERY", pantalla.tipoDeLaCuenta())
+    }
+
+    /** Codex r8 #1: otra caja ya la cobró, el SERVIDOR lo dijo al rechazar «Recoger» y el internet se fue antes de releerla: no se cobra otra vez. */
+    @Test fun `si el SERVIDOR rechaza el tipo y se va el internet, la cuenta ya no se cobra con lo que se veia`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers {
+            tablet.conRed.value = false
+            throw retrofit2.HttpException(retrofit2.Response.error<Unit>(400, """{"message":"La cuenta ya está cerrada"}""".toResponseBody()))
+        }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("rechazarlo") { pantalla.actionMessage.value != null && quieta(pantalla) }
+        assertEquals(emptyList<String>(), tablet.enLaCola())
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
+    }
+
+    /** Codex r8 #2: la revisión de cada 10 s encontraba «Recoger» (lo que se eligió aquí), releía la cuenta y ahí se iba el internet. */
+    @Test fun `la revision de cada 10 segundos no quita el cobro porque solo cambio el tipo`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        elige(pantalla, "PICKUP")
+        tablet.cuentas["o1"] = mesa4().copy(orderType = "PICKUP")
+        laCuentaNoSePuedeLeer()
+        revisa(pantalla)
+        tablet.conRed.value = false
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+    }
+
+    /** Vecina: el tipo que puso otra caja sí se ve aquí, y sin releer. */
+    @Test fun `el tipo que otra caja pone se ve en la revision y no quita el cobro`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        elige(pantalla, "PICKUP")
+        tablet.cuentas["o1"] = mesa4().copy(orderType = "DELIVERY")
+        val leidas = tablet.lecturas.get()
+        revisa(pantalla)
+        dice("DELIVERY", pantalla)
+        assertEquals("sin releer la cuenta", leidas, tablet.lecturas.get())
+        tablet.conRed.value = false
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals("se queda guardado en el aparato", "DELIVERY", alReabrirSinRed())
+    }
+
+    /** Codex r8 #2: el internet vuelve sólo lo que tarda en subir el tipo elegido sin red. */
+    @Test fun `subir el tipo elegido sin internet no quita el cobro si la cuenta ya no se puede leer`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        tablet.conRed.value = true
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> confirmado() }
+        esperarHasta("acabar") { quieta(pantalla) }
+        tablet.conRed.value = false
+        assertEquals(listOf("UPDATE_DETAILS ACKED"), tablet.enLaCola())
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+    }
+
+    private fun TestScope.revisa(pantalla: TableOrderViewModel) {
+        var reviso = false
+        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
+        esperarHasta("revisar lo de otra caja") { reviso && !pantalla.isLoadingCheck.value }
     }
 }

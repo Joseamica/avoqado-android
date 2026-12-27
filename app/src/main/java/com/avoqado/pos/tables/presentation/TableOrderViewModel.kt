@@ -299,9 +299,12 @@ private const val ESPERA_LIBERAR_MS = 2_000L
 private const val LIBERAR_NO_SE_PUDO = "No se pudo liberar."
 private const val LIBERAR_INCOMPLETO = "Una parte no se pudo liberar desde aquí. Avisa al mesero de la mesa."
 
-/** hz:39c8d06e:D1: la misma cuenta, y el SERVIDOR la tiene distinta de la que se ve (total, descuentos, renglones, pagos…). */
+/**
+ * hz:39c8d06e:D1: la misma cuenta, y el SERVIDOR la tiene distinta de la que se ve (total, descuentos, renglones, pagos…). El tipo de pedido no
+ * cuenta (hz:0dc01bdd:D1): no mueve lo que se debe, y releerla por él dejaba sin poder cobrar si ahí se iba el internet (Codex r8).
+ */
 internal fun cuentaCambioEnOtroAparato(vista: OrderDetail?, fresca: OrderDetail?): Boolean =
-    vista != null && fresca != null && vista.id == fresca.id && vista != fresca
+    vista != null && fresca != null && vista.id == fresca.id && vista.copy(orderType = fresca.orderType) != fresca
 
 /** No changes to Cart formulas: reject nonrepresentable intermediates before reading its Int total. */
 internal fun valorRondaSinRedComprobado(items: List<CartItem>): Int = items.fold(0) { total, item ->
@@ -1011,7 +1014,9 @@ class TableOrderViewModel @Inject constructor(
                 val nacida = com.avoqado.pos.core.data.sync.cuentaNacida(result)
                 val nacioEsta = nacida != null && (nacida.local in session.idsDeLaOrden || nacida.real in session.idsDeLaOrden)
                 if (nacioEsta || ackOrder in session.idsDeLaOrden || localRef in session.idsDeLaOrden) {
-                    marcarCambio()
+                    // hz:0dc01bdd:D1 (Codex r8): subió sólo el tipo y la cuenta está al día: lo que se debe es lo mismo, así que no se da por vieja.
+                    val sigueAlDia = ack.soloElTipo && ack.isAcked && _chequeAlDia.value
+                    if (!sigueAlDia) marcarCambio()
                     if (ack.errorCode == com.avoqado.pos.core.data.sync.SyncOutbox.LOCAL_DRAFT_RECOVERY_FAILED) {
                         draftRecoveryFailed = true
                         showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.")
@@ -1027,7 +1032,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
-                    loadCheck()
+                    if (sigueAlDia) viewModelScope.launch { leerTipos(vId, session); leerTrabajo(session) } else loadCheck()
                     // 27c (11-nov): «cambios sin sincronizar» se quedaba junto a «Pagar $90.00» ya sincronizado. Se quita ESE aviso
                     // (no otro, Codex r2) cuando ESTA cuenta ya no tiene nada en la cola (la fila se guarda antes del acuse).
                     if (_blockedNotice.value?.startsWith("Esta mesa tiene cambios sin sincronizar") == true &&
@@ -1617,13 +1622,16 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         val vista = chequeLeido
         val alDia = _chequeAlDia.value
+        val alPedir = alPedirLaCuenta(vId)
+        val confirmadasAlPedir = rondasConfirmadas
         val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
+        val hasta = if (vista != null && vista.orderType != fresca.orderType) hastaDondeTrae(vId, s, fresca, alPedir) else null
         // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
         // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
         val releer = !alDia || vista == null || cuentaCambioEnOtroAparato(vista, fresca)
         // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
-        if (releer && fresca.id == s.orderId && chequeLeido === vista && tableSession.current()?.orderId == s.orderId &&
-            puedeReleerSola(tableSession.current())) loadCheck()
+        if (fresca.id != s.orderId || chequeLeido !== vista || tableSession.current()?.orderId != s.orderId || !puedeReleerSola(tableSession.current())) return
+        if (releer) loadCheck() else hasta?.let { quedarseConElTipo(fresca, it, confirmadasAlPedir) }
     }
 
     fun toggleHideSent() {
@@ -2919,7 +2927,7 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun hastaDondeTrae(vId: String, s: TableSession.Active, leida: OrderDetail, alPedir: AlPedirLaCuenta?): Long? =
         leerTipos(vId, s, leida)?.let { alPedir?.leidaHasta(it) }
 
-    /** Reimprimir leyó la cuenta: lo que salga después dice el mismo tipo, aunque se vaya el internet. Si no había ninguna, se queda entera. */
+    /** Reimprimir, o la revisión de cada 10 s, leyó la cuenta: lo que salga después dice el mismo tipo, aunque se vaya el internet. Si no había ninguna, se queda entera. */
     private fun quedarseConElTipo(leida: OrderDetail, hasta: Long, confirmadasAlPedir: Set<String>) {
         if (tableSession.current()?.orderId != leida.id || hasta < leidaHasta) return
         val guardada = chequeLeido?.takeIf { it.id == leida.id }
@@ -2988,7 +2996,13 @@ class TableOrderViewModel @Inject constructor(
             vId, session.orderId,
             com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
             alGuardarse = { leerTipos(vId, session); yaEscrito() },
-        ).also { if (orderType != null) leerTipos(vId, session) }
+        ).also {
+            // El SERVIDOR no lo aceptó (casi siempre, otra caja la cobró): ya no se sabe cuánto se debe, como con cualquier cambio (Codex r8).
+            if (soloElTipo && it.isFailure && viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == session.orderId) {
+                marcarCambio(); loadCheck()
+            }
+            if (orderType != null) leerTipos(vId, session)
+        }
         viewModelScope.gesto {
             val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) {
                 // El tipo no mueve lo que se debe (el SERVIDOR no toca importe ni versión): la cuenta leída sigue siendo la de ahora. Darla por vieja la
