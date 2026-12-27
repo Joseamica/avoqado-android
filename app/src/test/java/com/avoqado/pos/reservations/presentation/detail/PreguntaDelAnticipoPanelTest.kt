@@ -21,6 +21,7 @@ import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -38,6 +39,7 @@ import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.SOL
 import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODAVIA_NO
 import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODO
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -81,13 +83,14 @@ class PreguntaDelAnticipoPanelTest {
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
     }
 
-    private fun pintar(r: Reservation = cita, c: ReservationsCapability = todo) {
+    private fun pintar(r: Reservation = cita, c: ReservationsCapability = todo, asentada: Boolean = true) {
         estado.update { it.copy(reservation = r, capability = c) }
         rule.setContent {
             AvoqadoTheme {
                 ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
             }
         }
+        if (asentada) rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
     }
 
     private fun ficha(r: Reservation) {
@@ -99,7 +102,12 @@ class PreguntaDelAnticipoPanelTest {
     private fun boton(texto: String): SemanticsNodeInteraction = rule.onNode(hasText(texto) and hasClickAction())
     private fun cerrarLaVentana() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
     private val SI_LE_COBRARON_TODO = "Si ya le cobraron todo, pide a un gerente que conteste."
-    private fun enLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
+    /** La ventana sale un segundo en gris. */
+    private fun enLaVentana(texto: String): SemanticsNodeInteraction {
+        rule.mainClock.advanceTimeBy(1_100)
+        return deLaVentana(texto)
+    }
+    private fun deLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
 
     // MARK: - Qué se puede contestar
 
@@ -175,11 +183,65 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNodeWithText(seAbrio).assertExists()
     }
 
+    /**
+     * hz:0e9fdf20:D4: el SERVIDOR no dejó deshacer la llegada porque esa cuenta ya tiene un pago. No le sugiere «Le cobramos todo»: si ya le
+     * regresaron una parte en Transacciones, el cliente recibiría dos veces su anticipo (Codex, caja r8 #1).
+     */
+    @Test fun `su cuenta ya tiene un pago - en vez de deshacer dice donde cobrar lo que falta, sin elegirle la respuesta`() {
+        val yaTiene = "Su cuenta RES-77 se abrió sin descontar el anticipo. Ya tiene un pago y su llegada ya no se puede deshacer"
+        val r = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        estado.update { it.copy(noSeDeshace = "o1") }
+        pintar(r)
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta aquí qué pasó").assertExists()
+
+        ficha(r.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000, isTableOrder = true)))
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Mesas, en un aparato que esté en ese modo y contesta aquí qué pasó").assertExists()
+        // Otra caja terminó de cobrarla.
+        ficha(r.copy(unpaidOrder = null))
+        rule.onNodeWithText("$yaTiene: contesta aquí qué pasó").assertExists()
+        // Quien no puede devolver no tiene esa respuesta: abajo se lo manda con un gerente.
+        ficha(r)
+        estado.update { it.copy(capability = todo.copy(canCancel = false)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta aquí qué pasó").assertExists()
+        rule.onNodeWithText(SI_LE_COBRARON_TODO).assertExists()
+        // Se deshizo y se marcó otra vez: es otra cuenta.
+        ficha(r.copy(depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o2", "RES-78"))))
+        rule.onNodeWithText("Su cuenta RES-78 se abrió sin descontar el anticipo. Si todavía no le cobras, toca «Deshacer llegada» y vuelve a marcarla").assertExists()
+    }
+
+    @Test fun `P1 Cobrar, que sale donde estaba la pregunta, no toma los toques que ya venian`() {
+        val conCuenta = cita.copy(status = CHECKED_IN, depositQuestion = null, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000))
+        rule.mainClock.autoAdvance = false
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CHECK_IN, respuestaElegida = TODAVIA_NO) }
+        rule.mainClock.advanceTimeBy(3_000)
+        estado.update { it.copy(pendingAction = null, reservation = conCuenta) }
+        rule.mainClock.advanceTimeBy(100)
+        repeat(6) {
+            boton("Cobrar \$500.00").performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        coVerify(exactly = 0) { vm.sePuedeCobrar(any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        boton("Cobrar \$500.00").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        coVerify(exactly = 1) { vm.sePuedeCobrar(any()) }
+    }
+
+    @Test fun `Cobrar que ya estaba al abrir la ficha no espera`() {
+        rule.mainClock.autoAdvance = false
+        pintar(cita.copy(status = CHECKED_IN, depositQuestion = null, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000)), asentada = false)
+        rule.mainClock.advanceTimeBy(100)
+        boton("Cobrar \$500.00").assertIsEnabled()
+    }
+
     @Test fun `sin permiso de editar no hay botones y manda con un gerente`() {
-        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN), todo.copy(canUpdate = false))
+        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000)), todo.copy(canUpdate = false))
         rule.onNodeWithText(titulo).assertExists()
         rule.onNodeWithText("Pide a un gerente que conteste").assertExists()
         rule.onNodeWithText("Su cuenta RES-77 se abrió sin descontar el anticipo.").assertExists()
+        rule.onNodeWithText("Cobrar \$500.00").assertDoesNotExist()
         for (r in RespuestaDelAnticipo.entries) rule.onNodeWithText(r.texto).assertDoesNotExist()
         rule.onNodeWithText(SI_LE_COBRARON_TODO).assertDoesNotExist()
     }
@@ -205,9 +267,10 @@ class PreguntaDelAnticipoPanelTest {
         val contestadas = mutableListOf<RespuestaDelAnticipo>()
         rule.setContent {
             AvoqadoTheme {
-                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, hora = "10:00", ahora = { ahora.toEpochMilli() }) { contestadas += it }
+                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, formatter = VenueDateTimeFormatter(reloj), ahora = { ahora.toEpochMilli() }) { contestadas += it }
             }
         }
+        rule.mainClock.advanceTimeBy(1_100)
         ahora = empieza.minusSeconds(60 * 60)
         boton(TODAVIA_NO.texto).performClick()
         rule.onNode(isDialog()).assertDoesNotExist()
@@ -228,7 +291,7 @@ class PreguntaDelAnticipoPanelTest {
         assertEquals(3, contestadas.size)
     }
 
-    @Test fun `en la ficha la hora de su cita sale como en su renglon, y la ventana abierta no cambia de texto`() {
+    @Test fun `P1 la ventana dice la hora de su cita como en su renglon, y si la mueven se cierra`() {
         val en2Horas = cita.copy(status = PENDING, startsAt = Instant.now().plusSeconds(2 * 3600).toString())
         val dice = "Se marca su llegada ahora y se abre su cuenta. Su cita es a las ${VenueDateTimeFormatter(reloj).formatTime(en2Horas.startsAt)}"
         pintar(en2Horas)
@@ -236,9 +299,8 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNodeWithText(dice).assertExists()
 
         ficha(en2Horas.copy(startsAt = Instant.now().plusSeconds(5 * 3600).toString()))
-        rule.onNodeWithText(dice).assertExists()
-        enLaVentana(TODAVIA_NO.texto).performClick()
-        verify(exactly = 1) { vm.contestarAnticipo(TODAVIA_NO) }
+        rule.onNode(isDialog()).assertDoesNotExist()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
     }
 
     @Test fun `lo que ya no tiene regreso se confirma y lo dice`() {
@@ -354,6 +416,57 @@ class PreguntaDelAnticipoPanelTest {
         boton(SOLO_LO_QUE_FALTABA.texto).assertIsNotEnabled()
         rule.mainClock.advanceTimeBy(1_200)
         boton(SOLO_LO_QUE_FALTABA.texto).assertIsEnabled()
+    }
+
+    /** CPAD, 27-dic: «Cobrar» relee, su pago ya entró y la pregunta sale en ese lugar: el siguiente toque la contestó y abrió el cobro completo. */
+    @Test fun `P1 la pregunta que sale donde estaba Cobrar no toma los toques que ya venian`() {
+        val llego = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN)
+        pintar(llego.copy(depositQuestion = null))
+        ficha(llego)
+        repeat(12) {
+            boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+
+        rule.mainClock.advanceTimeBy(1_100)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+    }
+
+    @Test fun `P1 al abrir la ficha con la pregunta tampoco`() {
+        pintar(cita.copy(status = CHECKED_IN), asentada = false)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+    }
+
+    /** El botón de la ventana se llama igual y puede salir debajo del dedo: devuelve dinero. */
+    @Test fun `P1 el toque que abre la ventana no la confirma`() {
+        pintar()
+        boton(TODO.texto).performScrollTo().performClick()
+        repeat(6) {
+            deLaVentana(TODO.texto).performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        enLaVentana(TODO.texto).performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODO) }
+    }
+
+    /** hz:0e9fdf20:D5: una respuesta con aviso conserva la pregunta de antes, y su banco ya retiró ese dinero. */
+    @Test fun `P1 lo que ya decidio su banco no se contesta aqui, aunque siga la pregunta de antes`() {
+        pintar()
+        ficha(cita.copy(depositStatus = DepositStatus.DISPUTED))
+        rule.onNodeWithText("¿Qué pasó en la caja?", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(TODO.texto).assertDoesNotExist()
+        for (r in listOf(cita.copy(depositStatus = DepositStatus.DISPUTED), cita.copy(depositStatus = DepositStatus.REFUNDED))) {
+            assertEquals(emptyList<RespuestaDelAnticipo>(), respuestasPosibles(r, todo))
+            val decide = DecisionDelDeposito("300", listOf("REFUND", "KEEP", "SETTLED"))
+            assertEquals(emptyList<DestinoDelDeposito>(), destinosPosibles(r.copy(status = NO_SHOW, depositDecision = decide), todo))
+        }
     }
 
     @Test fun `sin red salen apagadas y dicen por que`() {

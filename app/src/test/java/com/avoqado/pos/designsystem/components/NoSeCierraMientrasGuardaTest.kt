@@ -24,6 +24,7 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.InventoryRepository
@@ -254,7 +255,7 @@ class NoSeCierraMientrasGuardaTest {
 
     private fun cancelacion() {
         val vm = mockk<ReservationDetailViewModel>(relaxed = true) { every { state } returns cita }
-        pintar { CancelReservationSheet(onDismiss = { abierta = false }, viewModel = vm) }
+        pintar { CancelReservationSheet(onDismiss = { abierta = false }, formatter = VenueDateTimeFormatter(mockk(relaxed = true)), viewModel = vm) }
     }
 
     private fun cancelando() {

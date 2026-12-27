@@ -38,6 +38,8 @@ data class AnticipoSinUsar(
     val startsAt: String,
     val amount: String,
     val isTableOrder: Boolean? = null,
+    /** hz:0e9fdf20:D4: lo pagó al reservar en línea. Un SERVIDOR anterior no lo dice. */
+    val paidWhenBooking: Boolean = false,
 )
 
 /** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró, también si luego se devolvió. */
@@ -50,6 +52,7 @@ data class CuentaConAnticipo(
     val startsAt: String,
     val productIds: List<String> = emptyList(),
     val remaining: String,
+    val paidWhenBooking: Boolean = false,
 ) {
     val faltan: Int get() = remaining.moneyToCents()
 }
@@ -124,6 +127,9 @@ class AnticipoDelClienteViewModel @Inject constructor(
 internal fun montoDelAnticipo(amount: String?): String? =
     amount?.takeIf { it.toBigDecimalOrNull() != null }?.let { formatMoneyFromCents(it.moneyToCents()) }
 
+/** Lo que pidió el personal es un «anticipo»; lo que se paga al reservar en línea, un «depósito». */
+internal fun palabraDelAnticipo(pagadoAlReservar: Boolean) = if (pagadoAlReservar) "depósito" else "anticipo"
+
 private fun deHoy(hora: String) = "de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
 
 /**
@@ -139,21 +145,22 @@ internal fun dondeSeCobra(isTableOrder: Boolean?, conMesas: Boolean, folio: Stri
 internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean, conMesas: Boolean, cosa: String): String {
     val quien = a.guestName?.ifBlank { null } ?: "Este cliente"
     val monto = montoDelAnticipo(a.amount)
+    val palabra = palabraDelAnticipo(a.paidWhenBooking)
     val deMesa = cosa == "reserva" // una mesa no lleva «servicio»
     val quehacer = when {
         puedeAbrir && deMesa -> "Cóbrale desde su reserva y quita de esta venta lo que vayas a cobrarle ahí."
         puedeAbrir -> "Cóbrale desde su cita y quita su servicio de esta venta."
         else -> "No le cobres aquí ${if (deMesa) "lo de su reserva" else "ese servicio"}: quítalo de esta venta, pide que marquen su " +
-            "llegada y cóbrale ${dondeSeCobra(a.isTableOrder, conMesas)}, ya con el anticipo descontado."
+            "llegada y cóbrale ${dondeSeCobra(a.isTableOrder, conMesas)}, ya con el $palabra descontado."
     }
-    return "$quien trae $monto de anticipo de su $cosa ${deHoy(hora)} $quehacer"
+    return "$quien trae $monto de $palabra de su $cosa ${deHoy(hora)} $quehacer"
 }
 
 internal fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String, conMesas: Boolean, cosa: String): String {
     val cita = "$cosa de ${c.guestName?.ifBlank { null } ?: "este cliente"} ${deHoy(hora)}"
     if (c.faltan <= 0) return "La $cita ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
         "Si se la reembolsaron, cobra sólo lo que le devolvieron."
-    return "La cuenta de la $cita ya está abierta, con su anticipo descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
+    return "La cuenta de la $cita ya está abierta, con su ${palabraDelAnticipo(c.paidWhenBooking)} descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
         "Cóbrala ${dondeSeCobra(c.isTableOrder, conMesas, c.orderNumber)}. " +
         "Si ${if (cosa == "reserva") "algo de esa cuenta" else "su servicio"} está en esta venta, quítalo."
 }

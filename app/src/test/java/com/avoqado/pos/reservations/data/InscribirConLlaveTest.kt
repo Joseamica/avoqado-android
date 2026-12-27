@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 class InscribirConLlaveTest {
     private lateinit var server: MockWebServer
     private lateinit var api: ClassSessionApi
+    private val plazos = mutableListOf<Int>()
     private val ana = AddAttendeeRequest(guestName = "Ana Gómez", customerId = "c1", usePackage = true)
     private val corte get() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
     private val inscrita = MockResponse().setResponseCode(201).setBody(
@@ -38,7 +39,8 @@ class InscribirConLlaveTest {
         server = MockWebServer().also { it.start(InetAddress.getByName("127.0.0.1"), 0) }
         api = ClassSessionApi(
             mockk<SecureStorage>().also { every { it.venueId } returns "v1"; every { it.generacion } returns 1L },
-            OkHttpClient.Builder().retryOnConnectionFailure(false).build(),
+            OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(30, TimeUnit.SECONDS)
+                .addInterceptor { plazos += it.readTimeoutMillis(); it.proceed(it.request()) }.build(),
         ) { "http://127.0.0.1:${server.port}/api/v1" }
     }
 
@@ -118,5 +120,66 @@ class InscribirConLlaveTest {
     @Test fun `un no del SERVIDOR se dice con su motivo`() {
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"La clase ya está llena"}"""))
         assertEquals("La clase ya está llena", inscribir().exceptionOrNull()?.message)
+    }
+
+    // MARK: - hz:0e9fdf20:D4 · quitar y cancelar, sin llave
+
+    private fun quitar(deposit: String? = null) = runBlocking { api.removeAttendee("s1", "r1", deposit) }
+    private fun cancelar() = runBlocking { api.cancel("s1") }
+    private val noSabemos = "Sin conexión: no sabemos si se guardó. Revisa la clase."
+
+    @Test fun `quitar lleva lo que se decidio de su deposito, y sin decision va como siempre`() {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(204)) }
+        quitar("REFUND").getOrThrow()
+        quitar().getOrThrow()
+        val conDeposito = recibida()
+        assertEquals("DELETE" to "/api/v1/dashboard/venues/v1/class-sessions/s1/attendees/r1", conDeposito.method to conDeposito.path)
+        assertEquals("{\"deposit\":\"REFUND\"}", conDeposito.body.readUtf8())
+        assertEquals("", recibida().body.readUtf8())
+    }
+
+    @Test fun `P1 quitar o cancelar sin una respuesta cierta - no se sabe, y no se repite solo`() {
+        listOf(corte, MockResponse().setResponseCode(502).setBody("<html>Bad Gateway</html>")).forEach { sinRespuesta ->
+            repeat(2) { server.enqueue(sinRespuesta) }
+            assertEquals(noSabemos, quitar("KEEP").exceptionOrNull()?.message)
+            assertEquals(noSabemos, cancelar().exceptionOrNull()?.message)
+        }
+        server.enqueue(MockResponse().setBody("<html>Entra a la red</html>"))
+        assertEquals("un 2xx que no es la clase", noSabemos, cancelar().exceptionOrNull()?.message)
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test fun `quitar o cancelar que nunca llego dice lo de hoy`() {
+        // Sin dejar la conexión abierta: por una ya abierta que se corta no se sabe si salió.
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(403).setHeader("Connection", "close").setBody("<html>Blocked</html>")) }
+        assertEquals("La red del local no dejó pasar la conexión con Avoqado", quitar().exceptionOrNull()?.message)
+        assertEquals("La red del local no dejó pasar la conexión con Avoqado", cancelar().exceptionOrNull()?.message)
+        server.shutdown()
+        assertEquals("Sin conexión, intenta de nuevo", quitar().exceptionOrNull()?.message)
+        assertEquals("Sin conexión, intenta de nuevo", cancelar().exceptionOrNull()?.message)
+    }
+
+    /** El SERVIDOR puede tardar 32 s en guardarla: con 30, la caja diría «no sabemos» de una que sí se va a cancelar. */
+    @Test fun `P1 cancelar la clase espera 35 s, y quitar lo de siempre`() {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(204)) }
+        cancelar()
+        quitar()
+        assertEquals(listOf(35_000, 30_000), plazos)
+    }
+
+    @Test fun `quitarla sin respuesta - volverla a inscribir ya es otra inscripcion`() {
+        repeat(3) { server.enqueue(corte) }
+        inscribir()
+        val primera = recibida().llave.also { recibida() }
+        assertEquals(noSabemos, quitar().exceptionOrNull()?.message)
+        recibida()
+        server.enqueue(inscrita)
+        inscribir().getOrThrow()
+        assertNotEquals(primera, recibida().llave)
+    }
+
+    @Test fun `un no al quitar se dice con su motivo`() {
+        server.enqueue(MockResponse().setResponseCode(409).setBody("{\"message\":\"Esto cambió. Revisa la reserva.\"}"))
+        assertEquals("Esto cambió. Revisa la reserva.", quitar("REFUND").exceptionOrNull()?.message)
     }
 }
