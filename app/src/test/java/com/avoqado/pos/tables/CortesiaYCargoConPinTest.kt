@@ -57,6 +57,8 @@ import com.avoqado.pos.tables.presentation.CUENTA_SE_ACTUALIZA
 import com.avoqado.pos.tables.presentation.CUPON_CON_CAMBIOS_POR_SUBIR
 import com.avoqado.pos.tables.presentation.CUPON_CON_COBRO_ABIERTO
 import com.avoqado.pos.tables.presentation.CUPON_CON_EFECTIVO_POR_REVISAR
+import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
+import com.avoqado.pos.tables.domain.CARGO_EN_CAMINO
 import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
 import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
 import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
@@ -71,6 +73,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -266,10 +269,12 @@ private class CuentaDelMesero {
         every { tomarPreautorizado(any(), any()) } answers { "token-${teclados.size}" }
     }
 
+    val repo by lazy { TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()) }
+
     fun viewModel(mesa: TableSession.Active): TableOrderViewModel {
         sesion.start(mesa, VENUE)
         return TableOrderViewModel(
-            repository = TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()),
+            repository = repo,
             tableSession = sesion,
             printConfigRepository = mockk<PrintConfigRepository>(relaxed = true) { every { getCurrentConfig() } returns PrintConfig() },
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true), secureStorage = almacen, syncOutbox = cola,
@@ -630,6 +635,30 @@ class CortesiaYCargoConPinTest {
             assertEquals(caso, "${boton.conPin} token-${if (mismo) 1 else 2}", m.conPin.last())
             assertEquals("$caso: aquí sí", planos + 1, m.planos)
         }
+    }
+
+    /**
+     * hz:4df35876:D1 (Codex r1 #4): el primero sigue en camino (salió de la mesa y volvió a entrar) y el gerente autoriza otro. Ese segundo NO salió:
+     * se dice, y no «No se pudo confirmar». Su PIN sirve para cuando el primero termine.
+     */
+    @Test fun `con uno igual todavía en camino - dice que espere, y luego sale con el mismo PIN`() = conLosDos { boton ->
+        val llega = CompletableDeferred<Unit>()
+        m.contesta = { llega.await(); SimpleSuccessResponse() }
+        val deAntes = launch {
+            if (boton == Boton.CORTESIA) m.repo.cortesiaEnLinea(VENUE, CUENTA, "Queja", 3, 45_000, "de-antes", 7)
+            else m.repo.cargoEnLinea(VENUE, CUENTA, "servicio", 5_625, "de-antes", 7)
+        }
+        try { // el envío ya no se deja cancelar: si algo falla aquí, sin soltarlo la prueba no termina nunca
+            advanceUntilIdle()
+            toca(boton)
+            assertEquals("$boton", if (boton == Boton.CORTESIA) CAMBIO_EN_CAMINO else CARGO_EN_CAMINO, vm.actionMessage.value)
+            assertTrue("$boton", vm.actionIsError.value)
+            assertEquals("$boton: sólo el de antes", 1, m.conPin.size)
+        } finally { llega.complete(Unit) }
+        advanceUntilIdle()
+        assertTrue(deAntes.isCompleted)
+        toca(boton)
+        assertEquals("$boton", "${boton.conPin} token-1", m.conPin.last())
     }
 
     // MARK: - Lo que esta tablet todavía no sube

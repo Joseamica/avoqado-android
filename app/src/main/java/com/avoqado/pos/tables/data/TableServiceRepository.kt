@@ -1201,7 +1201,7 @@ class TableServiceRepository @Inject constructor(
      */
     suspend fun redeemLoyaltyPoints(
         venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
-        /** D39: Pedidos la manda (el canje sube la versión: una respuesta perdida no se vuelve a canjear); Mesas, todavía no. */
+        /** D39: el canje sube la versión: el de una respuesta perdida no se vuelve a canjear con la cuenta de antes. Mesas, desde hz:4df35876:D1. */
         expectedVersion: Int? = null,
         /** D39 r10: el intento del canje (Pedidos; Mesas, todavía no). Viaja como la llave del SERVIDOR si el aparato tiene identidad UUID. */
         operationId: String? = null,
@@ -1485,8 +1485,9 @@ class TableServiceRepository @Inject constructor(
         } finally { enElAire.remove(gesto) }
         val e = resultado.exceptionOrNull()
         val aviso = when {
-            // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
-            e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar()) ->
+            // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN), o la contestó un intermediario: no se sabe si se hizo.
+            e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar() ||
+                e is retrofit2.HttpException && com.avoqado.pos.payment.data.OrderRepository.esTransitorio(e)) ->
                 com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR to AvisosDeMesa.Tipo.NEUTRAL
             e != null -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
                 .let { if (it == siNo) siNo else "$siNo: $it" } to AvisosDeMesa.Tipo.RECHAZO
@@ -1499,6 +1500,9 @@ class TableServiceRepository @Inject constructor(
         currentCoroutineContext().ensureActive()
         return resultado
     }
+
+    /** hz:4df35876:D1: ¿un cambio de esta cuenta sigue en el aire, aunque la pantalla que lo mandó ya se cerró? «Pagar» lo espera. */
+    fun hayAlgoEnElAire(venueId: String, ids: Set<String>): Boolean = enElAire.any { it.first == venueId && it.second in ids }
 
     /** hz:4df35876:D1: lo que va sólo en línea a propósito (nunca a la cola) también termina y dice qué pasó si el MESERO sale de la mesa. */
     private suspend fun soloEnLinea(venueId: String, orderId: String, id: String, siNo: String, envio: suspend () -> Unit): Result<Unit> =
@@ -1698,9 +1702,10 @@ class TableServiceRepository @Inject constructor(
         aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ -> voidItem(venueId, orderId, itemId, reason) }
 
     /** El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda». */
-    suspend fun redeemLoyaltyPointsDeLaMesa(venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double): Result<RedeemPointsData> =
+    suspend fun redeemLoyaltyPointsDeLaMesa(venueId: String, orderId: String, customerId: String, points: Int, expectedDiscountAmount: Double,
+        /** La de la cuenta que enseñó la ventana. */ version: Int? = null): Result<RedeemPointsData> =
         aunqueSalgaDeLaMesa(venueId, orderId, "REDEEM", siNo = "No se pudo canjear los puntos") { _, _ ->
-            redeemLoyaltyPoints(venueId, orderId, customerId, points, expectedDiscountAmount)
+            redeemLoyaltyPoints(venueId, orderId, customerId, points, expectedDiscountAmount, version)
         }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */

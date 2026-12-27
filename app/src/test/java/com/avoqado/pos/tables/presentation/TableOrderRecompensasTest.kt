@@ -206,7 +206,7 @@ class TableOrderRecompensasTest {
     // MARK: - Codex android r7 y el candado de la oferta (12-nov)
 
     private fun canjeDa(r: Result<RedeemPointsData>) {
-        coEvery { repository.redeemLoyaltyPointsDeLaMesa(any(), any(), any(), any(), any()) } returns r
+        coEvery { repository.redeemLoyaltyPointsDeLaMesa(any(), any(), any(), any(), any(), any()) } returns r
     }
 
     @Test
@@ -251,7 +251,7 @@ class TableOrderRecompensasTest {
         s.abrirRecompensas(); advanceUntilIdle()
         canjeDa(Result.success(RedeemPointsData(pointsRedeemed = 10, discountAmount = 1.0, newBalance = 490)))
         s.redeemPoints(500, 50.0); advanceUntilIdle()
-        coVerify { repository.redeemLoyaltyPointsDeLaMesa("venue-1", "o1", "ana", 500, 50.0) }
+        coVerify { repository.redeemLoyaltyPointsDeLaMesa("venue-1", "o1", "ana", 500, 50.0, 3) }
         assertEquals("Recompensa aplicada — 10 puntos por ${'$'}1.00", s.actionMessage.value)
         assertFalse(s.recompensasAbiertas.value)
     }
@@ -270,7 +270,7 @@ class TableOrderRecompensasTest {
         assertTrue(s.recompensasAbiertas.value)
         assertEquals("La cuenta cambió: revisa los puntos.", s.avisoDelCanje.value)
         assertEquals(10, s.loyalty.value?.balance)
-        coVerify(exactly = 1) { repository.redeemLoyaltyPointsDeLaMesa(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repository.redeemLoyaltyPointsDeLaMesa(any(), any(), any(), any(), any(), any()) }
         s.cerrarRecompensas()
         assertFalse(s.recompensasAbiertas.value)
         assertNull(s.avisoDelCanje.value)

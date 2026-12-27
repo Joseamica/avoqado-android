@@ -1106,9 +1106,15 @@ class TableOrderViewModel @Inject constructor(
     private val lector = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
     val numeroDelMensaje: StateFlow<Int> get() = lector.numero
 
+    /** «La cuenta cambió: revisa los puntos.» tras un 409 del candado de la oferta; null = nada que avisar. Va antes de los `init`: [decirLoPendiente]
+     *  corre al nacer la pantalla. */
+    private val _avisoDelCanje = MutableStateFlow<String?>(null)
+    val avisoDelCanje: StateFlow<String?> = _avisoDelCanje.asStateFlow()
+
     /** Lo que falta por leer de ESTA cuenta: se tocó antes de salir y volver a entrar, o se tapó con otro mensaje o con otra cuenta. */
     private fun decirLoPendiente() {
         if (_actionMessage.value != null || tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) return
+        if (_avisoDelCanje.value != null) return // «Recompensas» lo está diciendo ([cerrarRecompensas])
         val ids = tableSession.current()?.idsDeLaOrden ?: return
         val falta = lector.pendiente { it.venueId == venueDeSesion && it.orderId in ids } ?: return
         poner(falta.texto, error = falta.esRechazo, sinRed = !falta.esRechazo, dice = falta.avisos)
@@ -2836,14 +2842,18 @@ class TableOrderViewModel @Inject constructor(
         }
         // Sólo un «no» del SERVIDOR es definitivo. La red, un 401, un 429, un 5xx o lo que contesta un intermediario no dicen si entró.
         val http = error as? retrofit2.HttpException
-        val cuerpo = http?.response()?.errorBody()?.source()?.peek()?.readUtf8() // `peek`: abajo se vuelve a leer para sacar su texto
-        if (http == null || http.code() !in 400..499 || http.code() == 401 || OrderRepository.isTransient4xx(http.code(),
-                http.response()?.errorBody()?.contentType()?.toString(), http.response()?.headers()?.get("ngrok-error-code"), cuerpo)) {
+        // hz:4df35876:D1: con uno igual todavía en camino, éste ni salió: se dice. Su PIN queda para cuando aquél termine.
+        if (error.message.let { it == com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO || it == com.avoqado.pos.tables.domain.CARGO_EN_CAMINO }) {
+            if (aqui) showError(error.message.orEmpty())
+            return
+        }
+        if (http == null || http.code() !in 400..499 || http.code() == 401 || OrderRepository.esTransitorio(http)) {
             if (aqui) showSinRed(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
             return
         }
         pin.olvidar(visto.llave)
         if (!aqui) return
+        val cuerpo = http.response()?.errorBody()?.source()?.peek()?.readUtf8() // `peek`: el renglón que sigue lo vuelve a leer para sacar su texto
         showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(http, siNo))
         // Lo autorizado ya no es lo que hay: `mutar` ya relee la cuenta; falta el catálogo (el dueño pudo cambiar el cobro).
         if (http.code() == 403 && cuerpo?.let(::codigoDeNegocio) == OnlineOrdersRepository.AUTORIZACION_NO_SIRVE) loadServiceCharges()?.join()
@@ -3390,10 +3400,6 @@ class TableOrderViewModel @Inject constructor(
     private val _recompensasAbiertas = MutableStateFlow(false)
     val recompensasAbiertas: StateFlow<Boolean> = _recompensasAbiertas.asStateFlow()
 
-    /** «La cuenta cambió: revisa los puntos.» tras un 409 del candado de la oferta; null = nada que avisar. */
-    private val _avisoDelCanje = MutableStateFlow<String?>(null)
-    val avisoDelCanje: StateFlow<String?> = _avisoDelCanje.asStateFlow()
-
     /** Tocar «Recompensas»: abre el diálogo, que sólo pinta la lectura fresca de cuenta → saldo (Codex android r6 #1). */
     fun abrirRecompensas() {
         _avisoDelCanje.value = null
@@ -3403,7 +3409,10 @@ class TableOrderViewModel @Inject constructor(
 
     fun cerrarRecompensas() {
         _recompensasAbiertas.value = false
+        if (_avisoDelCanje.value == null) return
         _avisoDelCanje.value = null
+        if (_actionMessage.value == null) lector.seLeyo() // lo leyó en la ventana; con otro mensaje encima, el lector dice ése
+        decirLoPendiente()
     }
 
     /**
@@ -3421,9 +3430,10 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("canjear puntos")) return
         val customerId = _check.value?.customerId ?: return
+        val version = _lectura.value?.takeIf { it.orderId == session.orderId }?.version
         cerrarRecompensas()
         viewModelScope.gesto {
-            mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPointsDeLaMesa(vId, session.orderId, customerId, points, montoMostrado)  }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.redeemLoyaltyPointsDeLaMesa(vId, session.orderId, customerId, points, montoMostrado, version) } }.fold(
                 onSuccess = { aplicado ->
                     // `showMessage`, no `_actionMessage`: un rechazo anterior dejaba el éxito pintado como error (Codex android r8 #3).
                     showMessage(
@@ -3437,7 +3447,7 @@ class TableOrderViewModel @Inject constructor(
                     if (e is com.avoqado.pos.tables.data.CanjeRechazado && e.ofertaCambio) {
                         _avisoDelCanje.value = "La cuenta cambió: revisa los puntos."
                         _recompensasAbiertas.value = true
-                        lector.dichos() // lo dice la ventana
+                        lector.seDice(lector.mios()) // lo dice la ventana; si la mesa se está cerrando y no se alcanza a leer, el plano
                     } else {
                         showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo canjear los puntos"), hint = e.dineroSinSubir)
                     }
@@ -4619,6 +4629,11 @@ class TableOrderViewModel @Inject constructor(
      */
     suspend fun preparePagar(saldoConfirmadoCents: Int? = null): Boolean {
         if (_aplicandoCupon.value) { showBlockedReason(CUPON_VALIDANDOSE); return false }
+        // hz:4df35876:D1: lo que se tocó antes de salir y volver a entrar puede bajar la cuenta: como si la pantalla no se hubiera cerrado.
+        if (venueId?.let { v -> tableSession.current()?.let { repository.hayAlgoEnElAire(v, it.idsDeLaOrden) } } == true) {
+            showBlockedReason(CUENTA_SE_ACTUALIZA)
+            return false
+        }
         preparandoCobro++
         try {
             return prepararElCobro(saldoConfirmadoCents)

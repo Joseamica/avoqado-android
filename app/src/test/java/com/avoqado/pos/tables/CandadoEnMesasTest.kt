@@ -65,7 +65,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.removeOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.redeemLoyaltyPointsDeLaMesa(any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
+        coEvery {repo.redeemLoyaltyPointsDeLaMesa(any(),any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
         coEvery {repo.moveOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.assignOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.updateOrderDetails(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AHORA))}

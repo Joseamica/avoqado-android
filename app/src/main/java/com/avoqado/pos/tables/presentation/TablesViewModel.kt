@@ -300,7 +300,8 @@ class TablesViewModel @Inject constructor(
      * fallo (gris) y el plano se recarga para enseñar cómo quedó. Lo decide cada resultado, sin bandera (r5 #2).
      */
     private fun avisarSinConfirmar() {
-        showAviso(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+        // El aviso que dejó el gesto ya dice de qué mesa es (hz:4df35876:D1): puede haber otra hoja abierta.
+        showAviso(lector.mios().map { it.texto }.distinct().joinToString("\n").ifEmpty { com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR })
         venueId?.let { vId -> viewModelScope.launch { repository.refresh(vId) } }
     }
 
