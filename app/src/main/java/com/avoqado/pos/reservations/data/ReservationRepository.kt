@@ -205,8 +205,10 @@ class ReservationRepository @Inject constructor(
     // la respuesta repetida de entonces; dentro de ese rato, el SERVIDOR responde lo mismo para la misma llave.
     private fun llaveDe(toque: Toque): Pair<String, Long> {
         val ahora = reloj()
+        // Reagendar ya distingue cada decisión con su `intento`: mientras su confirmación siga abierta, es la misma llave (Codex r5 #1).
+        val noVence = (toque.payload as? ActionPayload.Reschedule)?.intento != null
         return llaves.compute(toque) { _, viva ->
-            viva?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
+            viva?.takeIf { noVence || ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
         }!!
     }
 

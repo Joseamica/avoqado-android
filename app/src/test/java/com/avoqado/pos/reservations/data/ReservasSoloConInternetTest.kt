@@ -582,8 +582,11 @@ class ReservasSoloConInternetTest {
         }
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
         val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", intento = "i1")
+        var ahora = 0L
+        repo.reloj = { ahora }
 
         repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
+        ahora += 30 * 60_000L // la confirmación se quedó abierta: sigue siendo la misma decisión (Codex r5 #1)
         repo.runAction("r1", ReservationAction.RESCHEDULE, visto)
         repo.runAction("r1", ReservationAction.RESCHEDULE, visto.copy(intento = "i2"))
 
