@@ -694,6 +694,11 @@ class HojaConXEnLaEscenaTest {
             campo.assertIsFocused().performTextInput("4")
             waitForIdle()
             aLaVista("al teclear")
+            // Cruzar ese alto con un campo activo no rearma nada: se puede tocar otro, y el total sigue ahí.
+            onNodeWithContentDescription("Billetes de $1,000").performScrollTo().performClick()
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused()
+            onNodeWithText("Usar este total").performScrollTo().assertIsDisplayed()
         }
     }
 

@@ -167,16 +167,17 @@ internal fun ColumnScope.ContarEfectivo(
     val conBoton: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit = { if (ya) onCambiar(it) }
     BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
         val alto = maxHeight
-        // 🔴 El árbol es siempre el mismo; sólo cambian medidas. Mover el deslizamiento de lugar según el alto rearma la pantalla cuando se abre
-        // el teclado, con un campo activo adentro, y tocar otro campo cerraba la app (visto en una tableta de 8").
-        // En una ventana tan baja que el total no deja ver la lista, se desliza todo junto.
-        Column(
-            modifier = Modifier
-                .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
-                .verticalScroll(rememberScrollState())
-                .heightIn(max = maxOf(maxHeight, ALTO_MINIMO)),
-        ) {
-            Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        // Donde no caben el total y un par de renglones, el total se desliza con la lista.
+        val baja = alto < ALTO_MINIMO
+        Column {
+            // 🔴 Lo que rodea a los campos no cambia con el alto: quitarles o ponerles el deslizamiento rearma la pantalla cuando se abre el
+            // teclado, con un campo activo adentro, y tocar otro campo cerraba la app (visto en una tableta de 8"). Sólo se muda el total.
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
                 val aire = if (esEscritorio) spacing.md else 0.dp
                 Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
@@ -228,8 +229,9 @@ internal fun ColumnScope.ContarEfectivo(
                         if (esEscritorio) campos.first().requestFocus()
                     }
                 }
+                if (baja) BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
             }
-            BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
+            if (!baja) BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
         }
     }
 }
