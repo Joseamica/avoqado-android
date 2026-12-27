@@ -1723,9 +1723,9 @@ class TableServiceRepository @Inject constructor(
                     mandar()
                 } },
                 soltar = { syncOutbox.soltar(venueId, id) },
-                descartar = { syncOutbox.descartar(venueId, id) },
+                descartar = { syncOutbox.elTipoYaNoEspera(orderId); syncOutbox.descartar(venueId, id) },
                 esErrorDeRed = { isNetworkError(it) && !it.sinConfirmarTrasAutorizar() }, // con el PIN del gerente nada va a la cola (D28)
-                confirmar = { syncOutbox.confirmar(venueId, id) },
+                confirmar = { syncOutbox.elTipoYaNoEspera(orderId); syncOutbox.confirmar(venueId, id) },
             )) {
                 is RondaConLlave.Desenlace.Enviada -> Result.success(fin.valor)
                 RondaConLlave.Desenlace.Encolada -> { quedoEnLaFila(id); Result.success(DetallesGuardados(Aplicado.AL_SINCRONIZAR)) }

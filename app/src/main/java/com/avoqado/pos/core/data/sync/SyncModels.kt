@@ -66,6 +66,8 @@ data class SyncAck(
     val details: JsonObject? = null,
     /** El tipo de la fila que confirma ([SyncIntentTypes]). Lo pone la cola al avisar; el servidor no lo manda. */
     @Transient val tipo: String? = null,
+    /** La cuenta de esa fila (su id o el de aquí). También de la cola: un rechazo puede llegar sin decir de cuál era. */
+    @Transient val cuenta: String? = null,
 ) {
     /** Sólo el batch enviado y la identidad de su petición pueden aportar el piso. */
     fun latestSeqFor(

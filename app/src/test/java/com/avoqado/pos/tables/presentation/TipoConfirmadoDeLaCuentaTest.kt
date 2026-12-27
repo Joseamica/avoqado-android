@@ -682,6 +682,34 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(MESA_SALDO_SIN_CONFIRMAR, pantalla.blockedNotice.value)
     }
 
+    /** Codex r11 #2 y r12 #1: contestado con internet (sí, no o un 500), el saldo guardado del piloto muere; sin respuesta sigue, porque sigue por subir. */
+    @Test fun `el saldo guardado de la mesa muere cuando el tipo deja de estar por subir`() = runTest {
+        mesa4EnPantalla(sinRed = false)
+        coEvery { api.syncIntents(SUCURSAL, any(), any()) } throws UnknownHostException("la cola todavía no sube")
+        fun codigo(n: Int): Throwable = retrofit2.HttpException(retrofit2.Response.error<Unit>(n, "{}".toResponseBody()))
+        for ((que, falla, queda) in listOf(Triple("200", null, false), Triple("400", codigo(400), false), Triple("403", codigo(403), false),
+            Triple("500", codigo(500), false), Triple("503", codigo(503), true), Triple("sin red", UnknownHostException("sin red"), true))) {
+            val lectura = tablet.fotos.empezarLectura(setOf("o1"))
+            assertTrue(tablet.fotos.crearSi(com.avoqado.pos.core.data.sync.FotoDeMesa(SUCURSAL, "o1", emptyList(), "m4", mesa4(), 1, emptyList(), System.currentTimeMillis()), lectura))
+            tablet.fotos.terminarLectura(lectura)
+            coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers { falla?.let { throw it } ?: OrderDetailsResponse() }
+            tablet.repo.updateOrderDetails(SUCURSAL, "o1", com.avoqado.pos.tables.data.OrderDetailsRequest(orderType = "PICKUP"))
+            assertEquals(que, queda, tablet.fotos.foto(SUCURSAL, "o1") != null)
+        }
+    }
+
+    /** Codex r12 #2: lo rechazado es de otra mesa; lo que ésta debe sigue siendo cierto. */
+    @Test fun `el rechazo del tipo de otra mesa no quita el cobro de esta`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o-otra","orderType":"TAKEOUT"}""")
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada") }
+        esperarHasta("enterarse") { quieta(pantalla) }
+        tablet.conRed.value = false
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+    }
+
     /** Codex r11 #3: la respuesta de reimprimir se tardó y llegó después de otra más nueva: la cocina lee la nueva. */
     @Test fun `una reimpresion que llega tarde no regresa el tipo de antes`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "PICKUP"))

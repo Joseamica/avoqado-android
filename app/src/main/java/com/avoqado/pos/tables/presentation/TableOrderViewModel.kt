@@ -998,7 +998,7 @@ class TableOrderViewModel @Inject constructor(
                     soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                     // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
                     // hz:0dc01bdd:D1: el tipo rechazado deja de valer, y lo que se debía también (casi siempre, otra caja la cobró).
-                    if (ack.tipo == "UPDATE_DETAILS" || ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
+                    if (ack.tipo == "UPDATE_DETAILS" && ack.cuenta in llavesDeSuTipo(session) || ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
                     else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
                 }
                 // hz:fa553db3:D1: lo de cocina es del producto, no de la cuenta (como en TableSyncCoordinator): releerla por eso tumbaba el
@@ -2899,13 +2899,13 @@ class TableOrderViewModel @Inject constructor(
     private class GuardandoTipo(val cuenta: String, val tipo: String) { val termino = CompletableDeferred<Unit>() }
     private var guardandoTipo by mutableStateOf<GuardandoTipo?>(null)
 
-    /**
-     * Pone al día la copia y la devuelve; null = la cola no se pudo leer. Sólo con las llaves de ESTA cuenta (también con la que nació, si se
-     * separó sin internet): las que se juntaron en ella traían su propio tipo.
-     */
+    /** Las llaves de ESTA cuenta, también con la que nació si se separó sin internet. Las que se juntaron en ella no: traían su propio tipo. */
+    private fun llavesDeSuTipo(s: TableSession.Active, leida: OrderDetail? = chequeLeido): Set<String> =
+        s.idsDeLaOrden + listOfNotNull(leida?.takeIf { it.id == s.orderId }?.separadaDe?.newLocalOrderId)
+
+    /** Pone al día la copia y la devuelve; null = la cola no se pudo leer. */
     private suspend fun leerTipos(vId: String, s: TableSession.Active, leida: OrderDetail? = chequeLeido): List<TipoElegido>? = leyendoTipos.withLock {
-        val ids = s.idsDeLaOrden + listOfNotNull(leida?.takeIf { it.id == s.orderId }?.separadaDe?.newLocalOrderId)
-        val elegidos = try { syncOutbox.tiposElegidos(vId, ids) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@withLock null }
+        val elegidos = try { syncOutbox.tiposElegidos(vId, llavesDeSuTipo(s, leida)) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@withLock null }
         if (venueId == vId && tableSession.current()?.idsDeLaOrden.orEmpty().any { it in s.idsDeLaOrden }) {
             tiposElegidos = s.orderId to elegidos
         }

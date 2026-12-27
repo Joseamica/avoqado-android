@@ -284,6 +284,8 @@ internal class TabletaDePrueba {
     var colaDeCobros: CashPaymentRepository? = null
     var tiempos: KitchenPreparationRepository? = null
     private val trabajos = mutableListOf<Job>()
+    /** Los saldos guardados del piloto sin red; sin ninguno, la cola se comporta como en un negocio que no lo tiene. */
+    val fotos = com.avoqado.pos.core.data.sync.FotosDeMesas(File(carpeta, "fotos"))
     private val colas = mutableListOf<SyncOutbox>()
     private val pantallas = mutableListOf<ViewModel>()
     private val pantallaDelCliente = lazy { CustomerDisplayState() } // vive en el hilo principal, que aquí todavía no existe
@@ -340,7 +342,7 @@ internal class TabletaDePrueba {
     fun encender() {
         apagarProcesos()
         sesion = TableSession()
-        cola = SyncOutbox(disco, api, red, storage, cajon, contexto, guardado, sesion)
+        cola = SyncOutbox(disco, api, red, storage, cajon, contexto, guardado, sesion, fotos = fotos)
         val trabajo = SupervisorJob().also { trabajos += it }
         cola.usarContextoDeSincronizacion(Dispatchers.IO + trabajo)
         colas += cola

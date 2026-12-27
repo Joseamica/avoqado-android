@@ -130,19 +130,6 @@ class FotosEnLaColaTest {
         assertNull(enDisco("order-F"))
     }
 
-    /** Codex r11 #2: con internet, contestado (sí, no o un 500), la fila deja la cola; por red vuelve a esperar en ella. */
-    @Test fun `D1 la foto muere cuando el tipo deja de estar por subir, y si vuelve a la cola no`() = runTest {
-        val fila = SyncIntentEntity("tipo-1", "v1", "staff", 9, "UPDATE_DETAILS", """{"orderId":"order-F","orderType":"PICKUP"}""")
-        coEvery { dao.findForVenue("v1", "tipo-1") } returns fila
-        for ((que, queda, salir) in listOf<Triple<String, Boolean, suspend (SyncOutbox) -> Unit>>(
-            Triple("confirmar", false) { it.confirmar("v1", "tipo-1") }, Triple("descartar", false) { it.descartar("v1", "tipo-1") },
-            Triple("soltar", true) { it.soltar("v1", "tipo-1") })) {
-            tomar("order-F")
-            salir(cola())
-            assertEquals(que, queda, enDisco("order-F") != null)
-        }
-    }
-
     @Test fun `F1 piloto prendido si no se puede borrar la foto no se encola`() = runTest {
         tomar("order-F")
         sinPoderBorrar { try { cola().enqueue("v1", "COMP_ORDER", payload("""{"orderId":"order-F"}""")); fail("debió fallar") } catch (_: IOException) {} }

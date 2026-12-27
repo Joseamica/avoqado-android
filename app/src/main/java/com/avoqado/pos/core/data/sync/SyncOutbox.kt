@@ -493,25 +493,23 @@ class SyncOutbox @Inject constructor(
 
     /** La ronda llegó o el servidor la rechazó: su red de seguridad sobra; lo que esperaba detrás ya puede salir. */
     suspend fun descartar(venueId: String, id: String) {
-        withContext(NonCancellable) { elTipoYaNoEspera(venueId, id); dao.descartar(id) }
+        withContext(NonCancellable) { dao.descartar(id) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
     }
 
     /** hz:0dc01bdd:D1: lo retenido entró en línea: queda confirmado, como si lo hubiera subido la cola, y lo de detrás ya puede salir. */
     suspend fun confirmar(venueId: String, id: String) {
-        withContext(NonCancellable) { elTipoYaNoEspera(venueId, id); dao.resolve(id, SyncIntentEntity.STATUS_ACKED, null, null, null) }
+        withContext(NonCancellable) { dao.resolve(id, SyncIntentEntity.STATUS_ACKED, null, null, null) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
     }
 
     /**
-     * hz:0dc01bdd:D1: elegir el tipo no borró la foto de la mesa, porque mientras está por subir no mueve lo que se debe. En cuanto deja de estarlo
-     * (lo aceptaron, lo rechazaron o un 500) sí: el SERVIDOR ya contestó, y eso puede traer lo de otra caja. Por la cola lo hace [conservarAck].
+     * hz:0dc01bdd:D1: elegir el tipo de [orderId] no borró la foto de su mesa, porque mientras está por subir no mueve lo que se debe. En cuanto deja
+     * de estarlo con internet (lo aceptaron, lo rechazaron o un 500) sí: el SERVIDOR ya contestó. Por la cola lo hace [conservarAck].
      */
-    private suspend fun elTipoYaNoEspera(venueId: String, id: String) {
-        runCatching { dao.findForVenue(venueId, id) }.getOrNull()?.takeIf { soloCambiaElTipo(it.type, it.payloadJson) }?.let { fila -> runCatching { fotos?.invalidar(fila.payloadJson) } }
-    }
+    fun elTipoYaNoEspera(orderId: String) { fotos?.invalidar(orderId) }
 
     /** hz:28d26371:D2: los cobros por servicio que escribió esta corrida de la app y que ningún envío de la cola ha llevado. */
     private val cargosSinMandar = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -637,7 +635,7 @@ class SyncOutbox @Inject constructor(
                 tableDrafts.promote(venueId, (local as JsonPrimitive).content, resolved)
             }
             conservarAck(ack, row, venueId, savedDevice, savedDevice)
-            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch, tipo = row.type))
+            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
             return false
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.w(TAG, "La recuperación sigue esperando: ${error.message}"); return false }
@@ -840,7 +838,7 @@ class SyncOutbox @Inject constructor(
                             // el próximo trigger (timer/reconexión) reintenta.
                             sawRetry = true
                             Log.d(TAG, "🔁 Intent ${ack.id} RETRY (${ack.errorCode}) — sigue pendiente, reintentaré")
-                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type))
+                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
                             break
                         }
                         if (ack.isAcked && row.type in CREAN_CUENTA) {
@@ -857,7 +855,7 @@ class SyncOutbox @Inject constructor(
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
                                 val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave] }.getOrNull()
                                 val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { llave to it }).toMap())
-                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type))
+                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
                                 Log.e(TAG, "No se pudo guardar el cambio de identidad de la mesa", e)
                                 sawRetry = true
                                 break
@@ -874,7 +872,7 @@ class SyncOutbox @Inject constructor(
                             break
                         }
                         resueltos++
-                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type))
+                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type, cuenta = cuentaDeLaRonda(row.payloadJson)))
                         if (!ack.isAcked) {
                             Log.w(TAG, "🚫 Intent ${ack.id} RECHAZADO: ${ack.errorCode} — ${ack.message}")
                         }
