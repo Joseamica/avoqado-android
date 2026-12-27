@@ -541,32 +541,41 @@ class HojaConXEnLaEscenaTest {
         }
     }
 
-    /** Codex r3 #2: 105 → 205. Al borrar el 1, «05» se volvía «5» con el cursor al final y el 2 quedaba atrás: 52. */
+    /** Codex r1 a r4: la cantidad guardada es la que se teclea, corrigiendo con el teclado, pegando encima o tecleando sin esperar a que se pinte. */
     @Test
-    fun `corregir una cifra de en medio no la cambia de lugar`() = runDesktopComposeUiTest(1280, 800) {
-        val moneda = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.MONEDA_1
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(moneda, 105))
+    fun `la cantidad queda como se teclea`() = runDesktopComposeUiTest(1280, 800) {
+        val cien = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_100
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
         contador(conteo)
-        waitForIdle()
-        val campo = onNodeWithContentDescription("Monedas de $1")
-        campo.performClick()
-        waitForIdle()
-        campo.performClick() // otra vez: ahora se mueve el cursor
-        campo.performTextInputSelection(androidx.compose.ui.text.TextRange(1))
-        campo.performKeyInput { pressKey(Key.Backspace) }
-        waitForIdle()
-        campo.performTextInput("2")
-        waitForIdle()
-        assertEquals(205, conteo.value.cantidad(moneda))
-
-        // Y recién entrando, marcada: borrar la quita toda y teclear la reemplaza.
-        onNodeWithContentDescription("Billetes de $500").performClick()
+        val campo = onNodeWithContentDescription("Billetes de $100")
+        fun con(n: Int) { conteo.value = conteo.value.con(cien, n); waitForIdle() }
+        fun hay(n: Int) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien)) }
         waitForIdle()
         campo.performClick()
+        mainClock.autoAdvance = false
+        campo.performTextInput("1"); campo.performTextInput("6")
+        mainClock.autoAdvance = true
+        hay(16)
+        for ((antes, borra, pone, queda) in listOf(listOf(105, 1, 2, 205), listOf(125, 1, 2, 225), listOf(16, 2, 5, 15))) {
+            con(antes)
+            campo.performTextInputSelection(androidx.compose.ui.text.TextRange(borra))
+            campo.performKeyInput { pressKey(Key.Backspace) }
+            campo.performTextInput("$pone")
+            hay(queda)
+        }
+        for ((antes, encima) in listOf(1 to "16", 16 to "1", 4 to "16", 1 to "1234")) {
+            con(antes)
+            campo.performTextInputSelection(androidx.compose.ui.text.TextRange(0, "$antes".length))
+            campo.performTextInput(encima)
+            hay(encima.toInt())
+        }
+        con(4) // al volver con el teclado se sigue desde el final: borrar quita la última cifra
+        onNodeWithContentDescription("Billetes de $200").performClick()
         waitForIdle()
-        campo.performKeyInput { pressKey(Key.Backspace) }
+        onNodeWithContentDescription("Billetes de $200").performKeyInput { pressKey(Key.Tab) }
         waitForIdle()
-        assertEquals(0, conteo.value.cantidad(moneda))
+        campo.assertIsFocused().performKeyInput { pressKey(Key.Backspace) }
+        hay(0)
     }
 
     /** Codex r3 #5: con el teclado en pantalla de WINDOWS en una ventana baja, el título y el total se comían la lista. */
@@ -588,23 +597,5 @@ class HojaConXEnLaEscenaTest {
         campo.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
         val ancho = campo.getUnclippedBoundsInRoot().let { it.right.value - it.left.value } - 8f // el aire de los lados
         assertTrue(medidas.single().multiParagraph.maxIntrinsicWidth <= ancho, "1234 mide ${medidas.single().multiParagraph.maxIntrinsicWidth} y caben $ancho")
-    }
-
-    /** Codex r3 #1: con un clic de verdad, 16 quedaba en 6; y al volver a un renglón, 4 y luego 5 es 5, no 45. */
-    @Test
-    fun `con un clic la cantidad se reemplaza y no pierde cifras`() = runDesktopComposeUiTest(1280, 800) {
-        val cien = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_100
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(cien, 4))
-        contador(conteo)
-        waitForIdle()
-        mainClock.autoAdvance = false
-        onNodeWithContentDescription("Billetes de $100").performClick()
-        waitForIdle()
-        onNodeWithContentDescription("Billetes de $100").performTextInput("1")
-        mainClock.advanceTimeBy(200)
-        onNodeWithContentDescription("Billetes de $100").performTextInput("6")
-        mainClock.autoAdvance = true
-        waitForIdle()
-        assertEquals(16, conteo.value.cantidad(cien))
     }
 }

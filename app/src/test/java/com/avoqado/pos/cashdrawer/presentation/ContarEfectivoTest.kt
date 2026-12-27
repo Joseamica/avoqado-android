@@ -141,19 +141,6 @@ class ContarEfectivoTest {
     }
 
     @Test
-    fun `corregir una cantidad la cambia y no le agrega cifras`() {
-        abrirCierre()
-        tocar(CONTAR_BILLETES)
-        // Aquí un toque simulado no cambia de campo (dentro de la hoja); el toque de verdad se prueba en HojaConXEnLaEscenaTest.
-        fun entrar(nombre: String) { campo(nombre).performSemanticsAction(SemanticsActions.RequestFocus); campo(nombre).assertIsFocused() }
-        campo("Billetes de $500").performTextInput("4")
-        entrar("Billetes de $1,000")
-        entrar("Billetes de $500")
-        campo("Billetes de $500").performTextInput("5")
-        rule.onNodeWithText("$2,500.00").assertIsDisplayed()
-    }
-
-    @Test
     fun `lo contado sobrevive a girar y a un cierre que fallo`() {
         val estado = StateRestorationTester(rule)
         estado.setContent {
@@ -300,24 +287,6 @@ class ContarEfectivoTest {
         rule.onNodeWithText("$0.00").assertIsDisplayed()
     }
 
-    /** Codex r2 #4: corregir 1 a 16 empieza con la misma cifra que ya estaba. */
-    @Test
-    fun `corregir rapido con la misma primera cifra no la pierde`() {
-        abrirCierre()
-        tocar(CONTAR_BILLETES)
-        mas("Billetes de $100")
-        rule.waitForIdle()
-        rule.mainClock.autoAdvance = false
-        campo("Billetes de $100").performSemanticsAction(SemanticsActions.RequestFocus)
-        rule.mainClock.advanceTimeByFrame()
-        rule.mainClock.advanceTimeByFrame()
-        campo("Billetes de $100").performTextInput("1")
-        rule.mainClock.advanceTimeBy(200)
-        campo("Billetes de $100").performTextInput("6")
-        rule.mainClock.autoAdvance = true
-        rule.onNodeWithText("$1,600.00").assertIsDisplayed()
-    }
-
     /** Codex r3 #3 y #4: el segundo toque de «Usar este total» cerraba la caja, o tiraba lo contado con «Cancelar». */
     @Test
     fun `el segundo toque de Usar este total no cierra ni cancela`() {
@@ -335,5 +304,22 @@ class ContarEfectivoTest {
         rule.mainClock.autoAdvance = true
         tocar("Cerrar caja")
         rule.runOnIdle { assertEquals(listOf(50_000), cierres); assertEquals(0, salidas) }
+    }
+
+    /** Codex r4 #4: también sin piezas, que es cuando cerraba en $0. */
+    @Test
+    fun `el segundo toque de Usar este total no cierra una caja en cero`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText(USAR_ESTE_TOTAL).performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle() // con el reloj detenido, el cambio de pantalla se avisa aquí
+        rule.mainClock.advanceTimeBy(150)
+        rule.onNode(hasText("Cerrar caja") and hasClickAction()).assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        rule.mainClock.autoAdvance = true
+        tocar("Cerrar caja")
+        rule.runOnIdle { assertEquals(listOf(0), cierres); assertEquals(0, salidas) }
     }
 }

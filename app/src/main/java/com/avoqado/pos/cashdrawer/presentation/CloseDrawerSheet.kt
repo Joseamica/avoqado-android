@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -131,7 +132,8 @@ fun CloseDrawerSheet(
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         // De regreso de contar, estos botones salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
-        val sinRebote = yaSePudoLeer(contando) || conteo.vacio
+        var usos by remember { mutableIntStateOf(0) }
+        val sinRebote = yaSePudoLeer(usos) || usos == 0
         if (contando) {
             ContarEfectivo(
                 conteo = conteo,
@@ -141,6 +143,7 @@ fun CloseDrawerSheet(
                 onUsar = {
                     amountText = conteo.textoDelCampo
                     contando = false
+                    usos++
                 },
             )
             return@AvoqadoModalBottomSheet

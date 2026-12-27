@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,8 +59,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -300,63 +296,38 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
 }
 
 /**
- * Al entrar, la cantidad sale marcada y lo primero que se teclea la reemplaza («4» y luego «5» es 5, no 45); tocarla otra vez deja mover el
- * cursor y corregir una cifra. 🔴 Se decide por lo que se tecleó y no con la selección del campo: el toque que lo enfoca acomoda el cursor
- * un momento después, y volver a seleccionar se llevaba la primera cifra de quien teclea rápido (16 quedaba en 6; Codex r1 a r3).
+ * Un campo de texto común, a propósito: lo que se ve es lo que hay. 🔴 No le pongas «lo primero que tecleas reemplaza la cantidad»: se
+ * intentó de tres formas (hz:1d0a1223:D1) y cada una guardaba otro número con quien teclea rápido, pega o corrige con el teclado.
  */
 @Composable
 private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, onCambiar: (Int) -> Unit) {
-    val texto = if (cantidad == 0) "" else cantidad.toString()
-    var valor by remember { mutableStateOf(TextFieldValue(texto)) }
-    if ((valor.text.toIntOrNull() ?: 0) != cantidad) valor = TextFieldValue(texto, TextRange(texto.length)) // cambió con «+» o «−»
+    fun alFinal(n: Int) = (if (n == 0) "" else n.toString()).let { TextFieldValue(it, TextRange(it.length)) }
+    var valor by remember { mutableStateOf(alFinal(cantidad)) }
+    if ((valor.text.toIntOrNull() ?: 0) != cantidad) valor = alFinal(cantidad) // cambió con «+» o «−»
     var enfocado by remember { mutableStateOf(false) }
-    var reemplaza by remember { mutableStateOf(false) }
     BasicTextField(
         value = valor,
         onValueChange = { nuevo ->
-            val queda = if (reemplaza) reemplazando(valor.text, nuevo) else nuevo
             // Lo que no es una cantidad se ignora entero: quitarle el punto a un «12.00» pegado lo volvía 1200.
-            if (CANTIDAD.matches(queda.text)) {
-                if (nuevo.text != valor.text) reemplaza = false
-                valor = queda
-                onCambiar(queda.text.toIntOrNull() ?: 0)
+            if (CANTIDAD.matches(nuevo.text)) {
+                valor = nuevo
+                onCambiar(nuevo.text.toIntOrNull() ?: 0)
             }
         },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-            background = if (reemplaza) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f) else Color.Unspecified,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
         modifier = modifier
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (enfocado) reemplaza = false
-                }
-            }
             .onFocusChanged {
-                if (it.isFocused == enfocado) return@onFocusChanged
+                if (enfocado && !it.isFocused) valor = alFinal(cantidad) // «05» queda en «5», y al volver con Tab se sigue desde el final
                 enfocado = it.isFocused
-                reemplaza = it.isFocused
-                if (!it.isFocused) valor = TextFieldValue((valor.text.toIntOrNull() ?: 0).takeIf { n -> n > 0 }?.toString().orEmpty()) // «05» queda en «5»
             }
             .semantics { contentDescription = nombre },
         decorationBox = { campo -> EnElCampo(enfocado, "0".takeIf { valor.text.isEmpty() }, Alignment.Center, campo) },
     )
-}
-
-/** Lo que queda si [viejo] estaba marcado entero: sólo lo recién tecleado o pegado, o nada si se borró. */
-private fun reemplazando(viejo: String, nuevo: TextFieldValue): TextFieldValue {
-    val crecio = nuevo.text.length - viejo.length
-    val cursor = nuevo.selection.end
-    return when {
-        crecio > 0 && cursor >= crecio && nuevo.text.removeRange(cursor - crecio, cursor) == viejo ->
-            nuevo.text.substring(cursor - crecio, cursor).let { TextFieldValue(it, TextRange(it.length)) }
-        crecio < 0 && cursor - crecio <= viejo.length && viejo.removeRange(cursor, cursor - crecio) == nuevo.text -> TextFieldValue()
-        else -> nuevo
-    }
 }
 
 @Composable
