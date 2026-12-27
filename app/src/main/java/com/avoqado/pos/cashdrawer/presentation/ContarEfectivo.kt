@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -210,7 +211,10 @@ internal fun ColumnScope.ContarEfectivo(
                         }
                     }
                     // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
-                    LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { } // ya acomodada: antes no hay a dónde deslizar para enseñar el campo
+                        if (esEscritorio) campos.first().requestFocus()
+                    }
                 }
             }
             BarraDelTotal(conteo.totalCents, boton, onUsar)

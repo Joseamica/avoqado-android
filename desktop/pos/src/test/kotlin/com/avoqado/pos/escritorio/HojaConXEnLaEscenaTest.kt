@@ -593,7 +593,12 @@ class HojaConXEnLaEscenaTest {
     fun `en una ventana donde solo cabe el total se sigue viendo lo que se teclea`() = runDesktopComposeUiTest(1280, 92) {
         contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
         waitForIdle()
-        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
+        val campo = onNodeWithContentDescription("Billetes de $1,000").assertIsFocused()
+        fun aLaVista(cuando: String) = campo.getUnclippedBoundsInRoot().let { assertTrue(it.top.value >= 0f && it.bottom.value <= 92f, "$cuando: $it") }
+        aLaVista("al entrar")
+        campo.performTextInput("7")
+        waitForIdle()
+        aLaVista("al teclear")
     }
 
     /** Codex r5 #4: el segundo clic de «Contar billetes y monedas» caía en un «+» y sumaba un billete. */
