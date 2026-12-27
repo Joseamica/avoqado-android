@@ -2023,7 +2023,7 @@ class PaymentFlowConSaldoTest {
         backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { pantallaDelCliente.content.collect { vistos+=it } }
         cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
         val subject=vm("o",setOf("lista","estrellas"));subject.alAparecer()
-        server.enqueue(response(body=success(falta).replace("\"paymentId\":\"p\"","\"paymentId\":\"p\",\"receipt\":{\"accessKey\":\"tk\"}")))
+        server.enqueue(response(body=success(falta).replace("\"paymentId\":\"p\"","\"paymentId\":\"p\",\"digitalReceipt\":{\"accessKey\":\"tk\"}")))
         val desenlace=subject.cobrarConSaldo(identified,8000-falta*100)
         assertTrue("fue $desenlace",desenlace is DesenlaceDeCobro.Cobrado)
         advanceUntilIdle()

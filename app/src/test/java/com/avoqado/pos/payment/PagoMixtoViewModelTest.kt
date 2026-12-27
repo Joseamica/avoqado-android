@@ -3541,6 +3541,27 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    /** hz:736a17d8:D1 (Codex r2 #1): tras un abono la caja pasa al siguiente cobro sin enseñar estrellas; ahí pregunta la terminal. */
+    @Test fun `la caja se encarga de la calificacion solo con el cobro que liquida la cuenta`() = runTest {
+        suspend fun quienPregunta(parteCents: Int): Boolean? {
+            val vm = modelo(pideRevision = true)
+            with(pantallaDelCliente) { setPresenting(true); setCustomerCaptureEnabled(true); setTouchCapable(true) }
+            abrir(vm)
+            runCurrent()
+            vm.fijarMontoDeLaParte(parteCents, true, false)
+            val aviso = mutableListOf<Boolean?>()
+            coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), posHandlesReview = captureNullable(aviso)) } returns
+                TerminalPaymentResult.Error("La tarjeta fue rechazada")
+            vm.selectPaymentMethod(PaymentMethod.CARD)
+            vm.selectTerminalAndPay("terminal-1")
+            vm.ultimoPagoDeMesa?.let { vm.finalizarUltimoPago(it) }
+            runCurrent()
+            return aviso.single()
+        }
+        assertNull(quienPregunta(40_000))
+        assertEquals(true, quienPregunta(100_000))
+    }
+
     @Test fun `P1 la ultima parte usa el importe leido aunque el carrito diga 50 centavos mas`() = runTest {
         val vm = modelo()
         abrir(vm, semilla = 60_050, detalle = cuenta(pagado = 40_000, falta = 60_000))

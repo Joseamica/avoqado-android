@@ -7099,7 +7099,9 @@ class PaymentFlowViewModel @Inject constructor(
                     expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents
                         ?: loQueFaltabaEnPantalla(createdOrderId),
                     requestIdPreparado = intentoMixto?.preparado?.llave,
-                    posHandlesReview = (soloPaquetes() || estaVentaSeCalifica() && customerDisplay.customerCapturesInput.value).takeIf { it },
+                    // Tras un abono la caja pasa al siguiente cobro sin enseñar estrellas: ahí pregunta la terminal (hz:736a17d8:D1).
+                    posHandlesReview = (soloPaquetes() || estaVentaSeCalifica() && customerDisplay.customerCapturesInput.value &&
+                        !esParteMixta(total - tipCapturado)).takeIf { it },
                 )
                 if (generation == paymentGeneration || aperturaMixta == null) recordarIntentoDeCobro(terminalResult)
                 if (terminalResult is TerminalPaymentResult.Success && terminalResult.alreadyRecovered) return
