@@ -239,12 +239,6 @@ class CalendarViewModel @Inject constructor(
             }
             pendingRescheduleRetry = null
             _rescheduleOverCapacityConfirmation.value = null
-            // hz:4088e050:D6: su lugar de hoy vino en el mismo «no»: se enseña aunque la relectura del calendario falle.
-            (result.exceptionOrNull() as? ReservationRepository.YaLaMovieronException)?.let { e ->
-                _state.update { s ->
-                    s.copy(reservations = s.reservations.map { if (it.id == request.vista.id) e.comoEsta(it) ?: it else it })
-                }
-            }
             request.onResult(result.isSuccess, result.exceptionOrNull())
         }
     }

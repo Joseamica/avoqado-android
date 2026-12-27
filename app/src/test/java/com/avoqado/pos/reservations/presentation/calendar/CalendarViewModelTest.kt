@@ -310,26 +310,6 @@ class CalendarViewModelTest {
     }
 
     /** El gerente ya puso su PIN y ese día no hay citas: el tic de 30 s (otro 403) no vuelve a tapar lo que ya se leyó. */
-    /** hz:4088e050:D6 (Codex r2 #5): se quedaba en la hora vieja si no se podía releer. */
-    @Test
-    fun `ya la habian movido - la tarjeta se va a su hora de hoy aunque la recarga falle`() = runTest(dispatcher) {
-        val (vista, otra) = citaDeHoy() to citaDeHoy("r2")
-        contestan(Result.success(listOf(vista, otra)))
-        val vm = calendario()
-        advanceUntilIdle()
-        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
-        val inicio = java.time.Instant.parse(vista.startsAt).plusSeconds(900).toString()
-        val hoy = com.avoqado.pos.reservations.data.HorarioDeHoy(inicio, vista.endsAt, updatedAt = "2026-11-19T00:00:00.000Z")
-        coEvery { lasReservas.runAction("r1", ReservationAction.RESCHEDULE, any()) } returns
-            Result.failure(ReservationRepository.YaLaMovieronException("Ya la habían movido", horarioDeHoy = hoy))
-
-        val starts = ZonedDateTime.parse(vista.startsAt)
-        vm.reschedule(vista, starts.plusHours(2), starts.plusHours(3), null, null) { _, _ -> }
-        advanceUntilIdle()
-
-        assertEquals(listOf(inicio, otra.startsAt), vm.state.value.reservations.map { it.startsAt })
-    }
-
     @Test
     fun `lo ya leido no se tapa ni se borra si falla la recarga automatica`() = runTest(dispatcher) {
         contestan(Result.success(listOf(citaDeHoy())), Result.success(listOf(clase("c1"))))

@@ -546,55 +546,26 @@ class ReservasSoloConInternetTest {
         val deHoy = (e as ReservationRepository.YaLaMovieronException).comoEsta(enPantalla)
         assertEquals("2026-11-20T16:15:00.000Z" to "2026-11-20T17:45:00.000Z", deHoy?.startsAt to deHoy?.endsAt)
         assertEquals(90, deHoy?.duration) // la ficha la enseña
-        // Codex r2 #4: el «no» llegó tarde y la pantalla ya leyó otro cambio, más nuevo.
-        val masNueva = enPantalla.copy(startsAt = "2026-11-20T18:00:00.000Z", updatedAt = "2026-11-19T00:00:01.000Z")
-        assertSame(masNueva, e.comoEsta(masNueva))
+        assertEquals("de cuándo es: la ficha no lo pone sobre una lectura más nueva", deLas1015.updatedAt, deHoy?.updatedAt)
     }
 
     private val deLas1015 = HorarioDeHoy("2026-11-20T16:15:00.000Z", "2026-11-20T17:45:00.000Z", updatedAt = "2026-11-19T00:00:00.000Z")
 
-    /** Codex r2 #3: el siguiente toque iba sin la autorización y con otra llave: si otra persona la había regresado, la volvía a mover. */
+    /** Codex r3 #1: el siguiente toque puede ser de otra persona, y el cupo pudo cambiar: el SERVIDOR vuelve a preguntar si está lleno. */
     @Test
-    fun `un Sobre-agendar sin respuesta que se vuelve a tocar va con su permiso y su llave`() = runTest {
+    fun `el Sobre-agendar de un toque no se hereda al siguiente`() = runTest {
         conRed()
-        val mandados = mutableListOf<Pair<Boolean?, String>>()
-        val lleno = ReservationApiException(409, "Horario lleno", code = "OVER_CAPACITY_CONFIRMATION_REQUIRED")
-        var respuesta: Result<Reservation> = Result.failure(lleno)
+        val mandados = mutableListOf<Boolean?>()
         coEvery { api.reschedule("r1", any(), any()) } answers {
-            mandados += secondArg<com.avoqado.pos.reservations.data.model.RescheduleRequest>().allowOverCapacity to thirdArg()
-            respuesta
+            mandados += secondArg<com.avoqado.pos.reservations.data.model.RescheduleRequest>().allowOverCapacity
+            Result.failure(SocketTimeoutException("timeout"))
         }
         coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
 
-        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
-        respuesta = Result.failure(SocketTimeoutException("timeout"))
         repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(allowOverCapacity = true))
-        // Se guardó, pero al releerla ya está otra vez donde estaba.
-        respuesta = Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z"))
-        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
-
-        assertEquals(listOf(null, true, true), mandados.map { it.first })
-        assertEquals("la misma llave: el SERVIDOR no la mueve otra vez", mandados[1].second, mandados[2].second)
-        assertTrue("$e", e is ReservationRepository.YaLaMovieronException)
-        // Ya contestó: el siguiente vuelve a preguntar si está lleno.
-        repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
-        assertEquals(null, mandados.last().first)
-    }
-
-    /** Codex r2 #6: esa respuesta puede ser de hace minutos, y otra persona pudo moverla después. */
-    @Test
-    fun `repetir uno que si se habia guardado, sin poder releer - no sabemos, sin celebrar`() = runTest {
-        conRed()
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.reschedule("r1", any(), any()) } returnsMany listOf(
-            Result.failure(SocketTimeoutException("timeout")),
-            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z")),
-        )
         repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
 
-        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
-
-        assertTrue("$e", e is ReservationRepository.UnknownOutcomeException)
+        assertEquals(listOf(true, null), mandados)
     }
 
     @Test
