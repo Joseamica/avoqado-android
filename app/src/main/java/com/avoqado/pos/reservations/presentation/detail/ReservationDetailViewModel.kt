@@ -102,6 +102,10 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.changes.collect { silentRefresh() }
         }
+        // hz:4088e050:D6: la hoja ya enseña la hora de hoy; la ficha de atrás también, aunque no se pueda volver a pedir.
+        viewModelScope.launch {
+            repository.yaLaMovieron.collect { (id, e) -> if (id == reservationId) _state.update { it.conLaMasNueva(e.comoEsta(it.reservation)) } }
+        }
         // Codex A4 #6: el aviso de una hoja que se cerró a media escritura llega sin volver a pedir la reserva (la API pudo
         // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
         viewModelScope.launch {
@@ -293,7 +297,7 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, justCompletedAction = null) }
+        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, yaLaMovieron = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
@@ -366,12 +370,16 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
-                    aviso != null -> current.conLaMasNueva((aviso as? ReservationRepository.AvisoConReserva)?.current).copy(
+                    aviso != null -> current.conLaMasNueva(
+                        (aviso as? ReservationRepository.YaLaMovieronException)?.comoEsta(current.reservation)
+                            ?: (aviso as? ReservationRepository.AvisoConReserva)?.current,
+                    ).copy(
                         pendingAction = null,
                         errorSinRed = true,
                         // Sin red sale de aquí: el repositorio no sabe si en esta reserva se dice «anticipo» o «depósito».
                         error = current.reservation?.takeIf { aviso is ReservationRepository.OfflineRequiredException && action in DECIDEN_SU_DINERO }
                             ?.let { ReservationRepository.mensajeSinRed(action, it.palabra) } ?: aviso.message,
+                        yaLaMovieron = aviso is ReservationRepository.YaLaMovieronException,
                     )
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
                         pendingAction = null,

@@ -16,6 +16,9 @@ object LlavesDactilares {
     fun lista(venueId: String) = "lista:$venueId"
     fun pines(venueId: String) = "pines:$venueId"
 
+    /** A quién reconoce el reloj checador de esta caja sin internet (hz:45c542ef:D4; `MemoriaDelChecador`). */
+    fun checador(venueId: String) = "checador:$venueId"
+
     /**
      * El secreto con que el SERVIDOR reconoce a ESTA caja en esa sucursal. [AlmacenDactilar.vaciar] lo conserva (la activación vive
      * en el SERVIDOR); sólo lo escribe y lo borra `DactilarRepository` (al activar y con un `HUELLA_APARATO` de esa sucursal).
@@ -25,13 +28,15 @@ object LlavesDactilares {
     /** Lo que [AlmacenDactilar.vaciar] no borra: el lector y el secreto de cada sucursal. */
     fun seConserva(llave: String) = llave == LECTOR_RUTA || llave.startsWith("caja:")
 
-    /** La lista o la cajita de una sucursal que no es [venueId] (nunca el lector ni un secreto). */
+    /** La lista, la cajita o la memoria del checador de una sucursal que no es [venueId] (nunca el lector ni un secreto). */
     fun esDeOtraSucursal(llave: String, venueId: String) =
-        (llave.startsWith("lista:") || llave.startsWith("pines:")) && llave != lista(venueId) && llave != pines(venueId)
+        (llave.startsWith("lista:") || llave.startsWith("pines:") || llave.startsWith("checador:")) &&
+            llave != lista(venueId) && llave != pines(venueId) && llave != checador(venueId)
 }
 
 /**
- * Lo que esta caja guarda de las huellas (la lista de la sucursal, la cajita de PINs, el secreto de la caja y su lector). Es del
+ * Lo que esta caja guarda de las huellas (la lista de la sucursal, la cajita de PINs, el secreto de la caja y su lector) y a quién reconoce
+ * su reloj checador sin internet. Es del
  * APARATO, no de quien entró: `saveLogin`, cambiar de usuario y el candado no lo tocan. La lista y la cajita sólo se vacían al terminar
  * la sesión del aparato, al cambiar de sucursal o con un rechazo definitivo del SERVIDOR; el lector y el secreto de cada sucursal
  * sobreviven a eso ([LlavesDactilares.seConserva]).

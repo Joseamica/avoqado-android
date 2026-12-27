@@ -2427,7 +2427,7 @@ class PaymentFlowViewModel @Inject constructor(
     private var comandaMandada = false
 
     /**
-     * 🔴 hz:bdd815fd:D5: la orden y lo que le faltaba según la pantalla que abrió ESTE cobro ([startPaymentFlow], `saldoLeidoDeLaCuenta`).
+     * 🔴 hz:bdd815fd:D5: la orden y lo que le faltaba según la pantalla que abrió ESTE cobro ([startPaymentFlow]: `saldoLeidoDeLaCuenta` o la mesa).
      * Se fija al arrancar y no cambia en los reintentos del mismo cobro (la terminal no estaba, el 412): si se releyera, el abono que
      * entró en medio pasaría. Se suelta en cuanto este cobro registra dinero: lo que falta cambió por él mismo y un envío posterior
      * lo frenaría sin razón. Nunca la columna guardada del SERVIDOR (la de D53): la pantalla enseña otra cuenta (`saldoPorCobrar`).
@@ -5291,8 +5291,8 @@ class PaymentFlowViewModel @Inject constructor(
         /**
          * 🔴 hz:bdd815fd:D5: lo que faltaba de [resumeOrderId] según la pantalla que abrió este cobro («Pedidos → Cobrar»: el
          * `preBillBalance.remainingBalanceCents` que le dio el SERVIDOR). Viaja como `expectedRemainingCents` en cada envío de ESTE cobro a
-         * la terminal: si un abono entró en medio, el SERVIDOR no cobra (412). null = como siempre (venta nueva, mesa, partes 2..N, cuyo
-         * saldo arma el aparato y no viene de una lectura del SERVIDOR).
+         * la terminal: si un abono entró en medio, el SERVIDOR no cobra (412). null = como siempre (venta nueva, partes 2..N, cuyo
+         * saldo arma el aparato y no viene de una lectura del SERVIDOR). Una mesa no lo usa: manda el total de su apertura (hz:1df30f99:D1).
          */
         saldoLeidoDeLaCuenta: Int? = null,
         /**
@@ -5508,9 +5508,12 @@ class PaymentFlowViewModel @Inject constructor(
         continuaVentaPartida = mesaDelCobro == null && !resumeOrderId.isNullOrBlank()
         this.cuentaNacidaDeSaldo = cuentaNacidaDeSaldo?.takeIf { mesaDelCobro == null && it.detalle.id == resumeOrderId }
         // hz:bdd815fd:D5: sólo si la orden que se cobra ES la que leyó la pantalla (una mesa en PAYING la reemplaza arriba).
-        saldoQueVioLaPantalla = saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
-            resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
-        }
+        // hz:1df30f99:D1: la mesa manda el total con el que se abrió su cobro, de donde sale cada parte; «Pagar» lo cambia por el que relee.
+        // La mesa que se cobra sin red no llega a la terminal (`elegirMetodo`).
+        saldoQueVioLaPantalla = mesaDelCobro?.let { SaldoQueVioLaPantalla(it.orderId, cart.totalCents) }
+            ?: saldoLeidoDeLaCuenta?.takeIf { it >= 0 }?.let { saldo ->
+                resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
+            }
         // 🔴 D13: la foto de la puerta del efectivo, con el saldo que esta pantalla cree que falta (sólo si la trae quien fijó el saldo).
         val ordenAlArrancar = createdOrderId
         saldoAlArrancar = ordenAlArrancar?.let { it to cart.totalCents.toLong() }
@@ -7137,6 +7140,8 @@ class PaymentFlowViewModel @Inject constructor(
                             revisarCobroId = terminalResult.bloqueador?.revisable,
                             volverAMetodosMixtos = esRechazoMixto(terminalResult),
                             rechazoDefinitivoUltimoPago = esRechazoDefinitivoDelUltimoPago(terminalResult, intentoMixto),
+                            // hz:1df30f99:D1: ese importe ya se rechazó; si la cuenta vuelve a subir, «Reintentar» lo cobraría.
+                            sinReintentar = terminalResult.cuentaCambio,
                         )
                     }
                     // 🔴 No se sabe si la tarjeta se cobró. Ni Success ni Error: su propia
@@ -9017,6 +9022,9 @@ class PaymentFlowViewModel @Inject constructor(
                             outcome.message, PaymentErrorSource.TERMINAL, volverAMetodosMixtos = true,
                             rechazoDefinitivoUltimoPago = esRechazoDefinitivoDelUltimoPago(outcome, intentoMixto),
                         )
+                    } else if (outcome.cuentaCambio) {
+                        // hz:1df30f99:D1: se perdió la respuesta del rechazo: se dice igual que si hubiera llegado.
+                        _state.value = PaymentFlowState.Error(outcome.message, PaymentErrorSource.TERMINAL, sinReintentar = true)
                     } else {
                         ofrecerTerminales(total)
                     }
@@ -9062,7 +9070,8 @@ class PaymentFlowViewModel @Inject constructor(
         val pending = cobroSinConfirmarEnPantalla()
         if (pending == null) {
             // Sin solicitud no hay a quién preguntar: la automática no mueve la pantalla por su cuenta.
-            if (automatica) return
+            // hz:1df30f99:D1: ni un toque tardío, cuando la consulta ya trajo el desenlace: quitaba el cobro aprobado y volvía a ofrecer la terminal.
+            if (automatica || enPantalla == null) return
             // Ya no hay nada pendiente que consultar: consta que no hay cargo vivo.
             if (fromPreviousSale) enterInitialState(currentBaseAmount()) else ofrecerTerminales(total)
             return
@@ -11115,9 +11124,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    private fun hasProductItems(cart: CartState): Boolean {
-        return cart.items.any { it.type is CartItemType.ProductItem }
-    }
+    private fun hasProductItems(cart: CartState): Boolean = cart.conProductos
 
     /** D5 · B1: la mesa de este cobro va por la cola de mesas (lo prende B2b antes de abrir el cobro). En B1 siempre `false`. */
     fun cobroDeMesaSinRed(): Boolean = mesaDelCobro?.cobroSinRed == true

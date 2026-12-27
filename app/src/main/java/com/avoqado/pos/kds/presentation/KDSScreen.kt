@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -843,7 +844,7 @@ private fun RecientesSheet(
     val desplazamiento = rememberScrollState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.anilloDeFoco(),
+        modifier = Modifier.cuentaComoUso().anilloDeFoco(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         ImmersiveWindow()

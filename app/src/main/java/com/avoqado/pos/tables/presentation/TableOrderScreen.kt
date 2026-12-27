@@ -316,6 +316,7 @@ fun TableOrderScreen(
     val hideSent by viewModel.hideSent.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val numeroDelMensaje by viewModel.numeroDelMensaje.collectAsState()
     val avisoDePrecio by viewModel.avisoDePrecio.collectAsState()
     val loyalty by viewModel.loyalty.collectAsState()
     val loyaltyFallo by viewModel.loyaltyFallo.collectAsState()
@@ -1010,31 +1011,34 @@ fun TableOrderScreen(
     }
 
         if (!showPayment) actionMessage?.let { mensaje ->
+            val numero = numeroDelMensaje // hz:dcc82294:D6: dos avisos con el mismo texto son dos, cada uno con su tiempo
             if (actionIsError) {
-                androidx.compose.runtime.key(mensaje) {
+                androidx.compose.runtime.key(numero, mensaje) {
                     AvoqadoErrorToast(
                         message = mensaje,
                         subtitle = actionHint,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
                     )
                 }
             } else if (mensaje == mensajeSinRed) {
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
-                com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = 4000L,
-                    sinRed = true,
-                    pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
-                )
+                androidx.compose.runtime.key(numero, mensaje) {
+                    com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
+                        sinRed = true,
+                        pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
+                    )
+                }
             } else {
                 // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
                 // heredaba lo que le quedaba al de 1.6 s (o al revés) si llegaban dos seguidos.
                 androidx.compose.runtime.key(mensaje) {
                     AvoqadoSuccessToast(
                         message = mensaje,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
                         pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                     )
@@ -1586,6 +1590,7 @@ fun TableOrderScreen(
             motivo = motivoRecompensas,
             aviso = avisoDelCanje,
             enLinea = recompensasEnLinea,
+            aplicados = check?.discounts.orEmpty(),
             onDismiss = { viewModel.cerrarRecompensas() },
             onRedeem = { pts, monto ->
                 viewModel.redeemPoints(pts, monto)
@@ -1672,6 +1677,7 @@ fun TableOrderScreen(
 
     if (showCustomerPicker) {
         BackHandler { showCustomerPicker = false }
+        AtajoDeTeclado(Key.Escape) { showCustomerPicker = false }
         val customersViewModel: com.avoqado.pos.customers.presentation.CustomersViewModel =
             androidx.hilt.navigation.compose.hiltViewModel()
         Box(

@@ -74,8 +74,8 @@ class BotonesDeLaCitaPantallaTest {
     }
     private val tocados = mutableListOf<String>()
 
-    private fun pintar(status: ReservationStatus = ReservationStatus.PENDING) {
-        conEstado(status)
+    private fun pintar(status: ReservationStatus = ReservationStatus.PENDING, clase: String? = null) {
+        conEstado(status, clase)
         rule.setContent {
             AvoqadoTheme {
                 ReservationDetailScreen(
@@ -86,7 +86,8 @@ class BotonesDeLaCitaPantallaTest {
         }
     }
 
-    private fun conEstado(status: ReservationStatus) = estado.update { it.copy(reservation = cita.copy(status = status)) }
+    private fun conEstado(status: ReservationStatus, clase: String? = null) =
+        estado.update { it.copy(reservation = cita.copy(status = status, classSessionId = clase)) }
 
     private fun medida(texto: String): TextLayoutResult {
         val medidas = mutableListOf<TextLayoutResult>()
@@ -176,6 +177,21 @@ class BotonesDeLaCitaPantallaTest {
             conEstado(it)
             assertSoloSalen(emptyList())
         }
+    }
+
+    /** hz:4088e050:D4: el SERVIDOR siempre lo rechaza («muévela a otra clase»); eso hoy se hace en el panel, y la ficha lo dice. */
+    @Test
+    fun `la reserva de una clase no ofrece reagendar y dice donde se cambia`() {
+        pintar(clase = "clase-1")
+        assertSoloSalen(pendiente - "Reagendar")
+        assertSalenCompletos(pendiente - "Reagendar")
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertExists()
+
+        conEstado(ReservationStatus.CHECKED_IN, clase = "clase-1")
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertDoesNotExist()
+        conEstado(ReservationStatus.PENDING)
+        assertSoloSalen(pendiente)
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertDoesNotExist()
     }
 
     @Test

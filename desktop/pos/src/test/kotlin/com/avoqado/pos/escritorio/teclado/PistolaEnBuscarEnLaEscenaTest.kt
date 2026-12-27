@@ -16,8 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.escritorio.RaizDeEscritorio
 import com.avoqado.pos.escritorio.enElHiloDeSwing
 import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
@@ -334,9 +336,12 @@ class PistolaEnBuscarEnLaEscenaTest {
         val escena = ImageComposeScene(600, 300, Density(1f)) {
             MaterialTheme {
                 androidx.compose.material3.Button(onClick = { ventaNueva++ }, Modifier.focusRequester(boton)) { Text("Venta nueva") }
-                if (saldo) com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
-                    message = "Revisa el saldo de la venta", onDismiss = { saldo = false }, durationMs = Long.MAX_VALUE,
-                )
+                // Como en AppEscritorio: el aviso cuenta su tiempo sólo mientras la ventana se ve (hz:dcc82294:D6).
+                CompositionLocalProvider(LocalLifecycleOwner provides RaizDeEscritorio) {
+                    if (saldo) com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                        message = "Revisa el saldo de la venta", onDismiss = { saldo = false }, durationMs = Long.MAX_VALUE,
+                    )
+                }
             }
         }
         val enter = { listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED).forEach { tipo ->

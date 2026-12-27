@@ -259,6 +259,13 @@ fun ReservationDetailScreen(
                             InfoRow("Servicio", r.displayServiceName)
                             InfoRow("Mesa", r.table?.let { etiquetaDeMesa(it.number) })
                             InfoRow("Personal", r.assignedStaff?.displayName)
+                            if (state.seCambiaEnElPanel) {
+                                Text(
+                                    LA_CLASE_SE_CAMBIA_EN_EL_PANEL,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         InfoSection("Cliente") {
                             InfoRow("Teléfono", r.displayPhone)
@@ -445,6 +452,9 @@ private fun ActionBar(
         }
     }
 }
+
+/** hz:4088e050:D4 */
+internal const val LA_CLASE_SE_CAMBIA_EN_EL_PANEL = "Es de una clase: se cambia a otra desde el panel, con «Reagendar» en esta reserva."
 
 /** D6 · A: lo que dice el botón mientras espera al SERVIDOR (gris, sin poder tocarlo otra vez). */
 internal const val GUARDANDO = "Guardando…"

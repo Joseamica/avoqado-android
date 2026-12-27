@@ -60,6 +60,7 @@ object DatabaseModule {
                 AvoqadoDatabaseMigrations.MIGRATION_25_26,
                 AvoqadoDatabaseMigrations.MIGRATION_26_27,
                 AvoqadoDatabaseMigrations.MIGRATION_27_28,
+                AvoqadoDatabaseMigrations.MIGRATION_28_29,
         )
             // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y un cobro guardado sin internet se podía perder si el
             // aparato se apagaba de golpe (hz:f04f51bf:D3). Toda escritura va por esta conexión, así que basta pedirlo al abrir.
@@ -79,6 +80,10 @@ object DatabaseModule {
 
     @Provides
     fun providePendingWasteDao(database: AvoqadoDatabase): PendingWasteDao = database.pendingWasteDao()
+
+    @Provides
+    fun provideChecadasPendientesDao(database: AvoqadoDatabase): com.avoqado.pos.timeclock.data.ChecadasPendientesDao =
+        database.checadasPendientesDao()
 
     @Provides
     fun provideEntregasKdsPendientesDao(database: AvoqadoDatabase): EntregasKdsPendientesDao = database.entregasKdsPendientesDao()

@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,6 +63,11 @@ class ReservationRepository @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
+
+    private val _yaLaMovieron = MutableSharedFlow<Pair<String, YaLaMovieronException>>(extraBufferCapacity = 8)
+
+    /** hz:4088e050:D6: el id y el horario de hoy que trajo el «ya la habían movido»: lo enseñan todas las fichas abiertas de esa reserva. */
+    val yaLaMovieron: SharedFlow<Pair<String, YaLaMovieronException>> = _yaLaMovieron.asSharedFlow()
 
     /** Para quien cambia algo del SERVIDOR por fuera de este repositorio (el «Sí llegó» de la cuarentena). */
     fun notifyChanged() {
@@ -163,14 +170,17 @@ class ReservationRepository @Inject constructor(
             }
         }
         val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        val rechazo = r.exceptionOrNull() as? ReservationApiException
         return when {
+            action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" ->
+                Result.failure(YaLaMovieronException(rechazo.message, horarioDeHoy = rechazo.horarioDeHoy))
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
             else -> r
-        }
+        }.also { final -> (final.exceptionOrNull() as? YaLaMovieronException)?.let { _yaLaMovieron.tryEmit(reservationId to it) } }
     }
 
     /**
@@ -190,7 +200,7 @@ class ReservationRepository @Inject constructor(
         return when {
             releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->
                 Result.failure(AvisoConReserva(REAGENDADA_PERO_CANCELADA, releida))
-            !enElNuevoHorario -> Result.failure(AvisoConReserva(NO_QUEDO_EN_ESE_HORARIO, releida))
+            !enElNuevoHorario -> Result.failure(YaLaMovieronException(NO_QUEDO_EN_ESE_HORARIO, releida))
             else -> r
         }
     }
@@ -208,8 +218,10 @@ class ReservationRepository @Inject constructor(
     // la respuesta repetida de entonces; dentro de ese rato, el SERVIDOR responde lo mismo para la misma llave.
     private fun llaveDe(toque: Toque): Pair<String, Long> {
         val ahora = reloj()
+        // Reagendar ya distingue cada decisión con su `intento`: mientras su confirmación siga abierta, es la misma llave (Codex r5 #1).
+        val noVence = (toque.payload as? ActionPayload.Reschedule)?.intento != null
         return llaves.compute(toque) { _, viva ->
-            viva?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
+            viva?.takeIf { noVence || ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
         }!!
     }
 
@@ -412,6 +424,11 @@ class ReservationRepository @Inject constructor(
             val notificationChannel: com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel? = null,
             val customMessage: String? = null,
             val allowOverCapacity: Boolean? = null,
+            val expectedStartsAt: String? = null,
+            val expectedEndsAt: String? = null,
+            val duration: Int? = null,
+            /** Cuál decisión es: una por cada vez que se abre la confirmación. No se manda: repetirla lleva la misma llave, y otra igual, otra. */
+            val intento: String? = null,
         ) : ActionPayload {
             fun toRequest() = RescheduleRequest(
                 startsAt,
@@ -419,6 +436,9 @@ class ReservationRepository @Inject constructor(
                 notificationChannel,
                 customMessage,
                 allowOverCapacity,
+                expectedStartsAt,
+                expectedEndsAt,
+                duration,
             )
         }
     }
@@ -434,6 +454,18 @@ class ReservationRepository @Inject constructor(
 
     /** El SERVIDOR dijo que ya estaba así (`outcome = already`): no se cambió nada y no se repiten efectos (la comanda). */
     class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
+
+    /**
+     * hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba: se elige otra vez, desde el de hoy. [horarioDeHoy] viene en
+     * el mismo «no» del SERVIDOR, así que se enseña aunque ya no se pueda releer.
+     */
+    class YaLaMovieronException(message: String, current: Reservation? = null, private val horarioDeHoy: HorarioDeHoy? = null) :
+        AvisoConReserva(message, current) {
+        fun comoEsta(enPantalla: Reservation?): Reservation? = current ?: horarioDeHoy?.let { hoy ->
+            val minutos = Duration.between(Instant.parse(hoy.startsAt), Instant.parse(hoy.endsAt)).toMinutes().toInt()
+            enPantalla?.copy(startsAt = hoy.startsAt, endsAt = hoy.endsAt, duration = minutos, updatedAt = hoy.updatedAt)
+        }
+    }
 
     /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
     class UnknownOutcomeException(message: String, current: Reservation? = null) : AvisoConReserva(message, current)

@@ -22,27 +22,34 @@ class CanalDeAvisoTest {
 
     @Test
     fun `ninguna opcion dice push y la automatica dice WhatsApp o correo`() {
-        assertFalse(CanalDeAviso.OPCIONES.any { it.texto.contains("push", ignoreCase = true) })
-        assertEquals("WhatsApp o correo (el que tenga)", CanalDeAviso.opcion(RescheduleNotificationChannel.push).texto)
+        val opciones = CanalDeAviso.opciones(cita(guestPhone = "+5215551234567", guestEmail = "a@example.test"))
+        assertFalse(opciones.any { it.texto.contains("push", ignoreCase = true) })
+        assertEquals("WhatsApp o correo (el que tenga)", opciones.first().texto)
         assertEquals(
             listOf(RescheduleNotificationChannel.push, RescheduleNotificationChannel.whatsapp, RescheduleNotificationChannel.email, RescheduleNotificationChannel.none),
-            CanalDeAviso.OPCIONES.map { it.valor },
+            opciones.map { it.valor },
         )
     }
 
     @Test
-    fun `con telefono o correo viene marcada la automatica`() {
-        assertEquals(RescheduleNotificationChannel.push, CanalDeAviso.porOmision(cita(guestPhone = "+5215551234567")))
-        assertEquals(RescheduleNotificationChannel.push, CanalDeAviso.porOmision(cita(guestEmail = "a@b.com")))
+    fun `con solo telefono se omite Solo correo`() {
         assertEquals(
-            RescheduleNotificationChannel.push,
-            CanalDeAviso.porOmision(cita(customer = CustomerLite(id = "c", email = "a@b.com"))),
+            listOf(RescheduleNotificationChannel.push, RescheduleNotificationChannel.whatsapp, RescheduleNotificationChannel.none),
+            CanalDeAviso.opciones(cita(guestPhone = "+5215551234567")).map { it.valor },
         )
     }
 
     @Test
-    fun `sin telefono ni correo viene marcada Sin notificacion`() {
-        assertEquals(RescheduleNotificationChannel.none, CanalDeAviso.porOmision(cita()))
-        assertEquals(RescheduleNotificationChannel.none, CanalDeAviso.porOmision(cita(guestPhone = " ", guestEmail = "")))
+    fun `con solo correo se omite Solo WhatsApp`() {
+        val esperado = listOf(RescheduleNotificationChannel.push, RescheduleNotificationChannel.email, RescheduleNotificationChannel.none)
+        assertEquals(esperado, CanalDeAviso.opciones(cita(customer = CustomerLite(id = "c", email = "a@example.test"))).map { it.valor })
+        assertEquals(esperado, CanalDeAviso.opciones(cita(customer = CustomerLite(id = "c", email = ""), guestEmail = "a@example.test")).map { it.valor })
+    }
+
+    @Test
+    fun `sin telefono ni correo solo se ofrece Sin notificacion`() {
+        val esperado = listOf(RescheduleNotificationChannel.none)
+        assertEquals(esperado, CanalDeAviso.opciones(cita()).map { it.valor })
+        assertEquals(esperado, CanalDeAviso.opciones(cita(guestPhone = " ", guestEmail = "")).map { it.valor })
     }
 }

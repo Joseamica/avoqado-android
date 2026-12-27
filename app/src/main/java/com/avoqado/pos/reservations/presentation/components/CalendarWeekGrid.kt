@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.domain.primeraHoraDelCalendario
 import com.avoqado.pos.reservations.data.model.Reservation
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -161,19 +162,14 @@ private fun DayHourCell(
                             if (deltaMin != 0 || deltaDays != 0) {
                                 val origStarts = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
                                 val origEnds = VenueTimeZone.at(ZonedDateTime.parse(r.endsAt).toInstant(), venueZone.id)
-                                cb(
-                                    r,
-                                    VenueTimeZone.at(origStarts.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id).let { moved ->
-                                        if (deltaDays == 0) moved else VenueTimeZone.fromLocalDateTime(
-                                            moved.toLocalDateTime().plusDays(deltaDays.toLong()), venueZone.id, moved.offset,
-                                        )
-                                    },
-                                    VenueTimeZone.at(origEnds.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id).let { moved ->
-                                        if (deltaDays == 0) moved else VenueTimeZone.fromLocalDateTime(
-                                            moved.toLocalDateTime().plusDays(deltaDays.toLong()), venueZone.id, moved.offset,
-                                        )
-                                    },
-                                )
+                                val inicio = VenueTimeZone.at(origStarts.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id).let { moved ->
+                                    if (deltaDays == 0) moved else VenueTimeZone.fromLocalDateTime(
+                                        moved.toLocalDateTime().plusDays(deltaDays.toLong()), venueZone.id, moved.offset,
+                                    )
+                                }
+                                // Moverla no cambia lo que dura, tampoco al día en que se adelanta el reloj (hz:4088e050:D3).
+                                val dura = Duration.between(origStarts, origEnds)
+                                cb(r, inicio, VenueTimeZone.at(inicio.toInstant().plus(dura), venueZone.id))
                             }
                         }
                     },

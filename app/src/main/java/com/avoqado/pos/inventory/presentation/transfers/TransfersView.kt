@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -60,15 +61,11 @@ fun TransfersView(viewModel: InventoryViewModel) {
     val searchQuery by viewModel.transferSearchQuery.collectAsState()
     var showCreateSheet by remember { mutableStateOf(false) }
 
-    val filteredTransfers = if (searchQuery.isBlank()) {
-        transfers
-    } else {
-        val query = searchQuery.lowercase()
-        transfers.filter {
-            it.fromLocationName.lowercase().contains(query) ||
-                it.toLocationName.lowercase().contains(query) ||
-                it.statusDisplay.lowercase().contains(query) ||
-                it.createdByName.lowercase().contains(query)
+    val filteredTransfers = remember(transfers, searchQuery) {
+        val query = sinAcentos(searchQuery)
+        if (searchQuery.isBlank()) transfers
+        else transfers.filter { t ->
+            listOf(t.fromLocationName, t.toLocationName, t.statusDisplay, t.createdByName).any { sinAcentos(it).contains(query) }
         }
     }
 

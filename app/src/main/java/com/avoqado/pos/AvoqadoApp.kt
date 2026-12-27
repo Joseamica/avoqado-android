@@ -36,6 +36,9 @@ class AvoqadoApp : Application() {
     /** Rappi/Uber: imprime solo y avisa el pedido de reparto desde cualquier pantalla (vive con el PROCESO, como el de arriba). */
     @Inject lateinit var vigilanteDeReparto: com.avoqado.pos.kds.data.VigilanteDeReparto
 
+    /** El número de «Alertas» y la franja de una reserva de mesa en línea (vive con el PROCESO, como los de arriba). */
+    @Inject lateinit var vigilanteDeAvisos: com.avoqado.pos.notifications.data.VigilanteDeAvisos
+
     /**
      * 🔴 Las cancelaciones de cobro se reproducen desde el ARRANQUE DEL PROCESO, no desde la
      * pantalla de cobro ni desde la sesión: una cancelación que quedó a medias cuando la app murió
@@ -51,6 +54,12 @@ class AvoqadoApp : Application() {
      */
     @Inject lateinit var vigilanteDeImpresoras: com.avoqado.pos.printing.data.VigilanteDeImpresoras
 
+    /**
+     * hz:45c542ef:D4: las checadas guardadas sin internet suben solas, haya sesión o no (la firma de cada una dice de quién es).
+     * Espejo obligatorio en `desktop/.../Arranque.iniciar`.
+     */
+    @Inject lateinit var colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -61,12 +70,14 @@ class AvoqadoApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(refrescoDelCatalogo)
         ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDePedidosEnLinea)
         ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDeReparto)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(vigilanteDeAvisos)
         // Hydrate the global venue timezone holder so DTO-level formatters
         // (TransactionModel.timeDisplay etc.) work from the very first compose.
         VenueTimeZone.set(secureStorage.venueTimezone)
         cancelacionDeCobroCoordinator.start()
         solicitudesDeTarjeta.start()
         vigilanteDeImpresoras.start()
+        colaDeChecadas.start()
 
         // El kiosco: el interruptor del aparato manda, y el motor sólo se
         // enchufa una vez. Apagado (lo normal) esto no hace absolutamente
