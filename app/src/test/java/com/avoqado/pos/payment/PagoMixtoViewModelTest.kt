@@ -387,7 +387,7 @@ class PagoMixtoViewModelTest {
             sinRespuesta = false,
         )
         val vm = modelo(pideRevision = true)
-        abrir(vm, prepararMedios = true, detalle = cuenta(pagado = 100_000, falta = 0, pagos = listOf(
+        abrir(vm, prepararMedios = true, detalle = cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(
             OrderDetailPayment(id = "p-1", amount = 1000.0, status = "COMPLETED", method = "CREDIT_CARD"))))
         runCurrent()
 
