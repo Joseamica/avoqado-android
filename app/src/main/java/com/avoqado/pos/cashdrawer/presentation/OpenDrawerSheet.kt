@@ -37,6 +37,7 @@ import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
@@ -78,6 +79,8 @@ fun OpenDrawerSheet(
         alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        // De regreso de contar, estos botones salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
+        val sinRebote = yaSePudoLeer(contando) || conteo.vacio
         if (contando) {
             ContarEfectivo(
                 conteo = conteo,
@@ -170,7 +173,7 @@ fun OpenDrawerSheet(
                     foco.clearFocus() // baja el teclado: si no abrió, el motivo quedaba debajo
                     fondoCents()?.let(onConfirm)
                 },
-                enabled = !abriendo && !revisando && fondoCents() != null,
+                enabled = sinRebote && !abriendo && !revisando && fondoCents() != null,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -188,7 +191,7 @@ fun OpenDrawerSheet(
             }
             if (!conteo.vacio && !LocalEsEscritorio.current) {
                 // Con algo contado, tocar fuera ya no la cierra: la salida tiene que verse (en WINDOWS está la X).
-                TextButton(onClick = quitar, enabled = !abriendo, modifier = Modifier.fillMaxWidth().padding(top = AvoqadoTheme.spacing.sm)) {
+                TextButton(onClick = quitar, enabled = !abriendo && sinRebote, modifier = Modifier.fillMaxWidth().padding(top = AvoqadoTheme.spacing.sm)) {
                     Text("Cancelar", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 }
             }

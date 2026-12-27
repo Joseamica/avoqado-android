@@ -35,6 +35,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performMouseInput
@@ -525,5 +527,64 @@ class HojaConXEnLaEscenaTest {
             assertEquals(false, medidas.single().hasVisualOverflow, "$importe sale cortado")
         }
         assertTrue(onNodeWithText("Usar este total").getUnclippedBoundsInRoot().bottom.value <= 640f, "el botón quedó fuera")
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f) = setContent {
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides true) {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
+                }
+            }
+        }
+    }
+
+    /** Codex r3 #2: 105 → 205. Al borrar el 1, «05» se volvía «5» con el cursor al final y el 2 quedaba atrás: 52. */
+    @Test
+    fun `corregir una cifra de en medio no la cambia de lugar`() = runDesktopComposeUiTest(1280, 800) {
+        val moneda = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.MONEDA_1
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(moneda, 105))
+        contador(conteo)
+        waitForIdle()
+        val campo = onNodeWithContentDescription("Monedas de $1")
+        campo.performClick()
+        waitForIdle()
+        campo.performClick() // otra vez: ahora se mueve el cursor
+        campo.performTextInputSelection(androidx.compose.ui.text.TextRange(1))
+        campo.performKeyInput { pressKey(Key.Backspace) }
+        waitForIdle()
+        campo.performTextInput("2")
+        waitForIdle()
+        assertEquals(205, conteo.value.cantidad(moneda))
+
+        // Y recién entrando, marcada: borrar la quita toda y teclear la reemplaza.
+        onNodeWithContentDescription("Billetes de $500").performClick()
+        waitForIdle()
+        campo.performClick()
+        waitForIdle()
+        campo.performKeyInput { pressKey(Key.Backspace) }
+        waitForIdle()
+        assertEquals(0, conteo.value.cantidad(moneda))
+    }
+
+    /** Codex r3 #5: con el teclado en pantalla de WINDOWS en una ventana baja, el título y el total se comían la lista. */
+    @Test
+    fun `en una ventana muy baja el campo que se teclea queda a la vista`() = runDesktopComposeUiTest(1280, 140) {
+        contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
+    }
+
+    /** Codex r3 #6: cuatro cifras con la letra al 130 %. */
+    @Test
+    fun `cuatro cifras caben en la cantidad con letra grande`() = runDesktopComposeUiTest(320, 640) {
+        val moneda = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_1000
+        contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(moneda, 1234)), letra = 1.3f)
+        waitForIdle()
+        val medidas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val campo = onNodeWithContentDescription("Billetes de $1,000")
+        campo.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(medidas) }
+        val ancho = campo.getUnclippedBoundsInRoot().let { it.right.value - it.left.value } - 8f // el aire de los lados
+        assertTrue(medidas.single().multiParagraph.maxIntrinsicWidth <= ancho, "1234 mide ${medidas.single().multiParagraph.maxIntrinsicWidth} y caben $ancho")
     }
 }

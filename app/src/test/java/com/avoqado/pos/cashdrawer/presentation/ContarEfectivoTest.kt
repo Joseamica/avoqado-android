@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -58,7 +59,10 @@ class ContarEfectivoTest {
         }
     }
 
-    private fun tocar(texto: String) = rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    private fun tocar(texto: String) {
+        rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        if (texto == USAR_ESTE_TOTAL) rule.mainClock.advanceTimeBy(700) // al volver, medio segundo sin contestar (doble toque)
+    }
     private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
     private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
     private fun hay(texto: String) = rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -313,5 +317,37 @@ class ContarEfectivoTest {
         campo("Billetes de $100").performTextInput("6")
         rule.mainClock.autoAdvance = true
         rule.onNodeWithText("$1,600.00").assertIsDisplayed()
+    }
+
+    /** Codex r3 #1: con un toque de verdad (y no con Tab) la espera se llevaba la primera cifra. */
+    @Test
+    fun `tocar el campo y teclear de inmediato no pierde la primera cifra`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $100").performClick()
+        rule.mainClock.autoAdvance = false
+        campo("Billetes de $100").performTextInput("1")
+        rule.mainClock.advanceTimeBy(200)
+        campo("Billetes de $100").performTextInput("6")
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("$1,600.00").assertIsDisplayed()
+    }
+
+    /** Codex r3 #3 y #4: el segundo toque de «Usar este total» cerraba la caja, o tiraba lo contado con «Cancelar». */
+    @Test
+    fun `el segundo toque de Usar este total no cierra ni cancela`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $500")
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText(USAR_ESTE_TOTAL).performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(150)
+        rule.onNode(hasText("Cerrar caja") and hasClickAction()).assertIsNotEnabled()
+        rule.onNode(hasText("Cancelar") and hasClickAction()).assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        rule.mainClock.autoAdvance = true
+        tocar("Cerrar caja")
+        rule.runOnIdle { assertEquals(listOf(50_000), cierres); assertEquals(0, salidas) }
     }
 }
