@@ -151,7 +151,7 @@ class PaymentFlowConSaldoTest {
         coordinador:com.avoqado.pos.core.data.network.ManagerOverrideCoordinator?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
         val tpv=mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>()
-        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=false,showTipScreen=false)
+        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen="estrellas" in flags,showTipScreen=false)
         every {tpv.managerPinOverrideEnabled} returns MutableStateFlow(pinPrendido)
         val areas=mockk<com.avoqado.pos.areatickets.data.AreaTicketRepository>(relaxed=true)
         every { areas.session.current() } returns null
@@ -2015,12 +2015,11 @@ class PaymentFlowConSaldoTest {
 
     /** hz:736a17d8:D1 (Codex r2 #3): mientras falte pagar no se le pide la calificación; al liquidar, sí. */
     @Test fun elAbonoConSaldoNoPideLaCalificacionHastaLiquidar()=runTest {
-        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=true,showTipScreen=false)
         val vistos=mutableListOf<com.avoqado.pos.customerdisplay.CustomerContent>()
         backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { pantallaDelCliente.content.collect { vistos+=it } }
         for ((falta,ticket) in listOf(20 to null,0 to "tk")) {
             cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
-            val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(falta).replace("\"paymentId\":\"p\"","\"paymentId\":\"p\",\"receiptAccessKey\":\"tk\"")))
+            val subject=vm("o",setOf("lista","estrellas"));subject.alAparecer();server.enqueue(response(body=success(falta).replace("\"paymentId\":\"p\"","\"paymentId\":\"p\",\"receiptAccessKey\":\"tk\"")))
             assertTrue(subject.cobrarConSaldo(identified,8000-falta*100) is DesenlaceDeCobro.Cobrado)
             advanceUntilIdle()
             assertEquals("falta $falta",ticket,vistos.filterIsInstance<com.avoqado.pos.customerdisplay.CustomerContent.Done>().last().ticketPorCalificar)

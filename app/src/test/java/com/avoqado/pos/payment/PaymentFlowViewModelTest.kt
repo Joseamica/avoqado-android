@@ -7187,6 +7187,8 @@ class PaymentFlowViewModelTest {
         assertNull("sólo un paquete", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-3", soloUnPaquete).ticketPorCalificar)
         val conAgua = soloUnPaquete.copy(items = soloUnPaquete.items + cartConImporteTecleado().items)
         assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-4", conAgua).ticketPorCalificar)
+        // Entrega a domicilio: enfrente está el repartidor. Con puro «Otro importe» el SERVIDOR no se entera del tipo; lo dice la caja.
+        assertNull("entrega", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-5", cartConImporteTecleado().copy(orderType = "DELIVERY")).ticketPorCalificar)
     }
 
     private val soloUnPaquete = CartState(items = listOf(CartItem(type = CartItemType.CreditPack("pack-1"), name = "10 clases", unitPrice = 1000)))

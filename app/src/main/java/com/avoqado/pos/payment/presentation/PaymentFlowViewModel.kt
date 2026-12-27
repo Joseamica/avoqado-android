@@ -806,7 +806,9 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** Lo que decide esta caja; en qué pantalla y cuántas preguntas, lo dice el SERVIDOR con el ticket. */
     private fun estaVentaSeCalifica() =
-        settings.showReviewScreen && !cuentaDeTarjetas.value && origenDelCobro.pideCalificacionYPropina && !soloPaquetes()
+        settings.showReviewScreen && !cuentaDeTarjetas.value && origenDelCobro.pideCalificacionYPropina && !soloPaquetes() &&
+            // A domicilio, enfrente está el repartidor. Un cobro de puros importes llega al SERVIDOR sin su tipo: por eso lo dice la caja.
+            cartState?.orderType != "DELIVERY"
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
