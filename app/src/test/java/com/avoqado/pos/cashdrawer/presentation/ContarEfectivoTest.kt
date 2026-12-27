@@ -80,7 +80,7 @@ class ContarEfectivoTest {
 
         tocar(USAR_ESTE_TOTAL)
         rule.onNodeWithText("Conteo real ($)").assertTextContains("2650.59")
-        rule.onNodeWithText("4 de $200, 16 de $100, 3 de 10¢ y 1 más").assertIsDisplayed()
+        rule.onNodeWithText("4 de $200, 16 de $100, 3 de 10¢, $250.29 de otro importe").assertIsDisplayed()
         tocar("Cerrar caja")
         rule.runOnIdle { assertEquals(listOf(265_059), cierres) }
     }

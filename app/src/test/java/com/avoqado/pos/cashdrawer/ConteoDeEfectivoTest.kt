@@ -76,7 +76,7 @@ class ConteoDeEfectivoTest {
             .con(PiezaDeEfectivo.BILLETE_500, 4).con(PiezaDeEfectivo.BILLETE_1000, 2).resumen)
         assertEquals("1 de $20, 3 de $20 en moneda, $250.00 de otro importe", ConteoDeEfectivo()
             .con(PiezaDeEfectivo.MONEDA_20, 3).con(PiezaDeEfectivo.BILLETE_20, 1).conOtro("250").resumen)
-        assertEquals("1 de $1,000, 1 de $500, 1 de $200 y 11 más", PiezaDeEfectivo.entries.fold(ConteoDeEfectivo()) { c, p -> c.con(p, 1) }.resumen)
+        assertEquals("1 de $1,000, 1 de $500, 1 de $200 y 11 tipos más", PiezaDeEfectivo.entries.fold(ConteoDeEfectivo()) { c, p -> c.con(p, 1) }.resumen)
     }
 
     @Test

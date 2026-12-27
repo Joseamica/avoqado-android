@@ -52,14 +52,14 @@ data class ConteoDeEfectivo(
     /** El total como lo escribiría la cajera en el campo. */
     val textoDelCampo: String get() = "${totalCents / 100}.${(totalCents % 100).toString().padStart(2, '0')}"
 
-    /** «4 de $500, 3 de $200, 4 de $100 y 4 más». */
+    /** «4 de $500, 3 de $200, 4 de $100 y 4 tipos más»: «tipos», porque «y 1 más» se leía como una moneda más. */
     val resumen: String
         get() {
             val partes = PiezaDeEfectivo.entries.filter { cantidad(it) > 0 }.map { pieza ->
                 "${cantidad(pieza)} de ${pieza.etiqueta}" + if (pieza == PiezaDeEfectivo.MONEDA_20) " en moneda" else ""
             } + listOfNotNull(otroCents.takeIf { it > 0 }?.let { "${ConteoSospechoso.pesos(it)} de otro importe" })
-            val visibles = partes.take(PARTES_DEL_RESUMEN).joinToString(", ")
-            return if (partes.size > PARTES_DEL_RESUMEN) "$visibles y ${partes.size - PARTES_DEL_RESUMEN} más" else visibles
+            if (partes.size <= PARTES_DEL_RESUMEN + 1) return partes.joinToString(", ")
+            return partes.take(PARTES_DEL_RESUMEN).joinToString(", ") + " y ${partes.size - PARTES_DEL_RESUMEN} tipos más"
         }
 
     /** Para que sobreviva a girar la pantalla. */
