@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,6 +48,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.sinElSegundoToque
 import com.avoqado.pos.designsystem.components.yaSePudoLeer
+import com.avoqado.pos.designsystem.components.yaSePudoLeerTrasCambiar
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
@@ -117,14 +117,13 @@ fun CloseDrawerSheet(
     // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
     val cerrandoAhora by rememberUpdatedState(cerrando)
     val contandoAhora by rememberUpdatedState(contando)
-    // De regreso de contar, la hoja sale donde estaba «Usar este total» (o la flecha, o Esc): el segundo toque de un doble toque no contesta
-    // nada de ella, ni la cierra. Botón por botón no alcanzaba: apagaba «Dejar fondo para mañana» (Codex r6 #1).
-    var regresos by remember { mutableIntStateOf(0) }
-    val sinRebote = yaSePudoLeer(regresos) || regresos == 0
+    // El segundo toque de un doble toque no contesta la pantalla que acaba de salir: al volver de contar o del aviso no contesta nada de la hoja ni la
+    // cierra; al entrar a contar no cae en otra pieza. Una sola regla para todas: botón por botón siempre faltaba uno (Codex r5, r6 y r7).
+    val sinRebote = yaSePudoLeerTrasCambiar(contando to (sospechaPendiente != null))
     val sinReboteAhora by rememberUpdatedState(sinRebote)
-    fun regresar() { contando = false; regresos++ }
+    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando)
     // Contando, «atrás» y Esc regresan a la hoja. Contando o con algo contado, arrastrar o tocar fuera no la bajan: se perdería la cuenta.
-    val quitar = { if (contandoAhora) regresar() else if (!cerrandoAhora && sinReboteAhora) onDismiss() }
+    val quitar = { if (contandoAhora) contando = false else if (!cerrandoAhora && sinReboteAhora) onDismiss() }
     val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora || !conteo.vacio || !sinReboteAhora) }
     // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
     // arrastre, regresa: escondida taparía la app sin verse.
@@ -144,11 +143,12 @@ fun CloseDrawerSheet(
                 conteo = conteo,
                 instruccion = "Cuenta lo que hay dentro del cajón, incluido el fondo.",
                 onCambiar = { cambio -> conteo = cambio(conteo) },
-                onVolver = ::regresar,
+                onVolver = { contando = false },
                 onUsar = {
                     amountText = conteo.textoDelCampo
-                    regresar()
+                    contando = false
                 },
+                modifier = filtro,
             )
             return@AvoqadoModalBottomSheet
         }
@@ -158,7 +158,7 @@ fun CloseDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
-                .sinElSegundoToque(sinRebote)
+                .then(filtro)
                 // La rueda del mouse baja la hoja sin «soltarla», así que nada la regresa (Codex r3 #2): mientras guarda no le llega.
                 .then(if (cerrando || !conteo.vacio) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Cerrar caja» sigue al alcance con el interruptor y el fondo a la vista.

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -534,7 +536,7 @@ class HojaConXEnLaEscenaTest {
         assertTrue(onNodeWithText("Usar este total").getUnclippedBoundsInRoot().bottom.value <= 640f, "el botón quedó fuera")
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f) = setContent {
+    private fun ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f) = setContent {
         CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides true) {
             com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                 androidx.compose.foundation.layout.Column {
@@ -630,36 +632,99 @@ class HojaConXEnLaEscenaTest {
         aLaVista("al teclear")
     }
 
-    /** Codex r5 #4: el segundo clic de «Contar billetes y monedas» caía en un «+» y sumaba un billete. */
-    @Test
-    fun `el segundo clic al entrar a contar no suma una pieza`() = runDesktopComposeUiTest(1280, 800) {
-        val doscientos = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_200
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
-        mainClock.autoAdvance = false
-        contador(conteo)
-        mainClock.advanceTimeBy(150)
-        val mas = onNodeWithContentDescription("Agregar uno: Billetes de $200")
-        mas.performClick()
-        mainClock.advanceTimeBy(700)
-        assertEquals(0, conteo.value.cantidad(doscientos))
-        mas.performClick()
-        mainClock.advanceTimeBy(100)
-        assertEquals(1, conteo.value.cantidad(doscientos))
+    private fun ComposeUiTest.hojaDeCaja(abrir: Boolean, enWindows: Boolean, vuelta: androidx.compose.runtime.State<Int>, salio: () -> Unit) = setContent {
+        CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                androidx.compose.runtime.key(vuelta.value) {
+                    if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = salio, antes = null, revisando = false)
+                    else com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = salio, efectivoCobradoCents = 50_000,
+                    )
+                }
+            }
+        }
     }
+
+    /** En ese punto de la ventana, esté lo que esté ahí. */
+    private fun ComposeUiTest.enElPunto(p: Offset, gesto: androidx.compose.ui.test.MouseInjectionScope.() -> Unit) =
+        loDeEncima().performMouseInput { moveTo(p); gesto() }
+    private fun ComposeUiTest.loDeEncima() = onAllNodes(androidx.compose.ui.test.isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }
+
+    /** Codex r5 #4, r7 #1 y #2: el segundo clic de «Contar billetes y monedas» sumaba una pieza, o elegía otra y ahí caía lo tecleado. */
+    private fun segundoClicAlEntrar(abrir: Boolean) = runDesktopComposeUiTest(1280, 800) {
+        val vuelta = mutableStateOf(0)
+        hojaDeCaja(abrir, enWindows = true, vuelta) {}
+        for (x in 345..935 step 59) for ((espera, dura) in listOf(160L to 60L, 384L to 240L)) {
+            vuelta.value++
+            waitForIdle()
+            mainClock.advanceTimeBy(1_000)
+            val boton = onNodeWithText("Contar billetes y monedas").performScrollTo().getUnclippedBoundsInRoot()
+            val p = Offset(x.toFloat(), (boton.top.value + boton.bottom.value) / 2)
+            mainClock.autoAdvance = false
+            enElPunto(p) { press(); release() }
+            mainClock.advanceTimeBy(espera)
+            enElPunto(p) { press() }
+            mainClock.advanceTimeBy(dura)
+            enElPunto(p) { release() }
+            mainClock.advanceTimeBy(700)
+            mainClock.autoAdvance = true
+            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().performTextInput("4")
+            waitForIdle()
+            onNodeWithText("$4,000.00").assertExists("en x=$x, a los $espera ms y soltando $dura ms después")
+        }
+    }
+    @Test fun `el segundo clic al entrar a contar no cambia nada en Abrir caja`() = segundoClicAlEntrar(abrir = true)
+    @Test fun `el segundo clic al entrar a contar no cambia nada en Cerrar caja`() = segundoClicAlEntrar(abrir = false)
 
     /** Codex r6 #2: al entrar, el clic en otro campo se perdía y lo tecleado caía en el de $1,000. */
     @Test
     fun `al entrar a contar el clic en un campo si lo elige`() = runDesktopComposeUiTest(1280, 800) {
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        hojaDeCaja(abrir = true, enWindows = true, mutableStateOf(0)) {}
+        waitForIdle()
         mainClock.autoAdvance = false
-        contador(conteo)
+        onNodeWithText("Contar billetes y monedas").performClick()
         mainClock.advanceTimeBy(350)
         onNodeWithContentDescription("Billetes de $100").performClick()
         mainClock.advanceTimeBy(300)
         onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
         mainClock.advanceTimeBy(100)
-        assertEquals(40_000, conteo.value.totalCents)
+        onNodeWithText("$400.00").assertExists()
     }
+
+    /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */
+    private fun quitarElAviso(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
+        var salidas = 0
+        hojaDeCaja(abrir = false, enWindows, mutableStateOf(0)) { salidas++ }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performClick()
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        onNodeWithContentDescription("Agregar uno: Billetes de $500").performClick()
+        onNodeWithText("Usar este total").performClick()
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        val cerrar = hasText("Cerrar caja") and androidx.compose.ui.test.hasClickAction()
+        val abajo = (if (enWindows) onNode(cerrar) else onNodeWithText("Cancelar")).performScrollTo().getUnclippedBoundsInRoot()
+        onNode(cerrar).performClick()
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        val aviso = com.avoqado.pos.cashdrawer.data.ConteoSospechoso.CERRAR_ASI
+        onNodeWithText(aviso).assertExists()
+        val p = Offset(640f, (abajo.top.value + abajo.bottom.value) / 2)
+        mainClock.autoAdvance = false
+        repeat(2) {
+            if (enWindows) loDeEncima().performKeyInput { pressKey(Key.Escape) } else enElPunto(p) { press(); release() }
+            mainClock.advanceTimeBy(160)
+        }
+        mainClock.advanceTimeBy(700)
+        mainClock.autoAdvance = true
+        waitForIdle()
+        onNodeWithText(aviso).assertDoesNotExist()
+        assertEquals(0, salidas, "el segundo tiró lo contado")
+        onNodeWithText("Editar").assertExists()
+    }
+    @Test fun `quitar el aviso con dos toques fuera no tira lo contado en Android`() = quitarElAviso(enWindows = false)
+    @Test fun `quitar el aviso con dos Esc no tira lo contado en Windows`() = quitarElAviso(enWindows = true)
 
     /** Codex r6 #3: al salir el teclado en pantalla de WINDOWS en una ventana baja, el campo activo se iba con lo que se desliza. */
     @Test

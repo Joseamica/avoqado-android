@@ -44,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -82,7 +81,6 @@ import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
-import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -154,6 +152,7 @@ internal fun ColumnScope.ContarEfectivo(
     onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
     onVolver: () -> Unit,
     onUsar: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val spacing = AvoqadoTheme.spacing
     val foco = LocalFocusManager.current
@@ -161,11 +160,7 @@ internal fun ColumnScope.ContarEfectivo(
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
     val boton = remember { FocusRequester() }
     val esEscritorio = LocalEsEscritorio.current
-    // Al entrar, el segundo toque de «Contar billetes y monedas» caía en un «+» y sumaba un billete: los botones esperan medio segundo. Los
-    // campos no: el clic se perdía y lo tecleado caía en el campo que ya estaba activo (Codex r6 #2).
-    val ya by rememberUpdatedState(yaSePudoLeer(Unit))
-    val conBoton: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit = { if (ya) onCambiar(it) }
-    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
+    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth().then(modifier)) {
         val alto = maxHeight
         // Donde no caben el total y un par de renglones, el total se desliza con la lista.
         val baja = alto < ALTO_MINIMO
@@ -181,7 +176,7 @@ internal fun ColumnScope.ContarEfectivo(
                 // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
                 val aire = if (esEscritorio) spacing.md else 0.dp
                 Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { if (ya) onVolver() }, modifier = Modifier.align(Alignment.CenterStart)) {
+                    IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
                     }
                     Text(
@@ -197,10 +192,10 @@ internal fun ColumnScope.ContarEfectivo(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
                 ) {
                     val billetes: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, alto, conBoton, onCambiar)
+                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, alto, onCambiar)
                     }
                     val monedas: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, alto, conBoton, onCambiar)
+                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, alto, onCambiar)
                     }
                     val otro: @Composable ColumnScope.() -> Unit = {
                         OtroImporte(conteo.otro, campos.last(), boton, alto, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
@@ -229,9 +224,9 @@ internal fun ColumnScope.ContarEfectivo(
                         if (esEscritorio) campos.first().requestFocus()
                     }
                 }
-                if (baja) BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
+                if (baja) BarraDelTotal(conteo.totalCents, boton, onUsar)
             }
-            if (!baja) BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
+            if (!baja) BarraDelTotal(conteo.totalCents, boton, onUsar)
         }
     }
 }
@@ -255,7 +250,6 @@ private fun Renglones(
     conteo: ConteoDeEfectivo,
     campos: List<FocusRequester>,
     alto: Dp,
-    conBoton: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
     onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
 ) {
     Encabezado(titulo)
@@ -275,7 +269,7 @@ private fun Renglones(
                 modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { conBoton { it.con(pieza, it.cantidad(pieza) - 1) } }
+                BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { onCambiar { it.con(pieza, it.cantidad(pieza) - 1) } }
                 CampoDeCantidad(
                     cantidad = n,
                     nombre = nombre,
@@ -285,7 +279,7 @@ private fun Renglones(
                         .focusRequester(campos[pieza.ordinal])
                         .focusProperties { next = campos[pieza.ordinal + 1] },
                 ) { nueva -> onCambiar { it.con(pieza, nueva) } }
-                BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { conBoton { it.con(pieza, it.cantidad(pieza) + 1) } }
+                BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { onCambiar { it.con(pieza, it.cantidad(pieza) + 1) } }
             }
             Text(
                 text = if (n == 0) "" else enCorto(pieza.cents * n),
