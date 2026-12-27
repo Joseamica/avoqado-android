@@ -511,6 +511,7 @@ class CancelarConDepositoTest {
 
     @Test fun `P1 No vino usa la misma ventana, y sin dinero que decidir la de siempre`() {
         ficha(alNoVenir)
+        rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
         boton(NO_VINO.texto).performScrollTo().performClick()
         rule.onNode(enVentana(A_LAS_DIEZ)).assertExists()
         nadaMarcado(2)
@@ -545,6 +546,7 @@ class CancelarConDepositoTest {
 
     @Test fun `P1 No vino sin permiso de cancelar tambien lleva la hora que se vio`() {
         ficha(alNoVenir, todo.copy(canCancel = false))
+        rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
         boton(NO_VINO.texto).performScrollTo().performClick()
         botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }

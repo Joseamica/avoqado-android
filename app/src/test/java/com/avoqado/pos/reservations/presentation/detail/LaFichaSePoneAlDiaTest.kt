@@ -131,6 +131,7 @@ class LaFichaSePoneAlDiaTest {
 
     @Test fun `P1 otro aparato contesta - un repaso igual no cierra la ventana, y con la respuesta se cierran sola ella y la pregunta`() {
         abrir(pregunta)
+        rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
         toca("Le cobramos todo")
         rule.onNode(isDialog()).assertExists()
         pasan(30)
