@@ -550,7 +550,8 @@ class HojaConXEnLaEscenaTest {
         contador(conteo)
         val campo = onNodeWithContentDescription("Billetes de $100")
         fun con(n: Int) { conteo.value = conteo.value.con(cien, n); waitForIdle() }
-        fun hay(n: Int) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien)) }
+        var paso = "tecleo rápido"
+        fun hay(n: Int) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien), paso) }
         waitForIdle()
         mainClock.advanceTimeBy(700)
         campo.performClick()
@@ -559,8 +560,9 @@ class HojaConXEnLaEscenaTest {
         mainClock.autoAdvance = true
         hay(16)
         for ((antes, borra, pone, queda) in listOf(listOf(105, 1, 2, 205), listOf(125, 1, 2, 225), listOf(16, 2, 5, 15))) {
+            paso = "$antes corregido a $queda"
             con(antes)
-            campo.performKeyInput { repeat("$antes".length - borra) { pressKey(Key.DirectionLeft) } }
+            repeat("$antes".length - borra) { campo.performKeyInput { pressKey(Key.DirectionLeft) }; waitForIdle() }
             campo.performKeyInput { pressKey(Key.Backspace) }
             campo.performTextInput("$pone")
             hay(queda)
@@ -572,6 +574,7 @@ class HojaConXEnLaEscenaTest {
             hay(encima.toInt())
         }
         // Visto en una tableta: al tocar «16» el cursor caía en medio y borrar quitaba el 1.
+        paso = "tocar una cantidad"
         con(16)
         onNodeWithContentDescription("Billetes de $200").performClick()
         waitForIdle()
@@ -580,6 +583,7 @@ class HojaConXEnLaEscenaTest {
         campo.performKeyInput { pressKey(Key.Backspace) }
         campo.performTextInput("5")
         hay(15)
+        mainClock.advanceTimeBy(700) // si no, es doble clic y selecciona la cantidad
         campo.performClick() // ya activo
         waitForIdle()
         campo.performKeyInput { pressKey(Key.Backspace) }
