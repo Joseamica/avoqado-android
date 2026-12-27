@@ -7120,7 +7120,8 @@ class PaymentFlowViewModel @Inject constructor(
                             }
                         }
                         val preparado = intentoMixto?.preparado
-                        if (preparado != null && (terminalResult.requestId == preparado.llave || terminalResult.noSeCreo)) {
+                        // Sin `requestId` la solicitud no llegó a existir (hz:736a17d8:D6): el servicio regresó antes de mandarla.
+                        if (preparado != null && (terminalResult.requestId.let { it == null || it == preparado.llave } || terminalResult.noSeCreo)) {
                             detenerPreparacion(terminalResult.message, rechazoDeTerminal = seQuedaElRechazo(terminalResult))
                             if (terminalResult.cuentaCambio || terminalResult.cuentaNoCobrable) releerTrasCambioDeOtraCaja(terminalResult.message)
                             return
@@ -7149,6 +7150,11 @@ class PaymentFlowViewModel @Inject constructor(
                     // `inherited` (25-sep) = el servicio NO lo mandó porque ESTA orden ya tiene un cobro sin confirmar: se
                     // espera; es de este flujo sólo si es el cobro que él mismo mandó (ver `esperarCobroDeEstaOrden`).
                     is TerminalPaymentResult.Undetermined -> if (terminalResult.inherited) {
+                        // hz:736a17d8:D6: se espera OTRO cobro de la cuenta; la tarjeta preparada no salió. Con su intento abierto, resuelto el
+                        // otro, la mesa preguntaba por una solicitud que el SERVIDOR no conoce y ya no se podía cobrar.
+                        if (intentoMixto?.preparado?.llave.let { it != null && it != terminalResult.requestId }) {
+                            detenerPreparacion(terminalResult.message)
+                        }
                         esperarCobroDeEstaOrden(terminalResult.requestId, total, terminalResult.message)
                     } else {
                         undeterminedRequestId = terminalResult.requestId
@@ -9295,6 +9301,11 @@ class PaymentFlowViewModel @Inject constructor(
                     // El MISMO desenlace que «consta que no se cobró»: el cajero decide si cobra.
                     if (fromPreviousSale) {
                         resolverCobroAnterior(CancelacionDeCobro.DECLARACION_LISTO)
+                    } else if (preparacionDeMesa.value.intento?.llave == requestId) {
+                        // hz:736a17d8:D6: la tarjeta preparada ya tiene su terminal. Se cierra SU intento y se relee la cuenta, como al reabrir
+                        // la mesa; con el intento abierto la caja se quedaba en «Cobrando…», o un abono salía con la llave ya declarada.
+                        detenerPreparacion(CancelacionDeCobro.DECLARACION_LISTO)
+                        pedirLecturaDelPagoMixto(LecturaMixta.RECONEXION)
                     } else {
                         ofrecerTerminales(total)
                     }
