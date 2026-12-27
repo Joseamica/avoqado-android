@@ -31,6 +31,7 @@ class CalificacionEnElGraciasTest {
     private val google = "https://search.google.com/local/writereview?placeid=ChIJ12345abc"
     private var pregunta = "¿Qué tal estuvo tu visita?"
     private var puede = true
+    private var extras = ""
     private val mandadas = mutableListOf<String>()
     private val whatsApps = mutableListOf<String>()
     private lateinit var state: CustomerDisplayState
@@ -40,7 +41,7 @@ class CalificacionEnElGraciasTest {
             setPresenting(true); setCustomerCaptureEnabled(tactil); setTouchCapable(tactil)
             calificacion = CalificacionYaPagada(CoroutineScope(Dispatchers.Main.immediate)) { _, cuerpo ->
                 if (cuerpo != null) { mandadas += cuerpo; 201 to "{}" }
-                else 200 to """{"data":{"canSubmit":$puede,"question":"$pregunta","googleReviewUrl":"$google","reasons":["Tiempo de espera","Atención","Servicio","Otro"]}}"""
+                else 200 to """{"data":{"canSubmit":$puede,"question":"$pregunta","googleReviewUrl":"$google","reasons":["Tiempo de espera","Atención","Servicio","Otro"]$extras}}"""
             }
         }
         compose.setContent { AvoqadoTheme { CustomerDisplayScreen(state, onTip = {}, onWhatsApp = { whatsApps += it }) } }
@@ -183,5 +184,48 @@ class CalificacionEnElGraciasTest {
         pagado(ticket = null)
         entero("¿Cómo quieres tu ticket?", "WhatsApp", "Correo")
         noSale(pregunta)
+    }
+
+    // ── Las preguntas que agrega el dueño (hz:736a17d8:D1): una sola pantalla ──
+
+    private val larga1 = "¿QUÉ TE PARECIÓ LA LIMPIEZA DE NUESTRAS MESAS Y BAÑOS HOY MÁS?".take(60)
+    private val larga2 = "¿CÓMO MEJORAMOS NUESTROS MAGNÍFICOS DESAYUNOS Y MOMENTOS YA?"
+
+    @Test
+    fun `tres preguntas de 60 letras caben enteras en la D3, cada una con sus estrellas del tamaño de un dedo`() {
+        pregunta = larga2
+        extras = ""","extraQuestions":["$larga1","${larga2.reversed()}"],"asked":"x.y""""
+        pagado()
+        entero("¡Gracias por tu compra!", "\$450.00", larga2, larga1, larga2.reversed(), "WhatsApp", "Correo", "Tu ticket")
+        val pantalla = compose.onRoot().getUnclippedBoundsInRoot()
+        val principal = estrella(1).getUnclippedBoundsInRoot()
+        for (extra in listOf(larga1, larga2.reversed())) {
+            val texto = compose.onNodeWithText(extra).getUnclippedBoundsInRoot()
+            assertTrue("«$extra» se encima con la principal", texto.top >= principal.bottom)
+            for (n in 1..5) {
+                val e = compose.onNodeWithContentDescription("$extra: $n estrellas").assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue("$n: $e", e.bottom <= pantalla.bottom && e.left >= texto.right && (e.right - e.left).value >= 44f)
+            }
+        }
+        assertTrue(compose.onNodeWithText(larga1).getUnclippedBoundsInRoot().bottom <= compose.onNodeWithText(larga2.reversed()).getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `con mas preguntas la principal no se mueve, no pide motivo y Google sale a la vez`() {
+        extras = ""","extraQuestions":["¿La atención?","¿La puntualidad?"],"asked":"x.y""""
+        pagado()
+        val antes = estrella(5).getUnclippedBoundsInRoot()
+        estrella(2).performClick()
+        noSale("¿Qué podemos mejorar?")
+        entero(pregunta, "¿La atención?", "¿La puntualidad?")
+        estrella(5).performClick()
+        assertEquals(antes, estrella(5).getUnclippedBoundsInRoot())
+        compose.onNodeWithContentDescription("¿La atención?: 4 estrellas").performClick()
+        entero(pregunta, "¿La puntualidad?", "¿Nos ayudas en Google?")
+        assertTrue(mandadas.isEmpty())
+        compose.onNodeWithContentDescription("¿La puntualidad?: 3 estrellas").performClick()
+        assertEquals(listOf("""{"overallRating":5,"fromDevice":true,"asked":"x.y","answers":[4,3]}"""), mandadas)
+        entero("¡Gracias! ¿Nos ayudas en Google?", "Escanea con tu celular")
+        noSale("¿La atención?")
     }
 }
