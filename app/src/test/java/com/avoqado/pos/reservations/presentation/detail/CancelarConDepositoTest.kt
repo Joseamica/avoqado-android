@@ -50,6 +50,7 @@ import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.KEEP
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.REFUND
 import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.NO_VINO
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -138,7 +139,8 @@ class CancelarConDepositoTest {
     private var giro: String? = null
     private fun modelo(horaDeLaFicha: String? = null) = ReservationDetailViewModel(
         repo, { todo }, mockk<SecureStorage>(relaxed = true) { every { venueType } answers { giro } }, mockk(relaxed = true), mockk(relaxed = true),
-        mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1", "startsAt" to horaDeLaFicha)), red, mockk(),
+        mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1", "startsAt" to horaDeLaFicha)), red,
+            mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) },
     )
 
     private fun pintarLaHoja(): ReservationDetailViewModel {
