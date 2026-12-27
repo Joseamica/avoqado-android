@@ -27,6 +27,9 @@ import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
 import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -109,13 +112,14 @@ class ReservationDetailViewModelTest {
         // D6 · Codex A3 #10: la ficha lee al ABRIRSE el aviso que dejó una hoja cerrada (sin uno, no hay).
         aviso: ReservationRepository.Aviso? = null,
         avisosDeHojas: kotlinx.coroutines.flow.SharedFlow<String> = kotlinx.coroutines.flow.MutableSharedFlow(),
+        capability: ReservationsCapability = capProvider.get(),
     ) = run {
         every { repo.tomarAviso(any()) } returns aviso
         every { repo.avisosDeHojas } returns avisosDeHojas
         every { repo.yaLaMovieron } returns kotlinx.coroutines.flow.MutableSharedFlow()
     }.let { ReservationDetailViewModel(
         repository = repo,
-        capabilityProvider = capProvider,
+        capabilityProvider = { capability },
         secureStorage = secureStorage,
         printConfigRepository = printConfigRepository,
         comandaPrinter = comandaPrinter,
@@ -428,6 +432,31 @@ class ReservationDetailViewModelTest {
         }
     }
 
+    /** hz:0e9fdf20:D4 · Codex, caja r6 #2: salieron de la ficha a media respuesta y volvieron a entrar, todavía con la hora de antes. */
+    @Test
+    fun `P1 se cierra la ficha mientras contesta y la cita ya era otra hora - el aviso lleva la reserva con la nueva`() = runTest(dispatcher) {
+        for (alDia in listOf(stub(ReservationStatus.CONFIRMED).copy(startsAt = "2026-04-29T18:00:00.000Z"), null)) {
+            val repo: ReservationRepository = mockk(relaxed = true)
+            every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+            coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+            coEvery { repo.releer("r1") } returns (alDia?.let { Result.success(it) } ?: Result.failure(java.net.SocketTimeoutException("timeout")))
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation?>>()
+            coEvery { repo.runAction("r1", ReservationAction.NO_SHOW, any()) } coAnswers { respuesta.await() }
+            val almacen = androidx.lifecycle.ViewModelStore()
+            val ficha = buildVm(repo).also { almacen.put("ficha", it) }
+            advanceUntilIdle()
+
+            ficha.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento("KEEP", false, "2026-04-29T16:00:00.000Z"))
+            advanceUntilIdle()
+            almacen.clear()
+            respuesta.complete(Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = "APPOINTMENT_TIME_CHANGED")))
+            advanceUntilIdle()
+
+            val texto = if (alDia != null) "Lo del SERVIDOR." else "La cita cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla."
+            io.mockk.verify(exactly = 1) { repo.dejarAviso("r1", ReservationRepository.Aviso(texto, sinRed = false, alDia)) }
+        }
+    }
+
     @Test
     fun `Codex A3 10 - la ficha ensena al abrirse el aviso que dejo una hoja cerrada`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
@@ -549,14 +578,15 @@ class ReservationDetailViewModelTest {
         }
 
     @Test
-    fun `Codex A4 6 - el aviso de una hoja cerrada llega a la ficha abierta sin volver a pedirla a la red`() = runTest(dispatcher) {
+    fun `Codex A4 6 - el aviso de una hoja cerrada llega a la ficha abierta aunque la red no conteste`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.releer("r1") } returns Result.failure(java.net.SocketTimeoutException("timeout"))
         val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
         val vm = buildVm(repo, avisosDeHojas = avisos)
         advanceUntilIdle()
-        val releida = stub(ReservationStatus.CANCELLED)
+        val releida = stub(ReservationStatus.CANCELLED).copy(updatedAt = "2026-04-29T10:08:00.000Z")
         every { repo.tomarAviso("r1") } returns ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, reserva = releida)
 
         avisos.tryEmit("otra-reserva")
@@ -566,6 +596,38 @@ class ReservationDetailViewModelTest {
         assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
         assertEquals(ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
         coVerify(exactly = 1) { repo.fetchOne("r1") }
+    }
+
+    /** Codex, caja r8 #2: volvió a entrar mientras contestaba, y otra caja cobró el resto: con la misma fecha, seguía «Cobrar $200». */
+    @Test
+    fun `P1 al llegar el aviso con la ficha abierta, su cuenta queda como esta ahora`() = runTest(dispatcher) {
+        val conDeuda = yaLlego.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        val repo = repoCon(conDeuda)
+        coEvery { repo.releer("r1") } returns Result.success(yaLlego)
+        val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+        val vm = buildVm(repo, avisosDeHojas = avisos)
+        advanceUntilIdle()
+        assertEquals("o1", vm.state.value.cuentaSinCobrar?.id)
+        every { repo.tomarAviso("r1") } returnsMany
+            listOf(ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, reserva = yaLlego), null)
+
+        avisos.tryEmit("r1")
+        advanceUntilIdle()
+
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
+        assertNull(vm.state.value.cuentaSinCobrar)
+    }
+
+    /** Cobrar el resto en otra caja no mueve la fecha de la reserva: la copia del aviso, con la misma, regresaba «Falta cobrar $200». */
+    @Test
+    fun `P1 al volver a abrir la ficha, la copia del aviso no pisa lo que se acaba de leer con la misma fecha`() = runTest(dispatcher) {
+        val repo = repoCon(yaLlego)
+        val conDeuda = yaLlego.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000))
+        val vm = buildVm(repo, aviso = ReservationRepository.Aviso("Lo del SERVIDOR.", sinRed = false, reserva = conDeuda))
+        advanceUntilIdle()
+
+        assertEquals("Lo del SERVIDOR.", vm.state.value.error)
+        assertNull(vm.state.value.cuentaSinCobrar)
     }
 
     @Test
@@ -837,6 +899,29 @@ class ReservationDetailViewModelTest {
         assertNull(vm.state.value.justCompletedAction)
     }
 
+    /** hz:0e9fdf20:D4 (r7): el aviso dice sólo lo que contestó el SERVIDOR; qué hacer lo dice el recuadro, con la reserva de ahora. */
+    @Test
+    fun `no se deshizo porque ya tiene un pago - guarda que esa cuenta ya no se deshace, y no vuelve a leer para decirlo`() = runTest(dispatcher) {
+        val sinDescontar = yaLlego.copy(
+            unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000),
+            depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")),
+        )
+        suspend fun queda(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT"): Pair<String?, String?> {
+            val repo = repoCon(r)
+            coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+                Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = code))
+            val vm = buildVm(repo)
+            testScheduler.advanceUntilIdle()
+            vm.undoCheckIn(r)
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 0) { repo.releer(any()) }
+            return vm.state.value.run { error to noSeDeshace }
+        }
+        assertEquals("Lo del SERVIDOR." to "o1", queda(sinDescontar))
+        assertEquals("salió con lo que pagó descontado", "Lo del SERVIDOR." to null, queda(sinDescontar.copy(depositQuestion = null)))
+        assertEquals("otro rechazo", "Lo del SERVIDOR." to null, queda(sinDescontar, code = "OTRO"))
+    }
+
     @Test
     fun `sin el PIN del gerente dice por que hacia falta, no el permiso en ingles`() = runTest(dispatcher) {
         val repo = repoCon(yaLlego)
@@ -868,6 +953,7 @@ class ReservationDetailViewModelTest {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchOne("r1") } returns Result.success(r)
+        coEvery { repo.releer("r1") } returns Result.success(r)
         return repo
     }
 
