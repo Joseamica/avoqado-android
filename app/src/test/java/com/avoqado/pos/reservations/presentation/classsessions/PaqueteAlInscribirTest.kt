@@ -131,6 +131,12 @@ class PaqueteAlInscribirTest {
         compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
         compose.waitForIdle()
     }
+    /** Un segundo sin tocar. Con la pantalla al día antes y después: adelantar el reloj no le avisa del último toque. */
+    private fun conCalma() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.waitForIdle()
+    }
     private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
     private fun inscribirYCobrar() = compose.onNodeWithContentDescription("Inscribir y cobrar").tocar()
     private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()
@@ -459,7 +465,7 @@ class PaqueteAlInscribirTest {
             }
             assertEquals(boton, antes + 1, pedidas.size)
 
-            compose.mainClock.advanceTimeBy(1_100)
+            conCalma()
             compose.onNodeWithText(boton).performClick()
             compose.waitForIdle()
             assertEquals(boton, true, pedidas.last().addAnother)
@@ -500,9 +506,11 @@ class PaqueteAlInscribirTest {
         compose.onNode(isDialog()).performTouchInput { down(otro) }
         compose.mainClock.advanceTimeBy(1_500)
         compose.onNode(isDialog()).performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNode(isDialog()).performTouchInput { click(otro) } // el segundo empieza al soltar
         compose.waitForIdle()
         assertEquals(1, pedidas.size)
-        compose.mainClock.advanceTimeBy(1_100)
+        conCalma()
         compose.onNode(isDialog()).performTouchInput { click(otro) } // con calma, sí
         compose.waitForIdle()
         assertEquals(2, pedidas.size)
@@ -531,9 +539,49 @@ class PaqueteAlInscribirTest {
             compose.mainClock.advanceTimeBy(350)
         }
         seLee("Ana G. ya estaba en esta clase")
-        compose.mainClock.advanceTimeBy(1_100)
+        conCalma()
         compose.onNode(isDialog()).performTouchInput { click(equis) }
         compose.waitForIdle()
         noSeLee("Ana G. ya estaba en esta clase")
+    }
+
+    /** Decide la hora del toque, no lo que se alcanzó a pintar: uno que cae justo al vencer el segundo también lo renueva. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque al filo del segundo lo renueva aunque no se haya pintado`() {
+        yaEstaba()
+        val otro = centroDe("Agregar otro lugar")
+        compose.onNode(isDialog()).performTouchInput { click(otro) }
+        compose.mainClock.autoAdvance = false
+        repeat(3) {
+            compose.mainClock.advanceTimeBy(970)
+            compose.onNode(isDialog()).performTouchInput { click(otro) }
+            compose.mainClock.advanceTimeBy(60) // aquí vencía el segundo de antes
+            compose.onNode(isDialog()).performTouchInput { click(otro) }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+    }
+
+    /** Con un dedo apoyado, el otro toca «Intentar otra vez» y el aviso cambia: lo que sigue picando no cierra el nuevo sin leerse. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 con otro dedo apoyado, el aviso que cambia tampoco toma los toques de antes`() {
+        abrir { Result.failure(if (pedidas.size == 1) InscripcionSinConfirmar() else ClassSessionRepository.OfflineRequiredException()) }
+        soloInscribir()
+        conCalma()
+        val apoyado = centroDe("No se pudo confirmar")
+        val otraVez = centroDe("Intentar otra vez")
+        val ahoraNo = centroDe("Ahora no")
+        compose.onNode(isDialog()).performTouchInput { down(0, apoyado); down(1, otraVez); up(1) }
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+        repeat(6) {
+            compose.onNode(isDialog()).performTouchInput { down(1, ahoraNo); up(1) }
+            compose.mainClock.advanceTimeBy(300)
+        }
+        seLee("No se pudo confirmar")
+        compose.onNode(isDialog()).performTouchInput { up(0) }
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(centroDe("Ahora no")) }
+        compose.waitForIdle()
+        noSeLee("No se pudo confirmar")
     }
 }

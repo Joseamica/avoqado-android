@@ -1,9 +1,5 @@
 package com.avoqado.pos.reservations.presentation.classsessions
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import com.avoqado.pos.core.util.VenueTimeZone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +74,8 @@ import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
 import com.avoqado.pos.customers.presentation.sePuedeElegir
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.CalmaDeLaVentana
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -100,7 +98,6 @@ import com.avoqado.pos.reservations.presentation.detail.BotonYaQuieto
 import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
-import com.avoqado.pos.reservations.presentation.detail.yaSeAsentaron
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -397,44 +394,25 @@ private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
  * hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido».
  *
  * hz:0e9fdf20:D22: sale mientras siguen picando «+» con la red lenta. En un teléfono el dedo cae en «Agregar otro lugar» (apartaba otro lugar y
- * descontaba otra clase) y en una tableta, afuera (la cerraba sin leerse). Hasta que pasa un segundo sin ningún dedo encima, la ventana entera
- * se traga los toques: botones, ✕, margen y afuera; también el que empezó antes y se suelta después. Atrás y Escape sí la cierran.
+ * descontaba otra clase) y en una tableta, afuera (la cerraba sin leerse). La ventana entera no oye ningún toque hasta que
+ * pasa un segundo sin dedos encima ([CalmaDeLaVentana]). Atrás y Escape sí la cierran.
  */
 @Composable
 private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
     val sinCaja = aviso.principal.cobra && !puedeCobrar
     val principal = if (sinCaja) Boton("Entendido") else aviso.principal
-    var toques by remember { mutableIntStateOf(0) }
-    var dedoPuesto by remember { mutableStateOf(false) }
-    val quieta = yaSeAsentaron(listOf(aviso), guardando = dedoPuesto, toques)
-    val oye by rememberUpdatedState(quieta)
+    val calma = rememberCalmaDeLaVentana(aviso to sinCaja)
     AvoqadoDialog(
         title = aviso.titulo,
         description = aviso.texto,
         onDismiss = onCerrar,
         dismissOnClickOutside = false,
-        enLaVentana = Modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val primero = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                if (oye) return@awaitEachGesture
-                primero.consume()
-                dedoPuesto = true
-                try {
-                    do {
-                        val toque = awaitPointerEvent(PointerEventPass.Initial)
-                        toque.changes.forEach { it.consume() }
-                    } while (toque.changes.any { it.pressed })
-                } finally {
-                    toques++ // un toque muy corto no alcanza a pintarse como [dedoPuesto]
-                    dedoPuesto = false
-                }
-            }
-        },
+        enLaVentana = calma.modifier,
         actionButton = {
             Column(Modifier.fillMaxWidth()) {
-                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = quieta, fullWidth = true)
+                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = calma.quieta, fullWidth = true)
                 aviso.otro?.takeUnless { sinCaja }?.let { otro ->
-                    TextButton(onClick = { onBoton(otro) }, enabled = quieta, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
+                    TextButton(onClick = { onBoton(otro) }, enabled = calma.quieta, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
                 }
             }
         },
