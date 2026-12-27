@@ -79,6 +79,8 @@ class LectorDeAvisos(private val avisos: AvisosDeMesa) {
 
     /** Un mensaje nuevo en la pantalla: dice [cuales]. Lo que decía el que tapó, si no se leyó, vuelve a quedar pendiente. */
     fun seDice(cuales: Set<AvisosDeMesa.Aviso>) { diciendo = cuales; if (cuales.isNotEmpty()) _numero.value++ }
+    /** El mensaje que está en la pantalla dice algún aviso. */
+    val diceAlgo: Boolean get() = diciendo.isNotEmpty()
     /** El mensaje se quitó solo o lo quitaron. */
     fun seLeyo() { avisos.quitar(diciendo); diciendo = emptySet() }
     /** Los del gesto que está hablando se dijeron de otro modo (en la hoja, en una ventana). */

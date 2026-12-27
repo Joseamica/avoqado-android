@@ -1590,6 +1590,7 @@ fun TableOrderScreen(
             motivo = motivoRecompensas,
             aviso = avisoDelCanje,
             enLinea = recompensasEnLinea,
+            aplicados = check?.discounts.orEmpty(),
             onDismiss = { viewModel.cerrarRecompensas() },
             onRedeem = { pts, monto ->
                 viewModel.redeemPoints(pts, monto)

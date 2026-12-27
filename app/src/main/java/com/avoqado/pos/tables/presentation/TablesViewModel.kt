@@ -300,7 +300,8 @@ class TablesViewModel @Inject constructor(
      * fallo (gris) y el plano se recarga para enseñar cómo quedó. Lo decide cada resultado, sin bandera (r5 #2).
      */
     private fun avisarSinConfirmar() {
-        showAviso(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+        // El aviso que dejó el gesto ya dice de qué mesa es (hz:4df35876:D1): puede haber otra hoja abierta.
+        showAviso(lector.mios().map { it.texto }.distinct().joinToString("\n").ifEmpty { com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR })
         venueId?.let { vId -> viewModelScope.launch { repository.refresh(vId) } }
     }
 
@@ -1030,17 +1031,17 @@ class TablesViewModel @Inject constructor(
         val order = table.primaryCheck ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
-        viewModelScope.launch {
+        viewModelScope.gesto {
             _actionState.value = TableActionState.Working
-            motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@launch }
-            mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
+            motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@gesto }
+            mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason, table.etiqueta) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
                     enSuHoja(table, TableActionState.Success("Producto de cortesía — $reason"))
                 },
                 onFailure = { e ->
-                    repository.refresh(vId)
                     errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e, table.id, order.id)
+                    viewModelScope.launch { repository.refresh(vId) } // aparte: con la hoja cerrada, el aviso se dice al acabar este toque
                 },
             )
         }

@@ -7,7 +7,9 @@ import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA
 import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
+import com.avoqado.pos.tables.domain.CARGO_EN_CAMINO
 import com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
@@ -54,11 +56,13 @@ class SalirDeLaMesaTest {
         /** Lo que pasa mientras se lee la cola, y en cuanto una fila quedó escrita (con su id). */
         var alLeerLaCola: () -> Unit = {}
         var alEncolar: (String) -> Unit = {}
+        var alBuscarSuSeparacion: () -> Unit = {}
+        val canjes = mutableListOf<RedeemPointsRequest>()
 
         private val outbox = mockk<SyncOutbox>(relaxed = true).also { o ->
             every { o.deviceId } returns "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
             coEvery { o.trabajoEnCamino(any(), any()) } returns false
-            coEvery { o.separacionEnCamino(any(), any()) } returns false
+            coEvery { o.separacionEnCamino(any(), any()) } answers { alBuscarSuSeparacion(); false }
             coEvery { o.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
             coEvery { o.filasSinResolverDeLaOrden(any(), any()) } answers { alLeerLaCola(); enCola.toList() }
             coEvery { o.anotarHechoEnLinea(any(), any(), any()) } returns Unit
@@ -82,11 +86,19 @@ class SalirDeLaMesaTest {
             coEvery { api.mergeOrders(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.cancelOrder(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.updateOrderDetails(venue, any(), any()) } coAnswers { atiende(); OrderDetailsResponse() }
+            coEvery { api.compOrderItem(venue, any(), any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.voidOrderItem(venue, any(), any(), any()) } coAnswers { atiende(); VoidItemResponse() }
+            coEvery { api.removeOrderDiscount(venue, any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.removeServiceCharge(venue, any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.applyOrderCoupon(venue, any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.redeemLoyaltyPoints(venue, any(), any()) } coAnswers { canjes += thirdArg<RedeemPointsRequest>(); atiende(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
+            coEvery { api.compWholeOrderEsperando(venue, any(), any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.applyServiceCharge(venue, any(), any(), any(), any()) } coAnswers { atiende(); ok }
         }
     }
 
     private class Accion(val intent: String, val siNo: String, val enCamino: String = CAMBIO_EN_CAMINO,
-        val toca: suspend (TableServiceRepository, String, String) -> Result<Any>)
+        val toca: suspend (TableServiceRepository, String, String) -> Result<Any?>)
 
     private fun manual() = DescuentoManualDeMesa("PERCENTAGE", 10.0, "", java.util.UUID.randomUUID().toString())
     private val mover = Accion("MOVE_ORDER", "No se pudo mover la cuenta") { r, v, o -> r.moveOrder(v, o, "mesa-9") }
@@ -100,6 +112,18 @@ class SalirDeLaMesaTest {
             r.applyManualOrderDiscount(v, o, manual(), null, encolarSinRed = true, provisional = false) })
     private val todas = conIdPropio + juntar +
         Accion("CANCEL_ORDER", "No se pudo cancelar la cuenta") { r, v, o -> r.cancelOrder(v, o, "Se fueron") }
+
+    /** hz:4df35876:D1: lo que va SÓLO en línea a propósito: nunca queda en la cola, pero el envío termina y se dice qué pasó. */
+    private val soloEnLinea = listOf(
+        Accion("cortesía de un producto", "No se pudo dar de cortesía") { r, v, o -> r.compItem(v, o, "i1", "Cumpleaños") },
+        Accion("cancelar un producto", "No se pudo cancelar el producto") { r, v, o -> r.voidItemDeLaMesa(v, o, "i1", "Error de entrada") },
+        Accion("quitar un descuento", "No se pudo quitar el descuento") { r, v, o -> r.removeOrderDiscount(v, o, "od1") },
+        Accion("quitar un cobro por servicio", "No se pudo quitar el cobro") { r, v, o -> r.removeServiceCharge(v, o, "sc1") },
+        Accion("cupón", "No se pudo aplicar el cupón") { r, v, o -> r.applyOrderCoupon(v, o, "CUMPLE20") },
+        Accion("puntos", "No se pudo canjear los puntos") { r, v, o -> r.redeemLoyaltyPointsDeLaMesa(v, o, "lupita", 100, 10.0, 1) },
+        Accion("cortesía de la cuenta con PIN", "No se pudo dar la cortesía") { r, v, o -> r.cortesiaEnLinea(v, o, "Cumpleaños", 3, 45_000, "tok", 1) },
+        Accion("cobro por servicio con PIN", "No se pudo aplicar el cobro", CARGO_EN_CAMINO) { r, v, o -> r.cargoEnLinea(v, o, "sc1", 4_500, "tok", 1) },
+    )
 
     /**
      * Toca [accion] con el SERVIDOR colgado, sale de la mesa y entonces el SERVIDOR hace [despues]. ¿Corrió lo que seguía en la pantalla?
@@ -160,7 +184,7 @@ class SalirDeLaMesaTest {
     @Test fun `vuelve y toca otra vez con lo primero en el aire - no manda otro, y al resolverse ya puede`() = runTest {
         for (a in todas) {
             val m = Mundo()
-            var segundo: Result<Any>? = null
+            var segundo: Result<Any?>? = null
             tocaYSale(m, a, enElAire = { segundo = a.toca(m.repo, venue, "orden-1") }) { throw sinRespuesta }
             assertEquals(a.intent, a.enCamino, segundo!!.exceptionOrNull()?.message)
             assertEquals("${a.intent}: una petición", 1, m.peticiones)
@@ -328,6 +352,124 @@ class SalirDeLaMesaTest {
         assertEquals("Mesa 5: movida\nOtra", falta.texto)
         plano.seDice(falta.avisos); plano.seLeyo()
         assertNull(plano.pendiente { true })
+    }
+
+    // MARK: - Lo que va sólo en línea (hz:4df35876:D1)
+
+    @Test fun `solo en linea - sale y no hay respuesta - no se encola, y se avisa que no se sabe`() = runTest {
+        for (a in soloEnLinea) {
+            val m = Mundo()
+            assertFalse("${a.intent}: la pantalla cerrada no sigue", tocaYSale(m, a) { throw sinRespuesta })
+            assertTrue(a.intent, m.encolados.isEmpty())
+            val aviso = m.sesion.avisos.lista.value.single()
+            assertEquals(a.intent, venue to "orden-1", aviso.venueId to aviso.orderId)
+            assertEquals(a.intent, noSeSabe, m.avisos())
+        }
+    }
+
+    @Test fun `solo en linea - sale y el SERVIDOR dice que no - se avisa que y por que`() = runTest {
+        for (a in soloEnLinea) {
+            val m = Mundo()
+            assertFalse(a.intent, tocaYSale(m, a) { throw http(400, "La cuenta ya está pagada") })
+            assertTrue(a.intent, m.encolados.isEmpty())
+            assertEquals(a.dijoQueNo("La cuenta ya está pagada"), m.avisos())
+        }
+    }
+
+    @Test fun `solo en linea - sale y el SERVIDOR si lo hizo - nada que avisar`() = runTest {
+        for (a in soloEnLinea) {
+            val m = Mundo()
+            assertFalse(a.intent, tocaYSale(m, a) {})
+            assertTrue(a.intent, m.avisos().isEmpty())
+        }
+    }
+
+    @Test fun `solo en linea - vuelve y toca otra vez con lo primero en el aire - no manda otro, y al resolverse ya puede`() = runTest {
+        for (a in soloEnLinea) {
+            val m = Mundo()
+            var segundo: Result<Any?>? = null
+            tocaYSale(m, a, enElAire = { segundo = a.toca(m.repo, venue, "orden-1") }) { throw sinRespuesta }
+            assertEquals(a.intent, a.enCamino, segundo!!.exceptionOrNull()?.message)
+            assertEquals("${a.intent}: una petición", 1, m.peticiones)
+            m.contesta = {}
+            assertTrue(a.intent, a.toca(m.repo, venue, "orden-1").isSuccess)
+        }
+    }
+
+    @Test fun `solo en linea - entra otra persona mientras espera - queda dicho lo que paso`() = runTest {
+        for (a in soloEnLinea) for (porMesas in listOf(true, false)) {
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = porMesas) { throw sinRespuesta }
+            assertTrue(a.intent, m.encolados.isEmpty())
+            assertEquals(a.intent, noSeSabe, m.avisos())
+        }
+    }
+
+    /** Codex r2 #2: el envío ya no se corta al salir. Si entra otra persona antes de que salga, se iría con la sesión de ella. */
+    @Test fun `solo en linea - entra otra persona antes de que salga la peticion - no se manda a su nombre`() = runTest {
+        for (a in soloEnLinea.dropLast(2)) { // las dos con PIN ya llevan el sello de quien tocó
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            m.alBuscarSuSeparacion = { m.sesion.sincronizarContexto("beto", venue) }
+            assertTrue(a.intent, a.toca(m.repo, venue, "orden-1").isFailure)
+            assertEquals(a.intent, 0, m.peticiones)
+            assertEquals(a.dijoQueNo(ENTRO_OTRA_PERSONA), m.avisos())
+        }
+    }
+
+    /**
+     * Codex r2 #1 y r3 #1-#3: el canje se quedó sin respuesta y el MESERO vuelve a tocar «Canjear» con la cuenta ya releída. Sale lo que elige AHORA y
+     * con la versión que está viendo; el intento anterior ni se repite ni cambia sus puntos. Que no entren dos sobre la misma versión lo cuida el SERVIDOR.
+     */
+    @Test fun `puntos - sin respuesta, el siguiente toque manda lo que se elige ahora con la version que se ve`() = runTest {
+        for (seFue in listOf<() -> Unit>({ throw sinRespuesta }, { throw http(500, "Error") }, { throw http(429, "Too many requests") })) {
+            val m = Mundo()
+            m.contesta = { seFue() }
+            assertTrue(m.repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", 500, 5.0, 3).isFailure)
+            m.contesta = {}
+            assertTrue(m.repo.redeemLoyaltyPointsDeLaMesa(venue, "orden-1", "lupita", 200, 2.0, 4).isSuccess)
+            assertEquals(listOf(RedeemPointsRequest("lupita", 500, 5.0, 3), RedeemPointsRequest("lupita", 200, 2.0, 4)), m.canjes)
+        }
+    }
+
+    /** Regalarlo y cancelarlo a la vez no tiene sentido, y el segundo se mandaría sobre una cuenta que ya no es la que se ve. */
+    @Test fun `el mismo producto no se regala y se cancela a la vez, dos distintos si`() = runTest {
+        val m = Mundo()
+        val (regalar, cancelar) = soloEnLinea
+        var otro: Result<Any?>? = null
+        tocaYSale(m, regalar, enElAire = { otro = cancelar.toca(m.repo, venue, "orden-1") }) {}
+        assertEquals(CAMBIO_EN_CAMINO, otro!!.exceptionOrNull()?.message)
+        assertEquals(1, m.peticiones)
+        val lento = CompletableDeferred<Unit>()
+        m.contesta = { lento.await() }
+        val dos = listOf("i1", "i2").map { launch { m.repo.compItem(venue, "orden-1", it, "Cumpleaños") } }
+        runCurrent()
+        val salieron = m.peticiones
+        lento.complete(Unit); advanceUntilIdle()
+        assertEquals(3, salieron)
+        assertTrue(dos.all { it.isCompleted })
+    }
+
+    /** Pedidos tiene su propio tope (15 s) y dice lo suyo en su pantalla: ni se le alarga la espera ni deja avisos en el plano de Mesas. */
+    @Test fun `Pedidos cancela un producto o canjea - al cortarse se corta, y el plano no dice nada`() = runTest {
+        for ((que, toca) in listOf<Pair<String, suspend (TableServiceRepository) -> Any?>>(
+            "cancelar" to { r -> r.voidItem(venue, "orden-1", "i1", "Error", 4) },
+            "canjear" to { r -> r.redeemLoyaltyPoints(venue, "orden-1", "lupita", 100, 10.0, 4, java.util.UUID.randomUUID().toString()) })) {
+            val m = Mundo()
+            val colgado = CompletableDeferred<Unit>()
+            m.contesta = { colgado.await() }
+            try {
+                val pantalla = launch { toca(m.repo) }
+                runCurrent()
+                assertEquals(que, 1, m.peticiones)
+                pantalla.cancel(); runCurrent()
+                assertTrue("$que: se corta", pantalla.isCompleted)
+            } finally { colgado.complete(Unit) }
+            m.contesta = { throw sinRespuesta }
+            toca(m.repo)
+            assertTrue(que, m.avisos().isEmpty())
+        }
     }
 
     private fun http(codigo: Int, mensaje: String) =

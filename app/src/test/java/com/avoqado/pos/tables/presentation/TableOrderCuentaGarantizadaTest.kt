@@ -828,7 +828,7 @@ class TableOrderCuentaGarantizadaTest {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPointsDeLaMesa", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
             val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()

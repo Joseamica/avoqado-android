@@ -3,23 +3,33 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.tables.data.AvisosDeMesa
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetailResponse
+import com.avoqado.pos.tables.data.RedeemPointsData
+import com.avoqado.pos.tables.data.RedeemPointsRequest
+import com.avoqado.pos.tables.data.RedeemPointsResponse
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
+import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.UpdatedOrder
+import com.avoqado.pos.tables.data.VoidItemResponse
 import com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
 import com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA
+import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -478,6 +488,7 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             if (cosa == "precuenta") plano.viewModelScope.launch { plano.prepararPreCuenta(la4) }
             else plano.compItem(la4, "i1", "Cumpleaños")
             esperarHasta("pedir $cosa") { pedida.isCompleted }
+            if (cosa == "cortesia que no") { plano.startPolling(); runCurrent() } // su «no» es un aviso de la cuenta: lo dice el plano a la vista
             if (enLaMisma) {
                 tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", total = 80.0))
                 tablet.repo.refresh(SUCURSAL).getOrThrow()
@@ -494,10 +505,302 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             assertEquals(cosa, when (cosa) {
                 "precuenta" -> "Mesa 4: La cuenta se está actualizando. Intenta en un momento."
                 "cortesia" -> null
-                else -> "Mesa 4: Ya es cortesía"
+                else -> "Mesa 4: No se pudo dar de cortesía: Ya es cortesía"
             }, plano.actionMessage.value)
-            plano.viewModelScope.cancel()
+            plano.stopPolling(); plano.viewModelScope.cancel()
         }
+    }
+
+    // MARK: - Lo que va sólo en línea (hz:4df35876:D1)
+
+    private class SoloEnLinea(val que: String, val siNo: String, val toca: (TableOrderViewModel) -> Unit)
+    private val soloEnLinea = listOf(
+        SoloEnLinea("cortesía", "No se pudo dar de cortesía") { it.compSentItem("i1", "Cumpleaños") },
+        SoloEnLinea("cancelar", "No se pudo cancelar el producto") { it.voidSentItem("i1", "Error de entrada") },
+        SoloEnLinea("descuento", "No se pudo quitar el descuento") { it.removeDiscount("od1") },
+        SoloEnLinea("cobro", "No se pudo quitar el cobro") { it.removeServiceCharge("sc1") },
+        SoloEnLinea("cupón", "No se pudo aplicar el cupón") { it.applyCoupon("CUMPLE20") },
+        SoloEnLinea("puntos", "No se pudo canjear los puntos") { it.redeemPoints(100, 10.0) },
+    )
+    private val conLupita = mesa4().copy(customerId = "lupita")
+    @Volatile private var pedidas = 0
+
+    /** Las seis tardan: contestan cuando la prueba lo dice. */
+    private fun soloEnLineaTarda() = CompletableDeferred<() -> Unit>().also { puerta ->
+        suspend fun espera() { pedidas++; puerta.await()() }
+        coEvery { tablet.api.compOrderItem(SUCURSAL, any(), any(), any()) } coAnswers { espera(); SimpleSuccessResponse(true) }
+        coEvery { tablet.api.voidOrderItem(SUCURSAL, any(), any(), any()) } coAnswers { espera(); VoidItemResponse(data = UpdatedOrder("o1", 99)) }
+        coEvery { tablet.api.removeOrderDiscount(SUCURSAL, any(), any()) } coAnswers { espera(); SimpleSuccessResponse(true) }
+        coEvery { tablet.api.removeServiceCharge(SUCURSAL, any(), any()) } coAnswers { espera(); SimpleSuccessResponse(true) }
+        coEvery { tablet.api.applyOrderCoupon(SUCURSAL, any(), any()) } coAnswers { espera(); SimpleSuccessResponse(true) }
+        coEvery { tablet.api.redeemLoyaltyPoints(SUCURSAL, any(), any()) } coAnswers { espera(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
+        coEvery { tablet.api.getCustomerLoyalty(SUCURSAL, any(), any()) } throws java.io.IOException("sin lealtad")
+    }
+    /** «Mesa 4» con [accion] tocada y su petición en camino. */
+    private suspend fun TestScope.tocada(accion: SoloEnLinea): TableOrderViewModel {
+        val antes = pedidas
+        val mesa = mesa4EnPantalla(sinRed = false, cuenta = conLupita)
+        esperarHasta("leer los puntos") { mesa.loyaltyFallo.value != null } // sin esa lectura, «Canjear» no manda nada
+        accion.toca(mesa)
+        esperarHasta("mandar ${accion.que}") { pedidas == antes + 1 }
+        return mesa
+    }
+    private fun TestScope.acabo() = esperarHasta("dejar el aviso") {
+        tablet.sesion.avisos.lista.value.let { avisos -> avisos.isNotEmpty() && avisos.none { it.de?.isActive == true } }
+    }
+
+    @Test fun `solo en linea - sale y el SERVIDOR dice que no - el plano dice la mesa y el motivo, en rojo y una vez`() = runTest {
+        for (a in soloEnLinea) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            mesa.viewModelScope.cancel()
+            puerta.complete { no() }
+            acabo()
+            val plano = tablet.planoDeMesas()
+            plano.startPolling(); runCurrent()
+            assertTrue(a.que, plano.actionIsError.value)
+            assertEquals(listOf("Mesa 4: ${a.siNo}: $motivo"), leer(plano))
+            assertTrue(a.que, leer(tablet.planoDeMesas()).isEmpty())
+        }
+    }
+
+    @Test fun `solo en linea - sale y no hay respuesta - el plano dice que no se sabe, en gris, y nada queda en la cola`() = runTest {
+        for (a in soloEnLinea) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            mesa.viewModelScope.cancel()
+            puerta.complete { throw java.net.SocketTimeoutException("timeout") }
+            acabo()
+            val plano = tablet.planoDeMesas()
+            plano.startPolling(); runCurrent()
+            assertTrue(a.que, plano.actionEsAviso.value)
+            assertEquals(listOf("Mesa 4: $NO_SE_PUDO_CONFIRMAR"), leer(plano))
+            assertTrue(a.que, tablet.enLaCola().isEmpty())
+        }
+    }
+
+    @Test fun `solo en linea - se queda en la mesa - lo dice ella con sus palabras, y el plano ya no`() = runTest {
+        for (a in soloEnLinea) for (sinRespuesta in listOf(false, true)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            puerta.complete { if (sinRespuesta) throw java.net.SocketTimeoutException("timeout") else no() }
+            esperarHasta("decir ${a.que}") { mesa.actionMessage.value != null && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true } }
+            if (!sinRespuesta) assertEquals(a.que, motivo, mesa.actionMessage.value)
+            assertEquals("${a.que}: una vez", 1, leer(mesa).size)
+            mesa.viewModelScope.cancel()
+            assertTrue(a.que, leer(tablet.planoDeMesas()).isEmpty())
+        }
+    }
+
+    @Test fun `solo en linea - sale y si se hizo - nadie dice nada, y la mesa cerrada no toca la version de la que se volvio a abrir`() = runTest {
+        for (a in soloEnLinea) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            mesa.viewModelScope.cancel()
+            val otraVez = tablet.pantalla()
+            otraVez.loadCheck()
+            esperarHasta("leer otra vez") { otraVez.check.value != null && !otraVez.isLoadingCheck.value }
+            val version = tablet.sesion.current()?.version
+            puerta.complete {}
+            esperarHasta("terminar ${a.que}") { mesa.viewModelScope.coroutineContext.job.children.none() }
+            runCurrent()
+            assertEquals(a.que, version, tablet.sesion.current()?.version)
+            assertNull(a.que, otraVez.actionMessage.value)
+            otraVez.viewModelScope.cancel()
+            assertTrue(a.que, leer(tablet.planoDeMesas()).isEmpty())
+        }
+    }
+
+    /** El 409 de la oferta reabre «Recompensas» con «La cuenta cambió»: eso ya lo dice, y no sale además como mensaje. Si salió, lo dice el plano. */
+    @Test fun `puntos - la cuenta cambio - lo dice la ventana que se reabre, o el plano si ya salio`() = runTest {
+        val oferta = "La cuenta cambió: ahora se canjearían 10 puntos."
+        fun cambio(): Nothing = throw HttpException(Response.error<Any>(409, """{"message":"$oferta","code":"LOYALTY_OFFER_CHANGED"}""".toResponseBody()))
+        for (sale in listOf(false, true)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(soloEnLinea.last())
+            if (sale) mesa.viewModelScope.cancel()
+            puerta.complete { cambio() }
+            esperarHasta("contestar") { if (sale) tablet.sesion.avisos.lista.value.isNotEmpty() else mesa.recompensasAbiertas.value }
+            runCurrent()
+            if (!sale) {
+                assertNull(mesa.actionMessage.value)
+                assertEquals("La cuenta cambió: revisa los puntos.", mesa.avisoDelCanje.value)
+                mesa.cerrarRecompensas() // la leyó
+                assertNull(mesa.actionMessage.value)
+                mesa.viewModelScope.cancel()
+            } else assertFalse(mesa.recompensasAbiertas.value)
+            assertEquals(if (sale) listOf("Mesa 4: No se pudo canjear los puntos: $oferta") else emptyList(), leer(tablet.planoDeMesas()))
+        }
+    }
+
+    /** Codex r1 #3: tocó «Mesas» y el 409 llegó mientras la mesa se cerraba: la ventana ni se alcanzó a ver. */
+    @Test fun `puntos - la cuenta cambio mientras la mesa se cerraba - lo dice el plano`() = runTest {
+        val oferta = "La cuenta cambió: ahora se canjearían 10 puntos."
+        val puerta = soloEnLineaTarda()
+        val mesa = tocada(soloEnLinea.last())
+        puerta.complete { throw HttpException(Response.error<Any>(409, """{"message":"$oferta","code":"LOYALTY_OFFER_CHANGED"}""".toResponseBody())) }
+        esperarHasta("abrir la ventana") { mesa.recompensasAbiertas.value && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true } }
+        runCurrent()
+        assertNull("la mesa no lo dice encima de su ventana", mesa.actionMessage.value)
+        mesa.viewModelScope.cancel()
+        assertEquals(listOf("Mesa 4: No se pudo canjear los puntos: $oferta"), leer(tablet.planoDeMesas()))
+    }
+
+    /** Codex r2 #3: la ventana y el mensaje de la mesa son dos cosas a la vista. Cada una da por leído lo suyo, y sólo lo suyo. */
+    @Test fun `puntos - la cuenta cambio y encima sale otro mensaje - cada aviso se lee una vez, donde se dice`() = runTest {
+        fun cambio(): Nothing = throw HttpException(Response.error<Any>(409, """{"message":"Cambió","code":"LOYALTY_OFFER_CHANGED"}""".toResponseBody()))
+        for (seCierra in listOf(false, true)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(soloEnLinea.last())
+            puerta.complete { cambio() }
+            esperarHasta("abrir la ventana") { mesa.recompensasAbiertas.value && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true } }
+            mesa.showMessage("Otro mensaje"); runCurrent()
+            assertEquals("quitar el otro mensaje no trae el de la ventana", listOf("Otro mensaje"), leer(mesa))
+            if (!seCierra) { mesa.cerrarRecompensas(); runCurrent(); assertNull("ya lo leyó en la ventana", mesa.actionMessage.value) }
+            mesa.viewModelScope.cancel()
+            assertEquals(if (seCierra) listOf("Mesa 4: No se pudo canjear los puntos: Cambió") else emptyList(), leer(tablet.planoDeMesas()))
+        }
+    }
+
+    /** Codex r3 #4: el «no» de lo que tocó antes ya estaba en la mesa y el 409 abre la ventana encima: atrás nadie lo lee. Se dice al cerrarla. */
+    @Test fun `puntos - la ventana tapa el aviso que ya se decia - se lee al cerrarla`() = runTest {
+        for (seCierra in listOf(false, true)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(soloEnLinea.last())
+            tablet.sesion.avisos.dejar(AvisosDeMesa.Aviso("Mesa 4: No se pudo quitar el descuento: Ya no está", AvisosDeMesa.Tipo.RECHAZO, SUCURSAL, "o1"))
+            esperarHasta("decir el de antes") { mesa.actionMessage.value != null }
+            puerta.complete { throw HttpException(Response.error<Any>(409, """{"message":"Cambió","code":"LOYALTY_OFFER_CHANGED"}""".toResponseBody())) }
+            esperarHasta("abrir la ventana") { mesa.recompensasAbiertas.value && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true } }
+            runCurrent()
+            assertNull("detrás de la ventana no corre su tiempo", mesa.actionMessage.value)
+            if (!seCierra) { mesa.cerrarRecompensas(); assertEquals(listOf("Mesa 4: No se pudo quitar el descuento: Ya no está"), leer(mesa)) }
+            mesa.viewModelScope.cancel()
+            assertEquals(!seCierra, leer(tablet.planoDeMesas()).isEmpty())
+        }
+    }
+
+    /** Codex r2 #1: la cuenta cambió en otro aparato y el botón todavía estaba pintado. Sin la lectura de esta cuenta no hay oferta que canjear. */
+    @Test fun `puntos - sin la lectura de la cuenta no se manda nada`() = runTest {
+        soloEnLineaTarda()
+        val mesa = mesa4EnPantalla(sinRed = false, cuenta = conLupita)
+        esperarHasta("leer los puntos") { mesa.loyaltyFallo.value != null }
+        val antes = pedidas
+        mesa.releerRecompensas()
+        mesa.redeemPoints(100, 10.0)
+        esperarHasta("leer otra vez") { !mesa.isLoadingCheck.value }
+        runCurrent()
+        assertEquals(antes, pedidas)
+        mesa.viewModelScope.cancel()
+    }
+
+    /** Codex r1 #1: con la cuenta que enseñó la ventana. Si otra petición ya la cambió (el canje que se perdió), el SERVIDOR no canjea dos veces. */
+    @Test fun `puntos - manda la version de la cuenta que se leyo`() = runTest {
+        val mandado = io.mockk.slot<RedeemPointsRequest>()
+        val puerta = soloEnLineaTarda()
+        coEvery { tablet.api.redeemLoyaltyPoints(SUCURSAL, any(), capture(mandado)) } coAnswers { pedidas++; puerta.await()(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
+        val mesa = tocada(soloEnLinea.last())
+        puerta.complete {}
+        esperarHasta("canjear") { mesa.actionMessage.value != null }
+        assertEquals(conLupita.version, mandado.captured.expectedVersion)
+        mesa.viewModelScope.cancel()
+    }
+
+    /** Codex r1 #7: 408, 429 o el HTML de un intermediario no los contestó nuestra API: no es un «no». */
+    @Test fun `solo en linea - sale y contesta un intermediario - el plano dice que no se sabe`() = runTest {
+        val html = "text/html".toMediaType()
+        val json = "application/json".toMediaType()
+        for (a in soloEnLinea) for ((codigo, tipo) in listOf(408 to json, 429 to json, 403 to html)) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            mesa.viewModelScope.cancel()
+            puerta.complete { throw HttpException(Response.error<Any>(codigo, (if (tipo == html) "<html>" else "{}").toResponseBody(tipo))) }
+            acabo()
+            assertEquals("${a.que} $codigo", listOf("Mesa 4: $NO_SE_PUDO_CONFIRMAR"), leer(tablet.planoDeMesas()))
+        }
+    }
+
+    /** Codex r1, pregunta 2: lo que se tocó antes de salir puede bajar la cuenta. «Pagar» espera, como si no hubiera salido. */
+    @Test fun `solo en linea - vuelve a entrar con algo en camino - Pagar espera, y al terminar ya cobra`() = runTest {
+        for (a in soloEnLinea) {
+            val puerta = soloEnLineaTarda()
+            val mesa = tocada(a)
+            mesa.viewModelScope.cancel()
+            val otraVez = tablet.pantalla()
+            otraVez.loadCheck()
+            esperarHasta("leer otra vez") { otraVez.check.value != null && !otraVez.isLoadingCheck.value }
+            try {
+                assertFalse(a.que, otraVez.preparePagar())
+                assertEquals(a.que, CUENTA_SE_ACTUALIZA, otraVez.blockedNotice.value)
+                assertEquals(a.que, TableSession.Mode.ORDERING, tablet.sesion.current()?.mode)
+            } finally { puerta.complete {} } // el envío ya no se deja cancelar
+            esperarHasta("terminar ${a.que}") { mesa.viewModelScope.coroutineContext.job.children.none() }
+            assertTrue(a.que, otraVez.preparePagar())
+            otraVez.viewModelScope.cancel()
+        }
+    }
+
+    /** Codex r1 #6: con el PIN de un gerente y la respuesta perdida, el plano también dice de qué mesa habla. */
+    @Test fun `cortesia de un producto desde el plano - con PIN y sin respuesta - dice la mesa`() = runTest {
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val puerta = soloEnLineaTarda()
+        val plano = tablet.planoDeMesas()
+        plano.selectTable("m4")
+        plano.compItem(plano.selectedTable()!!, "i1", "Cumpleaños")
+        esperarHasta("mandar la cortesía") { pedidas == 1 }
+        plano.selectTable("m9")
+        puerta.complete { throw java.io.IOException("unexpected end of stream").apply { addSuppressed(com.avoqado.pos.core.data.network.EnviadoConAutorizacion) } }
+        esperarHasta("decirlo") { plano.actionMessage.value != null }
+        assertEquals("Mesa 4: $NO_SE_PUDO_CONFIRMAR", plano.actionMessage.value)
+        assertTrue(plano.actionEsAviso.value)
+        plano.viewModelScope.cancel()
+    }
+
+    /** Codex r2 #6: otra caja cobró la cuenta entre el toque y el envío, y ya no está en el plano: el aviso dice igual de qué mesa habla. */
+    @Test fun `cortesia de un producto desde el plano - la cuenta ya no esta en el plano - dice la mesa`() = runTest {
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val puerta = soloEnLineaTarda()
+        val plano = tablet.planoDeMesas()
+        plano.selectTable("m4")
+        val la4 = plano.selectedTable()!!
+        tablet.plano = planoConMesa4(*emptyArray())
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        plano.compItem(la4, "i1", "Cumpleaños")
+        esperarHasta("mandar la cortesía") { pedidas == 1 }
+        plano.viewModelScope.cancel()
+        puerta.complete { no("La cuenta ya está pagada") }
+        acabo()
+        assertEquals(listOf("Mesa 4: No se pudo dar de cortesía: La cuenta ya está pagada"), leer(tablet.planoDeMesas()))
+    }
+
+    /** La misma cortesía se da desde la hoja del plano, y de ahí también se sale (a «Cobrar», «Pedidos»…). */
+    @Test fun `cortesia de un producto desde el plano - sale del plano y al volver lo lee`() = runTest {
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val puerta = soloEnLineaTarda()
+        val plano = tablet.planoDeMesas()
+        plano.selectTable("m4")
+        plano.compItem(plano.selectedTable()!!, "i1", "Cumpleaños")
+        esperarHasta("mandar la cortesía") { pedidas == 1 }
+        plano.viewModelScope.cancel()
+        puerta.complete { no("Ya es cortesía") }
+        acabo()
+        assertEquals(listOf("Mesa 4: No se pudo dar de cortesía: Ya es cortesía"), leer(tablet.planoDeMesas()))
+    }
+
+    /** SAMSUNG, 27-dic: con el SERVIDOR colgado, el plano también tarda 30 s en releerse; el aviso no lo espera (salía a los 60 s del toque). */
+    @Test fun `cortesia de un producto desde el plano - cierra la hoja y el plano no contesta - lo dice sin esperarlo`() = runTest {
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val puerta = soloEnLineaTarda()
+        val plano = tablet.planoDeMesas()
+        plano.startPolling(); runCurrent()
+        plano.selectTable("m4")
+        plano.compItem(plano.selectedTable()!!, "i1", "Cumpleaños")
+        esperarHasta("mandar la cortesía") { pedidas == 1 }
+        plano.selectTable(null)
+        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        puerta.complete { throw java.net.SocketTimeoutException("timeout") }
+        esperarHasta("decirlo") { plano.actionMessage.value != null }
+        assertEquals("Mesa 4: $NO_SE_PUDO_CONFIRMAR", plano.actionMessage.value)
+        plano.viewModelScope.cancel()
     }
 
     /** Auditoría r6 #4: si la que cambió de lugar es la que recibe, el aviso nombraba a la que se iba a juntar. */
