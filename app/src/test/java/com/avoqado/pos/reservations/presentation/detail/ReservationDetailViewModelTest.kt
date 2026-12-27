@@ -451,7 +451,7 @@ class ReservationDetailViewModelTest {
             respuesta.complete(Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = "APPOINTMENT_TIME_CHANGED")))
             advanceUntilIdle()
 
-            val texto = if (alDia != null) "Lo del SERVIDOR." else "La reserva cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla."
+            val texto = if (alDia != null) "Lo del SERVIDOR." else "La cita cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla."
             io.mockk.verify(exactly = 1) { repo.dejarAviso("r1", ReservationRepository.Aviso(texto, sinRed = false, alDia)) }
         }
     }
