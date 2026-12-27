@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,10 +85,11 @@ fun CloseDrawerSheet(
      * informa (lo que cobraron sin red llegará después del corte); vacía si la lectura falló o no hay ninguna.
      */
     actividadDeOtrosAparatos: List<String> = emptyList(),
+    /** hz:1d0a1223:D1: lo contado pieza por pieza. «Caja» pone el suyo, que sobrevive a cerrar la hoja sin querer. */
+    cuenta: MutableState<ConteoDeEfectivo> = rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) },
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
-    // hz:1d0a1223:D1: contar pieza por pieza, opcional. Vive aquí para que «Editar», girar o un cierre que falla no pierdan lo contado.
-    var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
+    var conteo by cuenta
     var contando by rememberSaveable { mutableStateOf(false) }
     var noteText by rememberSaveable { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
@@ -95,19 +97,19 @@ fun CloseDrawerSheet(
     var fondoText by rememberSaveable { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
-    val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
-
-    val contadoValido = amountText.isNotBlank() && amountText.toDoubleOrNull() != null
+    // Funciones y no valores: el botón los lee AL TOCARLO; los de cuando se pintó pueden ir una cifra atrás (como en [OpenDrawerSheet]).
+    fun contadoCents(): Int? = amountText.toDoubleOrNull()?.let { (it * 100).roundToInt() }
     // Lo tecleado en el campo del fondo (`0` es válido: se retira todo). `fondoCents` es `null` con el interruptor apagado.
-    val fondoTecleado: Int? = CierreConFondo.fondoDeTexto(fondoText)
-    val fondoCents: Int? = if (conFondo) fondoTecleado else null
+    fun fondoTecleado(): Int? = CierreConFondo.fondoDeTexto(fondoText)
+    fun fondoCents(): Int? = if (conFondo) fondoTecleado() else null
 
     fun confirmar() {
         // Doble toque (visto en /full-testing 27-ago): el botón se apaga con [cerrando] y el ViewModel ignora un segundo cierre en
         // vuelo ([CashDrawerViewModel.closeSession]).
-        val note = noteText.ifBlank { null }
-        onConfirm(actualCents, note, fondoCents)
-        onClosed?.invoke(actualCents)
+        if (!CierreConFondo.puedeCerrar(contadoCents(), conFondo, fondoTecleado(), cerrando)) return
+        val contado = contadoCents() ?: return
+        onConfirm(contado, noteText.ifBlank { null }, fondoCents())
+        onClosed?.invoke(contado)
     }
 
     // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
@@ -238,7 +240,8 @@ fun CloseDrawerSheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { newValue ->
-                    if (newValue.isEmpty() || newValue.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                    // Nada que no quepa en centavos (son Int): lo que se ve es lo que se guarda.
+                    if (newValue.matches(Regex("^\\d*\\.?\\d{0,2}$")) && (newValue.toDoubleOrNull() ?: 0.0) * 100 <= Int.MAX_VALUE) {
                         amountText = newValue
                     }
                 },
@@ -250,7 +253,7 @@ fun CloseDrawerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
-            LlamadaAContar(conteo, actualCents.takeIf { contadoValido }, enabled = !cerrando) { contando = true }
+            LlamadaAContar(conteo, contadoCents(), enabled = !cerrando) { contando = true }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
@@ -264,10 +267,12 @@ fun CloseDrawerSheet(
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
 
-            if (fondoCents != null && contadoValido) {
+            val contado = contadoCents()
+            val fondo = fondoCents()
+            if (fondo != null && contado != null) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
-                    text = CierreConFondo.textoAntesDeCerrar(CuentaDelCierre(actualCents, fondoCents)),
+                    text = CierreConFondo.textoAntesDeCerrar(CuentaDelCierre(contado, fondo)),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -281,10 +286,10 @@ fun CloseDrawerSheet(
                     // Un «conteo» que es exactamente lo que acaba de retirar, o el efectivo
                     // cobrado del día, no se manda a ciegas: se pregunta UNA vez. Si insiste,
                     // se cierra con su número — es su conteo y su responsabilidad.
-                    val sospecha = ConteoSospechoso.evaluar(actualCents, retiros, efectivoCobradoCents, fondoCents)
+                    val sospecha = ConteoSospechoso.evaluar(contadoCents() ?: 0, retiros, efectivoCobradoCents, fondoCents())
                     if (sospecha != null) sospechaPendiente = sospecha else confirmar()
                 },
-                enabled = CierreConFondo.puedeCerrar(if (contadoValido) actualCents else null, conFondo, fondoTecleado, cerrando),
+                enabled = CierreConFondo.puedeCerrar(contadoCents(), conFondo, fondoTecleado(), cerrando),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Error,

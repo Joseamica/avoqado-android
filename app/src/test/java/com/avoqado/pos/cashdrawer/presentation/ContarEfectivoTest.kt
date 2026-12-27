@@ -215,4 +215,86 @@ class ContarEfectivoTest {
         campo(OTRO_IMPORTE).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Total contado").assertIsDisplayed()
     }
+
+    /** Codex r1 #1: quitarle el punto a un «12.00» pegado lo volvía 1200 billetes. */
+    @Test
+    fun `lo que no es una cantidad no cambia la que habia`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $500").performTextInput("4")
+        for (pegado in listOf("12.00", "-3", "10000", "abc", "1,5", "1 2")) {
+            campo("Billetes de $500").performTextReplacement(pegado)
+            rule.onNodeWithText("$2,000.00").assertIsDisplayed()
+        }
+        campo("Billetes de $500").performTextReplacement("")
+        rule.onNodeWithText("$0.00").assertIsDisplayed()
+    }
+
+    /** Codex r1 #2: la selección que llega tarde se llevaba la primera cifra de quien teclea rápido (16 quedaba en 6). */
+    @Test
+    fun `teclear en cuanto entra al campo no pierde la primera cifra`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        campo("Billetes de $100").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        campo("Billetes de $100").performTextInput("1")
+        rule.mainClock.advanceTimeBy(200)
+        campo("Billetes de $100").performTextInput("6")
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("$1,600.00").assertIsDisplayed()
+    }
+
+    /** Codex r1 #4: si no se sabe cuánto se cobró antes de abrir (sin red, o todavía preguntando), también se avisa. */
+    @Test
+    fun `al abrir sin saber lo ya cobrado, la cuenta pide solo el fondo`() {
+        rule.setContent { AvoqadoTheme { OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = null, revisando = true) } }
+        tocar(CONTAR_BILLETES)
+        assertTrue(hay("sólo el fondo con el que empieza la caja, sin lo que ya se cobró"))
+    }
+
+    /** Codex r1 #8: la última cifra y el toque en el mismo cuadro. Cerraba con el importe de cuando se pintó el botón. */
+    @Test
+    fun `cierra con lo que se ve aunque la ultima cifra llegue junto con el toque`() {
+        abrirCierre()
+        val campo = rule.onNodeWithText("Conteo real ($)")
+        campo.performTextInput("100")
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        campo.performTextInput("0")
+        tocar("Cerrar caja")
+        rule.mainClock.autoAdvance = true
+        rule.runOnIdle { assertEquals(listOf(100_000), cierres) }
+    }
+
+    /** Codex r1 #9: más de lo que cabe se guardaba como $21,474,836.47 sin decir nada. */
+    @Test
+    fun `un conteo que no cabe no entra al campo`() {
+        abrirCierre()
+        rule.onNodeWithText("Conteo real ($)").performTextInput("21474836.47")
+        rule.onNodeWithText("Conteo real ($)").performTextReplacement("21474836.48")
+        rule.onNodeWithText("Conteo real ($)").assertTextContains("21474836.47")
+    }
+
+    /** Desde un cobro: cerrar la hoja sin querer conserva lo contado; si la caja abrió, la siguiente vez empieza de cero. */
+    @Test
+    fun `desde un cobro lo contado sigue ahi solo si la caja no abrio`() {
+        val pidiendo = HojaDeAbrirCaja.Estado.Pidiendo(llave = "cobro", nombre = "Barra", revisando = false)
+        var estado by mutableStateOf<HojaDeAbrirCaja.Estado?>(pidiendo)
+        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(estado, onAbrir = { estado = null }, onCerrar = { estado = null }) } }
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $500")
+        tocar(USAR_ESTE_TOTAL)
+        atras()
+        rule.runOnIdle { assertEquals(null, estado); estado = pidiendo }
+        tocar("Seguir contando · $500.00")
+        tocar(USAR_ESTE_TOTAL)
+        tocar("Abrir caja")
+        rule.runOnIdle { assertEquals(null, estado); estado = pidiendo }
+        rule.waitForIdle()
+        assertTrue(hay(CONTAR_BILLETES))
+        assertFalse(hay("Seguir contando"))
+    }
 }

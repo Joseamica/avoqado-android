@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -179,6 +180,44 @@ class CerrarCajaSinInterrupcionTest {
 
     @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)
     @Test fun `girar el telefono mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = false)
+
+    /** hz:1d0a1223:D1, Codex r1 #3: tocar fuera de «Cerrar caja» después de contar obligaba a contar todo otra vez. */
+    @Test fun `lo contado pieza por pieza sigue ahi si la hoja se cierra sin querer y se olvida al salir de Caja`() {
+        fun tocar(texto: String) = rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        fun abrirCierre() {
+            hasta("salga el botón") { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+            botonCerrar().performSemanticsAction(SemanticsActions.OnClick)
+            esperar("Conteo real")
+        }
+        val vm = pantalla()
+        rule.caja(vm)
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        rule.onNodeWithContentDescription("Agregar uno: Billetes de $500").performSemanticsAction(SemanticsActions.OnClick)
+        tocar(USAR_ESTE_TOTAL)
+        rule.runOnIdle { vm.quitarHojaDeCierre() } // lo que llama tocar fuera, arrastrar o «atrás»
+        rule.waitForIdle()
+
+        abrirCierre()
+        rule.onNodeWithText("500.00").assertDoesNotExist() // el campo no se llena solo
+        tocar("Seguir contando · $500.00")
+        tocar(USAR_ESTE_TOTAL)
+        rule.onNodeWithText("500.00").assertExists()
+
+        rule.runOnIdle { vm.cajaSeVa(gira = true); assertEquals(50_000, vm.cuenta.value.totalCents) }
+        rule.runOnIdle { vm.cajaSeVa(gira = false); assertEquals("otra persona no hereda la cuenta", 0, vm.cuenta.value.totalCents) }
+    }
+
+    @Test fun `al cerrar la caja lo contado se olvida`() {
+        val vm = pantalla()
+        rule.caja(vm)
+        contar()
+        rule.runOnIdle { vm.cuenta.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo(otro = "123") }
+        botonCerrar().performSemanticsAction(SemanticsActions.OnClick)
+        contesta.countDown()
+        hasta("se cierre la caja") { vm.currentSession.value == null }
+        hasta("se olvide lo contado") { vm.cuenta.value.vacio }
+    }
 
     /**
      * hz:ae1ef5f1:D3: CAJERA cuenta $123, deja $23 de fondo y confirma con el SERVIDOR mudo → la hoja se va en el tope con el corte de

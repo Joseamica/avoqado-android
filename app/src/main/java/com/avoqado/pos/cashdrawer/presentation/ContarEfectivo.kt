@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,12 +88,15 @@ internal val ConteoSaver = Saver<ConteoDeEfectivo, ArrayList<String>>(
     restore = { ConteoDeEfectivo.recuperar(it) },
 )
 
+private val CANTIDAD = Regex("\\d{0,4}")
+
 /** Desde este ancho caben billetes y monedas lado a lado. */
 private val ANCHO_DE_DOS_COLUMNAS = 540.dp
 
 /**
  * Debajo del campo del total: el botón para contar pieza por pieza o, si el total del campo salió de ahí, lo contado y «Editar». Si la
- * cajera escribe otro total a mano, el resumen se va: nunca contradice al número. [totalCents] es null con el campo vacío.
+ * cajera escribe otro total a mano, el resumen se va: nunca contradice al número. Si la hoja se cerró con una cuenta hecha, el botón la
+ * ofrece y el campo sigue vacío. [totalCents] es null con el campo vacío.
  */
 @Composable
 internal fun LlamadaAContar(conteo: ConteoDeEfectivo, totalCents: Int?, enabled: Boolean, onContar: () -> Unit) {
@@ -117,7 +122,11 @@ internal fun LlamadaAContar(conteo: ConteoDeEfectivo, totalCents: Int?, enabled:
         ),
         modifier = Modifier.fillMaxWidth().padding(top = AvoqadoTheme.spacing.sm).heightIn(min = 48.dp),
     ) {
-        Text(text = CONTAR_BILLETES, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = if (conteo.vacio) CONTAR_BILLETES else "Seguir contando · ${ConteoSospechoso.pesos(conteo.totalCents)}",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -139,6 +148,7 @@ internal fun ColumnScope.ContarEfectivo(
     val foco = LocalFocusManager.current
     // Billetes, monedas y «Otro importe», en ese orden: el Enter de WINDOWS y el «Siguiente» del teclado van al que sigue.
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
+    val boton = remember { FocusRequester() }
     val esEscritorio = LocalEsEscritorio.current
     Column(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
         // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
@@ -172,7 +182,7 @@ internal fun ColumnScope.ContarEfectivo(
                 Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, onCambiar)
             }
             val otro: @Composable ColumnScope.() -> Unit = {
-                OtroImporte(conteo.otro, campos.last(), { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
+                OtroImporte(conteo.otro, campos.last(), boton, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
             }
             val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
             Column {
@@ -195,7 +205,7 @@ internal fun ColumnScope.ContarEfectivo(
             // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
             LaunchedEffect(Unit) { if (esEscritorio) campos.first().requestFocus() }
         }
-        BarraDelTotal(conteo.totalCents, onUsar)
+        BarraDelTotal(conteo.totalCents, boton, onUsar)
     }
 }
 
@@ -288,15 +298,22 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
     var enfocado by remember { mutableStateOf(false) }
     LaunchedEffect(enfocado) {
         if (!enfocado) return@LaunchedEffect
-        delay(50) // el toque que lo enfoca acomoda el cursor después; al final gana ésta
-        valor = valor.copy(selection = TextRange(0, valor.text.length)) // teclear corrige la cantidad en vez de agregarle cifras
+        // Teclear corrige la cantidad en vez de agregarle cifras. El toque que lo enfoca acomoda el cursor después, así que se repite;
+        // pero si ya empezó a teclear no se toca: seleccionaría su primera cifra y la siguiente la borraría (16 quedaba en 6).
+        val alEntrar = valor.text
+        valor = valor.copy(selection = TextRange(0, alEntrar.length))
+        delay(50)
+        if (valor.text == alEntrar) valor = valor.copy(selection = TextRange(0, alEntrar.length))
     }
     BasicTextField(
         value = valor,
         onValueChange = { nuevo ->
-            val limpio = nuevo.text.filter { it in '0'..'9' }.trimStart('0').take(4)
-            valor = if (limpio == nuevo.text) nuevo else TextFieldValue(limpio, TextRange(limpio.length))
-            onCambiar(limpio.toIntOrNull() ?: 0)
+            // Lo que no es una cantidad se ignora entero: quitarle el punto a un «12.00» pegado lo volvía 1200.
+            if (CANTIDAD.matches(nuevo.text)) {
+                val limpio = nuevo.text.trimStart('0')
+                valor = if (limpio == nuevo.text) nuevo else TextFieldValue(limpio, TextRange(limpio.length))
+                onCambiar(limpio.toIntOrNull() ?: 0)
+            }
         },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -312,7 +329,7 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
 }
 
 @Composable
-private fun OtroImporte(texto: String, foco: FocusRequester, onCambiar: (String) -> Unit, onListo: () -> Unit) {
+private fun OtroImporte(texto: String, foco: FocusRequester, siguiente: FocusRequester, onCambiar: (String) -> Unit, onListo: () -> Unit) {
     var enfocado by remember { mutableStateOf(false) }
     Encabezado(OTRO_IMPORTE)
     Row(
@@ -335,6 +352,8 @@ private fun OtroImporte(texto: String, foco: FocusRequester, onCambiar: (String)
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(foco)
+                // En dos columnas, Tab regresaría a las monedas y nunca llegaría al botón.
+                .focusProperties { next = siguiente }
                 .onFocusChanged { enfocado = it.isFocused }
                 .semantics { contentDescription = OTRO_IMPORTE },
             decorationBox = { campo -> EnElCampo(enfocado, "Bolsas o moneda de $100".takeIf { texto.isEmpty() }, Alignment.CenterStart, campo) },
@@ -362,12 +381,14 @@ private fun EnElCampo(enfocado: Boolean, ejemplo: String?, alineado: Alignment, 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BarraDelTotal(totalCents: Int, onUsar: () -> Unit) {
+private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> Unit) {
     val spacing = AvoqadoTheme.spacing
     val fondo = MaterialTheme.colorScheme.inverseSurface
     val tinta = MaterialTheme.colorScheme.inverseOnSurface
-    Row(
+    // Si no caben lado a lado (letra grande en un teléfono), el botón pasa abajo: el total nunca se corta.
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.lg)
@@ -375,30 +396,24 @@ private fun BarraDelTotal(totalCents: Int, onUsar: () -> Unit) {
             .clip(RoundedCornerShape(24.dp))
             .background(fondo)
             .padding(start = spacing.xl, end = spacing.md, top = spacing.md, bottom = spacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.md),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(spacing.sm),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.align(Alignment.CenterVertically).padding(end = spacing.md)) {
             Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
-            // Con letra grande en un teléfono el total no cabría junto al botón: se achica antes que partirse en dos renglones.
-            val total = ConteoSospechoso.pesos(totalCents)
-            var escala by remember(total.length) { mutableStateOf(1f) }
             Text(
-                text = total,
+                text = ConteoSospechoso.pesos(totalCents),
                 style = MaterialTheme.typography.displaySmall,
-                fontSize = MaterialTheme.typography.displaySmall.fontSize * escala,
                 fontWeight = FontWeight.Bold,
                 color = tinta,
                 maxLines = 1,
-                softWrap = false,
-                onTextLayout = { if (it.didOverflowWidth && escala > 0.5f) escala -= 0.05f },
             )
         }
         Button(
             onClick = onUsar,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = tinta, contentColor = fondo),
-            modifier = Modifier.heightIn(min = 48.dp),
+            modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).focusRequester(foco),
         ) {
             Text(USAR_ESTE_TOTAL, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         }

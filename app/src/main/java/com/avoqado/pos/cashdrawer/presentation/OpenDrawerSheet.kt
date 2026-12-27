@@ -20,6 +20,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +57,14 @@ fun OpenDrawerSheet(
     titulo: String = "Abrir caja",
     abriendo: Boolean = false,
     error: String? = null,
+    /** hz:1d0a1223:D1: lo contado pieza por pieza (ver [CloseDrawerSheet]). */
+    cuenta: MutableState<ConteoDeEfectivo> = rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) },
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
     // null = todavía no es un importe. Función y no valor: el botón lo lee AL TOCARLO; el de cuando se pintó puede ir una cifra atrás.
     fun fondoCents(): Int? = amountText.toDoubleOrNull()?.let { (it * 100).roundToInt() } // Codex 3ª: toInt() truncaba centavos al abrir
 
-    // hz:1d0a1223:D1: contar el fondo pieza por pieza, opcional (ver [CloseDrawerSheet]).
-    var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
+    var conteo by cuenta
     var contando by rememberSaveable { mutableStateOf(false) }
 
     val abriendoAhora by rememberUpdatedState(abriendo)
@@ -83,7 +85,8 @@ fun OpenDrawerSheet(
                 // Lo ya cobrado se suma solo: contarlo también aquí firmaría un faltante que no existe.
                 instruccion = antes?.takeIf { it.cents > 0 }
                     ?.let { "Cuenta sólo el fondo, sin los ${ConteoSospechoso.pesos(it.cents)} que ya se cobraron." }
-                    ?: "Cuenta el efectivo con el que empieza la caja.",
+                    // También mientras se pregunta o si no contestaron: no se sabe si hubo ventas antes.
+                    ?: "Cuenta sólo el fondo con el que empieza la caja, sin lo que ya se cobró hoy.",
                 onCambiar = { cambio -> conteo = cambio(conteo) },
                 onVolver = { contando = false },
                 onUsar = {

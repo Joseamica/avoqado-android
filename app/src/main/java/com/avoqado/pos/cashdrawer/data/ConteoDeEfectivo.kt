@@ -39,7 +39,7 @@ data class ConteoDeEfectivo(
         return copy(piezas = if (n == 0) piezas - pieza else piezas + (pieza to n))
     }
 
-    /** Lo que no es un importe se ignora, como en los otros campos de la caja: «250,5» no se vuelve $2,505. */
+    /** Lo que no es un importe se ignora, como en los otros campos de la caja: pegar «250,5» no se vuelve $2,505. La coma tecleada no entra: aquí separa miles. */
     fun conOtro(texto: String): ConteoDeEfectivo = if (IMPORTE.matches(texto)) copy(otro = texto) else this
 
     val otroCents: Int get() = otro.toBigDecimalOrNull()?.movePointRight(2)?.toInt() ?: 0
