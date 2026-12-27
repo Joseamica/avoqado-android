@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -482,5 +485,55 @@ class PaqueteAlInscribirTest {
         compose.waitForIdle()
         assertEquals(1, pedidas.size)
         seLee("Ana3 G. ya estaba en esta clase")
+    }
+
+    private fun yaEstaba() {
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase, con su paquete «8 clases».", aMano = false))
+        soloInscribir()
+    }
+    private fun centroDe(texto: String) = compose.onNodeWithText(texto).fetchSemanticsNode().boundsInWindow.center
+
+    /** El dedo se quedó puesto desde que el botón estaba en gris: soltarlo ya encendido no aparta otro lugar. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 soltar un dedo que empezo en gris no aparta otro lugar`() {
+        yaEstaba()
+        val otro = centroDe("Agregar otro lugar")
+        compose.onNode(isDialog()).performTouchInput { down(otro) }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNode(isDialog()).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.onNode(isDialog()).performTouchInput { click(otro) } // con calma, sí
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** Los toques de la ráfaga que caen junto al botón, en el margen de la tarjeta o afuera, también cuentan. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 una rafaga junto al boton que acaba en el no aparta otro lugar`() {
+        yaEstaba()
+        val otro = compose.onNodeWithText("Agregar otro lugar").fetchSemanticsNode().boundsInWindow
+        for (junto in listOf(Offset(otro.right + 8f, otro.center.y), Offset(otro.center.x, otro.bottom + 120f))) {
+            repeat(6) {
+                compose.onNode(isDialog()).performTouchInput { click(junto) }
+                compose.mainClock.advanceTimeBy(300)
+            }
+            compose.onNode(isDialog()).performTouchInput { click(otro.center) }
+            compose.waitForIdle()
+            assertEquals(1, pedidas.size)
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 la equis tampoco toma los toques que ya venian`() {
+        yaEstaba()
+        val equis = compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInWindow.center
+        repeat(5) {
+            compose.onNode(isDialog()).performTouchInput { click(equis) }
+            compose.mainClock.advanceTimeBy(350)
+        }
+        seLee("Ana G. ya estaba en esta clase")
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        noSeLee("Ana G. ya estaba en esta clase")
     }
 }

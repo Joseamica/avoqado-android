@@ -77,6 +77,8 @@ import kotlinx.coroutines.ensureActive
  *
  * Prefer this over Material3 [androidx.compose.material3.AlertDialog] — it enforces
  * brand consistency across the app.
+ *
+ * @param enLaVentana para oír (o tragarse) los toques de la ventana entera: la tarjeta con su ✕ y, salvo en WINDOWS, también lo de afuera.
  */
 @Composable
 fun AvoqadoDialog(
@@ -87,6 +89,7 @@ fun AvoqadoDialog(
     dismissOnClickOutside: Boolean = true,
     actionButton: (@Composable () -> Unit)? = null,
     centerTitle: Boolean = false,
+    enLaVentana: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     BarreraDeAtajos()
@@ -114,7 +117,7 @@ fun AvoqadoDialog(
         var libreAbajo by remember { mutableIntStateOf(0) }
         val tapado = maxOf(WindowInsets.ime.getBottom(LocalDensity.current), if (tecladoAtras > 0) tecladoAtras - libreAbajo else 0)
         Box(
-            modifier = if (!aPantallaCompleta) Modifier else Modifier.fillMaxSize().onGloballyPositioned {
+            modifier = if (!aPantallaCompleta) enLaVentana else enLaVentana.fillMaxSize().onGloballyPositioned {
                 val atras = pantallaDeAtras.rootView
                 libreAbajo = arribaEnLaPantalla(atras) + atras.height - arribaEnLaPantalla(ventana) - (it.positionInRoot().y.roundToInt() + it.size.height)
             },
