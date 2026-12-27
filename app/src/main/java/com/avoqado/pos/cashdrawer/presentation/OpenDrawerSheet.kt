@@ -38,6 +38,7 @@ import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.sinElSegundoToque
 import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -70,15 +71,18 @@ fun OpenDrawerSheet(
 
     val abriendoAhora by rememberUpdatedState(abriendo)
     val contandoAhora by rememberUpdatedState(contando)
-    val quitar = { if (contandoAhora) contando = false else onDismiss() }
-    // De regreso de contar, estos botones y la X salen donde estaba «Usar este total»: el segundo toque de un doble toque no los contesta.
-    var usos by remember { mutableIntStateOf(0) }
-    val sinRebote = yaSePudoLeer(usos) || usos == 0
+    // De regreso de contar, la hoja sale donde estaba «Usar este total» (o la flecha, o Esc): el segundo toque de un doble toque no contesta
+    // nada de ella, ni la cierra. Botón por botón no alcanzaba: apagaba «Dejar fondo para mañana» (Codex r6 #1).
+    var regresos by remember { mutableIntStateOf(0) }
+    val sinRebote = yaSePudoLeer(regresos) || regresos == 0
+    val sinReboteAhora by rememberUpdatedState(sinRebote)
+    fun regresar() { contando = false; regresos++ }
+    val quitar = { if (contandoAhora) regresar() else if (sinReboteAhora) onDismiss() }
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
         // Mientras abre no se esconde (atrás, Esc, arrastrar, tocar fuera ni la X de Windows): quedaba invisible encima del cobro, se
         // tragaba los toques y, si fallaba, nadie veía el error (hz:7bbc2870:D1). Igual que [PayInOutSheet].
-        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(abriendoAhora || contandoAhora || !conteo.vacio) },
+        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(abriendoAhora || contandoAhora || !conteo.vacio || !sinReboteAhora) },
         conXPropia = abriendo || contando,
         xApagada = !sinRebote,
         alAtras = quitar,
@@ -92,11 +96,10 @@ fun OpenDrawerSheet(
                     // También mientras se pregunta o si no contestaron: no se sabe si hubo ventas antes.
                     ?: "Cuenta sólo el fondo con el que empieza la caja, sin lo que ya se cobró hoy.",
                 onCambiar = { cambio -> conteo = cambio(conteo) },
-                onVolver = { contando = false },
+                onVolver = ::regresar,
                 onUsar = {
                     amountText = conteo.textoDelCampo
-                    contando = false
-                    usos++
+                    regresar()
                 },
             )
             return@AvoqadoModalBottomSheet
@@ -108,6 +111,7 @@ fun OpenDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                .sinElSegundoToque(sinRebote)
                 // Al deslizarse, la rueda del mouse bajaría la hoja sin «soltarla»: mientras abre no le llega, como en [CloseDrawerSheet].
                 .then(if (abriendo || !conteo.vacio) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Abrir caja» sigue al alcance con los renglones de lo ya cobrado, como en «Cerrar caja».

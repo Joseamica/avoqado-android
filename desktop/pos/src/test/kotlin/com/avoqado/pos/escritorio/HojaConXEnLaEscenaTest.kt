@@ -26,6 +26,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -492,6 +493,7 @@ class HojaConXEnLaEscenaTest {
         onNodeWithContentDescription("Billetes de $100").performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertEquals(0, salidas, "Esc regresa a «Cerrar caja»")
+        mainClock.advanceTimeBy(700)
         val titulo = onNodeWithText("Conteo real ($)")
         val alto = titulo.getUnclippedBoundsInRoot().top
 
@@ -589,6 +591,15 @@ class HojaConXEnLaEscenaTest {
         campo.performKeyInput { pressKey(Key.Backspace) }
         campo.performTextInput("7")
         hay(17)
+        // Codex r6 #4: con el cursor ya en medio, el clic ahí mismo no avisaba y no lo movía.
+        campo.performKeyInput { pressKey(Key.DirectionLeft) }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        campo.performClick()
+        waitForIdle()
+        campo.performKeyInput { pressKey(Key.Backspace) }
+        campo.performTextInput("5")
+        hay(15)
         con(4) // al volver con el teclado se sigue desde el final: borrar quita la última cifra
         onNodeWithContentDescription("Billetes de $200").performClick()
         waitForIdle()
@@ -634,6 +645,93 @@ class HojaConXEnLaEscenaTest {
         mas.performClick()
         mainClock.advanceTimeBy(100)
         assertEquals(1, conteo.value.cantidad(doscientos))
+    }
+
+    /** Codex r6 #2: al entrar, el clic en otro campo se perdía y lo tecleado caía en el de $1,000. */
+    @Test
+    fun `al entrar a contar el clic en un campo si lo elige`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        mainClock.autoAdvance = false
+        contador(conteo)
+        mainClock.advanceTimeBy(350)
+        onNodeWithContentDescription("Billetes de $100").performClick()
+        mainClock.advanceTimeBy(300)
+        onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
+        mainClock.advanceTimeBy(100)
+        assertEquals(40_000, conteo.value.totalCents)
+    }
+
+    /** Codex r6 #3: al salir el teclado en pantalla de WINDOWS en una ventana baja, el campo activo se iba con lo que se desliza. */
+    @Test
+    fun `el campo activo sigue a la vista cuando el teclado deja muy poco alto`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        val alto = mutableStateOf(360)
+        val caso = mutableStateOf("")
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                    androidx.compose.foundation.layout.Column(Modifier.height(alto.value.dp)) {
+                        androidx.compose.runtime.key(caso.value) {
+                            ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
+                        }
+                    }
+                }
+            }
+        }
+        for ((antes, despues) in listOf(360 to 100, 352 to 92, 600 to 100)) for (cual in listOf("Billetes de $200", "Otro importe")) {
+            alto.value = antes
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            caso.value = "$cual $antes a $despues" // una pantalla nueva cada vez
+            waitForIdle()
+            mainClock.advanceTimeBy(700)
+            val campo = onNodeWithContentDescription(cual)
+            campo.performScrollTo().performClick()
+            waitForIdle()
+            alto.value = despues
+            waitForIdle()
+            fun aLaVista(cuando: String) = campo.getUnclippedBoundsInRoot().let { assertTrue(it.top.value >= 0f && it.bottom.value <= despues, "${caso.value}, $cuando: $it") }
+            aLaVista("al salir el teclado")
+            campo.assertIsFocused().performTextInput("4")
+            waitForIdle()
+            aLaVista("al teclear")
+        }
+    }
+
+    /** Codex r6 #1: el segundo clic de «Usar este total» apagaba el fondo para mañana, y con él el aviso de conteo sospechoso. */
+    @Test
+    fun `el segundo clic de Usar este total o de Esc no cambia nada de la hoja`() = runDesktopComposeUiTest(1280, 800) {
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ },
+                        preferencias = com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre(prendido = true, fondoCents = 50_000),
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performClick()
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        onNodeWithContentDescription("Agregar uno: Billetes de $500").performClick()
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithText("Usar este total").performClick()
+        mainClock.advanceTimeBy(150)
+        onNode(androidx.compose.ui.test.isToggleable()).assertIsOn().performClick()
+        mainClock.advanceTimeBy(700)
+        onNode(androidx.compose.ui.test.isToggleable()).assertIsOn()
+        onNodeWithText("Editar").performClick()
+        mainClock.advanceTimeBy(1_000)
+        val campo = onNodeWithContentDescription("Billetes de $1,000")
+        campo.performKeyInput { pressKey(Key.Escape) }
+        mainClock.advanceTimeBy(150)
+        onNodeWithText("Conteo real ($)").performKeyInput { pressKey(Key.Escape) }
+        mainClock.advanceTimeBy(700)
+        assertEquals(0, salidas, "el segundo Esc tiró lo contado")
+        onNodeWithText("Conteo real ($)").assertExists()
     }
 
     /** Codex r5 #5: en una ventana baja el segundo clic de «Usar este total» caía en la X y tiraba lo contado. */

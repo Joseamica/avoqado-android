@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -78,7 +82,7 @@ import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
-import com.avoqado.pos.designsystem.components.sinElSegundoToque
+import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -157,8 +161,12 @@ internal fun ColumnScope.ContarEfectivo(
     val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
     val boton = remember { FocusRequester() }
     val esEscritorio = LocalEsEscritorio.current
-    // Al entrar, el segundo toque de «Contar billetes y monedas» caía en un «+» y sumaba un billete.
-    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth().sinElSegundoToque()) {
+    // Al entrar, el segundo toque de «Contar billetes y monedas» caía en un «+» y sumaba un billete: los botones esperan medio segundo. Los
+    // campos no: el clic se perdía y lo tecleado caía en el campo que ya estaba activo (Codex r6 #2).
+    val ya by rememberUpdatedState(yaSePudoLeer(Unit))
+    val conBoton: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit = { if (ya) onCambiar(it) }
+    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth()) {
+        val alto = maxHeight
         // 🔴 El árbol es siempre el mismo; sólo cambian medidas. Mover el deslizamiento de lugar según el alto rearma la pantalla cuando se abre
         // el teclado, con un campo activo adentro, y tocar otro campo cerraba la app (visto en una tableta de 8").
         // En una ventana tan baja que el total no deja ver la lista, se desliza todo junto.
@@ -172,7 +180,7 @@ internal fun ColumnScope.ContarEfectivo(
                 // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
                 val aire = if (esEscritorio) spacing.md else 0.dp
                 Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
+                    IconButton(onClick = { if (ya) onVolver() }, modifier = Modifier.align(Alignment.CenterStart)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
                     }
                     Text(
@@ -188,13 +196,13 @@ internal fun ColumnScope.ContarEfectivo(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
                 ) {
                     val billetes: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, onCambiar)
+                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, alto, conBoton, onCambiar)
                     }
                     val monedas: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, onCambiar)
+                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, alto, conBoton, onCambiar)
                     }
                     val otro: @Composable ColumnScope.() -> Unit = {
-                        OtroImporte(conteo.otro, campos.last(), boton, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
+                        OtroImporte(conteo.otro, campos.last(), boton, alto, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
                     }
                     val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
                     Column {
@@ -221,7 +229,7 @@ internal fun ColumnScope.ContarEfectivo(
                     }
                 }
             }
-            BarraDelTotal(conteo.totalCents, boton, onUsar)
+            BarraDelTotal(conteo.totalCents, boton) { if (ya) onUsar() }
         }
     }
 }
@@ -244,6 +252,8 @@ private fun Renglones(
     piezas: List<PiezaDeEfectivo>,
     conteo: ConteoDeEfectivo,
     campos: List<FocusRequester>,
+    alto: Dp,
+    conBoton: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
     onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
 ) {
     Encabezado(titulo)
@@ -263,16 +273,17 @@ private fun Renglones(
                 modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { onCambiar { it.con(pieza, it.cantidad(pieza) - 1) } }
+                BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { conBoton { it.con(pieza, it.cantidad(pieza) - 1) } }
                 CampoDeCantidad(
                     cantidad = n,
                     nombre = nombre,
+                    alto = alto,
                     modifier = Modifier
                         .width(54.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) // cuatro cifras caben también con letra grande
                         .focusRequester(campos[pieza.ordinal])
                         .focusProperties { next = campos[pieza.ordinal + 1] },
                 ) { nueva -> onCambiar { it.con(pieza, nueva) } }
-                BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { onCambiar { it.con(pieza, it.cantidad(pieza) + 1) } }
+                BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { conBoton { it.con(pieza, it.cantidad(pieza) + 1) } }
             }
             Text(
                 text = if (n == 0) "" else enCorto(pieza.cents * n),
@@ -309,6 +320,20 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
     }
 }
 
+/** Al abrirse el teclado queda menos alto y, en una ventana baja, el campo activo se iba con lo que se desliza: se vuelve a enseñar. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.aLaVista(alto: Dp, enfocado: Boolean): Modifier {
+    val este = remember { BringIntoViewRequester() }
+    LaunchedEffect(alto, enfocado) {
+        if (enfocado) {
+            withFrameNanos { }
+            este.bringIntoView()
+        }
+    }
+    return bringIntoViewRequester(este)
+}
+
 /**
  * Un campo de texto común, a propósito: lo que se ve es lo que hay. 🔴 No le pongas «lo primero que tecleas reemplaza la cantidad»: se
  * intentó de tres formas (hz:1d0a1223:D1) y cada una guardaba otro número con quien teclea rápido, pega o corrige con el teclado.
@@ -316,7 +341,7 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
  * el 1 (visto en una tableta, también con el campo ya activo y el teclado escondido).
  */
 @Composable
-private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, onCambiar: (Int) -> Unit) {
+private fun CampoDeCantidad(cantidad: Int, nombre: String, alto: Dp, modifier: Modifier, onCambiar: (Int) -> Unit) {
     fun alFinal(n: Int) = (if (n == 0) "" else n.toString()).let { TextFieldValue(it, TextRange(it.length)) }
     var valor by remember { mutableStateOf(alFinal(cantidad)) }
     if ((valor.text.toIntOrNull() ?: 0) != cantidad) valor = alFinal(cantidad) // cambió con «+» o «−»
@@ -342,8 +367,14 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
         modifier = modifier
+            .aLaVista(alto, enfocado)
             .pointerInput(Unit) {
-                awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) conToque = true }
+                awaitPointerEventScope {
+                    while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) {
+                        conToque = true
+                        valor = valor.copy(selection = TextRange(valor.text.length)) // aunque toque donde ya estaba el cursor, que no avisa
+                    }
+                }
             }
             .onPreviewKeyEvent { conToque = false; false }
             .onFocusChanged {
@@ -356,7 +387,7 @@ private fun CampoDeCantidad(cantidad: Int, nombre: String, modifier: Modifier, o
 }
 
 @Composable
-private fun OtroImporte(texto: String, foco: FocusRequester, siguiente: FocusRequester, onCambiar: (String) -> Unit, onListo: () -> Unit) {
+private fun OtroImporte(texto: String, foco: FocusRequester, siguiente: FocusRequester, alto: Dp, onCambiar: (String) -> Unit, onListo: () -> Unit) {
     var enfocado by remember { mutableStateOf(false) }
     Encabezado(OTRO_IMPORTE)
     Row(
@@ -378,6 +409,7 @@ private fun OtroImporte(texto: String, foco: FocusRequester, siguiente: FocusReq
             keyboardActions = KeyboardActions(onDone = { onListo() }),
             modifier = Modifier
                 .weight(1f)
+                .aLaVista(alto, enfocado)
                 .focusRequester(foco)
                 // En dos columnas, Tab regresaría a las monedas y nunca llegaría al botón.
                 .focusProperties { next = siguiente }

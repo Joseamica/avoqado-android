@@ -61,7 +61,7 @@ class ContarEfectivoTest {
 
     private fun tocar(texto: String) {
         rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        if (texto == USAR_ESTE_TOTAL || texto == "Cerrar caja") rule.mainClock.advanceTimeBy(700) // medio segundo sin contestar (doble toque)
+        if (texto in listOf(CONTAR_BILLETES, "Editar", USAR_ESTE_TOTAL, "Cerrar caja")) rule.mainClock.advanceTimeBy(700) // medio segundo sin contestar (doble toque)
     }
     private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
     private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
@@ -69,6 +69,7 @@ class ContarEfectivoTest {
     private fun atras() {
         rule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(700)
     }
 
     @Test

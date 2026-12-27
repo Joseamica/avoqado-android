@@ -32,13 +32,13 @@ internal fun yaSePudoLeer(loQueSeVe: Any): Boolean {
     return ya
 }
 
-/** Una pantalla con muchos botones que toma el lugar de otra: el primer medio segundo no oye toques (ver [yaSePudoLeer]). El teclado sí. */
+/** Una hoja entera que acaba de aparecer: no oye toques hasta que [ya] (ver [yaSePudoLeer]). El teclado sí. */
 @Composable
-internal fun Modifier.sinElSegundoToque(): Modifier {
-    val ya by rememberUpdatedState(yaSePudoLeer(Unit))
+internal fun Modifier.sinElSegundoToque(ya: Boolean): Modifier {
+    val yaAhora by rememberUpdatedState(ya)
     return pointerInput(Unit) {
         awaitPointerEventScope {
-            while (!ya) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (!ya) it.consume() }
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (!yaAhora) it.consume() }
         }
     }
 }
