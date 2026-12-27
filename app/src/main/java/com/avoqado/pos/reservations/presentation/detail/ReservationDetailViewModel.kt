@@ -105,13 +105,14 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.yaLaMovieron.collect { (id, e) -> if (id == reservationId) _state.update { it.conLaMasNueva(e.comoEsta(it.reservation)) } }
         }
-        // Codex A4 #6: el aviso de una hoja que se cerró a media escritura llega sin volver a pedir la reserva (la API pudo
-        // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
+        // Codex A4 #6: el aviso de una hoja que se cerró a media escritura no espera ninguna lectura (la API pudo estar colgada). Luego se
+        // repasa, con el cliente de reservas para no prender «Sin conexión» en la caja: su cuenta pudo cobrarse sin mover la fecha.
         viewModelScope.launch {
             repository.avisosDeHojas.collect { id ->
                 if (id != reservationId || cerrado) return@collect // el que dejó esta misma hoja es para la ficha
                 val aviso = repository.tomarAviso(id)
                 _state.update { it.conAviso(aviso) }
+                launch { repasar() }
             }
         }
     }

@@ -203,7 +203,7 @@ class PreguntaDelAnticipoPanelTest {
         ficha(r)
         estado.update { it.copy(capability = todo.copy(canCancel = false)) }
         rule.waitForIdle()
-        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas").assertExists()
+        rule.onNodeWithText("$yaTiene: cobra lo que falta en Más › Cuentas y contesta aquí qué pasó").assertExists()
         rule.onNodeWithText(SI_LE_COBRARON_TODO).assertExists()
         // Se deshizo y se marcó otra vez: es otra cuenta.
         ficha(r.copy(depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o2", "RES-78"))))

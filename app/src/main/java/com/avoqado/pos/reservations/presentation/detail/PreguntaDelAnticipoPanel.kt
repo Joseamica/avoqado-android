@@ -169,7 +169,7 @@ internal fun PreguntaDelAnticipoPanel(
                 "Su cuenta ${cuenta.orderNumber} se abrió sin descontar el ${r.palabra}." + when {
                     state.noSeDeshace == cuenta.id -> " Ya tiene un pago y su llegada ya no se puede deshacer" + listOfNotNull(
                         r.unpaidOrder?.takeIf { it.id == cuenta.id }?.let { "cobra lo que falta ${dondeSeCobra(it.isTableOrder, conMesas)}" },
-                        "contesta «${RespuestaDelAnticipo.TODO.texto}»".takeIf { RespuestaDelAnticipo.TODO in posibles },
+                        "contesta aquí qué pasó".takeIf { posibles.isNotEmpty() },
                     ).joinToString(" y ").let { if (it.isEmpty()) "" else ": $it" }
                     state.canUndoCheckIn -> " Si todavía no le cobras, toca «$DESHACER_LLEGADA» y vuelve a marcarla"
                     else -> ""

@@ -953,6 +953,7 @@ class ReservationDetailViewModelTest {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchOne("r1") } returns Result.success(r)
+        coEvery { repo.releer("r1") } returns Result.success(r)
         return repo
     }
 
