@@ -378,7 +378,7 @@ class DecidirElDepositoTest {
         )
         acciones.forEachIndexed { i, accion ->
             val vm = abrir(viva)
-            coEvery { api.get("r1", any(), any()) } returns Result.success(viva.copy(startsAt = lasDoce, updatedAt = "2026-04-29T16:05:00.000Z"))
+            coEvery { api.releer("r1") } returns Result.success(viva.copy(startsAt = lasDoce, updatedAt = "2026-04-29T16:05:00.000Z"))
             accion(vm)
             vm.dice(cambio)
             assertFalse("en rojo, como los demás rechazos", vm.state.value.errorSinRed)

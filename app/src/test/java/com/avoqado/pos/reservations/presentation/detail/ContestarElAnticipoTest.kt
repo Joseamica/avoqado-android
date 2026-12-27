@@ -320,12 +320,14 @@ class ContestarElAnticipoTest {
         val (lenta, tarda) = sePuede(Result.failure(SocketTimeoutException("timeout")))
         assertFalse(lenta)
         assertEquals("El servidor tardó demasiado en responder. Inténtalo de nuevo.", tarda.error)
-        coVerify(exactly = 6) { api.releer("r1") }
+        // Su liga venció, y el pago todavía puede confirmarse.
+        assertFalse(sePuede(Result.success(pagada), abrir(porPagar.copy(depositStatus = DepositStatus.EXPIRED))).first)
+        coVerify(exactly = 7) { api.releer("r1") }
 
-        for (otro in DepositStatus.entries - DepositStatus.PENDING + null) {
+        for (otro in DepositStatus.entries - DepositStatus.PENDING - DepositStatus.EXPIRED + null) {
             assertTrue("$otro", abrir(porPagar.copy(depositStatus = otro)).sePuedeCobrar(debe))
         }
-        coVerify(exactly = 6) { api.releer("r1") }
+        coVerify(exactly = 7) { api.releer("r1") }
     }
 
     /** La lectura cortada llega como una falla cualquiera: al volver a la ficha saldría un aviso de algo que nadie espera. */

@@ -136,9 +136,9 @@ class CancelarConDepositoTest {
 
     private val repo by lazy { ReservationRepository(api, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red) }
     private var giro: String? = null
-    private fun modelo() = ReservationDetailViewModel(
+    private fun modelo(horaDeLaFicha: String? = null) = ReservationDetailViewModel(
         repo, { todo }, mockk<SecureStorage>(relaxed = true) { every { venueType } answers { giro } }, mockk(relaxed = true), mockk(relaxed = true),
-        mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+        mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1", "startsAt" to horaDeLaFicha)), red, mockk(),
     )
 
     private fun pintarLaHoja(): ReservationDetailViewModel {
@@ -146,10 +146,12 @@ class CancelarConDepositoTest {
         val vm = modelo()
         rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet({ abierta = false }, VenueDateTimeFormatter(reloj), vm) } }
         rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
         return vm
     }
 
     private fun confirmar() {
+        rule.mainClock.advanceTimeBy(1_100)
         boton(CONFIRMAR).performClick()
         rule.waitForIdle()
     }
@@ -231,12 +233,12 @@ class CancelarConDepositoTest {
     private val ANTES_DE_CANCELAR = "La cita cambió de hora. Revísala antes de cancelarla."
 
     /** Como en la app: la ficha, con su propio modelo y el mismo repositorio, y la hoja encima. */
-    private fun hojaSobreLaFicha(r: Reservation, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }) {
+    private fun hojaSobreLaFicha(r: Reservation, leida: Reservation = r, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }) {
         coEvery { api.get("r1", any(), any()) } returns Result.success(r)
-        coEvery { api.releer("r1") } returns Result.success(r)
+        coEvery { api.releer("r1") } returns Result.success(leida)
         coEvery { api.cancel("r1", capture(mandados), any()) } coAnswers { contesta() }
         val deLaFicha = modelo()
-        val deLaHoja = modelo()
+        val deLaHoja = modelo(r.startsAt)
         rule.setContent {
             AvoqadoTheme {
                 if (abierta) CancelReservationSheet({ abierta = false; cierres++ }, VenueDateTimeFormatter(reloj), deLaHoja)
@@ -244,7 +246,7 @@ class CancelarConDepositoTest {
             }
         }
         rule.waitForIdle()
-        assertEquals("la primera lectura no la cierra", true, abierta)
+        assertEquals("la primera lectura sólo la cierra si ya era otra hora", leida.startsAt == r.startsAt, abierta)
     }
     private var cierres = 0
 
@@ -278,21 +280,48 @@ class CancelarConDepositoTest {
 
     @Test fun `P1 al confirmar le dicen que cambio de hora - se cierra, no se repite sola y la ficha lo dice`() {
         hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
-        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
+        // La lectura general puede tardar 30 s: el aviso y la hora nueva salen juntos sin esperarla.
+        coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
+        coEvery { api.releer("r1") } returns Result.success(pregunta.aLasDoce())
         boton(QUEDARSELOS).performClick()
         confirmar()
         laFichaDice(ANTES_DEL_DINERO)
         assertEquals(listOf(cita.startsAt), mandados.map { it.expectedStartsAt })
     }
 
+    /** La hoja lee por su cuenta: si ya la habían movido, la persona decidió cancelar mirando la otra hora. */
+    @Test fun `P1 la movieron antes de que la hoja la leyera - se cierra sin confirmar nada`() {
+        hojaSobreLaFicha(seDevuelve, leida = seDevuelve.aLasDoce())
+        laFichaDice(ANTES_DE_CANCELAR)
+        assertTrue(mandados.isEmpty())
+    }
+
+    /** El botón rojo sale abajo, donde estaba «Cancelar». Aquí devuelve dinero sin preguntar nada. */
+    @Test fun `P1 el toque que abre la hoja no la confirma`() {
+        coEvery { api.releer("r1") } returns Result.success(seDevuelve)
+        coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
+        coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
+        val vm = modelo()
+        rule.setContent { AvoqadoTheme { CancelReservationSheet({}, VenueDateTimeFormatter(reloj), vm) } }
+        rule.waitForIdle()
+        repeat(6) {
+            boton(CONFIRMAR).performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(1, mandados.size)
+    }
+
     /** Se cae la red justo después del rechazo: no se queda con la hora vieja y el botón prendido. */
     @Test fun `P1 le dicen que cambio de hora y la relectura no llega - se cierra igual y la ficha lo dice`() {
         hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
         coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
         boton(QUEDARSELOS).performClick()
         confirmar()
         assertEquals(1, cierres)
-        rule.onAllNodesWithText(ANTES_DEL_DINERO).assertCountEquals(1)
+        rule.onAllNodesWithText("La cita cambió de hora, pero no pudimos leer la nueva. Ciérrala y vuelve a abrirla.").assertCountEquals(1)
     }
 
     @Test fun `sin dinero que decidir el aviso no habla de dinero`() {
@@ -356,6 +385,7 @@ class CancelarConDepositoTest {
         for ((status, texto) in textos) {
             estado.update { it.copy(reservation = cita.copy(status = status)) }
             rule.waitForIdle()
+            rule.mainClock.advanceTimeBy(1_100)
             boton(CONFIRMAR).run { if (texto == null) assertIsEnabled() else assertIsNotEnabled() }
             textos.values.filterNotNull().forEach { if (it == texto) sale(it) else noSale(it) }
         }
@@ -386,6 +416,9 @@ class CancelarConDepositoTest {
         rule.waitForIdle()
         noSale(NO_PUDIMOS)
         sale(seLeDevuelven)
+        boton(CONFIRMAR).assertIsNotEnabled().performClick() // recién leída: ese toque ya venía
+        assertTrue(mandados.isEmpty())
+        rule.mainClock.advanceTimeBy(1_100)
         boton(CONFIRMAR).assertIsEnabled()
     }
 

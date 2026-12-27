@@ -100,7 +100,12 @@ class PreguntaDelAnticipoPanelTest {
     private fun boton(texto: String): SemanticsNodeInteraction = rule.onNode(hasText(texto) and hasClickAction())
     private fun cerrarLaVentana() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
     private val SI_LE_COBRARON_TODO = "Si ya le cobraron todo, pide a un gerente que conteste."
-    private fun enLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
+    /** La ventana sale un segundo en gris. */
+    private fun enLaVentana(texto: String): SemanticsNodeInteraction {
+        rule.mainClock.advanceTimeBy(1_100)
+        return deLaVentana(texto)
+    }
+    private fun deLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
 
     // MARK: - Qué se puede contestar
 
@@ -381,6 +386,32 @@ class PreguntaDelAnticipoPanelTest {
         rule.mainClock.advanceTimeBy(1_100)
         boton(SOLO_LO_QUE_FALTABA.texto).performScrollTo().performClick()
         verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+    }
+
+    /** El botón de la ventana se llama igual y puede salir debajo del dedo: devuelve dinero. */
+    @Test fun `P1 el toque que abre la ventana no la confirma`() {
+        pintar()
+        boton(TODO.texto).performScrollTo().performClick()
+        repeat(6) {
+            deLaVentana(TODO.texto).performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        enLaVentana(TODO.texto).performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODO) }
+    }
+
+    /** hz:0e9fdf20:D5: una respuesta con aviso conserva la pregunta de antes, y su banco ya retiró ese dinero. */
+    @Test fun `P1 lo que ya decidio su banco no se contesta aqui, aunque siga la pregunta de antes`() {
+        pintar()
+        ficha(cita.copy(depositStatus = DepositStatus.DISPUTED))
+        rule.onNodeWithText("¿Qué pasó en la caja?", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(TODO.texto).assertDoesNotExist()
+        for (r in listOf(cita.copy(depositStatus = DepositStatus.DISPUTED), cita.copy(depositStatus = DepositStatus.REFUNDED))) {
+            assertEquals(emptyList<RespuestaDelAnticipo>(), respuestasPosibles(r, todo))
+            val decide = DecisionDelDeposito("300", listOf("REFUND", "KEEP", "SETTLED"))
+            assertEquals(emptyList<DestinoDelDeposito>(), destinosPosibles(r.copy(status = NO_SHOW, depositDecision = decide), todo))
+        }
     }
 
     @Test fun `sin red salen apagadas y dicen por que`() {

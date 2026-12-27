@@ -221,6 +221,7 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("El negocio se los queda")
         respuestas[SU_CITA] = cita.substringBefore(",\n                \"depositRequestedAt\"")
             .replace("CONFIRMED", "CANCELLED").replace("PAID", "FORFEITED") + "}"
+        mainClock.advanceTimeBy(1_100) // el botón sale un segundo en gris
         toca("Confirmar cancelación")
         esperar("Confirmar cancelación", quede = false)
         val borradas = peticiones.filter { (metodo) -> metodo == "DELETE" }
