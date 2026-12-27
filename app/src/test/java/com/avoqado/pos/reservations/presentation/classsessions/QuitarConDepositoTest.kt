@@ -390,7 +390,7 @@ class QuitarConDepositoTest {
         }
         lee("Ana López", seDevuelve())
         abrir(clase(devoluciones(1, "300")))
-        coEvery { api.cancel("s1") } returns Result.success(clase(""","status":"CANCELLED"""))
+        coEvery { api.cancel("s1") } returns Result.success(clase(""","status":"CANCELLED""""))
         abrirCancelar()
         picar("Cancelar sesión")
         coVerify(exactly = 0) { api.cancel("s1") }

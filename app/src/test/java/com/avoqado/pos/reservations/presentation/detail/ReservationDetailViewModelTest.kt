@@ -854,6 +854,7 @@ class ReservationDetailViewModelTest {
         val porque = "Esta reserva ya tiene un cobro: mientras lo tenga, la llegada no se puede deshacer."
         coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
             Result.failure(ReservationApiException(409, porque, code = "CHECK_IN_UNDO_HAS_PAYMENT"))
+        coEvery { repo.releer("r1") } returns Result.success(yaLlego)
         val vm = buildVm(repo)
         advanceUntilIdle()
 
