@@ -671,24 +671,30 @@ class HojaConXEnLaEscenaTest {
     @Test fun `el segundo clic al entrar a contar no cambia nada en Abrir caja`() = segundoClicAlEntrar(abrir = true)
     @Test fun `el segundo clic al entrar a contar no cambia nada en Cerrar caja`() = segundoClicAlEntrar(abrir = false)
 
-    /** Codex r6 #2: al entrar, el clic en otro campo se perdía y lo tecleado caía en el de $1,000. */
+    /** Codex r6 #2: al entrar, el clic en otro campo se perdía y lo tecleado caía en el de $1,000. Aquí el medio segundo no se acaba nunca. */
     @Test
-    fun `al entrar a contar el clic en un campo si lo elige`() = runDesktopComposeUiTest(1280, 800) {
-        hojaDeCaja(abrir = true, enWindows = true) {}
-        waitForIdle()
-        val boton = onNodeWithText("Contar billetes y monedas").getUnclippedBoundsInRoot()
-        onNodeWithText("Contar billetes y monedas").performClick()
-        waitForIdle()
-        val cien = onNodeWithContentDescription("Billetes de $100").getUnclippedBoundsInRoot()
-        onNodeWithContentDescription("Billetes de $1,000").performKeyInput { pressKey(Key.Escape) }
-        waitForIdle()
-        mainClock.advanceTimeBy(700)
-        fun centro(b: androidx.compose.ui.unit.DpRect) = Offset((b.left.value + b.right.value) / 2, (b.top.value + b.bottom.value) / 2)
-        enElPunto(centro(boton)) { press(); release(); advanceEventTime(350); moveTo(centro(cien)); press(); release() }
+    fun `recien entrando a contar el clic en otro lugar si cuenta y ahi mismo no`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                    Column {
+                        ContarEfectivo(
+                            conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {},
+                            modifier = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = true),
+                        )
+                    }
+                }
+            }
+        }
+        val mas = onNodeWithContentDescription("Agregar uno: Billetes de $1,000")
+        repeat(2) { mas.performClick(); waitForIdle() }
+        assertEquals(0, conteo.value.totalCents, "ahí mismo no cuenta")
+        onNodeWithContentDescription("Billetes de $100").performClick()
         waitForIdle()
         onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
-        mainClock.advanceTimeBy(100)
-        onNodeWithText("$400.00").assertExists()
+        waitForIdle()
+        assertEquals(40_000, conteo.value.totalCents)
     }
 
     /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */
