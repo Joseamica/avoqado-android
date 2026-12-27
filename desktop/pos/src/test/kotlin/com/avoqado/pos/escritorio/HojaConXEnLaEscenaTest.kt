@@ -649,31 +649,17 @@ class HojaConXEnLaEscenaTest {
         loDeEncima().performMouseInput { moveTo(p); gesto() }
     private fun ComposeUiTest.loDeEncima() = onAllNodes(androidx.compose.ui.test.isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }
 
-    /**
-     * Entra a contar y deja pasar al menos [ms]. Con el reloj detenido se cuelga: la lista se acomoda animada y nunca se queda quieta. Por eso
-     * corre solo, y aquí se comprueba que no se haya comido el medio segundo.
-     */
-    private fun ComposeUiTest.entrarYEsperar(ms: Long, entrar: () -> Unit) {
-        val antes = mainClock.currentTime
-        entrar()
-        waitForIdle()
-        val van = mainClock.currentTime - antes
-        assertTrue(van < 480, "la prueba no alcanzó a dar el segundo clic a tiempo: van $van ms")
-        if (van < ms) mainClock.advanceTimeBy(ms - van)
-    }
-
     /** Codex r5 #4, r7 #1 y #2: el segundo clic de «Contar billetes y monedas» sumaba una pieza, o elegía otra y ahí caía lo tecleado. */
     private fun segundoClicAlEntrar(abrir: Boolean) = runDesktopComposeUiTest(1280, 800) {
         hojaDeCaja(abrir, enWindows = true) {}
-        for (x in 345..935 step 59) for ((espera, dura) in listOf(0L to 60L, 450L to 240L)) {
+        for (x in 345..935 step 59) for ((espera, dura) in listOf(160L to 60L, 384L to 240L)) {
             waitForIdle()
             mainClock.advanceTimeBy(700)
             val boton = onNodeWithText("Contar billetes y monedas").performScrollTo().getUnclippedBoundsInRoot()
             val p = Offset(x.toFloat(), (boton.top.value + boton.bottom.value) / 2)
-            entrarYEsperar(espera) { enElPunto(p) { press(); release() } }
-            enElPunto(p) { press() }
-            mainClock.advanceTimeBy(dura)
-            enElPunto(p) { release() }
+            // Los dos clics van en un solo gesto: entre uno y otro la lista todavía se acomoda, y la prueba esperaría a que acabe.
+            enElPunto(p) { press(); release(); advanceEventTime(espera); press(); advanceEventTime(dura); release() }
+            waitForIdle()
             mainClock.advanceTimeBy(700)
             onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().performTextInput("4")
             waitForIdle()
@@ -690,9 +676,16 @@ class HojaConXEnLaEscenaTest {
     fun `al entrar a contar el clic en un campo si lo elige`() = runDesktopComposeUiTest(1280, 800) {
         hojaDeCaja(abrir = true, enWindows = true) {}
         waitForIdle()
-        entrarYEsperar(0) { onNodeWithText("Contar billetes y monedas").performClick() }
-        onNodeWithContentDescription("Billetes de $100").performClick()
-        mainClock.advanceTimeBy(300)
+        val boton = onNodeWithText("Contar billetes y monedas").getUnclippedBoundsInRoot()
+        onNodeWithText("Contar billetes y monedas").performClick()
+        waitForIdle()
+        val cien = onNodeWithContentDescription("Billetes de $100").getUnclippedBoundsInRoot()
+        onNodeWithContentDescription("Billetes de $1,000").performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        fun centro(b: androidx.compose.ui.unit.DpRect) = Offset((b.left.value + b.right.value) / 2, (b.top.value + b.bottom.value) / 2)
+        enElPunto(centro(boton)) { press(); release(); advanceEventTime(350); moveTo(centro(cien)); press(); release() }
+        waitForIdle()
         onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
         mainClock.advanceTimeBy(100)
         onNodeWithText("$400.00").assertExists()
