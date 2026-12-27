@@ -16,9 +16,9 @@ import java.util.TimeZone
  */
 object FechaDelCalendario {
 
-    /** La fecha que se le da al DatePicker de Material3 como seleccionada al abrirlo. */
-    fun aMilisDelPicker(fecha: LocalDate): Long =
-        fecha.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    /** La fecha que se le da al DatePicker de Material3 al abrirlo. Fuera de 1900-2100 él truena: null = abre en hoy, sin elegir. */
+    fun aMilisDelPicker(fecha: LocalDate): Long? =
+        fecha.takeIf { it.year in 1900..2100 }?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
 
     /** El día que tocó el usuario, a partir de `selectedDateMillis` del DatePicker de Material3. */
     fun deMilisDelPicker(millis: Long): LocalDate =

@@ -307,6 +307,9 @@ internal class TabletaDePrueba {
             val (cuenta, vista) = secondArg<String>() to thirdArg<Long?>()
             (preparaciones[cuenta]?.revision == vista).also { if (it) preparaciones[cuenta] = arg<PreparacionDeMesa>(3).copy(revision = (vista ?: 0) + 1) }
         }
+        every { storage.olvidarPropinaSinCobrar(SUCURSAL, any()) } answers {
+            preparaciones.computeIfPresent(secondArg()) { _, p -> if (p.pagos.isEmpty()) p.copy(propinaPendienteCents = 0) else p }
+        }
         every { red.isConnected } returns conRed
         every { red.isServerReachable } returns conRed
         every { red.sinRespuesta } returns MutableStateFlow(false)
@@ -425,8 +428,9 @@ internal class TabletaDePrueba {
     private fun apagarProcesos() {
         // Lo que la pantalla dejó en disco regresa a su hilo: se espera a que termine antes de que la prueba lo suelte.
         val cerrando = pantallas.map { it.viewModelScope.coroutineContext.job.apply { cancel() } }
+        val leyendo = pantallas.mapNotNull { (it as? TableOrderViewModel)?.leyendoParaCocina } // no es hija de la pantalla
         pantallas.clear()
-        hilo.scheduler.esperarHasta("cerrar la pantalla") { cerrando.all { it.isCompleted } }
+        hilo.scheduler.esperarHasta("cerrar la pantalla") { (cerrando + leyendo).all { it.isCompleted } }
         colas.forEach { it.stop() }
         colas.clear()
         runBlocking { trabajos.forEach { it.cancelAndJoin() } }

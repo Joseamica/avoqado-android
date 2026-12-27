@@ -1029,6 +1029,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val plano = tablet.planoDeMesas()
         try {
             fun hoja(id: String) = tablet.repo.tables.value.single().let { m -> m.soloLaCuenta(m.openOrders.single { it.id == id }) }
+            plano.selectTable("m4") // su hoja, abierta
             plano.anularCuenta(hoja("o2"), "Error")
             esperarHasta("contestar en la hoja") { plano.actionState.value.let { it != TableActionState.Idle && it != TableActionState.Working } }
             assertEquals(TableActionState.Error(yaTienePagos), plano.actionState.value)

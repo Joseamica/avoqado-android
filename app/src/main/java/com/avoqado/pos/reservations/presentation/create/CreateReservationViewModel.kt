@@ -194,6 +194,11 @@ class CreateReservationViewModel @Inject constructor(
 
     /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
     private val _editandoMesa = MutableStateFlow(false)
+
+    /** hz:4088e050:D4: su servicio y su hora son los de la clase; el SERVIDOR no deja cambiarlos. */
+    private val _editandoClase = MutableStateFlow(false)
+    val editandoClase: StateFlow<Boolean> = _editandoClase.asStateFlow()
+
     /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
     val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
         if (editando) deMesa else reservaMesas(secureStorage.venueType)
@@ -529,6 +534,7 @@ class CreateReservationViewModel @Inject constructor(
                     leida = comoEsta
                     _draft.value = comoEsta
                     _editandoMesa.value = r.productId == null && r.noEsDeClase
+                    _editandoClase.value = !r.noEsDeClase
                     refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
                     reconcileSelectedProduct()
                     _editLoaded.value = true

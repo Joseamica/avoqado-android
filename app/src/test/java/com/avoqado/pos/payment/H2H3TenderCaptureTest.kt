@@ -1353,4 +1353,44 @@ class H2H3TenderCaptureTest {
         assertEquals(listOf("Cuenta Mesa 5" to 5000), papel.items.map { it.name to it.totalPrice })
         assertEquals("ORD-0041", papel.orderNumber)
     }
+
+    // MARK: - hz:0dc01bdd:D1 (Codex r7 #2): el cobro de siempre («Monto personalizado») con el tipo de la cuenta por subir
+
+    private fun tipoPorSubir(cuenta: String) = coEvery { intentDao.sinResolver("venue-1") } returns listOf(com.avoqado.pos.core.data.local.database.IntentSinResolver(
+        type = "UPDATE_DETAILS", status = "PENDING", payloadJson = """{"orderId":"$cuenta","orderType":"PICKUP"}"""))
+
+    @Test fun `con el tipo por subir el efectivo no se le adelanta, queda guardado detras`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = false)
+        tipoPorSubir("order-R")
+        viewModel.processCashPayment(4500); finishCash()
+
+        recordCashPaymentDe("order-R", 0)
+        assertTrue((viewModel.state.value as PaymentFlowState.Success).isQueued)
+        val cobro = rows.values.single()
+        assertEquals("PENDING", cobro.syncStatus)
+        assertEquals("order-R", cobro.orderId)
+        assertEquals(1, ventasDelCajon().size)
+    }
+
+    @Test fun `sin nada por subir, o por subir de otra cuenta, el efectivo sale directo como siempre`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = false)
+        tipoPorSubir("order-OTRA")
+        viewModel.processCashPayment(4500); finishCash()
+        recordCashPaymentDe("order-R", 1)
+    }
+
+    @Test fun `con el tipo rechazado y el cobro de siempre abierto, no recibe el efectivo y no aparta nada`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = false)
+        rechazan("order-R")
+        viewModel.processCashPayment(4500); finishCash()
+
+        noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO)
+        assertTrue("ni en la cola de cobros", rows.isEmpty())
+        recordCashPaymentDe("order-R", 0)
+        viewModel.salirDeLaLecturaMixta()
+        assertFalse("se puede salir a la cuenta", viewModel.state.value is PaymentFlowState.LeyendoLaCuenta)
+    }
 }

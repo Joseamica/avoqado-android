@@ -507,6 +507,7 @@ class SyncOutbox @Inject constructor(
     suspend fun quitarCargoSinMandar(venueId: String, id: String): Boolean {
         if (!replayMutex.tryLock()) return false
         try { if (!cargosSinMandar.remove(id) || dao.descartar(id) != 1) return false } finally { replayMutex.unlock() }
+        tableSession.avisos.seResolvio(id)
         refreshCounts(venueId)
         return true
     }
@@ -935,6 +936,7 @@ class SyncOutbox @Inject constructor(
             }
             dao.resolve(ack.id,if(ack.isAcked) SyncIntentEntity.STATUS_ACKED else SyncIntentEntity.STATUS_REJECTED,ack.errorCode,ack.message,resultJson)
         }
+        tableSession.avisos.seResolvio(ack.id) // hz:dcc82294:D6
         // D22: cualquier operación de la cola que el servidor confirmó (no sólo el cobro: artículos y descuentos cambian el
         // informe). Avisar de más cuesta una recarga agrupada; de menos, cifras viejas.
         if (ack.isAcked) avisosDeVentas.subio(row.venueId)

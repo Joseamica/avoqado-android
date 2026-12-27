@@ -156,7 +156,7 @@ class AtrasCierraPanelesDeCobrarTest {
     /** «Clientes» vive suelto dentro de `CheckoutScreen`, que no se puede montar aquí: se vigila que atienda su «atrás». */
     @Test fun `Clientes de Cobrar atiende su atras y el alta regresa a la lista`() {
         val panel = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
-            .substringAfter("if (showCustomersSheet) {\n        BarreraDeAtajos()")
+            .substringAfter("if (showCustomersSheet) {\n        val cerrarClientes")
             .substringBefore("CreateCustomerView(")
         assertTrue("BackHandler" in panel)
         assertTrue("if (showCreateCustomer) showCreateCustomer = false else cerrarClientes()" in panel)

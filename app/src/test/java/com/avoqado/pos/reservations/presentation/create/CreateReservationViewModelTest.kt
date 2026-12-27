@@ -604,6 +604,16 @@ class CreateReservationViewModelTest {
         coVerify(exactly = 1) { repoDeClientes.fetchCustomers(background = true) }
     }
 
+    /** hz:4088e050:D4: el SERVIDOR no deja cambiarle el servicio ni la hora: son los de su clase. */
+    @Test
+    fun `al editar sabe si la reserva es de una clase`() = runTest(dispatcher) {
+        for ((clase, esDeClase) in listOf(null to false, "clase-1" to true)) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(classSessionId = clase))
+            assertEquals(esDeClase, vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1")).editandoClase.value)
+        }
+    }
+
     @Test
     fun `D27 - al editar viaja sólo lo que cambió - una nota no quita la mesa que otra persona acaba de poner`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }

@@ -238,8 +238,9 @@ class ForbiddenInterceptor(
             // puede tardar lo que tarde el gerente).
             val sello = request.sello
             if (sello != null && !sigueLaSesion(sello)) return response
-            // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token.
-            val vivo = { !chain.call().isCanceled() }
+            // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token. Ni si ya entró otra
+            // persona: su teclado se quita solo (hz:4df35876:D1).
+            val vivo = { !chain.call().isCanceled() && (sello == null || sigueLaSesion(sello)) }
             val contexto = request.tag(ContextoDelGerente::class.java)?.texto
             val token = if (contexto != null && sello != null) {
                 runBlocking { overrideCoordinator.autorizarApertura(parsed.required, contexto, sello, vivo) }
@@ -281,6 +282,9 @@ class ForbiddenInterceptor(
             Log.w("🔒 RBAC", "El usuario canceló la autorización para ${parsed.required}")
             return response
         }
+
+        // hz:4df35876:D1: contestó cuando ya entró otra persona. El «no tienes permiso» no es de ella.
+        if (request.sello.let { it != null && !sigueLaSesion(it) }) return response
 
         // El server manda el detalle técnico ("Permission 'x' required"), útil
         // para logs; a la persona se le enseña algo que pueda accionar.

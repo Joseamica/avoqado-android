@@ -418,6 +418,12 @@ No "se nos olvidó": quitar descuento/cargo ya aplicado, cortesía de UN item ya
 enviado, canje de lealtad, pago con TARJETA (Blumon necesita red), turnos,
 login/logout.
 
+**El reloj checador SÍ funciona sin red** (hz:45c542ef:D4) para quien ya se identificó una vez en ese aparato. No va por el
+outbox de intents: tiene su cola, `timeclock/data/ColaDeChecadas` (Room, `checadas_pendientes`), que guarda ANTES de tocar la red y
+sube a `POST /mobile/venues/:venueId/time-clock/registrar` con su llave, su hora y la firma de quien checó (nunca su PIN). Una checada
+no depende de la venta ni de la sesión: por eso no frena ni espera a las demás colas. Lo que el SERVIDOR rechaza va a
+«Operaciones por revisar».
+
 ---
 
 ## 6. Cómo probar esto de verdad

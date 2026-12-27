@@ -753,7 +753,7 @@ class PaymentFlowViewModel @Inject constructor(
      * de conexión común no prueba nada (OkHttp pudo reenviar el POST que ya había salido): ése sigue en duda.
      */
     private fun noSalioDelAparato(error: Throwable): Boolean =
-        error is CajaEsperandoSuApertura || error is OrderRepository.AltaSinSalir ||
+        error is EsperaSuTurno || error is OrderRepository.AltaSinSalir ||
             error is com.avoqado.pos.core.data.network.RendirseRapido.SinRespuestaReciente
 
     /**
@@ -1152,8 +1152,20 @@ class PaymentFlowViewModel @Inject constructor(
     private fun laCajaEsperaSuApertura(caja: String?): Boolean =
         caja != null && runCatching { caja in cashDrawerRepository.cajasQueEsperanSuApertura() }.getOrDefault(false)
 
-    /** El «sin red» de [laCajaEsperaSuApertura]: un IOException, así que cada camino lo encola como siempre ([OrderRepository.isQueueableError]). */
-    private class CajaEsperandoSuApertura : java.io.IOException("La caja de esta venta todavía espera su apertura en el servidor")
+    /**
+     * hz:0dc01bdd:D1 (Codex r7 #2): a la cuenta le falta subir un cambio que este aparato guardó antes que este efectivo (el tipo elegido sin
+     * internet). Mandado directo se le adelantaba: el SERVIDOR cerraba la cuenta y rechazaba el cambio. Guardado sale detrás, con la regla de
+     * siempre (`TrabajoSinResolver.vaAntesDe`). Leerlo nunca detiene una venta: si falla, va en línea como hoy.
+     */
+    private suspend fun laCuentaTieneCambiosPorSubir(venueId: String, mesa: MesaCapturada?): Boolean = mesa != null && try {
+        syncOutbox.trabajoSinResolverDeLaOrden(venueId, mesa.mesa.idsDeLaOrden).enCamino > 0
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+
+    /**
+     * El «sin red» de [laCajaEsperaSuApertura] y de [laCuentaTieneCambiosPorSubir]: un IOException, así que cada camino lo encola como siempre
+     * ([OrderRepository.isQueueableError]).
+     */
+    private class EsperaSuTurno : java.io.IOException("Este cobro va detrás de algo que todavía no sube al servidor")
 
     /**
      * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar este cobro, como viaja en `cajaDelCobro` (`PRINCIPAL`, `NINGUNA` o el
@@ -7163,7 +7175,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // Salida A (#6): como los otros dos caminos del efectivo, el cobro no sale antes que la apertura de su caja: si
                     // ésta sigue en la cola, va a la cola detrás de ella (el `onFailure` de abajo lo encola; sin pedido que encolar,
                     // sale en línea con la llave de su apertura, que el SERVIDOR resuelve).
-                    val payResult = if (permiteColaCapturada && pedidoCapturado != null && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
+                    val payResult = if (permiteColaCapturada && pedidoCapturado != null && (laCajaEsperaSuApertura(cajaCapturada) || laCuentaTieneCambiosPorSubir(venueCapturado, mesaCapturada))) Result.failure(EsperaSuTurno()) else orderRepository.recordCashPayment(
                         orderId = orderId,
                         amount = subtotal,
                         staffId = empleadoCapturado,
@@ -7580,6 +7592,15 @@ class PaymentFlowViewModel @Inject constructor(
                         }
                         return@launch
                     }
+                    // Antes de apartar nada, y sólo si este efectivo no quedó ya guardado. Con otra venta en pantalla no hay a quién decírselo:
+                    // el efectivo que ya se recibió se guarda, como hoy.
+                    val rechazo = if (anterioresDeEstaVenta.isEmpty()) rechazoConElCobroAbierto(venueCapturado, mesaCapturada, llaveCapturada) else null
+                    if (rechazo != null && generacion == paymentGeneration) {
+                        isProcessingPayment = false
+                        soltarIntentoQueNoSalio(llaveCapturada)
+                        _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = rechazo)
+                        return@launch
+                    }
                     // 🔴 Antes de la primera llamada de red (crear la orden o registrar el cobro).
                     // Rediseño r9: con apartado de efectivo puro, la venta en el cajón la anota su salida de `EN_VUELO`, no este intento.
                     // 🔴 D13, la puerta del efectivo: la revisión del otro dinero de la orden y el apartado van bajo el MISMO candado (el de
@@ -7714,7 +7735,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 }
                             }
                             val salioAntes = intentoDeAlta(orderExternalId)
-                            val orderResult = if (laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.createOrder(
+                            val orderResult = if (laCajaEsperaSuApertura(cajaCapturada)) Result.failure(EsperaSuTurno()) else orderRepository.createOrder(
                                 orderRequest,
                                 staffId = empleadoCapturado,
                                 customerId = clienteCapturado,
@@ -8062,7 +8083,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // Send amount WITHOUT tip, tip separately
                         val subtotal = total - tipCapturado
                         // Sólo con carrito: sin él, este camino no encola (lo perdería) y sigue en línea, como hoy.
-                        val fastResult = if (cart != null && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordFastCashPayment(
+                        val fastResult = if (cart != null && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(EsperaSuTurno()) else orderRepository.recordFastCashPayment(
                             amount = subtotal,
                             staffId = empleadoCapturado,
                             tip = tipCapturado,
@@ -8209,7 +8230,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * 🔴 DINERO. hz:0dc01bdd:D1 (Codex r5 #1): por qué ya no se cobra una cuenta del SERVIDOR con el saldo que se guardó sin internet; null = se
+     * 🔴 DINERO. hz:0dc01bdd:D1 (Codex r5 #1): por qué ya no se cobra una cuenta del SERVIDOR que se abrió para cobrar; null = se
      * cobra. Con el cobro abierto pudo volver rechazado un cambio suyo, casi siempre porque otra caja ya la cobró: abrirla ahora la pondría en
      * gris. La que se abrió sin internet recibe su dinero como siempre, y un efectivo que ya está en la cola se termina de registrar.
      */
@@ -8297,13 +8318,6 @@ class PaymentFlowViewModel @Inject constructor(
         // cuarentena — jamás se pierde una venta en silencio.
         if (provisionalCapturada) {
             val vId = venueCapturado
-            // Con otra venta ya en pantalla no hay a quién decírselo: el efectivo que ya se recibió se guarda, como hoy.
-            rechazoConElCobroAbierto(vId, mesaCapturada, llaveCapturada)?.takeIf { generacion == paymentGeneration }?.let { motivo ->
-                isProcessingPayment = false
-                soltarIntentoQueNoSalio(llaveCapturada)
-                _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = motivo)
-                return
-            }
             if (vId.isNotBlank()) {
                 efectivoMandadoALaCola = llaveCapturada
                 val idEnCola = syncOutbox.enqueue(
@@ -8370,7 +8384,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
         }
         // Sólo si se puede encolar: un cobro que no admite cola (vales por área) sigue en línea, como hoy.
-        val payResultDelEnvio = if (permiteColaCapturada && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
+        val payResultDelEnvio = if (permiteColaCapturada && (laCajaEsperaSuApertura(cajaCapturada) || laCuentaTieneCambiosPorSubir(venueCapturado, mesaCapturada))) Result.failure(EsperaSuTurno()) else orderRepository.recordCashPayment(
             orderId = orderId,
             amount = subtotal,
             staffId = empleadoCapturado,
@@ -11154,9 +11168,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    private fun hasProductItems(cart: CartState): Boolean {
-        return cart.items.any { it.type is CartItemType.ProductItem }
-    }
+    private fun hasProductItems(cart: CartState): Boolean = cart.conProductos
 
     /** D5 · B1: la mesa de este cobro va por la cola de mesas (lo prende B2b antes de abrir el cobro). En B1 siempre `false`. */
     fun cobroDeMesaSinRed(): Boolean = mesaDelCobro?.cobroSinRed == true

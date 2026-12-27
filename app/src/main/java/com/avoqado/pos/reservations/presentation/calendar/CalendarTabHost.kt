@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -57,6 +58,7 @@ import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -197,6 +199,7 @@ fun CalendarTabHost(
     }
 
     pendingReschedule?.let { (reservation, newStarts, newEnds) ->
+        val intento = remember { UUID.randomUUID().toString() }
         RescheduleConfirmSheet(
             reservation = reservation,
             cosa = viewModel.cosa,
@@ -209,7 +212,8 @@ fun CalendarTabHost(
             sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
             onConfirm = { channel, message ->
                 viewModel.reschedule(
-                    reservationId = reservation.id,
+                    vista = reservation,
+                    intento = intento,
                     newStarts = newStarts,
                     newEnds = newEnds,
                     channel = channel,
@@ -219,11 +223,16 @@ fun CalendarTabHost(
                         pendingReschedule = null
                         rescheduleAviso = null
                         rescheduleSuccessLabel = "¡Reserva reagendada!"
+                    } else if (error is ReservationRepository.YaLaMovieronException) {
+                        // hz:4088e050:D6: el calendario ya se está releyendo; desde ahí se vuelve a mover.
+                        pendingReschedule = null
+                        rescheduleAviso = null
+                        scope.launch { snackbar.showSnackbar(error.message.orEmpty(), duration = SnackbarDuration.Long) }
                     } else if (error != null) {
-                        // Codex A3 #9: sin saber si se guardó, la confirmación sigue a la reserva como la releyó el SERVIDOR
-                        // (si ya llegó, «Reprogramar cita» se apaga), sin deducir nada de ella.
+                        // Codex A3 #9: sin saber si se guardó, si la releída ya llegó o se canceló, «Reprogramar cita» se apaga. Su hora no
+                        // cambia la confirmación: sigue siendo la que se veía al arrastrarla, que es la que se manda (hz:4088e050:D6).
                         (error as? ReservationRepository.AvisoConReserva)?.current?.let { releida ->
-                            pendingReschedule = pendingReschedule?.copy(first = releida)
+                            pendingReschedule = pendingReschedule?.let { it.copy(first = it.first.copy(status = releida.status)) }
                         }
                         rescheduleAvisoSinRed = error is ReservationRepository.AvisoNeutro ||
                             (error is SesionSinRenovar && !error.motivo.startsWith("servidor:"))

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -544,5 +545,54 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         esperarHasta("terminar de releer") { !enLinea.isLoadingCheck.value }
         assertFalse(abreElCobro(enLinea))
         assertEquals(CAMBIOS_SIN_SINCRONIZAR, enLinea.blockedNotice.value)
+    }
+
+    /** Codex r7 #1: otra caja le puso un descuento mientras se guardaba «Recoger»; la tableta lo recibía, lo tiraba y cobraba lo de antes. */
+    @Test fun `el descuento que otra caja pone mientras se guarda el tipo si se cobra`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); puerta.await(); throw UnknownHostException("sin red") }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el tipo") { llego.isCompleted }
+
+        tablet.cuentas["o1"] = mesa4(total = 200.0, version = 4)
+        var reviso = false
+        pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
+        esperarHasta("revisar lo de otra caja") { reviso && !pantalla.isLoadingCheck.value }
+        assertEquals(200.0, pantalla.check.value?.total)
+
+        tablet.conRed.value = false
+        puerta.complete(Unit)
+        esperarHasta("guardar el tipo en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") }
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(20000, tablet.sesion.current()?.totalCents)
+    }
+
+    /** Codex r7 #3 A: el SERVIDOR ya confirmó «Recoger» y el internet se cae ahí mismo. */
+    @Test fun `con el tipo confirmado y sin internet la cuenta se cobra`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers { tablet.conRed.value = false; OrderDetailsResponse() }
+        elige(pantalla, "PICKUP")
+        esperarHasta("confirmarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS ACKED") }
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+    }
+
+    /** Codex r7 #3 B: cambió de opinión con internet lento y se perdió la respuesta del primero. */
+    @Test fun `con dos tipos por subir y sin internet la cuenta se cobra`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); puerta.await(); throw UnknownHostException("sin red") }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el primero") { llego.isCompleted }
+        pantalla.updateDetails(orderType = "DELIVERY")
+        esperarHasta("guardar el segundo") { tablet.disco.filas.size == 2 }
+        tablet.conRed.value = false
+        puerta.complete(Unit)
+        esperarHasta("dejar los dos por subir") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING", "UPDATE_DETAILS PENDING") }
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertEquals("DELIVERY", pantalla.tipoDeLaCuenta())
     }
 }

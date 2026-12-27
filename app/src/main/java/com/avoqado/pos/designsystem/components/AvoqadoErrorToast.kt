@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -35,8 +37,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/**
+ * hz:dcc82294:D6: el tiempo para leer un aviso corre sólo mientras la app se ve. En segundo plano (o minimizada en WINDOWS) se detiene y al
+ * volver empieza de nuevo: antes se acababa sin que nadie lo hubiera visto.
+ */
+internal suspend fun Lifecycle.trasVerseEnPantalla(ms: Long, hacer: () -> Unit) =
+    combine(currentStateFlow, VentanaALaVista.aLaVista) { ciclo, ventana -> ventana && ciclo.isAtLeast(Lifecycle.State.STARTED) }
+        .distinctUntilChanged().collectLatest { seVe -> if (seVe) { delay(ms); hacer() } }
 
 /**
  * Reusable error overlay that mirrors [AvoqadoSuccessToast]. Red circle + X,
@@ -55,10 +71,10 @@ fun AvoqadoErrorToast(
 ) {
     var visible by remember { mutableStateOf(false) }
 
+    val pantalla = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         visible = true
-        delay(durationMs)
-        onDismiss()
+        pantalla.trasVerseEnPantalla(durationMs, onDismiss)
     }
 
     val scale by animateFloatAsState(
@@ -113,24 +129,27 @@ fun AvoqadoErrorToast(
 
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
 
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (subtitle != null) {
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
+                // hz:dcc82294:D6: un texto más alto que la pantalla se desliza; antes lo de abajo no se podía leer (como [AvoqadoWarningToast]).
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = message,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    if (subtitle != null) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }

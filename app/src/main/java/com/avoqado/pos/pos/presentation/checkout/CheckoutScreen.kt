@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -435,6 +436,10 @@ fun CheckoutScreen(
         )
     }
     var amountCents by remember { mutableIntStateOf(0) }
+    DisposableEffect(amountCents > 0) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = amountCents > 0
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = false }
+    }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
@@ -2926,12 +2931,13 @@ fun CheckoutScreen(
 
     // Customers sheet (full screen overlay matching iOS)
     if (showCustomersSheet) {
-        BarreraDeAtajos()   // panel propio encima del mostrador: F12/F3 esperan
         val cerrarClientes: () -> Unit = {
             showCustomersSheet = false
             showCreateCustomer = false
             customerSelectionContext = CustomerSelectionContext.GENERAL
         }
+        // Panel propio encima del mostrador: F12/F3 esperan. Esc cierra la lista, nunca el alta a medio llenar.
+        HojaConAtajo(Key.Escape, activo = !showCreateCustomer, accion = cerrarClientes)
         // «Atrás» hace lo que la ✕ de cada pantalla: sin esto mandaba el POS al fondo (hz:94a235df:D2).
         BackHandler { if (showCreateCustomer) showCreateCustomer = false else cerrarClientes() }
         Box(

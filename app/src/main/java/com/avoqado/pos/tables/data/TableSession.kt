@@ -107,6 +107,9 @@ class TableSession @Inject constructor() {
         fun alDia(viva: Active?): Active = viva?.takeIf { orderId in it.idsDeLaOrden } ?: this
     }
 
+    /** hz:dcc82294:D6: lo que falta por leer de los cambios de las cuentas; lo dicen la mesa o el plano. */
+    val avisos = AvisosDeMesa()
+
     private val lock = Any()
     private val _active = MutableStateFlow<Active?>(null)
     val active: StateFlow<Active?> = _active.asStateFlow()

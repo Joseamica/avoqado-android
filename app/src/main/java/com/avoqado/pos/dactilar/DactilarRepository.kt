@@ -297,7 +297,10 @@ class DactilarRepository internal constructor(
      */
     private suspend fun alRechazarLaCaja(venueId: String, code: String, enviado: String?, epoca: Long) = secretos.withLock {
         if (almacen.epoca() != epoca || !esDeLaSesion(venueId)) return@withLock
+        // Rechazó las huellas de esta caja, no a su gente: el reloj checador la sigue conociendo sin internet (hz:45c542ef:D4).
+        val delChecador = almacen.leer(LlavesDactilares.checador(venueId))
         almacen.vaciar()
+        delChecador?.let { almacen.escribirEnEpoca(almacen.epoca(), LlavesDactilares.checador(venueId), it) }
         if (code == HUELLA_NO_DISPONIBLE) {
             servidorSinHuellas = true
             _caja.value = EstadoDeLaCaja.NoDisponible

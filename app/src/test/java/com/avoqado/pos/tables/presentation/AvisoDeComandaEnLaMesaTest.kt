@@ -21,6 +21,13 @@ class AvisoDeComandaEnLaMesaTest {
         assertEquals(2_200L, TableOrderViewModel.duracionDelAvisoDeError(null, "No se pudo actualizar la cuenta"))
     }
 
+    /** hz:dcc82294:D6 (auditoría r1 #2): el «no» que llega al plano con la mesa ya cerrada duraba 2.2 s. */
+    @Test fun `en el plano, el rojo que dice la mesa y el motivo da tiempo de leerlo`() {
+        assertEquals(6_000L, duracionDelRojoEnElPlano(null, "Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada"))
+        assertEquals(6_000L, duracionDelRojoEnElPlano("Ábrela otra vez", "No se pudo abrir «Mesa 5»"))
+        assertEquals("los cortos, como siempre", 2_200L, duracionDelRojoEnElPlano(null, "No se pudo unir"))
+    }
+
     /** hz:1c2e2347:D7 (visto en WINDOWS): si la cuenta cambia con el teclado del gerente abierto, el mesero tiene que alcanzar a leer que no se hizo. */
     @Test fun `los avisos del PIN que piden hacer algo se quedan 5 s`() {
         listOf(TextosDeMesaConPin.CUENTA_CAMBIO, TextosDeMesaConPin.EFECTIVO_POR_REVISAR, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR).forEach {

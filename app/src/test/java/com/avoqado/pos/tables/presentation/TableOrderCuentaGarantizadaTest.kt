@@ -828,12 +828,13 @@ class TableOrderCuentaGarantizadaTest {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPointsDeLaMesa", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
-            // hz:0dc01bdd:D1: sólo cambiar el tipo puede conservar la cuenta ya leída (el SERVIDOR no mueve importe ni version).
-            val excepcion = if (name == "updateOrderDetails") "(\\(siSoloEsElTipo\\))?" else ""
-            val wrapped = Regex("mutar$excepcion\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
+            // hz:0dc01bdd:D1: la única excepción. Cambiar SÓLO el tipo no mueve importe ni versión, así que no da la cuenta por vieja.
+            val porSuFuncion = name == "updateOrderDetails" && "suspend fun guardar() = repository.updateOrderDetails(" in source &&
+                "if (soloElTipo) guardar() else mutar { guardar() }" in source && Regex("\\bguardar\\(\\)").findAll(source).count() == 3
+            val wrapped = if (porSuFuncion) 1 else Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
             assertEquals(name, real, wrapped); assertTrue(name, real > 0)
         }
     }
@@ -1203,26 +1204,40 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
-    /** Ola 9 (r13 #3): anular encolado desde la cuenta deja el aviso para el plano (esta pantalla se cierra); hecho en línea, no. */
-    @Test fun `r13-3 anular encolado desde la cuenta deja el aviso para el plano`() = runTest {
-        val subject = vm(provisional = true)
-        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
-        try {
-            subject.anularCuenta("Error") { _, _ -> }
-            advanceUntilIdle()
-            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
-        } finally { subject.viewModelScope.cancel() }
-        val enLinea = vm(provisional = true)
-        io.mockk.clearMocks(repository, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
-        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
-        try {
-            enLinea.anularCuenta("Error") { _, _ -> }
-            advanceUntilIdle()
-            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
-        } finally { enLinea.viewModelScope.cancel() }
+    /**
+     * hz:dcc82294:D6 (auditoría r1 #1): con el SERVIDOR mudo, releer el plano tarda hasta 30 s más, y quien salía de la mesa en ese rato no se
+     * enteraba de nada.
+     */
+    @Test fun `D6 lo que paso se dice antes de releer el plano`() = runTest {
+        fun dice(toca: TableOrderViewModel.((Boolean, String) -> Unit) -> Unit): Pair<String?, Boolean> {
+            val s = vm(provisional = true)
+            s.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext
+            coEvery { repository.refresh(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            try { s.toca(s::mostrarResultado); advanceUntilIdle(); return s.actionMessage.value to s.actionIsError.value } finally { s.viewModelScope.cancel() }
+        }
+        val enCola = Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        val aviso = com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+        coEvery { repository.moveOrder(any(), any(), any()) } returns enCola
+        coEvery { repository.assignOrder(any(), any(), any()) } returns enCola
+        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns enCola
+        coEvery { repository.splitOrderBySeat(any(), any(), any()) } returns enCola
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns enCola
+        assertEquals("asignar", aviso to false, dice { assignWaiter("staff-2", "Ana") })
+        assertEquals("juntar", aviso to false, dice { mergeFrom("o2", onDone = it) })
+        assertEquals("mover", aviso to false, dice { moveTable("t2", it) })
+        assertEquals("dividir por puesto", aviso to false, dice { splitBySeat(it) })
+        assertEquals("cancelar", aviso to false, dice { anularCuenta("Error", it) })
+
+        // Una respuesta por toque: su texto sólo se lee una vez.
+        fun no() = Result.failure<com.avoqado.pos.tables.data.Aplicado>(retrofit2.HttpException(retrofit2.Response.error<Any>(400,
+            """{"message":"La cuenta ya está pagada"}""".toResponseBody(null))))
+        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns no()
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns no()
+        assertEquals("juntar, no", "La cuenta ya está pagada" to true, dice { mergeFrom("o2", onDone = it) })
+        assertEquals("cancelar, no", "La cuenta ya está pagada" to true, dice { anularCuenta("Error", it) })
     }
 
-    /** D19 (hz:0c7658c1:D19): «Mover» encolado sin red no dice «Cuenta movida»: dice el aviso neutral, aquí y en el plano. Con red, igual que antes. */
+    /** D19 (hz:0c7658c1:D19): «Mover» encolado sin red no dice «Cuenta movida»: dice el aviso neutral. Con red, igual que antes. */
     @Test fun `D19 mover encolado sin red no se anuncia como movida`() = runTest {
         val sinRed = vm(provisional = true)
         coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
@@ -1231,7 +1246,6 @@ class TableOrderCuentaGarantizadaTest {
             sinRed.moveTable("t2") { ok, msg -> texto = ok to msg }
             advanceUntilIdle()
             assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, texto)
-            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
             sinRed.mostrarResultado(texto!!.first, texto!!.second)
             assertFalse(sinRed.actionIsError.value)
         } finally { sinRed.viewModelScope.cancel() }
@@ -1244,7 +1258,6 @@ class TableOrderCuentaGarantizadaTest {
             advanceUntilIdle()
             assertTrue(texto!!.first)
             assertTrue(texto!!.second, texto!!.second.startsWith("Cuenta movida"))
-            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
         } finally { conRed.viewModelScope.cancel() }
     }
 

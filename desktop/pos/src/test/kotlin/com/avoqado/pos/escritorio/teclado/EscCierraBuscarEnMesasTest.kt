@@ -157,16 +157,32 @@ class EscCierraBuscarEnMesasTest {
         cerroBuscarYSigueEnLaMesa()
     }
 
-    @Test fun `con el panel de clientes encima, Esc no cierra el Buscar que tapa`() = enLaVentana(1280) {
-        buscarCaf()
+    private val clientes = hasTestTag("panel-encima")
+    private fun ComposeUiTest.abrirClientes() {
         tocar(hasText("Cliente"))
         tocar(hasText("Asignar cliente"))
-        assertEquals(1, cuantos(hasTestTag("panel-encima")))
+        assertEquals(1, cuantos(clientes))
+    }
+
+    /** hz:f240839f:D13: Esc hace lo de la X de «Clientes»; el «Buscar» que tapa se queda como estaba y no se sale de la mesa. */
+    @Test fun `con Clientes encima, Esc cierra Clientes y no el Buscar que tapa`() = enLaVentana(1280) {
+        buscarCaf()
+        abrirClientes()
         esc()
-        assertEquals(1, cuantos(hasTestTag("panel-encima")))
-        tocar(hasAnyAncestor(hasTestTag("panel-encima")) and (hasContentDescription("Cerrar") or hasContentDescription("Regresar")))
-        assertEquals(0, cuantos(hasTestTag("panel-encima")), "el panel sigue abierto")
-        sigueBuscando("tras el panel")
+        assertEquals(0, cuantos(clientes), "Clientes sigue abierto")
+        sigueBuscando("tras Clientes")
+        assertEquals(0, salidas)
+    }
+
+    @Test fun `Esc cierra Clientes con texto escrito y se queda en la mesa`() = enLaVentana(1280) {
+        abrirClientes()
+        val campo = hasSetTextAction() and hasAnyAncestor(clientes)
+        onNode(campo).performTextInput("lup")
+        onNode(campo).performKeyInput { pressKey(Key.Escape) }
+        cuadros()
+        assertEquals(0, cuantos(clientes), "Clientes sigue abierto")
+        esc()
+        assertEquals(0, salidas, "Esc sacó de la mesa")
     }
 
     @Test fun `con una ventana encima, Esc no cierra el Buscar que tapa`() = enLaVentana(1280) {

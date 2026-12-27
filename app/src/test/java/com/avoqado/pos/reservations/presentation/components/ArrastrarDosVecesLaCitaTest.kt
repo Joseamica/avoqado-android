@@ -78,6 +78,58 @@ class ArrastrarDosVecesLaCitaTest {
         assertEquals(listOf("12:00 → 13:00-14:00", "13:00 → 14:00-15:00"), pedidos)
     }
 
+    /** hz:4088e050:D6 (Codex r1 #1): con la hora de ahora, el SERVIDOR no podía saber que se partió de la vieja. */
+    @Test
+    fun `si se relee a medio arrastre, vale la cita como estaba al agarrarla`() {
+        pintar {
+            CalendarDayGrid(
+                selectedDate = dia, today = dia.minusDays(1), reservations = listOf(cita), venueZone = zona, nowTime = LocalTime.NOON,
+                onReservationClick = {}, onSlotTap = {}, onReservationReschedule = alSoltar,
+            )
+        }
+        rule.onNodeWithText("Ana López").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, 56.dp.toPx()))
+        }
+        cita = citaA("12:15")
+        rule.waitForIdle()
+        rule.onNodeWithText("Ana López").performTouchInput { up() }
+        rule.waitForIdle()
+
+        assertEquals(listOf("12:00 → 13:00-14:00"), pedidos)
+    }
+
+    /** Codex r1 #9: en la frontera, el domingo 14-mar-2027 de las 2:00 se pasa a las 3:00. Llegaba con una hora menos. */
+    @Test
+    fun `en Semana, moverla al dia en que se adelanta el reloj no cambia lo que dura`() {
+        val tijuana = ZoneId.of("America/Tijuana")
+        val lunes = LocalDate.of(2027, 3, 15)
+        val inicio = ZonedDateTime.of(lunes, LocalTime.of(1, 30), tijuana).toInstant()
+        cita = cita.copy(startsAt = inicio.toString(), endsAt = inicio.plusSeconds(7200).toString(), duration = 120)
+        var minutos = 0L
+        pintar {
+            CalendarWeekGrid(
+                weekStart = lunes.minusDays(1), today = lunes, reservations = listOf(cita), venueZone = tijuana,
+                onReservationClick = {}, onSlotTap = { _, _ -> },
+                onReservationReschedule = { _, desde, hasta ->
+                    pedidos += "${desde.toLocalDate()} ${desde.toLocalTime()}-${hasta.toLocalTime()}"
+                    minutos = java.time.Duration.between(desde, hasta).toMinutes()
+                },
+            )
+        }
+        rule.onNodeWithText("Ana López").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(-100.dp.toPx(), 0f)) // una columna a la izquierda: el domingo
+            up()
+        }
+        rule.waitForIdle()
+
+        assertEquals(listOf("2027-03-14 01:30-04:30"), pedidos)
+        assertEquals(120L, minutos)
+    }
+
     @Test
     fun `en Semana, tambien si se movio dentro de la misma hora`() {
         pintar {

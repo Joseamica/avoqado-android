@@ -1,5 +1,7 @@
 package com.avoqado.pos.escritorio
 
+import com.avoqado.pos.bloqueo.CandadoDePantalla
+import com.avoqado.pos.bloqueo.LocalCandado
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.animation.AnimatedVisibility
@@ -38,7 +40,6 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
-import com.avoqado.escritorio.calendario.CalendarioPendiente
 import com.avoqado.pos.designsystem.LocalModoLigero
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -101,8 +102,10 @@ fun AppEscritorio(
             val preferencias = remember { runCatching { Escritorio.inyector.getInstance(PreferenciasDelAparato::class.java) }.getOrNull() }
             val ajustesDelAparato = preferencias?.ajustes?.collectAsState()?.value ?: AjustesDelAparato()
             val sonido = remember { runCatching { Escritorio.inyector.getInstance(com.avoqado.pos.payment.presentation.SonidoDeNoCobro::class.java) }.getOrNull() }
+            // Lo que se pinta fuera de `AvoqadoNavGraph` (el teclado táctil) también cuenta como usar la caja (hz:f240839f:D11).
+            val candado = remember { runCatching { Escritorio.inyector.getInstance(CandadoDePantalla::class.java) }.getOrNull() }
             AvoqadoTheme(darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()), windowSizeClass = windowSizeClass) {
-                ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones, LocalAjustesDelAparato provides ajustesDelAparato,
+                ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones, LocalAjustesDelAparato provides ajustesDelAparato, LocalCandado provides candado,
                     com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides { sonido?.sonar() }) { Box(Modifier.fillMaxSize().anilloDeFoco(MovimientoConTab::loTapaElCobro)) {
                     Column(Modifier.fillMaxSize()) {
                         // La PC tarda en dibujar (hz:a5fa2439:D2): la banda va en su propio renglón y la app se recorre lo que
@@ -117,7 +120,6 @@ fun AppEscritorio(
                             ) { contenido(windowSizeClass) }
                         }
                     }
-                    CalendarioPendiente(Modifier.anilloDeFoco())   // android.app.DatePickerDialog de Reportes (sustituto en desktop/plataforma)
                     AvisoDeFallaDeGuardado()   // el disco no guardó (antivirus, disco lleno): se le DICE al cajero
                     // El splash se ve y dura igual en los dos modos: su indicador sí se mueve.
                     AnimatedVisibility(visible = splash, exit = fadeOut(tween(220))) {
