@@ -205,7 +205,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                             )
                         }
                     }
-                    if (draft.assignedStaffId != null) AvisoDeHora(viewModel)
+                    AvisoDeHora(viewModel)
                 }
             }
         }

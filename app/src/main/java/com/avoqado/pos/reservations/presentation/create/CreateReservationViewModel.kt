@@ -289,7 +289,7 @@ class CreateReservationViewModel @Inject constructor(
             reconcileSelectedProduct()
         }
         viewModelScope.launch {
-            leerAjustes()
+            leerAjustes().onFailure { loadSlots() } // si no, la lista no se pide y se quedaría «Revisando…»
         }
         cargarMesas()
         viewModelScope.launch {
@@ -408,7 +408,7 @@ class CreateReservationViewModel @Inject constructor(
             val guardada = leida
             when {
                 guardada == null -> conServicio.copy(
-                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
+                    durationMinutes = product?.duration ?: duracionSinServicio ?: 60, // como el panel y el SERVIDOR
                     assignedStaffId = null,
                     assignedStaffName = null,
                 )
@@ -452,6 +452,7 @@ class CreateReservationViewModel @Inject constructor(
 
     private fun reconcileSelectedProduct() {
         val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
+        val antes = _draft.value.durationMinutes
         _draft.update {
             it.copy(
                 productName = fresh.name,
@@ -460,6 +461,7 @@ class CreateReservationViewModel @Inject constructor(
             )
         }
         refreshStaffForCurrentProduct()
+        if (_draft.value.durationMinutes != antes) loadSlots() // la lista era de la duración vieja
     }
 
     private fun refreshStaffForCurrentProduct() {

@@ -820,6 +820,27 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `c4dc D1 - la lista mide lo que la cita va a durar, el servicio sin duración propia y el que cambió en el panel`() = runTest(dispatcher) {
+        fun corte(minutos: Int?) = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = minutos)
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val llega = CompletableDeferred<Unit>()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, catalogo = listOf(corte(30)), llegaElCatalogo = llega)
+        vm.selectProduct(corte(null)); advanceUntilIdle()
+        assertEquals("sin duración propia, la de los Ajustes", 90, vm.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 90, any(), "p1", null, false, null) }
+        llega.complete(Unit); advanceUntilIdle()
+        assertEquals(30, vm.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 30, any(), "p1", null, false, null) }
+    }
+
+    @Test
+    fun `c4dc D1 - sin haber leído los Ajustes no se queda «Revisando»`() = runTest(dispatcher) {
+        val sinRed = java.net.UnknownHostException()
+        val vm = vmDelGiro("SALON", estado = enero15, ajustes = Result.failure(sinRed), horas = { Result.failure(sinRed) })
+        assertEquals("No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre.", vm.horasSinComprobar.value)
+    }
+
+    @Test
     fun `c4dc D1 - no lo dice con agenda por personal, a quien llegó sin apartar ni de una hora que ya pasó`() = runTest(dispatcher) {
         val porPersonal = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
         assertNull(vmDelGiro("SALON", estado = enero15, ajustes = Result.success(porPersonal)).avisoDeHora.value)
@@ -872,6 +893,7 @@ class CreateReservationViewModelTest {
         repoDeClientes: CustomersRepository = mockk(relaxed = true),
         clientes: Result<List<com.avoqado.pos.customers.data.model.Customer>> = Result.success(emptyList()),
         horas: (persona: String?) -> Result<List<com.avoqado.pos.reservations.data.ReservationTimeSlot>> = { Result.success(emptyList()) },
+        llegaElCatalogo: CompletableDeferred<Unit> = CompletableDeferred(Unit),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
@@ -879,7 +901,7 @@ class CreateReservationViewModelTest {
         val productos: ProductsRepository = mockk(relaxed = true)
         every { productos.products } returns MutableStateFlow(catalogo)
         every { productos.getProduct(any()) } answers { catalogo.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
-        coEvery { productos.fetchProducts(any()) } returns Unit
+        coEvery { productos.fetchProducts(any()) } coAnswers { llegaElCatalogo.await() }
         coEvery { repoDeClientes.fetchCustomers() } returns clientes
         coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
         val staff: StaffRepository = mockk(relaxed = true)
