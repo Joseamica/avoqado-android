@@ -1214,9 +1214,11 @@ class SyncOutbox @Inject constructor(
     suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
 
     /** hz:0dc01bdd:D1: [SyncAck.cuentas]. La que nació sin internet sigue en la cola con su llave de aquí, aunque ya se abra por la del SERVIDOR. */
-    private suspend fun cuentasDe(row: SyncIntentEntity): Set<String> = if (row.type != "UPDATE_DETAILS") emptySet() else withContext(Dispatchers.IO) {
-        val cuenta = cuentaDeLaRonda(row.payloadJson) ?: return@withContext emptySet()
-        runCatching { setOf(cuenta, tableDrafts.loadResolved(row.venueId, cuenta).first) }.getOrDefault(emptySet())
+    private suspend fun cuentasDe(row: SyncIntentEntity): Set<String> {
+        val cuenta = (if (row.type == "UPDATE_DETAILS") cuentaDeLaRonda(row.payloadJson) else null) ?: return emptySet()
+        return withContext(NonCancellable) { // la fila ya se resolvió: salirse de la mesa justo aquí no puede dejarla sin su aviso (Codex r14)
+            withContext(Dispatchers.IO) { runCatching { setOf(cuenta, tableDrafts.loadResolved(row.venueId, cuenta).first) }.getOrDefault(emptySet()) }
+        }
     }
 
     private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> =
