@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
+import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -59,16 +61,38 @@ fun OpenDrawerSheet(
     // null = todavía no es un importe. Función y no valor: el botón lo lee AL TOCARLO; el de cuando se pintó puede ir una cifra atrás.
     fun fondoCents(): Int? = amountText.toDoubleOrNull()?.let { (it * 100).roundToInt() } // Codex 3ª: toInt() truncaba centavos al abrir
 
+    // hz:1d0a1223:D1: contar el fondo pieza por pieza, opcional (ver [CloseDrawerSheet]).
+    var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
+    var contando by rememberSaveable { mutableStateOf(false) }
+
     val abriendoAhora by rememberUpdatedState(abriendo)
+    val contandoAhora by rememberUpdatedState(contando)
+    val quitar = { if (contandoAhora) contando = false else onDismiss() }
     AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = quitar,
         // Mientras abre no se esconde (atrás, Esc, arrastrar, tocar fuera ni la X de Windows): quedaba invisible encima del cobro, se
         // tragaba los toques y, si fallaba, nadie veía el error (hz:7bbc2870:D1). Igual que [PayInOutSheet].
-        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !abriendoAhora },
-        conXPropia = abriendo,
-        alAtras = onDismiss,
+        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(abriendoAhora || contandoAhora) },
+        conXPropia = abriendo || contando,
+        alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        if (contando) {
+            ContarEfectivo(
+                conteo = conteo,
+                // Lo ya cobrado se suma solo: contarlo también aquí firmaría un faltante que no existe.
+                instruccion = antes?.takeIf { it.cents > 0 }
+                    ?.let { "Cuenta sólo el fondo, sin los ${ConteoSospechoso.pesos(it.cents)} que ya se cobraron." }
+                    ?: "Cuenta el efectivo con el que empieza la caja.",
+                onCambiar = { cambio -> conteo = cambio(conteo) },
+                onVolver = { contando = false },
+                onUsar = {
+                    amountText = conteo.textoDelCampo
+                    contando = false
+                },
+            )
+            return@AvoqadoModalBottomSheet
+        }
         val foco = LocalFocusManager.current // el de la ventana de la hoja, no el de la pantalla de atrás
         Column(
             modifier = Modifier
@@ -127,6 +151,7 @@ fun OpenDrawerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
+            LlamadaAContar(conteo, fondoCents(), enabled = !abriendo) { contando = true }
 
             if (error != null) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))

@@ -1,0 +1,216 @@
+package com.avoqado.pos.cashdrawer.presentation
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
+import com.avoqado.pos.cashdrawer.data.RetiroDelDia
+import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+
+/** hz:1d0a1223:D1: contar pieza por pieza llena el total de siempre en «Abrir caja» y «Cerrar caja», sin enseñar lo esperado. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h1000dp")
+class ContarEfectivoTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val cierres = mutableListOf<Int>()
+    private var cerrando by mutableStateOf(false)
+    private var salidas = 0
+
+    private fun abrirCierre(retiros: List<RetiroDelDia> = emptyList()) = rule.setContent {
+        AvoqadoTheme {
+            CloseDrawerSheet(
+                expectedAmountCents = 777_700,
+                onConfirm = { contado, _, _ -> cierres += contado },
+                onDismiss = { salidas++ },
+                retiros = retiros,
+                cerrando = cerrando,
+            )
+        }
+    }
+
+    private fun tocar(texto: String) = rule.onNode(hasText(texto) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
+    private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
+    private fun hay(texto: String) = rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    private fun atras() {
+        rule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `contar y usar el total cierra la caja con esos centavos`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $200").performTextInput("4")
+        campo("Billetes de $100").performTextInput("16")
+        repeat(3) { mas("Monedas de 10¢") }
+        campo(OTRO_IMPORTE).performTextInput("250.29")
+        rule.onNodeWithText("$2,650.59").assertIsDisplayed()
+        assertFalse("el conteo es a ciegas", hay("7,777"))
+
+        tocar(USAR_ESTE_TOTAL)
+        rule.onNodeWithText("Conteo real ($)").assertTextContains("2650.59")
+        rule.onNodeWithText("4 de $200, 16 de $100, 3 de 10¢ y 1 más").assertIsDisplayed()
+        tocar("Cerrar caja")
+        rule.runOnIdle { assertEquals(listOf(265_059), cierres) }
+    }
+
+    @Test
+    fun `editar regresa a lo contado y otro total a mano quita el resumen`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $500")
+        tocar(USAR_ESTE_TOTAL)
+        tocar("Editar")
+        campo("Billetes de $500").assertTextContains("1")
+        mas("Billetes de $500")
+        campo("Quitar uno: Billetes de $500").performSemanticsAction(SemanticsActions.OnClick)
+        mas("Billetes de $500")
+        tocar(USAR_ESTE_TOTAL)
+        rule.onNodeWithText("Conteo real ($)").assertTextContains("1000.00")
+
+        rule.onNodeWithText("Conteo real ($)").performTextReplacement("950")
+        assertFalse("el resumen contradice al número", hay("2 de $500"))
+        assertTrue(hay(CONTAR_BILLETES))
+        tocar("Cerrar caja")
+        rule.runOnIdle { assertEquals("manda lo que se ve en el campo", listOf(95_000), cierres) }
+    }
+
+    @Test
+    fun `atras regresa a la hoja con lo contado y no cambia el total`() {
+        abrirCierre()
+        rule.onNodeWithText("Conteo real ($)").performTextInput("300")
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $50")
+        atras()
+        rule.runOnIdle { assertEquals("sigue en «Cerrar caja»", 0, salidas) }
+        rule.onNodeWithText("Conteo real ($)").assertTextContains("300")
+
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $50").assertTextContains("1")
+        campo("Volver").performClick()
+        atras()
+        rule.runOnIdle { assertEquals("sin contar, «atrás» la cierra", 1, salidas) }
+    }
+
+    @Test
+    fun `siguiente pasa de los billetes a las monedas y al importe suelto`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $20").performTextInput("2")
+        campo("Billetes de $20").performImeAction()
+        campo("Monedas de $20").assertIsFocused()
+        campo("Monedas de 10¢").performTextInput("1")
+        campo("Monedas de 10¢").performImeAction()
+        campo(OTRO_IMPORTE).assertIsFocused()
+    }
+
+    @Test
+    fun `corregir una cantidad la cambia y no le agrega cifras`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        campo("Billetes de $500").performTextInput("4")
+        campo("Billetes de $1,000").performClick()
+        rule.waitForIdle()
+        campo("Billetes de $500").performClick()
+        rule.mainClock.advanceTimeBy(200)
+        campo("Billetes de $500").performTextInput("5")
+        rule.onNodeWithText("$2,500.00").assertIsDisplayed()
+    }
+
+    @Test
+    fun `lo contado sobrevive a girar y a un cierre que fallo`() {
+        val estado = StateRestorationTester(rule)
+        estado.setContent {
+            AvoqadoTheme { CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { c, _, _ -> cierres += c }, onDismiss = {}, cerrando = cerrando) }
+        }
+        tocar(CONTAR_BILLETES)
+        repeat(2) { mas("Monedas de $20") }
+        campo(OTRO_IMPORTE).performTextInput("7.5")
+        estado.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("$47.50").assertIsDisplayed()
+        tocar(USAR_ESTE_TOTAL)
+        tocar("Cerrar caja")
+        rule.runOnIdle { cerrando = true }
+        rule.waitForIdle()
+        rule.runOnIdle { cerrando = false }
+        tocar("Editar")
+        campo("Monedas de $20").assertTextContains("2")
+        rule.runOnIdle { assertEquals(listOf(4_750), cierres) }
+    }
+
+    @Test
+    fun `volver a contar por un conteo sospechoso empieza de cero`() {
+        abrirCierre(retiros = listOf(RetiroDelDia("Banco", 50_000)))
+        tocar(CONTAR_BILLETES)
+        mas("Billetes de $500")
+        tocar(USAR_ESTE_TOTAL)
+        tocar("Cerrar caja")
+        tocar(ConteoSospechoso.VOLVER_A_CONTAR)
+        rule.runOnIdle { assertEquals(emptyList<Int>(), cierres) }
+        tocar(CONTAR_BILLETES)
+        rule.onNodeWithText("$0.00").assertIsDisplayed()
+    }
+
+    @Test
+    fun `al abrir con efectivo ya cobrado, la cuenta dice que no lo incluya`() {
+        val fondos = mutableListOf<Int>()
+        rule.setContent {
+            AvoqadoTheme {
+                OpenDrawerSheet(
+                    onConfirm = { fondos += it },
+                    onDismiss = {},
+                    antes = EfectivoAntesDeAbrir(cents = 146_100, desdeMillis = 0, hastaMillis = 1),
+                    revisando = false,
+                )
+            }
+        }
+        tocar(CONTAR_BILLETES)
+        assertTrue(hay("sin los $1,461.00 que ya se cobraron"))
+        repeat(5) { mas("Billetes de $100") }
+        tocar(USAR_ESTE_TOTAL)
+        assertTrue("la hoja sigue diciendo con cuánto empieza", hay("la caja empieza con $1,961.00"))
+        tocar("Abrir caja")
+        rule.runOnIdle { assertEquals(listOf(50_000), fondos) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun `en un telefono el total y su boton siempre estan a la vista`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        rule.onNodeWithText(USAR_ESTE_TOTAL).assertIsDisplayed()
+        campo(OTRO_IMPORTE).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Total contado").assertIsDisplayed()
+    }
+}

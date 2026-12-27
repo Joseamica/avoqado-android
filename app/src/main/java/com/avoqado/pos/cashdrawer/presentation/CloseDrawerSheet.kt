@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
@@ -85,6 +86,9 @@ fun CloseDrawerSheet(
     actividadDeOtrosAparatos: List<String> = emptyList(),
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
+    // hz:1d0a1223:D1: contar pieza por pieza, opcional. Vive aquí para que «Editar», girar o un cierre que falla no pierdan lo contado.
+    var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
+    var contando by rememberSaveable { mutableStateOf(false) }
     var noteText by rememberSaveable { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
     var conFondo by rememberSaveable { mutableStateOf(preferencias.prendido) }
@@ -108,8 +112,10 @@ fun CloseDrawerSheet(
 
     // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
     val cerrandoAhora by rememberUpdatedState(cerrando)
-    val quitar = { if (!cerrandoAhora) onDismiss() }
-    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora }
+    val contandoAhora by rememberUpdatedState(contando)
+    // Contando, «atrás» y Esc regresan a la hoja, y arrastrar o tocar fuera no la bajan: se perdería la cuenta.
+    val quitar = { if (contandoAhora) contando = false else if (!cerrandoAhora) onDismiss() }
+    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora) }
     // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
     // arrastre, regresa: escondida taparía la app sin verse.
     LaunchedEffect(cerrando, hoja.currentValue) { if (cerrando) hoja.show() }
@@ -117,11 +123,24 @@ fun CloseDrawerSheet(
         onDismissRequest = quitar,
         sheetState = hoja,
         // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
-        conXPropia = cerrando,
+        conXPropia = cerrando || contando,
         // Atrás y Esc tampoco preguntan: con [alAtras] la hoja no se esconde sola.
         alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        if (contando) {
+            ContarEfectivo(
+                conteo = conteo,
+                instruccion = "Cuenta lo que hay dentro del cajón, incluido el fondo.",
+                onCambiar = { cambio -> conteo = cambio(conteo) },
+                onVolver = { contando = false },
+                onUsar = {
+                    amountText = conteo.textoDelCampo
+                    contando = false
+                },
+            )
+            return@AvoqadoModalBottomSheet
+        }
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
@@ -231,6 +250,7 @@ fun CloseDrawerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
+            LlamadaAContar(conteo, actualCents.takeIf { contadoValido }, enabled = !cerrando) { contando = true }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
@@ -304,6 +324,7 @@ fun CloseDrawerSheet(
                     onClick = {
                         sospechaPendiente = null
                         amountText = ""
+                        conteo = ConteoDeEfectivo()
                     },
                     fullWidth = true,
                 )

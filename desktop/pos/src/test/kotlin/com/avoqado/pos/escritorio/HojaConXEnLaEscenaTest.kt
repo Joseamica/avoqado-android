@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -440,4 +441,45 @@ class HojaConXEnLaEscenaTest {
 
     @Test fun `Cerrar caja no se esconde mientras guarda en Windows`() = cerrarCajaMientrasGuarda(enWindows = true)
     @Test fun `Cerrar caja no se esconde mientras guarda en Android`() = cerrarCajaMientrasGuarda(enWindows = false)
+
+    /** hz:1d0a1223:D1: contando billetes, ni Esc ni tocar fuera ni la rueda tiran la cuenta; Enter pasa al siguiente. */
+    @Test
+    fun `contando billetes nada cierra la hoja y Enter pasa al siguiente`() = runDesktopComposeUiTest(1280, 800) {
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ },
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performClick()
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
+        val quinientos = onNodeWithContentDescription("Billetes de $500")
+        quinientos.performClick()
+        quinientos.performTextInput("4")
+        quinientos.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $200").assertIsFocused()
+        onNodeWithContentDescription("Billetes de $200").performKeyInput { pressKey(Key.Tab) }
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $100").assertIsFocused()
+
+        val total = onNodeWithText("Total contado")
+        val arriba = total.getUnclippedBoundsInRoot().top
+        total.performMouseInput { moveTo(center); scroll(-30f) }
+        total.performTouchInput { click(androidx.compose.ui.geometry.Offset(-300f, 0f)) } // fuera de la hoja
+        waitForIdle()
+        assertEquals(arriba, total.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
+        onNodeWithText("$2,000.00").assertExists()
+
+        onNodeWithContentDescription("Billetes de $100").performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(0, salidas, "Esc regresa a «Cerrar caja»")
+        onNodeWithText("Conteo real ($)").assertExists()
+    }
 }
