@@ -47,6 +47,17 @@ internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDepos
 internal val Reservation.dineroSinDecidir: Boolean
     get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
 
+/**
+ * hz:0e9fdf20:D5 · su banco manda sobre este pago, o null. En la ficha va primero: con [Reservation.depositSettledAt] diría «Ya se descontó en
+ * la caja». «Reembolsado» sin devolución nuestra es que se lo regresó su banco. Los textos son los del panel.
+ */
+internal val Reservation.loQueDiceSuBanco: String?
+    get() = when {
+        depositStatus == DepositStatus.DISPUTED -> "El cliente reclamó este pago a su banco y el banco ya retiró el dinero."
+        depositStatus == DepositStatus.REFUNDED && refundStatus == null -> "El banco le regresó este pago al cliente."
+        else -> null
+    }?.let { if (porLlegar) "$it Cóbrale completo cuando llegue." else it }
+
 /** Como lo dice la ficha: «26 de dic, 2026 · 06:00 – 06:30». */
 internal fun VenueDateTimeFormatter.cuando(r: Reservation) = "${formatDate(r.startsAt)} · ${formatTime(r.startsAt)} – ${formatTime(r.endsAt)}"
 

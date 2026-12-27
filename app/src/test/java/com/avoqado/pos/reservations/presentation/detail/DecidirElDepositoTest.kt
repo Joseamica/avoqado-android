@@ -236,6 +236,9 @@ class DecidirElDepositoTest {
         lasTres(REFUND, "Ya habían contestado: el negocio se los queda.")
         contesta(enProceso)
         lasTres(KEEP, "Ya habían contestado: se le devuelven.")
+        contesta(noVino.contestada().copy(depositStatus = DepositStatus.DISPUTED))
+        lasTres(REFUND, "El cliente reclamó este pago a su banco y el banco ya retiró el dinero.")
+        contesta(enProceso)
 
         // Como se eligió, o sin haber elegido nada: la palomita de siempre.
         abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "REFUND")) }.salioBien(ReservationAction.CANCEL)

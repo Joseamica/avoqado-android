@@ -341,7 +341,7 @@ internal const val DESHACER_LLEGADA = "Deshacer llegada"
 internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
 
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
-private fun estadoDelAnticipo(r: Reservation): String? = when {
+private fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
     r.refundStatus == "PENDING" -> "Devolución en proceso"
     r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre
     r.refundStatus == "SUCCEEDED" -> "Devuelto"

@@ -393,6 +393,17 @@ class DepositoEnLaFichaTest {
         dice(cita.copy(depositStatus = DepositStatus.REFUNDED, refundStatus = "SUCCEEDED"), "Reembolsado")
     }
 
+    @Test fun `su banco va primero - lo reclamo, o ya se lo regreso`() {
+        fun dice(r: Reservation, texto: String) { ficha(r); sale("Depósito"); sale(texto) }
+        val reclamado = cita.copy(depositStatus = DepositStatus.DISPUTED)
+        val RECLAMADO = "El cliente reclamó este pago a su banco y el banco ya retiró el dinero."
+        pintar()
+        dice(reclamado, "$RECLAMADO Cóbrale completo cuando llegue.")
+        dice(reclamado.copy(status = ReservationStatus.COMPLETED, depositSettledAt = "2026-04-29T18:00:00.000Z"), RECLAMADO)
+        dice(cita.copy(depositStatus = DepositStatus.REFUNDED), "El banco le regresó este pago al cliente. Cóbrale completo cuando llegue.")
+        dice(cita.copy(depositStatus = DepositStatus.REFUNDED, status = ReservationStatus.CANCELLED), "El banco le regresó este pago al cliente.")
+    }
+
     /** Otra persona pudo contestar un segundo antes: la palomita dice cómo quedó, no qué se pidió. */
     @Test fun `P1 la palomita dice como quedo su dinero`() {
         fun termina(accion: ReservationAction, r: Reservation, dice: String) {

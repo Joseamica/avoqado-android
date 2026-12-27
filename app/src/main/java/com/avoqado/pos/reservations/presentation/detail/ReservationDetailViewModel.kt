@@ -327,6 +327,8 @@ class ReservationDetailViewModel @Inject constructor(
                 quedo?.refundStatus == "FAILED" && (decidio || action == ReservationAction.DEPOSIT_REFUND) -> loQueSiQuedo + DEVOLUCION_RECHAZADA
                 decidio && quedo?.dineroSinDecidir == true ->
                     loQueSiQuedo + DINERO_SIN_GUARDAR
+                // Su banco lo retiró en ese rato: no hay devolución que prometer ni dinero que el negocio se quede.
+                mandado != null && quedo?.loQueDiceSuBanco != null -> loQueSiQuedo + quedo.loQueDiceSuBanco
                 // Otra persona contestó antes, y otra cosa: sin decirlo, al cliente le prometen lo que se eligió aquí.
                 mandado != null && ganador != null && mandado != ganador.name -> loQueSiQuedo + yaHabianContestado(ganador)
                 else -> null
