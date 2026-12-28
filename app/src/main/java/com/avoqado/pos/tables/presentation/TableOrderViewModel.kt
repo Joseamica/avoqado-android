@@ -3657,8 +3657,8 @@ class TableOrderViewModel @Inject constructor(
      */
     fun switchToCheck(check: com.avoqado.pos.tables.data.OpenCheckSummary): TableSession.Active? {
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) return null
-        // 🔴 DINERO (hz:f240839f:D18): desde el toque en «Pagar» hasta que abre el cobro la cuenta es ésa; cambiarla cobraba la otra.
-        if (hayMutacionEnVuelo || seEstaPorCobrar) { showBlockedReason(CUENTA_SE_ACTUALIZA); return null }
+        // 🔴 DINERO (hz:f240839f:D18): mientras se cobra, la cuenta es ésa; cambiarla cobraba la otra o dejaba el cobro esperando.
+        if (hayMutacionEnVuelo || seEstaCobrando) { showBlockedReason(CUENTA_SE_ACTUALIZA); return null }
         val scopedVenue = venueId ?: return null
         val current = tableSession.current() ?: return null
         val mismaCuenta = current.orderId == check.id
@@ -3792,7 +3792,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
     private val algoEmpezado: Boolean get() =
-        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || cobroDeLaMesa.abierto || seEstaPorCobrar
+        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || seEstaCobrando
 
     /**
      * Pasa a la [original] y ahí junta la separada [s]. Si no se pudo, por lo que sea, regresa a la separada (la que todavía debe) y el motivo
@@ -4937,7 +4937,8 @@ class TableOrderViewModel @Inject constructor(
 
     /** Cobros de esta cuenta preparándose ahora ([avisarSinLiberar], [preparePagar]): el cupón no sale ni se cambia de cuenta mientras tanto. */
     private var preparandoCobro = 0
-    private val seEstaPorCobrar get() = preparandoCobro > 0 || cobroDeLaMesa.avisoSinLiberar != null
+    /** Del toque en «Pagar» o «En partes iguales» a que se cierra el cobro: preparándose, su aviso, «Dividir importe» y el cobro mismo. */
+    private val seEstaCobrando get() = cobroDeLaMesa.run { preparandoCobro > 0 || avisoSinLiberar != null || dividiendo || abierto }
 
     private suspend fun prepararElCobro(saldoConfirmadoCents: Int?): Boolean {
         // B3 (visto 1): la cuenta ya se cerró (su cobro y su liberación subieron) con la pantalla abierta: se dice, no se calla.

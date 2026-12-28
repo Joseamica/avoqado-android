@@ -142,10 +142,16 @@ class CableadoDelCobroAbiertoTest {
     }
 
     /** hz:f240839f:D18 (Codex r2 #2): al cambiar de pestaña, F12 todavía entraba en la «Cobrar» que se va y soltaba la mesa que se cobra en «Mesas». */
-    @Test fun `F12 solo cobra con Cobrar al frente`() {
+    @Test fun `F12 no cobra en la Cobrar que se va`() {
         val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
         val f12 = pantalla.substringAfter("AtajoDeTeclado(Key.F12,").substringBefore("AtajoDeTeclado(")
-        assertTrue(f12.contains("if(ciclo.lifecycle.currentState==androidx.lifecycle.Lifecycle.State.RESUMED)runPrimaryAction(closePhoneCart=true)"))
+        assertTrue(f12.contains("&&!seVa,")&&pantalla.contains("LifecycleResumeEffect(Unit){seVa=false;onPauseOrDispose{seVa=true}}"))
+    }
+
+    /** …y «Dividir la cuenta» no sobrevive a pasar a otra cuenta: «En partes iguales» cobraba la otra (Codex r6 #1). */
+    @Test fun `Dividir la cuenta se cierra al cambiar de cuenta`() {
+        val mesa = fuente("app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt")
+        assertTrue(mesa.contains("AlCambiarDeCuenta(viewModel){session=it.sesion;showSplitModes=false;if(it.cobrar)firePagar()}"))
     }
 
     /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */

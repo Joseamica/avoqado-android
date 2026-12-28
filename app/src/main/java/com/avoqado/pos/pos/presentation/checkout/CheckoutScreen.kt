@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.withResumed
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -911,19 +910,16 @@ fun CheckoutScreen(
     // Teclas del POS de Windows (founder, 19-oct): F12 = el botón Cobrar (como Eleventa) y F3 = Buscar (la tecla de
     // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
     // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
-    // Sólo con «Cobrar» al frente (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
-    // Si va llegando, la tecla espera a que termine de entrar; si se va, muere con la pantalla.
-    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val alFrente = rememberCoroutineScope()
+    // Al irse de «Cobrar» ya no (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
+    var seVa by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { seVa = false; onPauseOrDispose { seVa = true } }
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
-            cuentaDelAtajo == null,
+            cuentaDelAtajo == null && !seVa,
     ) {
-        if (ciclo.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) runPrimaryAction(closePhoneCart = true)
-        // Como si se tocara al llegar: si mientras tanto se abrió «Buscar» o una hoja, ya no cobra.
-        else alFrente.launch { ciclo.withResumed { com.avoqado.pos.designsystem.components.AtajosDeTeclado.atender(Key.F12) } }
+        runPrimaryAction(closePhoneCart = true)
     }
     AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
         // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).

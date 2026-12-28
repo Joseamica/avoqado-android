@@ -624,6 +624,13 @@ class AvisoSinLiberarTest {
             assertNull("con el aviso abierto", vm.switchToCheck(otra))
             assertEquals("cuenta", session.current()?.orderId)
             vm.cobroDeLaMesa.avisoSinLiberar = null
+            // Codex r6: con «Dividir importe» o con el cobro ya abierto (el selector que se quedó puesto).
+            vm.cobroDeLaMesa.dividiendo = true
+            assertNull("dividiendo", vm.switchToCheck(otra))
+            vm.cobroDeLaMesa.dividiendo = false
+            vm.cobroDeLaMesa.abierto = true
+            assertNull("cobrando", vm.switchToCheck(otra))
+            vm.cobroDeLaMesa.abierto = false
             assertNotNull("sin cobrar, sí", vm.switchToCheck(otra))
         }
     }

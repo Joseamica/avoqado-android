@@ -597,7 +597,8 @@ fun TableOrderScreen(
 
     fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }
 
-    AlCambiarDeCuenta(viewModel) { session = it.sesion; if (it.cobrar) firePagar() }
+    // «Dividir la cuenta» se abrió para la otra: se cierra, o «En partes iguales» cobraba ésta (hz:f240839f:D18).
+    AlCambiarDeCuenta(viewModel) { session = it.sesion; showSplitModes = false; if (it.cobrar) firePagar() }
     val separarEnGris = motivoDeSepararEnGris(splittableItems.size, cuentaSinLeer, viewModel.motivoParaNoSeparar)
 
     fun firePartesIguales() {
