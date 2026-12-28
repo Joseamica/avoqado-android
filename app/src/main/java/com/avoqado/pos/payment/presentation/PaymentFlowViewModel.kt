@@ -665,6 +665,9 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var ventaEnCurso = 0
 
+    /** hz:f240839f:D15: la tarjeta que seguía en el aire al empezar esta venta: es de otra, y «Cancelar» de ésta no la toca. */
+    private var enVueloDeOtraVenta: String? = null
+
     /**
      * Qué dice la pantalla de resultado de un cobro encolado, EN VIVO (30-sep-2026: «Se sincronizará
      * cuando haya conexión» se quedaba pegado aunque la cola ya hubiera subido la venta).
@@ -5420,6 +5423,7 @@ class PaymentFlowViewModel @Inject constructor(
         paymentGeneration++
         cobroDeValesId = java.util.UUID.randomUUID().toString()
         ventaEnCurso++
+        enVueloDeOtraVenta = terminalPaymentService.intentoEnVuelo()?.requestId
         cancelacionFallida = false
         // Una venta nueva arranca sin cobro propio: el pendiente de SU orden se lee vivo de la lista, al elegir tarjeta.
         undeterminedRequestId = null
@@ -9690,7 +9694,9 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.SentToTerminal || estado is PaymentFlowState.Processing) {
             terminalPaymentService.intentoEnVuelo()?.let { enVuelo ->
                 val ctx = terminalPaymentService.contextoDe(enVuelo.requestId)
-                return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId, enVuelo = true)
+                // hz:f240839f:D15: la misma cuenta, reabierta con su tarjeta en el aire, sí la cancela.
+                val esDeOtraVenta = enVuelo.requestId == enVueloDeOtraVenta && (ctx?.orderId == null || ctx.orderId != createdOrderId)
+                if (!esDeOtraVenta) return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId, enVuelo = true)
             }
         }
         // 2) Un cobro de ESTE flujo cuyo desenlace no consta, o el último intento que sí llegó a

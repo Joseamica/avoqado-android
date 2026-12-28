@@ -681,6 +681,43 @@ class PaymentFlowCancelacionDurableTest {
         assertTrue(viewModel.debeSalir.value)
     }
 
+    // hz:f240839f:D15 (Codex r2): lo mismo si B se cancela en «Procesando pago…», antes de mandarla: el envío que sigue en el aire es de A.
+    @Test
+    fun `D15 cancelar una venta que aun no se manda no cancela ni adopta la tarjeta en vuelo de la anterior`() = runTest {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        }
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+            kotlinx.coroutines.delay(60_000)
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-b")))
+        }
+
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        assertTrue(viewModel.state.value is PaymentFlowState.SentToTerminal)
+        viewModel.salirDejandoPendiente()
+
+        cobrarConTarjeta(CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.ProductItem("prod-b"), name = "Café", unitPrice = 900))))
+        advanceTimeBy(1_000)
+        assertTrue("B todavía no se manda", viewModel.state.value is PaymentFlowState.Processing)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        assertNull(viewModel.consumeCompletion())
+        io.mockk.verify(exactly = 0) { terminalPaymentService.marcarCancelacionPedida("req-1") }
+        assertTrue(viewModel.debeSalir.value)
+    }
+
     // MARK: - Pendiente: ámbar, con salida
 
     @Test
