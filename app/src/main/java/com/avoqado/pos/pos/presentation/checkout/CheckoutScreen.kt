@@ -369,7 +369,8 @@ fun CheckoutScreen(
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
-    LaunchedEffect(tableSessionActive?.orderId, tableSessionActive?.mode) {
+    // La sesión entera (hz:f240839f:D15): si algo de la mesa cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
+    LaunchedEffect(tableSessionActive) {
         cartViewModel.consumePendingTableCobrar()
     }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
