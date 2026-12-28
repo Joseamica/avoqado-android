@@ -143,7 +143,9 @@ class QuitarConDepositoTest {
     private fun enVentana(texto: String): SemanticsNodeInteraction =
         rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
     private fun tocar(texto: String) {
+        rule.waitForIdle() // adelantar el reloj no le avisa a la pantalla del último toque
         rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
+        rule.waitForIdle()
         enVentana(texto).performClick()
         rule.waitForIdle()
     }

@@ -615,7 +615,7 @@ class PaqueteAlInscribirTest {
     /** Si Android cancela el toque (la palma, otro lápiz), Compose lo suelta con la hora en que bajó: el segundo cuenta desde que se supo. */
     @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque que Android cancela tambien renueva el segundo`() {
         yaEstaba()
-        val equis = compose.onNodeWithContentDescription("Cerrar").fetchSemanticsNode().boundsInWindow.center
+        val equis = compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInWindow.center
         compose.onNode(isDialog()).performTouchInput { down(equis) }
         compose.mainClock.advanceTimeBy(1_400)
         ShadowSystemClock.advanceBy(Duration.ofMillis(compose.mainClock.currentTime - SystemClock.uptimeMillis()))

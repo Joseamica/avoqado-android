@@ -42,14 +42,14 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     }
 
     private fun oye(cambios: List<PointerInputChange>) {
-        // En WINDOWS el ratón y la pantalla táctil traen cada uno su propia hora: ahí vale la de cuando llegó.
-        val ahora = if (enEscritorio) SystemClock.uptimeMillis() else cambios.maxOf { it.uptimeMillis }
+        // En WINDOWS el ratón y la pantalla táctil traen cada uno su propia hora: ahí vale la de cuando llegó. También si Android cancela el toque:
+        // Compose lo suelta ya consumido y con la hora en que bajó, y el segundo empezaría en el pasado.
+        val ahora = if (enEscritorio || cambios.any { it.isConsumed }) SystemClock.uptimeMillis() else cambios.maxOf { it.uptimeMillis }
         if (ahora < hasta && cambios.any { it.pressed && !it.previousPressed }) descarta = true
         if (descarta) cambios.forEach { it.consume() }
         hayDedos = cambios.any { it.pressed }
         if (descarta && !hayDedos) {
-            // Un toque que Android cancela se suelta con la hora en que bajó, no con la de ahora: así el segundo no empieza en el pasado.
-            hasta = maxOf(ahora, SystemClock.uptimeMillis()) + CALMA_MS
+            hasta = ahora + CALMA_MS
             descarta = false
         }
     }
