@@ -318,6 +318,46 @@ class ForbiddenInterceptorTest {
         )
     }
 
+    // hz:4c6cc82a:D14: tarjetas de regalo, máquina de efectivo y vales enseñan su propio error, y para éste decían «pide el permiso».
+    @Test
+    fun `quien ya no tiene acceso lo lee aunque la pantalla ensene su propio error, y la respuesta le llega igual`() {
+        val cuerpo = """{"error":"Forbidden","message":"No access to this venue"}"""
+        server.enqueue(MockResponse().setResponseCode(403).setBody(cuerpo))
+
+        val respuesta = client.newCall(
+            Request.Builder().url(server.url("/")).header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build(),
+        ).execute()
+
+        assertEquals("Sin acceso", errorNotifier.forbiddenError.value?.titulo)
+        assertEquals(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, errorNotifier.forbiddenError.value?.mensaje)
+        assertEquals(403, respuesta.code)
+        assertEquals(cuerpo, respuesta.body?.string())
+    }
+
+    @Test
+    fun `con error propio, la falta de un permiso del puesto la sigue explicando la pantalla`() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"Permission 'gift-cards:read' required","required":"gift-cards:read"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build()).execute()
+
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    @Test
+    fun `una tarea de fondo no interrumpe a nadie, tampoco a quien ya no tiene acceso`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"No access to this venue"}"""))
+
+        client.newCall(
+            Request.Builder().url(server.url("/"))
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build(),
+        ).execute()
+
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
     @Test
     fun `los demas rechazos de acceso conservan su texto y su titulo`() {
         val texto = "No tienes acceso a este establecimiento"
