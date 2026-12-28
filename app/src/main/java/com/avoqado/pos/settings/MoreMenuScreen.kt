@@ -176,14 +176,14 @@ fun MoreMenuScreen(
     var showVenueSwitcher by remember { mutableStateOf(false) }
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
-    var showArticles by remember { mutableStateOf(false) }
+    var showArticles by viewModel::articulosAbiertos
     // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
     val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
     var showCustomers by clientesVm::clientesAbiertos
     // Guardable: girar la tablet recrea la Activity y cerraba el formulario (y con él «Imprimir comprobante»). Codex r5.
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
-    var showPendingWaste by remember { mutableStateOf(false) }
-    var showReports by remember { mutableStateOf(false) }
+    var showPendingWaste by viewModel::mermasPorSubirAbiertas
+    var showReports by viewModel::informesAbiertos
     var showOrders by remember { mutableStateOf(false) }
     var showOnlineOrders by rememberSaveable { mutableStateOf(false) }
     // Task 7b: filtro con el que arranca la lista de Pedidos al abrirla.
@@ -192,12 +192,12 @@ fun MoreMenuScreen(
     var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
     var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by viewModel::cierreDelDiaAbierto
-    var showEstimates by remember { mutableStateOf(false) }
-    var showSupport by remember { mutableStateOf(false) }
-    var showChangeMode by remember { mutableStateOf(false) }
-    var showKDS by remember { mutableStateOf(false) }
-    var showPreparationService by remember { mutableStateOf(false) }
-    var showAreaTicketDelivery by remember { mutableStateOf(false) }
+    var showEstimates by viewModel::presupuestosAbiertos
+    var showSupport by viewModel::soporteAbierto
+    var showChangeMode by viewModel::cambioDeModoAbierto
+    var showKDS by viewModel::cocinaAbierta
+    var showPreparationService by viewModel::servicioYEntregasAbierto
+    var showAreaTicketDelivery by viewModel::entregasPorAreaAbiertas
     // «Ajustes» en dos columnas; `ajustesEn` = la entrada donde abre (null = la raíz). Guardables: girar la tablet no la cierra.
     var ajustesAbiertos by rememberSaveable { mutableStateOf(false) }
     var ajustesEn by rememberSaveable { mutableStateOf<String?>(null) }
@@ -336,6 +336,12 @@ fun MoreMenuScreen(
         isSmallTablet -> AvoqadoTheme.spacing.xl
         else -> AvoqadoTheme.spacing.xxl
     }
+
+    // hz:ddb06eb6:D6: girar no cierra estas pantallas (su bandera vive en el ViewModel). Las que piden permiso se vuelven a revisar
+    // aquí: al rehacerse o volver no hay toque que lo haga.
+    if (showArticles && !viewModel.canAccessArticles) showArticles = false
+    if (showReports && !viewModel.canAccessReports) showReports = false
+    if (showKDS && !viewModel.canAccessKDS) showKDS = false
 
     // hz:f12ba928:D2: estas pantallas se pintan ENCIMA del menú, que sigue vivo abajo. Tapan los toques, pero Tab llegaba a sus botones
     // y Enter oprimía «Cerrar sesión» sobre un corte abierto. Es función para que el foco lo lea en vivo: el renglón que abrió la
