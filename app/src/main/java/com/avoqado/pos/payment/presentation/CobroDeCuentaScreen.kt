@@ -887,6 +887,19 @@ fun cierraEnCero(cuenta: com.avoqado.pos.tables.data.OrderDetail): Boolean =
 internal fun saldoLeidoDelServidor(cuenta: com.avoqado.pos.tables.data.OrderDetail, cents: Int): Int? =
     cuenta.preBillBalance?.remainingBalanceCents?.takeIf { it == cents && it >= 0 }
 
+/**
+ * El carrito de un solo renglón con el que se cobra lo que falta de una cuenta. Sus dos ids son guardables: girar la tablet rehace la
+ * pantalla, el cobro sigue con el carrito de antes y «Pagar con saldo» los compara completos (hz:f240839f:D17). Al cerrar el cobro se
+ * olvidan: `identidadDeVenta` es la llave de la máquina de efectivo y dos cobros seguidos de la misma cuenta no la comparten.
+ */
+@Composable
+internal fun carritoDelSaldo(orderId: String, cents: Int, nombre: String): CartState {
+    val ids = rememberSaveable(orderId, cents) { arrayListOf(java.util.UUID.randomUUID().toString(), java.util.UUID.randomUUID().toString()) }
+    return remember(orderId, cents) {
+        CartState(items = listOf(CartItem(id = ids[0], type = CartItemType.CustomAmount, name = nombre, unitPrice = cents)), identidadDeVenta = ids[1])
+    }
+}
+
 @Composable
 fun CobroDeCuentaScreen(
     orderId: String,
@@ -990,8 +1003,7 @@ fun CobroDeCuentaScreen(
         LaunchedEffect(cuenta) { if (cuenta != null) ultimaCuentaLeida = cuenta }
         val cuentaDelRegreso = cuenta ?: ultimaCuentaLeida?.takeIf { consultasEnCurso > 0 }
         Box(Modifier.fillMaxSize().anilloDeFoco()) { if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
-            val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
-                type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
+            val cart = carritoDelSaldo(cuenta.id, cents, if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente")
             // hz:86fd7984:D2: la clienta LIGADA a la cuenta, congelada con el carrito: es llave del arranque del cobro, y una relectura
             // con el recibo a la vista lo reiniciaría encima.
             val clienta = remember(cuenta.id, cents) { cuenta.customerId?.takeIf { it.isNotBlank() } to cuenta.clientaLigada() }
@@ -1085,8 +1097,7 @@ private fun CobroDesdeLaCopia(orderId: String, cents: Int, onSalir: (CierreDeCue
             com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
             onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
         }
-        val cart = remember(orderId, cents) { CartState(items = listOf(CartItem(
-            type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents))) }
+        val cart = carritoDelSaldo(orderId, cents, "Saldo pendiente")
         // Como el cobro en línea: si se resolvió un cobro anterior de OTRA venta, este cobro se cierra y su aviso se queda a la vista.
         Box(Modifier.fillMaxSize().anilloDeFoco()) { avisoLocal?.let { texto ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { AvoqadoDialogCard(title = "Cuenta abierta", onDismiss = { salir() }) { Text(texto) } }

@@ -1,0 +1,51 @@
+package com.avoqado.pos.payment
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.avoqado.pos.payment.presentation.carritoDelSaldo
+import com.avoqado.pos.pos.presentation.cart.CartState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:f240839f:D17: girar la tablet con el cobro de una cuenta abierto no puede cambiar de venta, ni cerrar «Cuentas». */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class GirarConElCobroAbiertoTest {
+    @get:Rule val rule = createComposeRule()
+
+    private var carrito: CartState? = null
+    private var abierto by mutableStateOf(true)
+
+    @Test fun `al girar es el mismo carrito, y cerrar y volver a abrir es un cobro nuevo`() {
+        val giro = StateRestorationTester(rule)
+        giro.setContent { if (abierto) carrito = carritoDelSaldo("o1", 12_500, "Saldo pendiente") }
+        val antes = rule.runOnIdle { carrito!! }
+
+        carrito = null
+        giro.emulateSavedInstanceStateRestore()
+        // La pantalla compara los carritos completos antes de cobrar con saldo: tiene que ser igual, no sólo parecido.
+        rule.runOnIdle { assertEquals(antes, carrito) }
+
+        abierto = false
+        rule.waitForIdle()
+        abierto = true
+        // `identidadDeVenta` es la llave de la máquina de efectivo: dos cobros seguidos de la misma cuenta no la comparten.
+        rule.runOnIdle { assertNotEquals(antes.identidadDeVenta, carrito!!.identidadDeVenta) }
+    }
+
+    @Test fun `Cuentas se sigue viendo despues de girar`() {
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
+        for (estado in listOf("showOrders", "ordersInitialStatusFilter")) {
+            assertTrue(estado, Regex("""var $estado by rememberSaveable\b""").containsMatchIn(pantalla))
+        }
+    }
+}

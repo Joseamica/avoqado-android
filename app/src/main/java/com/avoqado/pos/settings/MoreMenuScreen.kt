@@ -184,12 +184,13 @@ fun MoreMenuScreen(
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
-    var showOrders by remember { mutableStateOf(false) }
+    // hz:f240839f:D17: girar la tablet no saca de «Cuentas» (el cobro que tenga abierto vive en su ViewModel).
+    var showOrders by rememberSaveable { mutableStateOf(false) }
     var showOnlineOrders by rememberSaveable { mutableStateOf(false) }
     // Task 7b: filtro con el que arranca la lista de Pedidos al abrirla.
     // null = "Pedidos" normal, sin tocar filtro. Con valor: Cierre del día
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
-    var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
+    var ordersInitialStatusFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by remember { mutableStateOf(false) }
     var showEstimates by remember { mutableStateOf(false) }
