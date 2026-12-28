@@ -647,7 +647,12 @@ class PaymentFlowCancelacionDurableTest {
     // al cancelar B antes de mandarla no se pregunta por A, y B nunca sale pagada con ese dinero.
     @Test
     fun `D15 cancelar una cuenta antes de mandarla no toma la tarjeta tardia de la cuenta anterior`() = runTest {
-        cobroEnVuelo(TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1"))
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        }
         transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
         coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
         every { terminalPaymentService.aplicarDesenlaceTardio(any(), any(), any()) } returns true
