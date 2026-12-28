@@ -241,6 +241,7 @@ class AnticipoEnLaCajaTest {
     @Test fun `P1 devolver por transferencia sin respuesta - tambien se dice al cerrar la caja, en duda y por entregar`() {
         val porTransferencia = dejada.copy(depositPaidWith = "TRANSFER", depositAtRegister = dejada.depositAtRegister!!.copy(paidWith = "TRANSFER"))
         coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.releer("r1") } returns Result.success(porTransferencia)
         val vm = abrir(porTransferencia)
         vm.devolverEnLaCaja(contesta = false)
         assertEquals(
