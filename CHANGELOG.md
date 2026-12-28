@@ -8,6 +8,10 @@
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
   el motivo o se movió el botón al esconder el teclado. Y «Cancelar», «Reagendar» y la ✕ abren o cierran una sola pantalla: antes se encimaban varias y a veces la caja quedaba en blanco. iOS: ficha
   en `docs/proyectos/ios-por-hacer.md`.
+- **Una cita de un servicio sin duración propia dura lo que dicen los Ajustes (ANDROID y WINDOWS, hz:c4dc4b15:D3 y D4).** «Crear cita» la apartaba
+  de 60 minutos aunque «Duración predeterminada» dijera otra cosa. Ahora se ve y se guarda con la de los Ajustes. Se toma al elegir el servicio: si el
+  dueño la cambia con la cita abierta, se elige otra vez el servicio. Con mala conexión, la pantalla ya no se congela mientras baja la lista de
+  productos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Editar clase» ya guarda cuando quitas al personal o borras las notas (ANDROID y WINDOWS, hz:01434b10:D1).** Al elegir «Cualquiera» o vaciar «Notas
   internas» decía «¡Clase actualizada!», pero al volver a abrir seguían los de antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
@@ -48,8 +52,15 @@
 - **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
   «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. Al vender una tarjeta de regalo se cierra con la X,
   como hoy. iOS: no aplica (es una tecla de la PC).
-- **«Usar puntos» avisa cuando la venta sólo lleva «Otro importe» (ANDROID y WINDOWS, hz:f240839f:D12).** Dejaba tocar «Continuar» y contestaba un error
-  en rojo. Ahora dice «Agrega productos para usar los puntos.» y, con un producto en la venta, se puede. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una venta con sólo «Otro importe» ya se puede dejar en «Pagar después» y usar puntos (ANDROID y WINDOWS, hz:f240839f:D14 y D12).** Contestaba en rojo
+  «No hay productos válidos para crear la orden»; el freno era de la app, el SERVIDOR siempre aceptó esa cuenta. Un importe tan grande que no cabe en la
+  caja no se deja: lo dice. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cobrar» ya no pone la cuenta de una mesa que se quedó a medio cobrar (ANDROID y WINDOWS, hz:f240839f:D14).** Al tocar «Venta nueva» antes de que
+  la mesa se liberara, «Cobrar» enseñaba «Cuenta Mesa N», muchas veces ya pagada, y vaciaba la venta que hubiera ahí. Se podía cobrar otra vez, guardar o
+  dejar para después. Ahora la mesa regresa a «Mesas» y ahí se lee su saldo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Pagar después»: si se perdió la respuesta, ya no se confirma a nombre de otro cliente (ANDROID y WINDOWS, hz:f240839f:D14).** Al cambiar de cliente y
+  reintentar decía «enviada», pero la cuenta estaba a nombre del primero. Ahora dice de quién es y su folio. Lo compara el
+  SERVIDOR (`otherCustomer`), también si rechazó el reenvío; con uno anterior sigue como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,
   «¿Por qué lo rechazas?» y las comandas recientes son otra ventana, y lo que se tocaba ahí no llegaba al reloj del bloqueo: salía el PIN con la persona
   usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. En la tableta también cuentan las letras del teclado de la pantalla,

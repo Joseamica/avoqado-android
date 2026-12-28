@@ -344,6 +344,18 @@ class ReservationApiTest {
         assertEquals("2 de 1", error.preview)
     }
 
+    /** Tal como lo contesta el SERVIDOR (visto el 27-dic-2026 en uno de prueba). */
+    @Test
+    fun `c4dc D3 - el 409 de duración cambiada trae cuánto dura hoy`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"message":"La duración del servicio cambió. Selecciona el horario nuevamente.","code":"APPOINTMENT_WINDOW_CHANGED","details":{"expectedBaseDurationMin":90,"expectedBaseEndsAt":"2026-12-29T19:30:00.000Z"},"errorName":"Error"}""",
+            ),
+        )
+
+        assertEquals(90, (api.get("res-1").exceptionOrNull() as ReservationApiException).duracionCorrecta)
+    }
+
     @Test
     fun `D9 - el 409 de cita duplicada trae la cita que ya existe`() = runTest {
         server.enqueue(

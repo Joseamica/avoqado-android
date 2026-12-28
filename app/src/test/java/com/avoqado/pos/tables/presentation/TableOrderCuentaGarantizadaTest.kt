@@ -1027,7 +1027,7 @@ class TableOrderCuentaGarantizadaTest {
             coEvery { repository.cuentaCobradaEnServidor("v-cuenta-garantizada", "o1") } returns true
             f.finishTableAfterPayment(); advanceUntilIdle()
             coVerify(exactly = 1) { repository.clearTable("v-cuenta-garantizada", "t1", "o1") }
-            // Sin sesión, «Cobrar» (`CartViewModel.consumePendingTableCobrar`) ya no siembra la cuenta pagada.
+            // Sin sesión, «Cobrar» (`CartViewModel.consumePendingTableCobrar`) no tiene ninguna mesa que regresar al piso.
             assertNull(session.current())
             // Y si alguien la vuelve a abrir, se relee del servidor antes de cobrar.
             assertTrue(session.requiereRevisarSaldo("v-cuenta-garantizada", setOf("o1")))
