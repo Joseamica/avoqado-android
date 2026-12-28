@@ -1059,8 +1059,21 @@ class CreateReservationViewModelTest {
         val vm2 = vmDelGiro("SALON", repo, estado = enero15, ajustes = sinAjustes, catalogoVivo = otro)
         vm2.update { it.copy(customerId = "c1") }
         vm2.selectProduct(sinDuracion); advanceUntilIdle()
-        otro.value = listOf(sinDuracion.copy(duration = 45)); vm2.submit(); advanceUntilIdle()
+        otro.value = listOf(sinDuracion.copy(duration = 45)); advanceUntilIdle()
+        assertEquals(45, vm2.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 45, any(), "p1", any(), any(), any()) }
+        vm2.submit(); advanceUntilIdle()
         assertEquals(listOf(45, 45), guardado)
+
+        // Y si llega mientras «Crear» vuelve a preguntar unos Ajustes que no contestan.
+        val tercero = MutableStateFlow(listOf(sinDuracion))
+        val noLlegan = CompletableDeferred<Unit>()
+        val vm3 = vmDelGiro("SALON", repo, estado = enero15, ajustes = sinAjustes, catalogoVivo = tercero, lleganLosAjustes = noLlegan)
+        vm3.update { it.copy(customerId = "c1") }
+        vm3.selectProduct(sinDuracion); vm3.submit(); testScheduler.runCurrent()
+        tercero.value = listOf(sinDuracion.copy(duration = 45)); testScheduler.runCurrent()
+        noLlegan.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(45, 45, 45), guardado)
     }
 
     private fun TestScope.alQueRechazan(correcta: Int, repo: ReservationRepository, servicio: Product, llegan: CompletableDeferred<Unit> = CompletableDeferred(Unit)): CreateReservationViewModel {
@@ -1103,12 +1116,29 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `c4dc D3 - tras el rechazo la lista no enseña los Ajustes viejos mientras relee, y lo que se elija ahí espera los de hoy`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val vm = alQueRechazan(120, repo, sinDuracion)
+        val relee = CompletableDeferred<Unit>()
+        coEvery { repo.reservationSettings() } coAnswers { runCatching { relee.await(); ajustesDe(120, "per_staff").getOrThrow() } }
+        vm.submit(); advanceUntilIdle()
+        assertNull(vm.minutosDeLosAjustes.value)
+        vm.selectProduct(sinDuracion.copy(id = "p2", name = "Tinte")); advanceUntilIdle()
+        assertNull(vm.draft.value.durationMinutes)
+        relee.complete(Unit); advanceUntilIdle()
+        assertEquals(120, vm.draft.value.durationMinutes)
+    }
+
+    @Test
     fun `c4dc D3 - un rechazo no hace que se descarten los Ajustes que venían en camino`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val llegan = CompletableDeferred<Unit>()
         val vm = alQueRechazan(90, repo, sinDuracion.copy(duration = 60), llegan)
         vm.submit(); advanceUntilIdle()
         assertEquals(90, vm.draft.value.durationMinutes)
+        val guardado = repo.anotaLoQueSeGuarda()
+        vm.submit(); advanceUntilIdle()
+        assertEquals("pide volver a elegir la hora aunque los Ajustes no hayan llegado", emptyList<Int>(), guardado)
         llegan.complete(Unit); advanceUntilIdle()
         assertEquals("la agenda por personal llega aunque sea después", true, vm.staffAware.value)
         assertEquals(true, vm.requiresSlotReselection.value)

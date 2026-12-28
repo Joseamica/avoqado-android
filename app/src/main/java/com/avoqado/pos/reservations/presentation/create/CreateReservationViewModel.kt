@@ -292,8 +292,8 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             productsRepository.fetchProducts()
             reconcileSelectedProduct()
-            if (ponerMinutosSiFaltan()) loadSlots()
         }
+        viewModelScope.launch { productsRepository.products.collect { if (ponerMinutosSiFaltan()) loadSlots() } }
         viewModelScope.launch {
             leerAjustes().onFailure { loadSlots() } // si no, la lista no se pide y se quedaría «Revisando…»
         }
@@ -654,8 +654,7 @@ class CreateReservationViewModel @Inject constructor(
             _isSubmitting.value = true
             // Con red lenta se puede tocar «Crear» antes de saber cuánto aparta el negocio: no se guarda con otra duración.
             if (!_isEditing.value && d.durationMinutes == null) {
-                ponerMinutosSiFaltan()
-                val error = if (_draft.value.durationMinutes != null) null else withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
+                val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
                 if (_draft.value.durationMinutes == null) {
                     val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
                     val texto = ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.CREATE)
@@ -715,8 +714,10 @@ class CreateReservationViewModel @Inject constructor(
                 return@launch
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
-                // Lo que dura ESTA cita: no dice si es del servicio o de los Ajustes, así que la lista espera a leer los dos.
+                // Lo que dura ESTA cita. No dice si cambió el servicio o los Ajustes: la lista no enseña un número hasta releer los dos.
                 if (!_isEditing.value) _draft.update { it.copy(durationMinutes = apiError.duracionCorrecta) }
+                _minutosDeLosAjustes.value = null
+                _staffAware.value = true // el SERVIDOR sólo rechaza así con agenda por personal; los Ajustes pueden venir en camino
                 viewModelScope.launch {
                     productsRepository.fetchProducts()
                     reconcileSelectedProduct()
