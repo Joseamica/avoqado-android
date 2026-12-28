@@ -42,6 +42,19 @@ data class ConteoDeEfectivo(
     /** Lo que no es un importe se ignora, como en los otros campos de la caja: pegar «250,5» no se vuelve $2,505. La coma tecleada no entra: aquí separa miles. */
     fun conOtro(texto: String): ConteoDeEfectivo = if (IMPORTE.matches(texto)) copy(otro = texto) else this
 
+    /** Una tecla de número: se agrega a lo que hay en [pieza] (4 y luego 5 son 45) o, si es null, en «Otro importe». Lo que no cabe se ignora. */
+    fun conDigito(pieza: PiezaDeEfectivo?, digito: Int): ConteoDeEfectivo {
+        if (pieza == null) return conOtro(if (otro == "0") "$digito" else otro + digito)
+        val n = cantidad(pieza) * 10 + digito
+        return if (n <= MAXIMO_DE_PIEZAS) con(pieza, n) else this
+    }
+
+    /** El punto sólo existe en «Otro importe»: no hay medias piezas. */
+    fun conPunto(): ConteoDeEfectivo = conOtro(otro.ifEmpty { "0" } + ".")
+
+    /** Quita la última cifra. */
+    fun sinLaUltima(pieza: PiezaDeEfectivo?): ConteoDeEfectivo = if (pieza == null) copy(otro = otro.dropLast(1)) else con(pieza, cantidad(pieza) / 10)
+
     val otroCents: Int get() = otro.toBigDecimalOrNull()?.movePointRight(2)?.toInt() ?: 0
 
     /** Con los topes de arriba, lo más que suma cabe en un Int. */

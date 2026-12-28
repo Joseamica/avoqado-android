@@ -4,18 +4,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,12 +25,10 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
@@ -43,38 +41,40 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -86,6 +86,7 @@ import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.LocalEsOscuro
+import kotlinx.coroutines.launch
 
 internal const val CONTAR_BILLETES = "Contar billetes y monedas"
 internal const val USAR_ESTE_TOTAL = "Usar este total"
@@ -96,13 +97,13 @@ internal val ConteoSaver = Saver<ConteoDeEfectivo, ArrayList<String>>(
     restore = { ConteoDeEfectivo.recuperar(it) },
 )
 
-private val CANTIDAD = Regex("\\d{0,4}")
-
 /** Desde este ancho caben billetes y monedas lado a lado. */
 private val ANCHO_DE_DOS_COLUMNAS = 580.dp
 
-/** El total y un par de renglones: con menos alto que éste no cabrían los dos. */
-private val ALTO_MINIMO = 220.dp
+/** La hoja se ensancha para contar: caben billetes, monedas y el teclado lado a lado. */
+internal val ANCHO_AL_CONTAR = 920.dp
+
+private val ANCHO_DEL_TECLADO = 208.dp
 
 /**
  * Debajo del campo del total: el botón para contar pieza por pieza o, si el total del campo salió de ahí, lo contado y «Editar». Si la
@@ -144,8 +145,13 @@ internal fun LlamadaAContar(conteo: ConteoDeEfectivo, totalCents: Int?, enabled:
  * hz:1d0a1223:D1: la cuenta pieza por pieza, dentro de la misma hoja de «Abrir caja» o «Cerrar caja». Sólo suma. 🔴 Nunca enseña lo que
  * espera el sistema: el conteo sigue siendo a ciegas. El único color es el del dinero, para reconocer cada pieza de un vistazo.
  *
+ * 🔴 Mientras se cuenta nada aparece ni se mueve (founder, 27-dic: «A, teclado fijo»; docs/audit/2026-12-26-conteo-por-billetes en el
+ * workspace). Por eso el teclado de números es de esta pantalla y NO hay campos de texto: el del aparato salía a media cuenta, subía la lista
+ * y el segundo toque caía en otro billete. El teclado físico escribe en el mismo renglón elegido.
+ *
  * [onCambiar] recibe el cambio y no el conteo ya hecho: dos toques seguidos en «+» suman dos aunque la pantalla no se haya repintado.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ColumnScope.ContarEfectivo(
     conteo: ConteoDeEfectivo,
@@ -154,82 +160,156 @@ internal fun ColumnScope.ContarEfectivo(
     onVolver: () -> Unit,
     onUsar: () -> Unit,
     modifier: Modifier = Modifier,
-    conDedo: Boolean = false,
 ) {
     val spacing = AvoqadoTheme.spacing
-    val foco = LocalFocusManager.current
-    // Billetes, monedas y «Otro importe», en ese orden: el Enter de WINDOWS y el «Siguiente» del teclado van al que sigue.
-    val campos = remember { List(PiezaDeEfectivo.entries.size + 1) { FocusRequester() } }
+    // El renglón en el que se escribe: las piezas en su orden y, al final, «Otro importe».
+    val elegido = rememberSaveable { mutableIntStateOf(0) }
+    val vistas = remember { List(PiezaDeEfectivo.entries.size + 1) { BringIntoViewRequester() } }
+    val alcance = rememberCoroutineScope()
+    val raiz = remember { FocusRequester() }
     val boton = remember { FocusRequester() }
-    val esEscritorio = LocalEsEscritorio.current
-    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).imePadding().fillMaxWidth().then(modifier)) {
-        val alto = maxHeight
-        // Donde no caben el total y un par de renglones, el total se desliza con la lista.
-        val baja = alto < ALTO_MINIMO
-        Column {
-            // 🔴 Lo que rodea a los campos no cambia con el alto: quitarles o ponerles el deslizamiento rearma la pantalla cuando se abre el
-            // teclado, con un campo activo adentro, y tocar otro campo cerraba la app (visto en una tableta de 8"). Sólo se muda el total.
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
-                val aire = if (esEscritorio) spacing.md else 0.dp
-                Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = spacing.sm), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
-                    }
-                    Text(
-                        text = CONTAR_BILLETES,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 52.dp),
-                    )
-                }
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xxl),
-                ) {
-                    val billetes: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Billetes", PiezaDeEfectivo.entries.filter { it.esBillete }, conteo, campos, alto, onCambiar)
-                    }
-                    val monedas: @Composable ColumnScope.() -> Unit = {
-                        Renglones("Monedas", PiezaDeEfectivo.entries.filterNot { it.esBillete }, conteo, campos, alto, onCambiar)
-                    }
-                    val otro: @Composable ColumnScope.() -> Unit = {
-                        OtroImporte(conteo.otro, campos.last(), boton, alto, { texto -> onCambiar { it.conOtro(texto) } }, { foco.clearFocus() })
-                    }
-                    val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
-                    Column {
-                        Text(
-                            text = instruccion,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = if (dosColumnas) TextAlign.Center else TextAlign.Start,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = spacing.xs),
-                        )
-                        if (dosColumnas) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.xxxl)) {
-                                Column(modifier = Modifier.weight(1f)) { billetes(); otro() }
-                                Column(modifier = Modifier.weight(1f), content = monedas)
-                            }
-                        } else {
-                            billetes(); monedas(); otro()
-                        }
-                    }
-                    // Con teclado de computadora se empieza a teclear de inmediato. Con el dedo no, tampoco en WINDOWS: saldría el teclado en
-                    // pantalla encima de la lista, y el segundo toque de un doble toque caía en una tecla: 5 de $1,000 (Codex r10 #1).
-                    LaunchedEffect(Unit) {
-                        withFrameNanos { } // ya acomodada: antes no hay a dónde deslizar para enseñar el campo
-                        if (esEscritorio && !conDedo) campos.first().requestFocus()
-                    }
-                }
-                if (baja) BarraDelTotal(conteo.totalCents, boton, onUsar)
+    var enElBoton by remember { mutableStateOf(false) }
+
+    fun pieza() = PiezaDeEfectivo.entries.getOrNull(elegido.intValue)
+    // Si la persona deslizó la lista, el renglón en el que está escribiendo regresa a la vista.
+    fun aLaVista() { alcance.launch { vistas[elegido.intValue].bringIntoView() } }
+    fun teclear(tecla: Char) {
+        val donde = pieza()
+        onCambiar {
+            when (tecla) {
+                BORRAR -> it.sinLaUltima(donde)
+                '.' -> if (donde == null) it.conPunto() else it
+                else -> it.conDigito(donde, tecla.digitToInt())
             }
-            if (!baja) BarraDelTotal(conteo.totalCents, boton, onUsar)
+        }
+    }
+    fun pasar(a: Int) {
+        elegido.intValue = a.coerceIn(vistas.indices)
+        aLaVista()
+    }
+    fun delTecladoFisico(e: KeyEvent): Boolean {
+        if (e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) return false
+        val tecla = teclaDeContar(e)
+        val accion: () -> Unit = when {
+            // Con el botón elegido, Enter y la barra lo oprimen a él.
+            enElBoton && (e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Spacebar) -> return false
+            tecla != null -> ({ teclear(tecla); aLaVista() })
+            e.key == Key.Tab && e.isShiftPressed -> ({ if (enElBoton) raiz.requestFocus() else pasar(elegido.intValue - 1) })
+            e.key == Key.Tab && enElBoton -> ({ raiz.requestFocus(); pasar(0) })
+            e.key == Key.Tab && pieza() == null -> ({ boton.requestFocus() })
+            e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Tab || e.key == Key.DirectionDown -> ({ pasar(elegido.intValue + 1) })
+            e.key == Key.DirectionUp -> ({ pasar(elegido.intValue - 1) })
+            else -> return false
+        }
+        if (e.type == KeyEventType.KeyDown) accion()
+        return true
+    }
+
+    // Sin `imePadding`: el teclado del aparato ya se va, y moverse con él sería moverse bajo el dedo.
+    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().then(modifier)) {
+        val alto = maxHeight
+        val ancho = maxWidth - spacing.xxl * 2
+        // El teclado va a un lado si hay ancho para todo, o si no hay alto para ponerlo debajo.
+        val aUnLado = ancho >= 820.dp || (ancho >= 500.dp && alto < 620.dp)
+        // En un teléfono acostado el título se desliza con la lista: su lugar lo necesita el teclado.
+        val tituloFijo = aUnLado && alto >= 400.dp
+        // En una ventana donde no caben la lista, el teclado y el total, todo se desliza junto.
+        val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val juntos = alto < (if (aUnLado) 170.dp + 80.dp * letra else 380.dp + 100.dp * letra)
+        val teclado: @Composable (Modifier) -> Unit = { donde ->
+            TecladoDeContar(
+                conPunto = pieza() == null,
+                altoDeTecla = if (juntos) 44.dp else if (aUnLado) ((alto - (if (tituloFijo) 120.dp else 60.dp) - 80.dp * letra) / 4).coerceIn(30.dp, 56.dp) else if (alto < 640.dp) 40.dp else 48.dp,
+                modifier = donde,
+                onTecla = { teclear(it); if (!juntos) aLaVista() },
+            )
+        }
+        val titulo: @Composable () -> Unit = { Titulo(onVolver) }
+        val total: @Composable () -> Unit = { BarraDelTotal(conteo.totalCents, Modifier.focusRequester(boton).onFocusChanged { enElBoton = it.isFocused }, onUsar) }
+        Column(modifier = Modifier.focusRequester(raiz).onPreviewKeyEvent { delTecladoFisico(it) }.focusable()) {
+            // Aquí adentro: afuera corría antes de que existiera a quién dárselo, y al girar la tableta cerraba la app.
+            LaunchedEffect(Unit) { raiz.requestFocus() }
+            if (tituloFijo) titulo()
+            Row(modifier = Modifier.weight(1f, fill = false).padding(horizontal = spacing.xxl)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .nestedScroll(SobranteQueNoLlegaALaHoja) // lo que sobra no baja la hoja
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (!tituloFijo) titulo()
+                    ListaDePiezas(conteo, instruccion, elegido.intValue, vistas, { elegido.intValue = it }, onCambiar)
+                    if (juntos) {
+                        teclado(Modifier.fillMaxWidth())
+                        total()
+                    }
+                }
+                if (aUnLado && !juntos) teclado(Modifier.padding(start = spacing.xxl, top = spacing.sm).width(ANCHO_DEL_TECLADO))
+            }
+            if (!juntos) {
+                if (!aUnLado) teclado(Modifier.fillMaxWidth().padding(horizontal = spacing.lg).padding(top = spacing.sm))
+                total()
+            }
+        }
+    }
+}
+
+@Composable
+private fun Titulo(onVolver: () -> Unit) {
+    // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
+    val aire = if (LocalEsEscritorio.current) AvoqadoTheme.spacing.md else 0.dp
+    Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = AvoqadoTheme.spacing.sm), contentAlignment = Alignment.Center) {
+        IconButton(onClick = onVolver, modifier = Modifier.align(Alignment.CenterStart)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MaterialTheme.colorScheme.onSurface)
+        }
+        Text(
+            text = CONTAR_BILLETES,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 52.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ListaDePiezas(
+    conteo: ConteoDeEfectivo,
+    instruccion: String,
+    elegido: Int,
+    vistas: List<BringIntoViewRequester>,
+    onElegir: (Int) -> Unit,
+    onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
+) {
+    val spacing = AvoqadoTheme.spacing
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val dosColumnas = maxWidth >= ANCHO_DE_DOS_COLUMNAS
+        val renglones: @Composable (String, Boolean) -> Unit = { titulo, billetes ->
+            Encabezado(titulo)
+            PiezaDeEfectivo.entries.filter { it.esBillete == billetes }.forEach { pieza ->
+                Renglon(pieza, "$titulo de ${pieza.etiqueta}", conteo.cantidad(pieza), elegido == pieza.ordinal, Modifier.bringIntoViewRequester(vistas[pieza.ordinal]), { onElegir(pieza.ordinal) }, onCambiar)
+            }
+        }
+        val otro: @Composable () -> Unit = {
+            OtroImporte(conteo.otro, elegido == vistas.lastIndex, Modifier.bringIntoViewRequester(vistas.last())) { onElegir(vistas.lastIndex) }
+        }
+        Column {
+            Text(
+                text = instruccion,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(vertical = spacing.xs),
+            )
+            if (dosColumnas) {
+                Row(horizontalArrangement = Arrangement.spacedBy(spacing.xxl)) {
+                    Column(modifier = Modifier.weight(1f)) { renglones("Billetes", true); otro() }
+                    Column(modifier = Modifier.weight(1f)) { renglones("Monedas", false) }
+                }
+            } else {
+                renglones("Billetes", true); renglones("Monedas", false); otro()
+            }
         }
     }
 }
@@ -247,57 +327,76 @@ private fun Encabezado(texto: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Renglones(
-    titulo: String,
-    piezas: List<PiezaDeEfectivo>,
-    conteo: ConteoDeEfectivo,
-    campos: List<FocusRequester>,
-    alto: Dp,
+private fun Renglon(
+    pieza: PiezaDeEfectivo,
+    nombre: String,
+    n: Int,
+    elegido: Boolean,
+    modifier: Modifier,
+    onElegir: () -> Unit,
     onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
 ) {
-    Encabezado(titulo)
-    piezas.forEach { pieza ->
-        val n = conteo.cantidad(pieza)
-        val nombre = "$titulo de ${pieza.etiqueta}"
-        // Con letra grande en un teléfono el importe no cabe junto a su cantidad: baja a su propio renglón en vez de cortarse.
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+    val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    // «+» y «−» también eligen su renglón: lo que se teclea después cae en lo último que se tocó.
+    val cambiar = { cuanto: Int -> onElegir(); onCambiar { it.con(pieza, it.cantidad(pieza) + cuanto) } }
+    // Con letra grande en un teléfono el importe no cabe junto a su cantidad: baja a su propio renglón en vez de cortarse.
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterVertically)
+                .width(72.dp)
+                .clearAndSetSemantics { }
+                .sinElegirseConTab()
+                .clickable(interactionSource = null, indication = null, onClick = onElegir), // tocar el billete es tocar su renglón
+            contentAlignment = Alignment.Center,
         ) {
-            Box(modifier = Modifier.align(Alignment.CenterVertically).width(72.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
-                if (pieza.esBillete) Billete(pieza, contado = n > 0) else Moneda(pieza, contado = n > 0)
-            }
-            Row(
-                modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { onCambiar { it.con(pieza, it.cantidad(pieza) - 1) } }
-                CampoDeCantidad(
-                    cantidad = n,
-                    nombre = nombre,
-                    alto = alto,
-                    modifier = Modifier
-                        .width(54.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) // cuatro cifras caben también con letra grande
-                        .focusRequester(campos[pieza.ordinal])
-                        .focusProperties { next = campos[pieza.ordinal + 1] },
-                ) { nueva -> onCambiar { it.con(pieza, nueva) } }
-                BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { onCambiar { it.con(pieza, it.cantidad(pieza) + 1) } }
-            }
-            Text(
-                text = if (n == 0) "" else enCorto(pieza.cents * n),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                // Su lugar se aparta desde antes: al aparecer bajaba de renglón, la hoja crecía y el «+» se movía bajo el dedo (Codex r11 #4).
-                modifier = Modifier.align(Alignment.CenterVertically).weight(1f)
-                    .widthIn(min = 64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
-            )
+            if (pieza.esBillete) Billete(pieza, contado = n > 0) else Moneda(pieza, contado = n > 0)
         }
+        Row(
+            modifier = modifier.align(Alignment.CenterVertically).renglonElegible(elegido),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonDePieza(Icons.Filled.Remove, "Quitar uno: $nombre", visible = n > 0) { cambiar(-1) }
+            Box(
+                modifier = Modifier
+                    .size(width = 54.dp * letra, height = 44.dp) // cuatro cifras caben también con letra grande
+                    .sinElegirseConTab()
+                    .clickable(onClick = onElegir)
+                    .semantics { contentDescription = nombre; selected = elegido },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "$n",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (n > 0) FontWeight.SemiBold else null,
+                    color = if (n > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            BotonDePieza(Icons.Filled.Add, "Agregar uno: $nombre", visible = true) { cambiar(1) }
+        }
+        Text(
+            text = if (n == 0) "" else enCorto(pieza.cents * n),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            // Su lugar se aparta desde antes: al aparecer bajaba de renglón, la hoja crecía y el «+» se movía bajo el dedo (Codex r11 #4).
+            modifier = Modifier.align(Alignment.CenterVertically).weight(1f).widthIn(min = 64.dp * letra),
+        )
     }
 }
+
+/** La pastilla de un renglón, con su marco cuando ahí cae lo que se teclea. */
+@Composable
+private fun Modifier.renglonElegible(elegido: Boolean): Modifier = clip(CircleShape)
+    .background(MaterialTheme.colorScheme.surfaceVariant)
+    .border(2.dp, if (elegido) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
 
 /** «$2,000», y con centavos sólo si los hay: el importe cabe junto a su cantidad. */
 private fun enCorto(cents: Int): String = ConteoSospechoso.pesos(cents).removeSuffix(".00")
@@ -321,128 +420,86 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
     }
 }
 
-/** Al abrirse el teclado queda menos alto y, en una ventana baja, el campo activo se iba con lo que se desliza: se vuelve a enseñar. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.aLaVista(alto: Dp, enfocado: Boolean): Modifier {
-    val este = remember { BringIntoViewRequester() }
-    LaunchedEffect(alto, enfocado) {
-        if (enfocado) {
-            withFrameNanos { }
-            este.bringIntoView()
-        }
-    }
-    return bringIntoViewRequester(este)
-}
-
-/**
- * Un campo de texto común, a propósito: lo que se ve es lo que hay. 🔴 No le pongas «lo primero que tecleas reemplaza la cantidad»: se
- * intentó de tres formas (hz:1d0a1223:D1) y cada una guardaba otro número con quien teclea rápido, pega o corrige con el teclado.
- * Sólo el cursor es suyo: un toque lo deja siempre al final; las flechas lo mueven. Caía entre las dos cifras de un «16» y borrar quitaba
- * el 1 (visto en una tableta, también con el campo ya activo y el teclado escondido).
- */
-@Composable
-private fun CampoDeCantidad(cantidad: Int, nombre: String, alto: Dp, modifier: Modifier, onCambiar: (Int) -> Unit) {
-    fun alFinal(n: Int) = (if (n == 0) "" else n.toString()).let { TextFieldValue(it, TextRange(it.length)) }
-    var valor by remember { mutableStateOf(alFinal(cantidad)) }
-    if ((valor.text.toIntOrNull() ?: 0) != cantidad) valor = alFinal(cantidad) // cambió con «+» o «−»
-    var enfocado by remember { mutableStateOf(false) }
-    var conToque by remember { mutableStateOf(false) } // lo último fue un toque o un clic, no una tecla
-    BasicTextField(
-        value = valor,
-        onValueChange = { nuevo ->
-            if (conToque && nuevo.text == valor.text && nuevo.selection.collapsed) {
-                valor = valor.copy(selection = TextRange(valor.text.length))
-                return@BasicTextField
-            }
-            // Lo que no es una cantidad se ignora entero: quitarle el punto a un «12.00» pegado lo volvía 1200.
-            if (CANTIDAD.matches(nuevo.text)) {
-                valor = nuevo
-                onCambiar(nuevo.text.toIntOrNull() ?: 0)
-            }
-        },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-        modifier = modifier
-            .aLaVista(alto, enfocado)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) {
-                        conToque = true
-                        valor = valor.copy(selection = TextRange(valor.text.length)) // aunque toque donde ya estaba el cursor, que no avisa
-                    }
-                }
-            }
-            .onPreviewKeyEvent { conToque = false; false }
-            .onFocusChanged {
-                if (enfocado && !it.isFocused) valor = alFinal(cantidad) // «05» queda en «5», y al volver con Tab se sigue desde el final
-                enfocado = it.isFocused
-            }
-            .semantics { contentDescription = nombre },
-        decorationBox = { campo -> EnElCampo(enfocado, "0".takeIf { valor.text.isEmpty() }, Alignment.Center, campo) },
-    )
-}
-
-@Composable
-private fun OtroImporte(texto: String, foco: FocusRequester, siguiente: FocusRequester, alto: Dp, onCambiar: (String) -> Unit, onListo: () -> Unit) {
-    var enfocado by remember { mutableStateOf(false) }
+private fun OtroImporte(texto: String, elegido: Boolean, modifier: Modifier, onElegir: () -> Unit) {
     Encabezado(OTRO_IMPORTE)
-    Row(
-        modifier = Modifier
+    Box(
+        modifier = modifier
             .fillMaxWidth()
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .renglonElegible(elegido)
+            .sinElegirseConTab()
+            .clickable(onClick = onElegir)
+            .semantics { contentDescription = OTRO_IMPORTE; selected = elegido }
+            .heightIn(min = 44.dp)
             .padding(horizontal = AvoqadoTheme.spacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Text("$", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-        BasicTextField(
-            value = texto,
-            onValueChange = onCambiar,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onListo() }),
-            modifier = Modifier
-                .weight(1f)
-                .aLaVista(alto, enfocado)
-                .focusRequester(foco)
-                // En dos columnas, Tab regresaría a las monedas y nunca llegaría al botón.
-                .focusProperties { next = siguiente }
-                .onFocusChanged { enfocado = it.isFocused }
-                .semantics { contentDescription = OTRO_IMPORTE },
-            decorationBox = { campo -> EnElCampo(enfocado, "Bolsas o moneda de $100".takeIf { texto.isEmpty() }, Alignment.CenterStart, campo) },
+        Text(
+            text = if (texto.isEmpty()) "$ Bolsas o moneda de $100" else "$ $texto",
+            style = if (texto.isEmpty()) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+            fontWeight = if (texto.isEmpty()) null else FontWeight.SemiBold,
+            color = if (texto.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
         )
     }
 }
 
-/** La caja de un campo: alta como el dedo, con su ejemplo en gris y una raya abajo cuando se está escribiendo. */
+// MARK: - El teclado
+
+private const val BORRAR = '\b'
+private val TECLAS = listOf("123", "456", "789", ".0$BORRAR")
+
+/** Qué escribe una tecla del teclado físico: un número, el punto o [BORRAR]. */
+private fun teclaDeContar(e: KeyEvent): Char? = when (e.key) {
+    Key.Backspace, Key.Delete -> BORRAR
+    Key.Period, Key.NumPadDot, Key.Comma, Key.NumPadComma -> '.'
+    Key.Zero, Key.NumPad0 -> '0'
+    Key.One, Key.NumPad1 -> '1'
+    Key.Two, Key.NumPad2 -> '2'
+    Key.Three, Key.NumPad3 -> '3'
+    Key.Four, Key.NumPad4 -> '4'
+    Key.Five, Key.NumPad5 -> '5'
+    Key.Six, Key.NumPad6 -> '6'
+    Key.Seven, Key.NumPad7 -> '7'
+    Key.Eight, Key.NumPad8 -> '8'
+    Key.Nine, Key.NumPad9 -> '9'
+    else -> null
+}
+
+/** Siempre a la vista y siempre en el mismo lugar. El punto se apaga fuera de «Otro importe», sin irse. */
 @Composable
-private fun EnElCampo(enfocado: Boolean, ejemplo: String?, alineado: Alignment, campo: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), contentAlignment = alineado) {
-        if (ejemplo != null) {
-            Text(
-                text = ejemplo,
-                style = if (ejemplo.length > 1) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.clearAndSetSemantics { },
-            )
-        }
-        campo()
-        if (enfocado) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.onSurface))
+private fun TecladoDeContar(conPunto: Boolean, altoDeTecla: Dp, modifier: Modifier, onTecla: (Char) -> Unit) {
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TECLAS.forEach { fila ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                fila.forEach { tecla ->
+                    val sirve = tecla != '.' || conPunto
+                    val tinta = MaterialTheme.colorScheme.onSurface.copy(alpha = if (sirve) 1f else 0.3f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(altoDeTecla)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .sinElegirseConTab()
+                            .clickable(enabled = sirve) { onTecla(tecla) }
+                            .semantics { contentDescription = when (tecla) { BORRAR -> "Borrar"; '.' -> "Punto"; else -> "Tecla $tecla" } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (tecla == BORRAR) Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = null, tint = tinta, modifier = Modifier.size(22.dp))
+                        else Cifra("$tecla", 22.dp, tinta)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> Unit) {
+private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Unit) {
     val spacing = AvoqadoTheme.spacing
     val fondo = MaterialTheme.colorScheme.inverseSurface
     val tinta = MaterialTheme.colorScheme.inverseOnSurface
@@ -455,12 +512,14 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
             .background(fondo)
             .padding(start = spacing.xl, end = spacing.md, top = spacing.md, bottom = spacing.md),
     ) {
+        val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val holgada = maxWidth >= 400.dp * letra
         val total: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier = modifier) {
                 Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
                 Text(
                     text = ConteoSospechoso.pesos(totalCents),
-                    style = MaterialTheme.typography.displaySmall,
+                    style = if (holgada) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = tinta,
                     maxLines = 1,
@@ -472,14 +531,14 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
                 onClick = onUsar,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = tinta, contentColor = fondo),
-                modifier = modifier.heightIn(min = 48.dp).focusRequester(foco),
+                modifier = modifier.heightIn(min = 48.dp).then(delBoton),
             ) {
                 Text(USAR_ESTE_TOTAL, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             }
         }
         // 🔴 Lado a lado o en dos renglones lo deciden el ancho y la letra, nunca el importe: al pasar de $990 a $1,000 cambiaba de alto y la
         // lista se movía bajo el dedo (Codex r11 #3).
-        if (maxWidth >= 400.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+        if (maxWidth >= 330.dp * letra) {
             Row(verticalAlignment = Alignment.CenterVertically) { total(Modifier.weight(1f)); usar(Modifier) }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) { total(Modifier); usar(Modifier.fillMaxWidth().padding(end = spacing.sm)) }

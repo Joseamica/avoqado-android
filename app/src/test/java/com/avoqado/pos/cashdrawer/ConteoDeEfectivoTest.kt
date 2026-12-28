@@ -63,6 +63,22 @@ class ConteoDeEfectivoTest {
     }
 
     @Test
+    fun `cada tecla agrega o quita la ultima cifra de lo elegido`() {
+        val cien = PiezaDeEfectivo.BILLETE_100
+        fun teclear(texto: String, pieza: PiezaDeEfectivo?) = texto.fold(ConteoDeEfectivo()) { c, t -> if (t == '.') c.conPunto() else c.conDigito(pieza, t - '0') }
+        assertEquals(45, teclear("45", cien).cantidad(cien))
+        assertEquals(7, teclear("007", cien).cantidad(cien))
+        assertEquals("la quinta no cabe", 9_999, teclear("99999", cien).cantidad(cien))
+        assertEquals(4, teclear("45", cien).sinLaUltima(cien).cantidad(cien))
+        assertEquals(true, teclear("4", cien).sinLaUltima(cien).sinLaUltima(cien).vacio)
+        for ((texto, queda) in listOf("250.29" to "250.29", ".5" to "0.5", "05" to "5", "1.2.3" to "1.23", "1.234" to "1.23", "1234567" to "123456")) {
+            assertEquals(queda, teclear(texto, null).otro)
+        }
+        assertEquals("250.", teclear("250.2", null).sinLaUltima(null).otro)
+        assertEquals("", ConteoDeEfectivo().sinLaUltima(null).otro)
+    }
+
+    @Test
     fun `quitar todo lo deja vacio`() {
         val conteo = ConteoDeEfectivo().con(PiezaDeEfectivo.MONEDA_5, 1)
         assertFalse(conteo.vacio)

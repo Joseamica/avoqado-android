@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -121,8 +122,7 @@ fun CloseDrawerSheet(
     // cierra; al entrar a contar no cae en otra pieza. Una sola regla para todas: botón por botón siempre faltaba uno (Codex r5, r6 y r7).
     val sinRebote = yaSePudoLeerTrasCambiar(contando to (sospechaPendiente != null))
     val sinReboteAhora by rememberUpdatedState(sinRebote)
-    var conDedo by remember { mutableStateOf(false) }
-    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando) { conDedo = it }
+    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando)
     // Contando, «atrás» y Esc regresan a la hoja. Contando o con algo contado, arrastrar o tocar fuera no la bajan: se perdería la cuenta.
     val quitar = { if (contandoAhora) contando = false else if (!cerrandoAhora && sinReboteAhora) onDismiss() }
     val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora || !conteo.vacio || !sinReboteAhora) }
@@ -132,6 +132,7 @@ fun CloseDrawerSheet(
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
         sheetState = hoja,
+        anchoDeLaHoja = if (contando) ANCHO_AL_CONTAR else BottomSheetDefaults.SheetMaxWidth,
         // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
         conXPropia = cerrando || contando,
         xApagada = !sinRebote,
@@ -150,7 +151,6 @@ fun CloseDrawerSheet(
                     contando = false
                 },
                 modifier = filtro,
-                conDedo = conDedo,
             )
             return@AvoqadoModalBottomSheet
         }

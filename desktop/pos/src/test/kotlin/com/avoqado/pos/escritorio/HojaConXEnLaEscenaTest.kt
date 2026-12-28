@@ -29,6 +29,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -39,13 +40,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -469,32 +468,34 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         mainClock.advanceTimeBy(700) // al entrar, medio segundo sin oír toques (doble clic)
         onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
-        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused() // se empieza a teclear sin usar el mouse
-        val quinientos = onNodeWithContentDescription("Billetes de $500")
-        quinientos.performClick()
-        quinientos.performTextInput("4")
-        quinientos.performKeyInput { pressKey(Key.Enter) }
-        waitForIdle()
-        onNodeWithContentDescription("Billetes de $200").assertIsFocused()
-        onNodeWithContentDescription("Billetes de $200").performKeyInput { pressKey(Key.Tab) }
-        waitForIdle()
-        onNodeWithContentDescription("Billetes de $100").assertIsFocused()
+        onNodeWithContentDescription("Billetes de $1,000").assertIsSelected() // se empieza a teclear sin usar el mouse
+        onNodeWithContentDescription("Billetes de $500").performClick()
+        teclas(Key.Four, Key.Enter)
+        onNodeWithContentDescription("Billetes de $200").assertIsSelected()
+        teclas(Key.Tab)
+        onNodeWithContentDescription("Billetes de $100").assertIsSelected()
+        teclas(Key.DirectionUp)
+        onNodeWithContentDescription("Billetes de $200").assertIsSelected()
 
-        // Codex r1 #5: de «Otro importe», Tab regresaba a las monedas y nunca llegaba al botón.
+        // Codex r1 #5: de «Otro importe», Tab regresaba a las monedas y nunca llegaba al botón. Enter ahí no usa el total.
         onNodeWithContentDescription("Otro importe").performClick()
-        onNodeWithContentDescription("Otro importe").performKeyInput { pressKey(Key.Tab) }
-        waitForIdle()
+        teclas(Key.Enter)
+        onNodeWithText("Usar este total").assertIsNotFocused()
+        teclas(Key.Tab)
         onNodeWithText("Usar este total").assertIsFocused()
+        teclas(Key.Tab)
+        onNodeWithText("Usar este total").assertIsNotFocused()
+        onNodeWithContentDescription("Billetes de $1,000").assertIsSelected()
 
         val total = onNodeWithText("Total contado")
         val arriba = total.getUnclippedBoundsInRoot().top
         total.performMouseInput { moveTo(center); scroll(-30f) }
-        total.performTouchInput { click(androidx.compose.ui.geometry.Offset(-300f, 0f)) } // fuera de la hoja
+        enElPunto(Offset(60f, 400f)) { click() } // fuera de la hoja, que al contar es más ancha
         waitForIdle()
         assertEquals(arriba, total.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
         onNodeWithText("$2,000.00").assertExists()
 
-        onNodeWithContentDescription("Billetes de $100").performKeyInput { pressKey(Key.Escape) }
+        teclas(Key.Escape)
         waitForIdle()
         assertEquals(0, salidas, "Esc regresa a «Cerrar caja»")
         mainClock.advanceTimeBy(700)
@@ -548,90 +549,89 @@ class HojaConXEnLaEscenaTest {
         }
     }
 
-    /** Codex r1 a r4: la cantidad guardada es la que se teclea, corrigiendo con el teclado, pegando encima o tecleando sin esperar a que se pinte. */
+    /** El teclado físico, como llega de verdad: a quien tenga el foco, sin apuntarle a un renglón. */
+    private fun ComposeUiTest.teclas(vararg cuales: Any) { // Kotlin no deja `vararg Key`
+        cuales.forEach { loDeEncima().performKeyInput { pressKey(it as Key) } }
+        waitForIdle()
+    }
+    private fun ComposeUiTest.enPantalla(cifras: String) = cifras.forEach { onNodeWithContentDescription("Tecla $it").performClick() }
+
+    /** Codex r1 a r4: la cantidad guardada es la que se teclea, con el teclado de la pantalla, con el físico y revueltos con «+» y «−», de prisa. */
     @Test
     fun `la cantidad queda como se teclea`() = runDesktopComposeUiTest(1280, 800) {
         val cien = com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_100
         val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
         contador(conteo)
-        val campo = onNodeWithContentDescription("Billetes de $100")
-        fun con(n: Int) { conteo.value = conteo.value.con(cien, n); waitForIdle() }
-        var paso = "tecleo rápido"
-        fun hay(n: Int) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien), paso) }
+        fun hay(n: Int, paso: String) { waitForIdle(); assertEquals(n, conteo.value.cantidad(cien), paso) }
         waitForIdle()
-        mainClock.advanceTimeBy(700)
-        campo.performClick()
+        onNodeWithContentDescription("Billetes de $100").performClick()
         mainClock.autoAdvance = false
-        campo.performTextInput("1"); campo.performTextInput("6")
+        enPantalla("16")
+        loDeEncima().performKeyInput { pressKey(Key.NumPad2); pressKey(Key.Backspace) }
+        onNodeWithContentDescription("Agregar uno: Billetes de $100").performClick()
+        enPantalla("5")
         mainClock.autoAdvance = true
-        hay(16)
-        for ((antes, borra, pone, queda) in listOf(listOf(105, 1, 2, 205), listOf(125, 1, 2, 225), listOf(16, 2, 5, 15))) {
-            paso = "$antes corregido a $queda"
-            con(antes)
-            repeat("$antes".length - borra) { campo.performKeyInput { pressKey(Key.DirectionLeft) }; waitForIdle() }
-            campo.performKeyInput { pressKey(Key.Backspace) }
-            campo.performTextInput("$pone")
-            hay(queda)
-        }
-        for ((antes, encima) in listOf(1 to "16", 16 to "1", 4 to "16", 1 to "1234")) {
-            con(antes)
-            campo.performTextInputSelection(androidx.compose.ui.text.TextRange(0, "$antes".length))
-            campo.performTextInput(encima)
-            hay(encima.toInt())
-        }
-        // Visto en una tableta: al tocar «16» el cursor caía en medio y borrar quitaba el 1.
-        paso = "tocar una cantidad"
-        con(16)
-        onNodeWithContentDescription("Billetes de $200").performClick()
-        waitForIdle()
-        campo.performClick()
-        waitForIdle()
-        campo.performKeyInput { pressKey(Key.Backspace) }
-        campo.performTextInput("5")
-        hay(15)
-        mainClock.advanceTimeBy(700) // si no, es doble clic y selecciona la cantidad
-        campo.performClick() // ya activo
-        waitForIdle()
-        campo.performKeyInput { pressKey(Key.Backspace) }
-        campo.performTextInput("7")
-        hay(17)
-        // Codex r6 #4: con el cursor ya en medio, el clic ahí mismo no avisaba y no lo movía.
-        campo.performKeyInput { pressKey(Key.DirectionLeft) }
-        waitForIdle()
-        mainClock.advanceTimeBy(700)
-        campo.performClick()
-        waitForIdle()
-        campo.performKeyInput { pressKey(Key.Backspace) }
-        campo.performTextInput("5")
-        hay(15)
-        con(4) // al volver con el teclado se sigue desde el final: borrar quita la última cifra
-        onNodeWithContentDescription("Billetes de $200").performClick()
-        waitForIdle()
-        onNodeWithContentDescription("Billetes de $200").performKeyInput { pressKey(Key.Tab) }
-        waitForIdle()
-        campo.assertIsFocused().performKeyInput { pressKey(Key.Backspace) }
-        hay(0)
+        hay(175, "16, un 2 borrado, «+» y 5")
+        teclas(Key.Delete, Key.Six)
+        hay(176, "176")
+        teclas(Key.One, Key.One)
+        hay(1_761, "la quinta cifra no cabe")
+        teclas(Key.Period, Key.A, Key.Spacebar)
+        hay(1_761, "lo que no es un número no hace nada")
+        assertEquals(17_610_000, conteo.value.totalCents, "nada cayó en otra pieza")
+        onNodeWithContentDescription("Otro importe").performClick()
+        teclas(Key.One, Key.Two, Key.NumPadDot, Key.Three, Key.Five, Key.Nine)
+        assertEquals("12.35", conteo.value.otro)
     }
 
-    /** Codex r3 #5: con el teclado en pantalla de WINDOWS en una ventana baja, el título y el total se comían la lista. */
+    /**
+     * Founder, 27-dic («A, teclado fijo»; Codex r11 #1 y #2): el teclado salía a media cuenta, la lista subía y el segundo toque caía en otro
+     * billete ($100 en vez de $2,000) o en una tecla. Dos toques en CUALQUIER casilla la eligen a ella, y nada cambia de lugar.
+     */
     @Test
-    fun `en una ventana muy baja el campo que se teclea queda a la vista`() = runDesktopComposeUiTest(1280, 140) {
-        contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
-        waitForIdle()
-        onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().assertIsDisplayed()
+    fun `dos toques en una casilla y teclear nunca cae en otra`() {
+        for ((ancho, alto) in listOf(1280 to 800, 1024 to 768, 1280 to 720, 1024 to 600, 800 to 1024, 740 to 360, 411 to 860, 360 to 640)) runDesktopComposeUiTest(ancho, alto) {
+            hojaDeCaja(abrir = false, enWindows = ancho >= 1024) {}
+            waitForIdle()
+            onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+            waitForIdle()
+            mainClock.advanceTimeBy(700)
+            for (pieza in com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.entries) {
+                val nombre = (if (pieza.esBillete) "Billetes de " else "Monedas de ") + pieza.etiqueta
+                val aqui = "$nombre en $ancho x $alto"
+                val casilla = { onNodeWithContentDescription(nombre) }
+                casilla().performScrollTo()
+                waitForIdle()
+                val lugares = { listOf(casilla(), onNodeWithContentDescription("Agregar uno: $nombre"), onNodeWithContentDescription("Tecla 2"), onNodeWithText("Usar este total")).map { it.getUnclippedBoundsInRoot() } }
+                val antes = lugares()
+                val p = antes[0].let { Offset((it.left.value + it.right.value) / 2, (it.top.value + it.bottom.value) / 2) }
+                loDeEncima().performTouchInput { down(p); up(); advanceEventTime(200); down(p); up() }
+                waitForIdle()
+                casilla().assertIsSelected()
+                onNodeWithContentDescription("Tecla 2").performTouchInput { click() }
+                waitForIdle()
+                casilla().assertTextContains("2")
+                assertEquals(antes, lugares(), aqui)
+            }
+            onNodeWithText("$3,817.60").assertExists("dos de cada pieza en $ancho x $alto")
+        }
     }
 
-    /** Codex r5 #6: tan baja que el total solo la llenaba. */
+    /** Si se deslizó la lista, el renglón en el que se está escribiendo regresa a la vista; también en una ventana muy baja. */
     @Test
-    fun `en una ventana donde solo cabe el total se sigue viendo lo que se teclea`() = runDesktopComposeUiTest(1280, 92) {
-        contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
-        waitForIdle()
-        val campo = onNodeWithContentDescription("Billetes de $1,000").assertIsFocused()
-        fun aLaVista(cuando: String) = campo.getUnclippedBoundsInRoot().let { assertTrue(it.top.value >= 0f && it.bottom.value <= 92f, "$cuando: $it") }
-        aLaVista("al entrar")
-        campo.performTextInput("7")
-        waitForIdle()
-        aLaVista("al teclear")
+    fun `lo que se teclea siempre queda a la vista`() {
+        for ((ancho, alto) in listOf(1280 to 140, 1280 to 200, 1280 to 400, 400 to 700)) runDesktopComposeUiTest(ancho, alto) {
+            contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()))
+            waitForIdle()
+            onNodeWithContentDescription("Otro importe").performScrollTo()
+            teclas(Key.Seven)
+            onNodeWithContentDescription("Billetes de $1,000").assertIsDisplayed().assertTextContains("7")
+            repeat(14) { teclas(Key.Enter) }
+            onNodeWithContentDescription("Otro importe").assertIsDisplayed().assertIsSelected()
+            val usar = onNodeWithText("Usar este total")
+            if (alto < 250) usar.performScrollTo() // sólo ahí se desliza con la lista
+            usar.assertIsDisplayed()
+        }
     }
 
     private fun ComposeUiTest.hojaDeCaja(abrir: Boolean, enWindows: Boolean, salio: () -> Unit) = setContent {
@@ -662,11 +662,9 @@ class HojaConXEnLaEscenaTest {
             enElPunto(p) { press(); release(); advanceEventTime(espera); press(); advanceEventTime(dura); release() }
             waitForIdle()
             mainClock.advanceTimeBy(700)
-            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().performTextInput("4")
-            waitForIdle()
+            teclas(Key.Four)
             onNodeWithText("$4,000.00").assertExists("en x=$x, a los $espera ms y soltando $dura ms después")
-            onNodeWithContentDescription("Billetes de $1,000").performTextClearance()
-            onNodeWithContentDescription("Billetes de $1,000").performKeyInput { pressKey(Key.Escape) }
+            teclas(Key.Backspace, Key.Escape)
         }
     }
     @Test fun `el segundo clic al entrar a contar no cambia nada en Abrir caja`() = segundoClicAlEntrar(abrir = true)
@@ -684,7 +682,7 @@ class HojaConXEnLaEscenaTest {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                     // `ya = false`: el medio segundo no se acaba, y todo lo que sigue pasa «recién entrando».
-                    val filtro = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = contando.value) {}
+                    val filtro = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = contando.value)
                     Column {
                         if (contando.value) ContarEfectivo(
                             conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {}, modifier = filtro,
@@ -706,8 +704,7 @@ class HojaConXEnLaEscenaTest {
             entrarConElTeclado()
             onNodeWithContentDescription("Billetes de $100").performClick()
             waitForIdle()
-            onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
-            waitForIdle()
+            teclas(Key.Four)
             assertEquals(40_000, conteo.value.totalCents, "entrada ${vez + 1}")
         }
         entrarConElTeclado()
@@ -726,8 +723,7 @@ class HojaConXEnLaEscenaTest {
         onNodeWithText("Contar billetes y monedas").performScrollTo().performClick()
         waitForIdle()
         val mases = piezas.map { centro(onNodeWithContentDescription("Agregar uno: Billetes de $%,d".format(java.util.Locale.US, it)).getUnclippedBoundsInRoot()) }
-        onNodeWithContentDescription("Billetes de $1,000").performKeyInput { pressKey(Key.Escape) }
-        waitForIdle()
+        teclas(Key.Escape)
         mainClock.advanceTimeBy(700)
         val entrada = Offset(mases[0].x, centro(onNodeWithText("Contar billetes y monedas").performScrollTo().getUnclippedBoundsInRoot()).y)
         val cerca = mases.indexOfFirst { (it - entrada).getDistance() < 48 }
@@ -740,31 +736,6 @@ class HojaConXEnLaEscenaTest {
         }
         waitForIdle()
         onNodeWithText("$%,d.00".format(java.util.Locale.US, piezas[otro] + piezas[cerca])).assertExists("${piezas[otro]} y ${piezas[cerca]}")
-    }
-
-    /** Codex r10 #1: con el dedo salía el teclado en pantalla encima, y el segundo toque de un doble toque caía en su «5»: $5,000 sin contar nada. */
-    @Test
-    fun `entrar a contar con el dedo no abre el teclado y con el mouse si se puede teclear`() = runDesktopComposeUiTest(1280, 800) {
-        hojaDeCaja(abrir = false, enWindows = true) {}
-        waitForIdle()
-        val mil = { onNodeWithContentDescription("Billetes de $1,000") }
-        onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
-        waitForIdle()
-        mil().assertIsNotFocused()
-        onNodeWithContentDescription("Agregar uno: Billetes de $1,000").performTouchInput { click() }
-        waitForIdle()
-        onNodeWithText("Usar este total").performTouchInput { click() }
-        waitForIdle()
-        mainClock.advanceTimeBy(700)
-        onNodeWithText("Editar").performScrollTo().performTouchInput { click() }
-        waitForIdle()
-        mil().assertIsNotFocused()
-        onNodeWithText("Usar este total").performTouchInput { click() }
-        waitForIdle()
-        mainClock.advanceTimeBy(700)
-        onNodeWithText("Editar").performScrollTo().performMouseInput { click() }
-        waitForIdle()
-        mil().assertIsFocused()
     }
 
     /** Codex r10 #2: al llegar lo ya cobrado crecía el renglón de arriba y el segundo «+» de $50 caía en el de $100. */
@@ -816,11 +787,11 @@ class HojaConXEnLaEscenaTest {
                 }
                 mas().performTouchInput { click() }
                 igual("con la primera moneda")
-                onNodeWithContentDescription("Monedas de $10").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("99")) }
+                teclas(Key.Backspace, Key.Nine, Key.Nine)
                 igual("con $990")
                 mas().performTouchInput { click() }
                 igual("con $1,000")
-                onNodeWithContentDescription("Monedas de $10").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("1999")) }
+                teclas(Key.Backspace, Key.Backspace, Key.Backspace, Key.One, Key.Nine, Key.Nine, Key.Nine)
                 igual("con $19,990")
             }
         }
@@ -861,47 +832,6 @@ class HojaConXEnLaEscenaTest {
     @Test fun `quitar el aviso con dos toques fuera no tira lo contado en Android`() = quitarElAviso(enWindows = false)
     @Test fun `quitar el aviso con dos Esc no tira lo contado en Windows`() = quitarElAviso(enWindows = true)
 
-    /** Codex r6 #3: al salir el teclado en pantalla de WINDOWS en una ventana baja, el campo activo se iba con lo que se desliza. */
-    @Test
-    fun `el campo activo sigue a la vista cuando el teclado deja muy poco alto`() = runDesktopComposeUiTest(1280, 800) {
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
-        val alto = mutableStateOf(360)
-        val caso = mutableStateOf("")
-        setContent {
-            CompositionLocalProvider(LocalEsEscritorio provides true) {
-                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
-                    androidx.compose.foundation.layout.Column(Modifier.height(alto.value.dp)) {
-                        androidx.compose.runtime.key(caso.value) {
-                            ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
-                        }
-                    }
-                }
-            }
-        }
-        for ((antes, despues) in listOf(360 to 100, 352 to 92, 600 to 100)) for (cual in listOf("Billetes de $200", "Otro importe")) {
-            alto.value = antes
-            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
-            caso.value = "$cual $antes a $despues" // una pantalla nueva cada vez
-            waitForIdle()
-            mainClock.advanceTimeBy(700)
-            val campo = onNodeWithContentDescription(cual)
-            campo.performScrollTo().performClick()
-            waitForIdle()
-            alto.value = despues
-            waitForIdle()
-            fun aLaVista(cuando: String) = campo.getUnclippedBoundsInRoot().let { assertTrue(it.top.value >= 0f && it.bottom.value <= despues, "${caso.value}, $cuando: $it") }
-            aLaVista("al salir el teclado")
-            campo.assertIsFocused().performTextInput("4")
-            waitForIdle()
-            aLaVista("al teclear")
-            // Cruzar ese alto con un campo activo no rearma nada: se puede tocar otro, y el total sigue ahí.
-            onNodeWithContentDescription("Billetes de $1,000").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused()
-            onNodeWithText("Usar este total").performScrollTo().assertIsDisplayed()
-        }
-    }
-
     /** Codex r6 #1: el segundo clic de «Usar este total» apagaba el fondo para mañana, y con él el aviso de conteo sospechoso. */
     @Test
     fun `el segundo clic de Usar este total o de Esc no cambia nada de la hoja`() = runDesktopComposeUiTest(1280, 800) {
@@ -930,8 +860,7 @@ class HojaConXEnLaEscenaTest {
         onNode(androidx.compose.ui.test.isToggleable()).assertIsOn()
         onNodeWithText("Editar").performClick()
         mainClock.advanceTimeBy(1_000)
-        val campo = onNodeWithContentDescription("Billetes de $1,000")
-        campo.performKeyInput { pressKey(Key.Escape) }
+        loDeEncima().performKeyInput { pressKey(Key.Escape) }
         mainClock.advanceTimeBy(150)
         onNodeWithText("Conteo real ($)").performKeyInput { pressKey(Key.Escape) }
         mainClock.advanceTimeBy(700)
@@ -967,34 +896,6 @@ class HojaConXEnLaEscenaTest {
         onNodeWithContentDescription("Cerrar").performClick()
         waitForIdle()
         assertEquals(1, salidas)
-    }
-
-    /** Visto en una tableta de 8": al abrirse el teclado la pantalla se rearmaba con el campo activo adentro, y tocar otro campo cerraba la app. */
-    @Test
-    fun `tocar otro campo despues de que el teclado quita altura no truena`() = runDesktopComposeUiTest(1000, 600) {
-        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
-        val alto = mutableStateOf(600)
-        setContent {
-            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
-                androidx.compose.foundation.layout.Column(Modifier.height(alto.value.dp)) {
-                    ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
-                }
-            }
-        }
-        waitForIdle()
-        mainClock.advanceTimeBy(700)
-        for (nuevo in listOf(280, 600, 280)) {
-            onNodeWithContentDescription("Billetes de $500").performClick()
-            waitForIdle()
-            alto.value = nuevo
-            waitForIdle()
-            onNodeWithText("Total contado").assertIsDisplayed()
-            onNodeWithContentDescription("Billetes de $1,000").performClick()
-            waitForIdle()
-            onNodeWithContentDescription("Billetes de $1,000").assertIsFocused().performTextInput("1")
-        }
-        waitForIdle()
-        assertEquals(111, conteo.value.cantidad(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_1000))
     }
 
     /** Codex r3 #6: cuatro cifras con la letra al 130 %. */

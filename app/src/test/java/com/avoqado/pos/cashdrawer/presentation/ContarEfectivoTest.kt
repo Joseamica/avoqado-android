@@ -8,16 +8,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -67,6 +70,12 @@ class ContarEfectivoTest {
         }
     }
     private fun campo(nombre: String) = rule.onNodeWithContentDescription(nombre)
+    /** Elige el renglón y teclea en el teclado de la pantalla. */
+    private fun escribir(nombre: String, cifras: String) {
+        campo(nombre).performSemanticsAction(SemanticsActions.OnClick)
+        cifras.forEach { campo(if (it == '.') "Punto" else "Tecla $it").performSemanticsAction(SemanticsActions.OnClick) }
+    }
+    private fun borrar() = campo("Borrar").performSemanticsAction(SemanticsActions.OnClick)
     private fun mas(nombre: String) = campo("Agregar uno: $nombre").performSemanticsAction(SemanticsActions.OnClick)
     private fun hay(texto: String) = rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty()
     private fun atras() {
@@ -79,10 +88,10 @@ class ContarEfectivoTest {
     fun `contar y usar el total cierra la caja con esos centavos`() {
         abrirCierre()
         tocar(CONTAR_BILLETES)
-        campo("Billetes de $200").performTextInput("4")
-        campo("Billetes de $100").performTextInput("16")
+        escribir("Billetes de $200", "4")
+        escribir("Billetes de $100", "16")
         repeat(3) { mas("Monedas de 10¢") }
-        campo(OTRO_IMPORTE).performTextInput("250.29")
+        escribir(OTRO_IMPORTE, "250.29")
         rule.onNodeWithText("$2,650.59").assertIsDisplayed()
         assertFalse("el conteo es a ciegas", hay("7,777"))
 
@@ -136,16 +145,34 @@ class ContarEfectivoTest {
         rule.runOnIdle { assertEquals("sin contar, «atrás» la cierra", 1, salidas) }
     }
 
+    /** Founder, 27-dic: «A, teclado fijo». El del aparato salía a media cuenta y subía la lista: el segundo toque caía en otro billete. */
     @Test
-    fun `siguiente pasa de los billetes a las monedas y al importe suelto`() {
+    fun `se cuenta sin campos de texto y el teclado siempre esta a la vista`() {
         abrirCierre()
         tocar(CONTAR_BILLETES)
-        campo("Billetes de $20").performTextInput("2")
-        campo("Billetes de $20").performImeAction()
-        campo("Monedas de $20").assertIsFocused()
-        campo("Monedas de 10¢").performTextInput("1")
-        campo("Monedas de 10¢").performImeAction()
-        campo(OTRO_IMPORTE).assertIsFocused()
+        rule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        campo("Tecla 5").assertIsDisplayed()
+        campo("Billetes de $1,000").assertIsSelected()
+        campo("Billetes de $20").performSemanticsAction(SemanticsActions.OnClick)
+        campo("Billetes de $20").assertIsSelected()
+        campo("Billetes de $1,000").assertIsNotSelected()
+        campo("Punto").assertIsNotEnabled() // no hay medias piezas
+        campo(OTRO_IMPORTE).performSemanticsAction(SemanticsActions.OnClick)
+        campo("Punto").assertIsEnabled()
+    }
+
+    @Test
+    fun `mas y menos eligen su renglon y ahi cae lo que se teclea`() {
+        abrirCierre()
+        tocar(CONTAR_BILLETES)
+        mas("Monedas de $5")
+        campo("Monedas de $5").assertIsSelected()
+        campo("Tecla 2").performSemanticsAction(SemanticsActions.OnClick)
+        campo("Monedas de $5").assertTextContains("12")
+        borrar()
+        campo("Monedas de $5").assertTextContains("1")
+        borrar(); borrar()
+        rule.onNodeWithText("$0.00").assertIsDisplayed()
     }
 
     @Test
@@ -156,7 +183,7 @@ class ContarEfectivoTest {
         }
         tocar(CONTAR_BILLETES)
         repeat(2) { mas("Monedas de $20") }
-        campo(OTRO_IMPORTE).performTextInput("7.5")
+        escribir(OTRO_IMPORTE, "7.5")
         estado.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("$47.50").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(700) // la pantalla es nueva: sus botones esperan otra vez
@@ -214,38 +241,20 @@ class ContarEfectivoTest {
         tocar(CONTAR_BILLETES)
         rule.onNodeWithText(USAR_ESTE_TOTAL).assertIsDisplayed()
         campo(OTRO_IMPORTE).performScrollTo().assertIsDisplayed()
+        campo("Tecla 5").assertIsDisplayed()
         rule.onNodeWithText("Total contado").assertIsDisplayed()
     }
 
-    /** Codex r1 #1: quitarle el punto a un «12.00» pegado lo volvía 1200 billetes. */
+    /** Codex r1 #2: teclear de prisa perdía cifras. Aquí las cuatro llegan sin que la pantalla se haya repintado, y la quinta no cabe. */
     @Test
-    fun `lo que no es una cantidad no cambia la que habia`() {
-        abrirCierre()
-        tocar(CONTAR_BILLETES)
-        campo("Billetes de $500").performTextInput("4")
-        for (pegado in listOf("12.00", "-3", "10000", "abc", "1,5", "1 2")) {
-            campo("Billetes de $500").performTextReplacement(pegado)
-            rule.onNodeWithText("$2,000.00").assertIsDisplayed()
-        }
-        campo("Billetes de $500").performTextReplacement("")
-        rule.onNodeWithText("$0.00").assertIsDisplayed()
-    }
-
-    /** Codex r1 #2: la selección que llega tarde se llevaba la primera cifra de quien teclea rápido (16 quedaba en 6). */
-    @Test
-    fun `teclear en cuanto entra al campo no pierde la primera cifra`() {
+    fun `teclear de prisa no pierde ninguna cifra`() {
         abrirCierre()
         tocar(CONTAR_BILLETES)
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
-        campo("Billetes de $100").performSemanticsAction(SemanticsActions.RequestFocus)
-        rule.mainClock.advanceTimeByFrame()
-        rule.mainClock.advanceTimeByFrame()
-        campo("Billetes de $100").performTextInput("1")
-        rule.mainClock.advanceTimeBy(200)
-        campo("Billetes de $100").performTextInput("6")
+        escribir("Billetes de $100", "12345")
         rule.mainClock.autoAdvance = true
-        rule.onNodeWithText("$1,600.00").assertIsDisplayed()
+        rule.onNodeWithText("$123,400.00").assertIsDisplayed()
     }
 
     /** Codex r1 #4: si no se sabe cuánto se cobró antes de abrir (sin red, o todavía preguntando), también se avisa. */
