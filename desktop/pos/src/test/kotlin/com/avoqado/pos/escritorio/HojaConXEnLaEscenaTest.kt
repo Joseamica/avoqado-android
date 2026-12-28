@@ -691,21 +691,113 @@ class HojaConXEnLaEscenaTest {
         assertEquals("1250.50", conteo.value.otro)
     }
 
-    /** Codex r12 #7: con letra grande se podía teclear sin ver en qué billete; y en una ventana muy baja, igual al deslizar. */
+    /** Codex r13 #1: con las flechas el marco se movía, pero Tab, Mayús+Tab y Enter seguían obedeciendo al botón: $12,000.60 en vez de $1,000.80. */
+    @Test
+    fun `subir con las flechas desde el boton regresa a la cuenta`() = runDesktopComposeUiTest(1280, 800) {
+        var usos = 0
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        contador(conteo) { usos++ }
+        waitForIdle()
+        for ((paso, total) in listOf(Key.Tab to 100_080, Key.Enter to 100_080)) {
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            onNodeWithContentDescription("Billetes de $1,000").performClick()
+            teclas(Key.One)
+            onNodeWithContentDescription("Otro importe").performClick()
+            teclas(Key.Tab)
+            onNodeWithText("Usar este total").assertIsFocused()
+            teclas(Key.DirectionUp, Key.DirectionUp, Key.Three, paso, Key.Two)
+            assertEquals(total, conteo.value.totalCents, "$paso")
+        }
+        // Una cifra sin elegir nada también: después de escribirla, Enter avanza y no usa el total.
+        onNodeWithContentDescription("Otro importe").performClick()
+        teclas(Key.Tab, Key.Five, Key.Enter)
+        assertEquals(0, usos, "Enter usó el total")
+    }
+
+    private fun ComposeUiTest.hojaContando(enWindows: Boolean, letra: Float, abrir: Boolean = false) {
+        setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides enWindows) {
+                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                    if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = null, revisando = false)
+                    else com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {})
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+        waitForIdle()
+        mainClock.advanceTimeBy(1_500)
+        waitForIdle()
+    }
+
+    /** Se ve el renglón con su marco o, donde todo se desliza junto, el letrero fijo. */
+    private fun ComposeUiTest.seVeDonde(nombre: String, lleva: String, cuando: String) {
+        fun alto(n: androidx.compose.ui.test.SemanticsNodeInteractionCollection) = n.fetchSemanticsNodes().maxOfOrNull { it.boundsInRoot.height } ?: 0f
+        val renglon = alto(onAllNodes(androidx.compose.ui.test.hasContentDescription(nombre) and androidx.compose.ui.test.isSelected()))
+        val letrero = alto(onAllNodes(androidx.compose.ui.test.hasText("$nombre: $lleva")))
+        assertTrue(renglon >= 30f || letrero >= 14f, "$cuando no se ve «$nombre»: renglón $renglon dp, letrero $letrero dp")
+    }
+
+    /** Codex r12 #7, r13 #3: en la hoja completa, al entrar con letra grande y al deslizar hasta el botón en una ventana muy baja. */
     @Test
     fun `siempre se ve donde cae lo que se teclea`() {
-        for ((ancho, alto) in listOf(320 to 640, 360 to 650, 411 to 860)) runDesktopComposeUiTest(ancho, alto) {
-            contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()), letra = 1.8f)
-            waitForIdle()
-            onNodeWithContentDescription("Billetes de $1,000").assertIsDisplayed().assertIsSelected()
-        }
-        runDesktopComposeUiTest(1280, 220) {
-            cuenta()
-            waitForIdle()
+        for ((ancho, alto, letra) in listOf(Triple(320, 640, 1.8f), Triple(360, 650, 1.8f), Triple(360, 730, 2f), Triple(411, 860, 2f), Triple(320, 570, 2f), Triple(360, 640, 1f), Triple(740, 360, 1f), Triple(1280, 800, 1f)))
+            for (abrir in listOf(true, false)) runDesktopComposeUiTest(ancho, alto) {
+                hojaContando(enWindows = false, letra = letra, abrir = abrir)
+                seVeDonde("Billetes de $1,000", "0", "al entrar en $ancho x $alto, letra $letra, abrir $abrir,")
+            }
+        for (alto in listOf(240, 180)) runDesktopComposeUiTest(1280, alto) {
+            hojaContando(enWindows = true, letra = 1f)
             onNodeWithContentDescription("Billetes de $100").performScrollTo().performClick()
-            onNodeWithContentDescription("Tecla 5").performScrollTo().performClick()
+            onNodeWithText("Usar este total").performScrollTo()
+            onNodeWithContentDescription("Tecla 5").performScrollTo().performClick() // en 180 de alto no caben los dos
             waitForIdle()
-            onNodeWithText("Billetes de $100: 5").assertIsDisplayed()
+            seVeDonde("Billetes de $100", "5", "abajo del todo en 1280 x $alto")
+        }
+    }
+
+    /** Codex r13 #5: con el teclado físico en el botón, cambiar el alto de la ventana lo dejaba sin dueño y lo tecleado se perdía. */
+    @Test
+    fun `cambiar el tamano de la ventana no pierde el teclado fisico`() = runDesktopComposeUiTest(1280, 800) {
+        val alto = mutableStateOf(200)
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.height(androidx.compose.ui.unit.Dp(alto.value.toFloat()))) {
+                        ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithContentDescription("Otro importe").performScrollTo().performClick()
+        teclas(Key.Tab)
+        onNodeWithText("Usar este total").assertIsFocused()
+        alto.value = 700
+        waitForIdle()
+        onNodeWithContentDescription("Billetes de $100").performClick()
+        teclas(Key.Two)
+        assertEquals(20_000, conteo.value.totalCents)
+    }
+
+    /** Codex r13 #2 y #4: el letrero o el total crecían con la cifra, el teclado bajaba y el segundo toque en el 0 escribía 8. */
+    @Test
+    fun `escribir no mueve el teclado`() {
+        for ((ancho, alto, letra) in listOf(Triple(320, 570, 2f), Triple(360, 730, 2f), Triple(360, 640, 1f), Triple(1280, 240, 1f), Triple(1280, 800, 1f))) runDesktopComposeUiTest(ancho, alto) {
+            hojaContando(enWindows = false, letra = letra)
+            val cero = { onNodeWithContentDescription("Tecla 0") }
+            for (nombre in listOf("Billetes de $1,000", "Monedas de $20", "Otro importe")) {
+                onNodeWithContentDescription(nombre).performScrollTo().performTouchInput { click() }
+                runCatching { cero().performScrollTo() } // sólo se desliza donde todo va junto
+                waitForIdle()
+                val antes = cero().getUnclippedBoundsInRoot()
+                for (cifra in "9999") {
+                    onNodeWithContentDescription("Tecla $cifra").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                    waitForIdle()
+                    assertEquals(antes, cero().getUnclippedBoundsInRoot(), "el 0 se movió escribiendo en «$nombre», $ancho x $alto, letra $letra")
+                }
+            }
         }
     }
 
