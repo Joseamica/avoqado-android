@@ -3684,6 +3684,7 @@ class TableOrderViewModel @Inject constructor(
         val next = if (mismaCuenta) candidate.takeIf {
             tableSession.startIfCurrent(it, current, scopedVenue, contextoDeSesion, tableSession.entradasActuales())
         } ?: return null else tableSession.abrirDesdePiso(scopedVenue, candidate) ?: return null
+        cambioDeCuenta.value = null // uno anterior que la pantalla no ha recogido la regresaría a esa cuenta (hz:f240839f:D18)
         clearPending()
         _porPesar.value = emptyList()
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
@@ -3799,6 +3800,18 @@ class TableOrderViewModel @Inject constructor(
      * se lee ahí. Sólo se queda en la original si la separada ya no está (otra tablet la deshizo) o si aquí ya se empezó otra cosa.
      */
     private suspend fun juntarConLaOriginal(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
+        _cambiaraDeCuenta.value = true
+        try { pasarYJuntar(vId, s, original, deshacer) } finally { _cambiaraDeCuenta.value = false }
+    }
+
+    /**
+     * 🔴 DINERO (hz:f240839f:D18): la caja puede regresar SOLA a la otra cuenta ([juntarConLaOriginal]). Mientras, «Pagar» y «Dividir» no se tocan:
+     * el toque dado en una cuenta cobraba la otra.
+     */
+    private val _cambiaraDeCuenta = MutableStateFlow(false)
+    internal val cambiaraDeCuenta: StateFlow<Boolean> = _cambiaraDeCuenta.asStateFlow()
+
+    private suspend fun pasarYJuntar(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
         fusionar(vId, tableSession.current() ?: return, s.orderId, s.tableId, deshacer) { ok, msg ->
@@ -4938,12 +4951,12 @@ class TableOrderViewModel @Inject constructor(
     /** Cobros de esta cuenta preparándose ahora ([avisarSinLiberar], [preparePagar]): el cupón no sale ni se cambia de cuenta mientras tanto. */
     private var preparandoCobro = 0
     /**
-     * 🔴 DINERO (hz:f240839f:D18): el toque es de la cuenta que la pantalla enseña. Si la activa ya es otra (el regreso de «Deshacer separación») y
-     * la pantalla aún no se entera, no se cobra ni se divide ésa. Sin cuenta activa, sigue: [preparePagar] dice por qué.
+     * 🔴 DINERO (hz:f240839f:D18): el toque es de la cuenta que la pantalla enseña. Si la activa ya es otra y la pantalla aún no se entera, o está
+     * por cambiar sola ([cambiaraDeCuenta]), no se cobra ni se divide. Sin cuenta activa, sigue: [preparePagar] dice por qué.
      */
     fun esLaCuentaALaVista(vista: TableSession.Active?): Boolean {
         val activa = tableSession.current() ?: return true
-        if (vista == null || activa.idsDeLaOrden.any { it in vista.idsDeLaOrden }) return true
+        if (!_cambiaraDeCuenta.value && (vista == null || activa.idsDeLaOrden.any { it in vista.idsDeLaOrden })) return true
         showBlockedReason(CUENTA_SE_ACTUALIZA)
         return false
     }

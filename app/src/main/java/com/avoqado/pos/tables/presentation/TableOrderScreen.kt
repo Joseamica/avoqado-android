@@ -506,6 +506,9 @@ fun TableOrderScreen(
     val activa by viewModel.tableSession.active.collectAsState()
     // Con la sesión VIVA: a una cuenta que nació sin red, su acuse le cambia el id mientras se está viendo.
     val idsDeLaCuenta = active.idsDeLaOrden + activa?.idsDeLaOrden.orEmpty()
+    // La caja está por regresar sola a la otra cuenta, o ya regresó y la pantalla no se entera: «Pagar» no se toca (hz:f240839f:D18).
+    val cambiaraDeCuenta by viewModel.cambiaraDeCuenta.collectAsState()
+    val cambiandoDeCuenta = cambiaraDeCuenta || activa?.idsDeLaOrden?.none { it in active.idsDeLaOrden } == true
     val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
@@ -731,6 +734,7 @@ fun TableOrderScreen(
                                 cuentaCompletaAqui = cuentaCompletaAqui,
                                 cargandoCuenta = cargandoCuenta,
                                 motivoCobradaAqui = viewModel.motivoCobradaAqui,
+                                cambiandoDeCuenta = cambiandoDeCuenta,
                                 motivoSinCargos = viewModel.motivoParaNoPagarSinCargos(cargandoCuenta),
                                 onEnviar = { fireSend() },
                                 onPrintCuenta = { viewModel.printPreBill() },
@@ -929,6 +933,7 @@ fun TableOrderScreen(
                                 cuentaCompletaAqui = cuentaCompletaAqui,
                                 cargandoCuenta = cargandoCuenta,
                                 motivoCobradaAqui = viewModel.motivoCobradaAqui,
+                                cambiandoDeCuenta = cambiandoDeCuenta,
                                 motivoSinCargos = viewModel.motivoParaNoPagarSinCargos(cargandoCuenta),
                                 onEnviar = { showPhoneCheck = false; fireSend() },
                                 onPrintCuenta = { viewModel.printPreBill() },
@@ -1911,6 +1916,8 @@ internal fun TableCheckPanel(
     cargandoCuenta: Boolean,
     /** 9b / B2b: ya se cobró aquí y falta subirla; el aviso del toque (ver `TableOrderViewModel.motivoCobradaAqui`). Null = no. */
     motivoCobradaAqui: String? = null,
+    /** La pantalla está pasando a otra cuenta: «Pagar» apagado, y un toque empezado antes no cuenta. */
+    cambiandoDeCuenta: Boolean = false,
     /** A3: por qué «Pagar» sigue en gris sin cargos a la vista (ver `TableOrderViewModel.motivoParaNoPagarSinCargos`). */
     motivoSinCargos: String = motivoSinArticulos(cuentaCompletaAqui, cargandoCuenta),
     onEnviar: () -> Unit,
@@ -2143,6 +2150,7 @@ internal fun TableCheckPanel(
                 // 9b: ya cobrada aquí sin internet, no se ofrece cobrarla otra vez.
                 val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
                     ?: motivoCobradaAqui
+                    ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
                 BlockedTapOverlay(
                     reason = motivoParaNoPagar,
                     onBlocked = onBlocked,

@@ -13,6 +13,7 @@ import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.MergeOrdersRequest
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
+import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -155,6 +156,28 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
             assertTrue(pantalla.actionIsError.value)
             siguesEnLaSeparada(pantalla)
         }
+    }
+
+    /** 🔴 DINERO (hz:f240839f:D18, Codex r8): ya en la original y por regresar sola a la separada, «Pagar» cobraba ésa. */
+    @Test fun `mientras puede regresar sola a la separada no se cobra`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta { throw rechazo("SEPARACION_COBRADA", yaSeCobroLaOtra) }
+        val releyendo = CompletableDeferred<Unit>()
+        val sigue = CompletableDeferred<Unit>()
+        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
+        val toque = pantalla.deshacerSeparacion()
+        esperarHasta("releer el plano") { releyendo.isCompleted }
+        assertEquals("montaje: se ve la original", "o1", tablet.sesion.current()?.orderId)
+        assertTrue(pantalla.cambiaraDeCuenta.value)
+        assertFalse(pantalla.esLaCuentaALaVista(tablet.sesion.current()))
+        sigue.complete(Unit)
+        esperarHasta("regresar") { toque.isCompleted && !pantalla.isLoadingCheck.value }
+        siguesEnLaSeparada(pantalla)
+        assertFalse(pantalla.cambiaraDeCuenta.value)
+        assertTrue(pantalla.esLaCuentaALaVista(tablet.sesion.current()))
+        // Y si el MESERO elige otra antes de que la pantalla recoja ese regreso, ya no la pisa.
+        ver(pantalla, "o1")
+        assertNull(pantalla.cambioDeCuenta.value)
     }
 
     /** hz:dcc82294:D6 (auditoría r1 #1): releer el plano puede tardar 30 s; el motivo no se pierde con la pantalla. */

@@ -156,6 +156,9 @@ class CableadoDelCobroAbiertoTest {
         assertTrue(mesa.contains("valvale=showSplitModes&&viewModel.esLaCuentaALaVista(session)"))
         assertTrue(mesa.contains("onPartesIguales={alElegir{cobrarLaMesa(viewModel){firePartesIguales()}}}"))
         assertTrue(mesa.contains("funfirePagar(){if(viewModel.esLaCuentaALaVista(session))cobrarLaMesa(viewModel){abrirElCobro()}}"))
+        // …ni un toque que atraviesa el cambio, en teléfono y tableta (Codex r8 #1).
+        assertTrue(mesa.contains("valcambiandoDeCuenta=cambiaraDeCuenta||activa?.idsDeLaOrden?.none{itinactive.idsDeLaOrden}==true"))
+        assertEquals(2, mesa.veces("cambiandoDeCuenta=cambiandoDeCuenta,"))
     }
 
     /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */
