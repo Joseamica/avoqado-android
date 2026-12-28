@@ -328,6 +328,35 @@ class CancelarConDepositoTest {
         assertEquals(listOf(CancelReservationRequest(null, "KEEP", cita.startsAt)), mandados)
     }
 
+    /** Codex ventanas r1 #1: con el dedo puesto pasaba el segundo, y el botón se prendía sin soltarlo. */
+    @Test fun `P1 el dedo sostenido en la orilla de la hoja tampoco deja pasar el segundo`() {
+        coEvery { api.releer("r1") } returns Result.success(seDevuelve)
+        coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
+        pintarLaHoja(asentada = false)
+        rule.dedoSostenidoJuntoA(boton(CONFIRMAR))
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(1, mandados.size)
+    }
+
+    /** Codex ventanas r1 #2: el fallo vuelve a prender el botón debajo del dedo que sigue picando «Guardando…». */
+    @Test fun `P1 una cancelacion que falla no se repite con el toque que sigue`() {
+        val respuesta = CompletableDeferred<Result<Reservation?>>()
+        hoja(seDevuelve) { respuesta.await() }
+        confirmar()
+        rule.mainClock.advanceTimeBy(3_000)
+        boton(GUARDANDO).performClick()
+        respuesta.complete(Result.failure(ReservationApiException(409, "Esto cambió. Revisa la reserva.")))
+        rule.waitForIdle()
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+        assertEquals(1, mandados.size)
+        confirmar()
+        assertEquals("quien espera un segundo sí puede repetirla", 2, mandados.size)
+    }
+
     @Test fun `P1 le dicen que cambio de hora y la relectura no llega - se cierra igual y la ficha lo dice`() {
         hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
         coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
@@ -538,6 +567,32 @@ class CancelarConDepositoTest {
         boton(NO_SE_PRESENTO).performClick() // sin permiso de devolver no hay nada que elegir: un toque la confirma
         rule.rafagaQueAcabaEn(botonDeLaVentana(NO_SE_PRESENTO))
         verify(exactly = 0) { vm.runAction(any(), any()) }
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, any()) }
+    }
+
+    /** Codex ventanas r1 #3 y #4: el botón vuelve a prenderse, o la ventana ya dice otra cosa, y el toque que sigue era de antes. */
+    @Test fun `P1 vuelve el internet o cambia su hora de fin con la ventana de No se presento abierta - espera otra vez`() {
+        ficha(alNoVenir, todo.copy(canCancel = false))
+        boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
+        enLinea.value = false
+        rule.rafagaQueAcabaEn(botonDeLaVentana(NO_SE_PRESENTO))
+        enLinea.value = true
+        rule.waitForIdle()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+
+        rule.ventanaQuieta()
+        estado.update { it.copy(reservation = it.reservation!!.copy(endsAt = "2026-04-29T17:30:00.000Z")) }
+        rule.waitForIdle()
+        rule.onNode(enVentana("$dia · 10:00 – 11:30")).assertExists()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+
         rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, any()) }

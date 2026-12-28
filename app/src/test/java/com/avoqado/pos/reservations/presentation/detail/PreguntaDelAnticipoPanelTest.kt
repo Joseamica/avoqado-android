@@ -474,6 +474,22 @@ class PreguntaDelAnticipoPanelTest {
         verify(exactly = 1) { vm.contestarAnticipo(TODO, any(), any()) }
     }
 
+    /** Codex ventanas r1 #3: sin red el botón sale en gris, y al volver se prendía bajo el dedo que seguía picando. */
+    @Test fun `P1 vuelve el internet mientras pican la ventana - no la confirma`() {
+        pintar()
+        boton(TODO.texto).performScrollTo().performClick()
+        rule.ventanaQuieta()
+        enLinea.value = false
+        rule.rafagaQueAcabaEn(deLaVentana(TODO.texto))
+        enLinea.value = true
+        rule.waitForIdle()
+        deLaVentana(TODO.texto).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.contestarAnticipo(any(), any(), any()) }
+        enLaVentana(TODO.texto).performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODO, any(), any()) }
+    }
+
     /** hz:0e9fdf20:D5: una respuesta con aviso conserva la pregunta de antes, y su banco ya retiró ese dinero. */
     @Test fun `P1 lo que ya decidio su banco no se contesta aqui, aunque siga la pregunta de antes`() {
         pintar()
@@ -546,5 +562,16 @@ internal fun ComposeTestRule.rafagaQueAcabaEn(boton: SemanticsNodeInteraction) {
         mainClock.advanceTimeBy(300)
     }
     pantalla.performTouchInput { click(donde.center) }
+    waitForIdle()
+}
+
+/** Baja el dedo junto a [boton], lo deja más de un segundo y lo levanta. */
+internal fun ComposeTestRule.dedoSostenidoJuntoA(boton: SemanticsNodeInteraction) {
+    val nodo = boton.fetchSemanticsNode()
+    val donde = nodo.boundsInRoot
+    val pantalla = onNode(isRoot() and hasAnyDescendant(SemanticsMatcher("el botón") { it.id == nodo.id }))
+    pantalla.performTouchInput { down(Offset(donde.left - 4f, donde.center.y)) }
+    ventanaQuieta()
+    pantalla.performTouchInput { up() }
     waitForIdle()
 }

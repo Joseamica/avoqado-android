@@ -65,8 +65,10 @@ fun CancelReservationSheet(
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
     // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían. Cuentan los de
     // toda la hoja, pero ninguno se descarta (como sí en las ventanas): aquí se vino a elegir, y perder una elección no se nota.
-    val toques = remember { mutableIntStateOf(0) }
-    val asentada = yaSeAsentaron(listOf(r == null), guardando = false, toques.intValue)
+    // Espera otra vez si cambia lo que se lee, y tras cada intento: uno que falla vuelve a prender el botón bajo el dedo.
+    val toques = remember { Toques() }
+    var intentos by remember { mutableIntStateOf(0) }
+    val asentada = yaSeAsentaron(listOf(r?.let(formatter::cuando), r?.depositDecision, intentos), state.pendingAction != null, toques)
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
         Column(
@@ -125,6 +127,7 @@ fun CancelReservationSheet(
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
+                    intentos++
                     viewModel.runAction(
                         ReservationAction.CANCEL,
                         ReservationRepository.ActionPayload.Cancel(

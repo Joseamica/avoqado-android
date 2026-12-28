@@ -186,7 +186,8 @@ internal fun NoSePresentoDialog(
 ) {
     var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
     val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
-    val calma = rememberCalmaDeLaVentana(r.depositDecision to r.startsAt, hayDedo)
+    // Todo lo que cambia lo que se lee o vuelve a prender el botón. No borra lo elegido.
+    val calma = rememberCalmaDeLaVentana(listOf(formatter.cuando(r), r.depositDecision, puedeCancelar, isOnline), hayDedo)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,

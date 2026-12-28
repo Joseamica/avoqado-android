@@ -27,7 +27,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -77,8 +77,9 @@ import com.avoqado.pos.reservations.presentation.undo.SiLlegoButton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -179,8 +180,8 @@ fun ReservationDetailScreen(
                 else -> {
                     val r = state.reservation!!
                     // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
-                    val toques = remember { mutableIntStateOf(0) }
-                    val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques.intValue, alSalir = false)
+                    val toques = remember { Toques() }
+                    val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques, alSalir = false)
                     Column(
                         Modifier
                             .cuenta(toques)
@@ -307,12 +308,13 @@ fun ReservationDetailScreen(
     }
 
     porDeshacer?.let { vista ->
-        val calma = rememberCalmaDeLaVentana(vista, hayDedo)
+        val seConserva = (state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }
+        val calma = rememberCalmaDeLaVentana(vista to seConserva, hayDedo) // su pago puede entrar con la ventana abierta
         AvoqadoDialog(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
+                if (seConserva) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
             enLaVentana = calma.modifier,
             actionButton = {
@@ -382,26 +384,44 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
  * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
  * gris, para que un segundo toque no caiga en otro.
  *
- * hz:0e9fdf20:D4 · cada toque que cae ahí en gris ([toques], los que [cuenta]) vuelve a empezar la espera, y con [alSalir] también esperan
- * recién salidos: quien pica con la red lenta no aprieta lo que aparece debajo del dedo. En la CPAD, picando «Cobrar», la pregunta del
+ * hz:0e9fdf20:D4 · cada toque que cae ahí en gris ([toques], los que [cuenta]) vuelve a empezar la espera desde que se levanta el dedo, y con
+ * [alSalir] también esperan recién salidos: quien pica con la red lenta no aprieta lo que aparece debajo del dedo. En la CPAD, picando «Cobrar», la pregunta del
  * anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
  */
 @Composable
-internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Int, alSalir: Boolean = true): Boolean {
+internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Toques, alSalir: Boolean = true): Boolean {
     var asentados by remember { mutableStateOf(visibles.takeUnless { alSalir }) }
     LaunchedEffect(visibles, guardando, toques) {
         if (guardando) asentados = null
-        else if (asentados != visibles) {
-            delay(1_000)
-            asentados = visibles
-        }
+        if (guardando || asentados == visibles) return@LaunchedEffect
+        do {
+            snapshotFlow { toques.hayDedo }.first { !it }
+            val van = toques.cuantos
+            withTimeoutOrNull(1_000) { snapshotFlow { toques.cuantos }.first { it != van } }
+        } while (toques.cuantos != van) // se pregunta por los toques, no por lo que ya se pintó
+        asentados = visibles
     }
     return !guardando && visibles == asentados
 }
 
 /** Los toques que caen aquí, aunque el botón esté en gris: para [yaSeAsentaron]. */
-internal fun Modifier.cuenta(toques: MutableIntState) = pointerInput(toques) {
-    awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques.intValue++ }
+internal fun Modifier.cuenta(toques: Toques) = pointerInput(toques) {
+    awaitPointerEventScope {
+        try {
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                if (e.type == PointerEventType.Press) toques.cuantos++
+                toques.hayDedo = e.changes.any { it.pressed }
+            }
+        } finally {
+            toques.hayDedo = false // si esto se quita con el dedo puesto, no hay quien avise que se levantó
+        }
+    }
+}
+
+internal class Toques {
+    var cuantos by mutableIntStateOf(0)
+    var hayDedo by mutableStateOf(false)
 }
 
 /**
@@ -430,9 +450,9 @@ private fun ActionBar(
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
     ).filter { (accion) -> state.isAllowed(accion) || accion == enCamino } // el tocado se queda, aunque otro aparato mueva la cita
-    val toques = remember { mutableIntStateOf(0) }
+    val toques = remember { Toques() }
     // D6 · A: también en gris mientras espera al SERVIDOR.
-    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null, toques.intValue, alSalir = false)
+    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null, toques, alSalir = false)
     if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
         FlowRow(

@@ -89,6 +89,22 @@ class DeshacerLlegadaPantallaTest {
         verify(exactly = 1) { vm.undoCheckIn(llego) }
     }
 
+    /** Codex ventanas r1 #4: su pago entra con la pregunta abierta y la ventana ya dice otra cosa. */
+    @Test
+    fun `P1 si la pregunta cambia espera otra vez`() {
+        pintar()
+        rule.onNodeWithText(boton).performScrollTo().performClick()
+        rule.ventanaQuieta()
+        estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("se conserva en la reserva.", substring = true).assertExists()
+        rule.onNodeWithText("Deshacer llegada").performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.undoCheckIn(any()) }
+        confirmar()
+        verify(exactly = 1) { vm.undoCheckIn(llego) }
+    }
+
     @Test
     fun `P1 al terminar dice que cuenta se cancelo, y el aviso se queda a la vista`() {
         pintar()
