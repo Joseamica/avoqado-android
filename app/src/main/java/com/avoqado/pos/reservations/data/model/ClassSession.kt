@@ -169,11 +169,12 @@ data class CreateClassSessionBulkRequest(
     val internalNotes: String? = null,
 )
 
+/** Lo que es `null` no viaja y el SERVIDOR lo deja como está; para quitarlo va `JsonNull` (hz:01434b10:D1). */
 @Serializable
 data class UpdateClassSessionRequest(
     val capacity: Int? = null,
-    val assignedStaffId: String? = null,
-    val internalNotes: String? = null,
+    val assignedStaffId: JsonElement? = null,
+    val internalNotes: JsonElement? = null,
 )
 
 @Serializable

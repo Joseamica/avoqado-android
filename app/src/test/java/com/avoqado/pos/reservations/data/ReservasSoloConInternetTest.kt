@@ -77,7 +77,7 @@ class ReservasSoloConInternetTest {
         val editar = repo.updateReservation("r1", UpdateReservationRequest(), "k-edit")
 
         assertEquals(
-            "Sin conexión: para crear una reserva necesitas internet. Inténtalo cuando regrese.",
+            "Sin conexión: para agendar necesitas internet. Inténtalo cuando regrese.",
             (crear.exceptionOrNull() as ReservationRepository.OfflineRequiredException).message,
         )
         assertEquals(
