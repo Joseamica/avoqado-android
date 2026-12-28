@@ -68,9 +68,7 @@ sealed class ReferralCaptureUiState {
  *   until a code is typed).
  * - [ReferralCaptureUiState.Validating] — spinner overlay on the button.
  * - [ReferralCaptureUiState.Valid] — green confirmation + "Quitar" CTA.
- * - [ReferralCaptureUiState.Invalid] — red copy + reason. The EXISTING_CUSTOMER
- *   case adds a "Forzar atribución" outlined button (disabled — v1 placeholder
- *   for the manager-PIN override flow that lands in v2).
+ * - [ReferralCaptureUiState.Invalid] — red copy + reason + "Intentar otro código".
  *
  * Stateless composable — all data flows down via [code] + [uiState], all
  * actions bubble up via the lambdas. Hosted by [CartPanelView] (Plan 5B
@@ -90,7 +88,6 @@ fun ReferralCaptureSection(
     onCodeChange: (String) -> Unit,
     onValidate: () -> Unit,
     onClear: () -> Unit,
-    onForceOverride: () -> Unit,
     modifier: Modifier = Modifier,
     planAllowsReferrals: Boolean = true,
     planLabel: String = "Pro",
@@ -168,7 +165,6 @@ fun ReferralCaptureSection(
             is ReferralCaptureUiState.Invalid -> InvalidBanner(
                 reason = state.reason,
                 onTryAgain = onClear,
-                onForceOverride = onForceOverride,
             )
         }
     }
@@ -254,7 +250,7 @@ private fun ValidBanner(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Se aplicó $discountPercent% descuento",
+                text = "Se aplicó $discountPercent% de descuento",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -275,7 +271,6 @@ private fun ValidBanner(
 private fun InvalidBanner(
     reason: ValidationResult.Reason,
     onTryAgain: () -> Unit,
-    onForceOverride: () -> Unit,
 ) {
     val errorColor = Color(0xFFDC2626)
     Column(
@@ -308,29 +303,8 @@ private fun InvalidBanner(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-            OutlinedButton(onClick = onTryAgain, modifier = Modifier.weight(1f)) {
-                Text("Intentar otro código")
-            }
-            if (reason == ValidationResult.Reason.EXISTING_CUSTOMER) {
-                // v1 placeholder — the manager-PIN override flow lands in v2.
-                // We render the affordance (so cashiers know it exists) but
-                // keep it disabled. See ReferralsRepository.forceOverride.
-                Button(
-                    onClick = onForceOverride,
-                    enabled = false,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Forzar atribución (próximamente)")
-                }
-            }
-        }
-        if (reason == ValidationResult.Reason.EXISTING_CUSTOMER) {
-            Text(
-                text = "Requiere autorización de un manager.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        OutlinedButton(onClick = onTryAgain, modifier = Modifier.fillMaxWidth()) {
+            Text("Intentar otro código")
         }
     }
 }
@@ -347,7 +321,7 @@ private fun reasonExplanation(reason: ValidationResult.Reason): String = when (r
     ValidationResult.Reason.PROGRAM_INACTIVE -> "Esta sucursal no tiene el programa de referidos activo."
     ValidationResult.Reason.CODE_NOT_FOUND -> "No encontramos a quién pertenece este código."
     ValidationResult.Reason.SELF_REFERRAL -> "El código pertenece al mismo cliente seleccionado."
-    ValidationResult.Reason.EXISTING_CUSTOMER -> "Este cliente ya compró aquí antes. Necesitas a un manager para forzar la atribución."
+    ValidationResult.Reason.EXISTING_CUSTOMER -> "El código es para la primera compra de un cliente."
     ValidationResult.Reason.UNKNOWN -> "Intenta de nuevo o usa otro código."
 }
 
@@ -366,7 +340,6 @@ private fun PreviewIdle() {
             onCodeChange = {},
             onValidate = {},
             onClear = {},
-            onForceOverride = {},
         )
     }
 }
@@ -385,7 +358,6 @@ private fun PreviewValid() {
             onCodeChange = {},
             onValidate = {},
             onClear = {},
-            onForceOverride = {},
         )
     }
 }
@@ -403,7 +375,6 @@ private fun PreviewExistingCustomer() {
             onCodeChange = {},
             onValidate = {},
             onClear = {},
-            onForceOverride = {},
         )
     }
 }
@@ -419,7 +390,6 @@ private fun PreviewNoCustomer() {
             onCodeChange = {},
             onValidate = {},
             onClear = {},
-            onForceOverride = {},
         )
     }
 }

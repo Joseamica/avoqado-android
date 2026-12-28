@@ -1178,11 +1178,6 @@ fun CheckoutScreen(
                         onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
                         onValidateReferral = { cartViewModel.validateReferralCode() },
                         onClearReferral = { cartViewModel.clearReferral() },
-                        onForceOverrideReferral = {
-                            // v1: placeholder hook — the manager-PIN dialog lands in v2.
-                            // Disabled at the button level, but keep the lambda wired
-                            // so future work just flips the `enabled` flag.
-                        },
                         referralPlanAllowed = cartViewModel.referralPlanAllowed,
                         referralPlanLabel = cartViewModel.referralPlanLabel,
                         referralPlanTier = cartViewModel.referralPlanTier,
@@ -1757,7 +1752,6 @@ fun CheckoutScreen(
             onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
             onValidateReferral = { cartViewModel.validateReferralCode() },
             onClearReferral = { cartViewModel.clearReferral() },
-            onForceOverrideReferral = { /* v1 placeholder */ },
             referralPlanAllowed = cartViewModel.referralPlanAllowed,
             referralPlanLabel = cartViewModel.referralPlanLabel,
             referralPlanTier = cartViewModel.referralPlanTier,
@@ -3207,7 +3201,6 @@ internal fun IPhoneCartSheet(
     onReferralCodeChange: (String) -> Unit = {},
     onValidateReferral: () -> Unit = {},
     onClearReferral: () -> Unit = {},
-    onForceOverrideReferral: () -> Unit = {},
     referralPlanAllowed: Boolean = true,
     referralPlanLabel: String = "Pro",
     referralPlanTier: PlanTier? = null,
@@ -3302,7 +3295,6 @@ internal fun IPhoneCartSheet(
                 onReferralCodeChange = onReferralCodeChange,
                 onValidateReferral = onValidateReferral,
                 onClearReferral = onClearReferral,
-                onForceOverrideReferral = onForceOverrideReferral,
                 referralPlanAllowed = referralPlanAllowed,
                 referralPlanLabel = referralPlanLabel,
                 referralPlanTier = referralPlanTier,

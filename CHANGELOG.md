@@ -487,6 +487,9 @@
   segunda llamada después de cobrar: sin internet, con la respuesta perdida o si la app se cerraba en ese momento, la clienta tenía su descuento pero
   quien la recomendó no sumaba, y nadie se enteraba. Ahora el código viaja dentro de la venta, también en la que se guarda sin internet y en «Pagar
   después». Un referido nunca frena ni cambia un cobro. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La tarjeta «¿Te recomendó alguien?» ya no manda por un gerente para algo que no existe (ANDROID y WINDOWS, hz:f0195707:D2).** Con un cliente que ya
+  había comprado pedía «un manager para forzar la atribución» y enseñaba un botón apagado. Ahora dice que el código es para la primera compra de un
+  cliente y deja «Intentar otro código». Y «Se aplicó 15% de descuento» ya no se come el «de». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
