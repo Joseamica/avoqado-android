@@ -15,6 +15,7 @@ import com.avoqado.pos.reservations.data.model.ReservationSchedulingContract
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.tables.data.TablesRepository
 import com.avoqado.pos.reservations.domain.MesasOcupadas
+import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -32,6 +33,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
@@ -630,6 +632,40 @@ class CreateReservationViewModelTest {
         assertEquals(
             listOf(vacio.copy(internalNotes = JsonPrimitive("Cumpleaños")), vacio.copy(tableId = JsonNull, specialRequests = JsonNull)),
             mandado,
+        )
+    }
+
+    @Test
+    fun `D4 - al editar a un invitado, borrar su teléfono y su correo sí viaja, y lo que no se tocó no`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.updateReservation(any(), any(), any()) } answers {
+            cuerpos += Json.encodeToString(com.avoqado.pos.reservations.data.model.UpdateReservationRequest.serializer(), secondArg())
+            Result.failure(ReservationApiException(400, "no"))
+        }
+        val invitada = reservaParaEditar.copy(customerId = null, guestName = "Rosa", guestPhone = "5512345678", guestEmail = "rosa@ejemplo.mx")
+        suspend fun TestScope.guarda(cambio: (CreateReservationDraft) -> CreateReservationDraft) {
+            coEvery { repo.fetchOne("r1") } returns Result.success(invitada)
+            val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"))
+            vm.update(cambio)
+            vm.submit(); advanceUntilIdle()
+        }
+
+        guarda { it.copy(guestPhone = null) }
+        guarda { it.copy(guestEmail = null) }
+        guarda { it.copy(guestPhone = null, guestEmail = null) }
+        guarda { it.copy(guestPhone = "5599990000") }
+        guarda { it.copy(internalNotes = "x") }
+        assertEquals(
+            listOf(
+                // El SERVIDOR no acepta `null` en el teléfono: vacío es «sin teléfono», también en las versiones ya publicadas.
+                """{"guestPhone":""}""",
+                """{"guestEmail":null}""",
+                """{"guestPhone":"","guestEmail":null}""",
+                """{"guestPhone":"5599990000"}""",
+                """{"internalNotes":"x"}""",
+            ),
+            cuerpos,
         )
     }
 

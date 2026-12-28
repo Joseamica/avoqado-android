@@ -264,12 +264,8 @@ fun CustomerSection(
                                 customerName = null,
                             )
                         } else {
-                            it.copy(
-                                isGuest = false,
-                                guestName = null,
-                                guestPhone = null,
-                                guestEmail = null,
-                            )
+                            // Lo escrito se queda: apagado no viaja, y al volver a prenderlo no se guarda como borrado (hz:01434b10:D4).
+                            it.copy(isGuest = false)
                         }
                     }
                 },

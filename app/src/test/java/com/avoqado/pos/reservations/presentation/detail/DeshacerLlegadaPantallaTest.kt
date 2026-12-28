@@ -97,7 +97,7 @@ class DeshacerLlegadaPantallaTest {
         rule.ventanaQuieta()
         estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID)) }
         rule.waitForIdle()
-        rule.onNodeWithText("se conserva en la reserva.", substring = true).assertExists()
+        rule.onNodeWithText("se conserva.", substring = true).assertExists()
         rule.onNodeWithText("Deshacer llegada").performClick()
         rule.waitForIdle()
         verify(exactly = 0) { vm.undoCheckIn(any()) }
@@ -138,7 +138,7 @@ class DeshacerLlegadaPantallaTest {
 
     @Test
     fun `con anticipo pagado en linea dice que se conserva, y sin anticipo no lo menciona`() {
-        val seConserva = "El depósito pagado en línea se conserva en la reserva."
+        val seConserva = "El depósito pagado en línea se conserva."
         pintar()
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(seConserva, substring = true).assertDoesNotExist()

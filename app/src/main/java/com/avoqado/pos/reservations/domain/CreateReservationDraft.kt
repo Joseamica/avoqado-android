@@ -107,8 +107,9 @@ data class CreateReservationDraft(
         return UpdateReservationRequest(
             customerId = if (isGuest) null else siCambio { it.customerId },
             guestName = if (isGuest) siCambio { it.guestName } else null,
-            guestPhone = if (isGuest) siCambio { it.guestPhone } else null,
-            guestEmail = if (isGuest) siCambio { it.guestEmail } else null,
+            // Borrado viaja vacío: el SERVIDOR no acepta `null` en el teléfono (hz:01434b10:D4).
+            guestPhone = if (isGuest) siCambio { it.guestPhone.orEmpty() } else null,
+            guestEmail = if (isGuest) oVacio { it.guestEmail } else null,
             partySize = siCambio { it.partySize },
             productId = oVacio { it.productId },
             tableId = oVacio { it.tableId },

@@ -111,7 +111,6 @@ object CierreConFondo {
 
     /**
      * El fondo tecleado, en centavos. `null` = vacío, no numérico, negativo o que no cabe en un `Int`. `0` es válido.
-     * ponytail: el campo del CONTEO redondea igual pero con `roundToInt()`, que topa en silencio en Int.MAX_VALUE; no se toca aquí.
      */
     fun fondoDeTexto(texto: String): Int? {
         if (!Regex("\\d*\\.?\\d{0,2}").matches(texto)) return null

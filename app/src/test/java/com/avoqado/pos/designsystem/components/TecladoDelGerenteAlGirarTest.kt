@@ -19,6 +19,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.PantallaDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,7 +52,10 @@ class TecladoDelGerenteAlGirarTest {
     private val coordinador = ManagerOverrideCoordinator(mockk(relaxed = true))
     private val quienPide = CoroutineScope(Dispatchers.Default)
 
-    @After fun soltar() = quienPide.cancel()
+    @After fun soltar() {
+        quienPide.cancel()
+        ReembolsoEnPantalla.estado.value = null
+    }
 
     /** Como la app: el teclado en la raíz y, dentro del armazón, un formulario a toda la pantalla con otra ventana adentro. */
     private fun abrir(teclado: @Composable () -> Unit) {
@@ -86,10 +92,10 @@ class TecladoDelGerenteAlGirarTest {
     }
 
     /** El título de la ventana que quedó hasta arriba. */
-    private fun laDeArriba(): String {
+    private fun laDeArriba(ventanas: List<String> = listOf("Se necesita autorización", "Cancelar venta", "Tarjetas de regalo")): String {
         rule.waitForIdle()
         val arriba = ShadowDialog.getLatestDialog().window!!.decorView
-        return listOf("Se necesita autorización", "Cancelar venta", "Tarjetas de regalo").single {
+        return ventanas.single {
             (rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().root as ViewRootForTest).view.rootView === arriba
         }
     }
@@ -102,6 +108,20 @@ class TecladoDelGerenteAlGirarTest {
         assertEquals("Se necesita autorización", laDeArriba())
         girar()
         assertEquals("Se necesita autorización", laDeArriba())
+    }
+
+    /** hz:801a9cf9:D2: el reembolso en camino tapa el formulario, y el teclado lo tapa a él. */
+    @Test fun `al girar con un reembolso en camino, sigue encima del formulario, y el teclado encima de los dos`() {
+        abrir { PantallaDelReembolso(1); TecladoDelGerente(coordinador) { null } }
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.EnCamino(1, "Reembolsando $300.00…")
+        val conReembolso = listOf("Reembolsando $300.00…", "Cancelar venta", "Tarjetas de regalo")
+        assertEquals("Reembolsando $300.00…", laDeArriba(conReembolso))
+        girar()
+        assertEquals("Reembolsando $300.00…", laDeArriba(conReembolso))
+        pedirPin()
+        assertEquals("Se necesita autorización", laDeArriba(conReembolso + "Se necesita autorización"))
+        girar()
+        assertEquals("Se necesita autorización", laDeArriba(conReembolso + "Se necesita autorización"))
     }
 
     @Test fun `con la pantalla hecha no espera, sale en el acto`() {
