@@ -1327,6 +1327,7 @@ class CartViewModel @Inject constructor(
             }
         }
         cobroAbierto = false
+        consumePendingTableCobrar() // hz:f240839f:D15: la mesa que se quedó cobrando mientras este cobro seguía abierto
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {

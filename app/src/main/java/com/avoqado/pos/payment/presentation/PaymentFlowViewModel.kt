@@ -7091,6 +7091,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val venta = ventaEnCurso
                 cobroConservado = null // D1: el cobro nuevo es ahora el dueño de la venta
                 // El servicio entrega la llave de ESTE envío bajo el candado antes de tocar la red.
+                envioDeEstaVenta = null
                 terminalPaymentService.antesDelProximoEnvio = { requestId ->
                     envioDeEstaVenta = requestId
                     envioMixto?.requestId = requestId
@@ -9702,7 +9703,9 @@ class PaymentFlowViewModel @Inject constructor(
         //    crearse. Un cobro de una venta ANTERIOR no es de este flujo: no se cancela desde aquí.
         val requestId = when {
             estado is PaymentFlowState.Undetermined && estado.fromPreviousSale -> null
-            estado is PaymentFlowState.Undetermined || estado is PaymentFlowState.SentToTerminal -> cobroPendienteDeEstaVenta()
+            // hz:f240839f:D15: un importe rápido no tiene orden con qué buscarlo, y el servicio sólo recuerda el último envío.
+            estado is PaymentFlowState.SentToTerminal -> cobroPendienteDeEstaVenta() ?: envioDeEstaVenta
+            estado is PaymentFlowState.Undetermined -> cobroPendienteDeEstaVenta()
             // Un rechazo de admisión correlacionado ya probó que ese cobro no se creó: no hay a
             // quién preguntarle, y esperar a la terminal dejaría la orden abierta para siempre.
             else -> ultimoIntento?.takeIf { !it.noSeCreo }?.requestId
