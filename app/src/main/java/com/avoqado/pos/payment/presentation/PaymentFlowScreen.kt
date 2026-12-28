@@ -636,6 +636,8 @@ fun PaymentFlowScreen(
                     else -> null
                 },
                 onReintentar = { viewModel.probeTerminalAvailability(background = false) },
+                alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal
+                    .takeIf { disponibilidad == PaymentFlowViewModel.TerminalAvailability.NONE },
             )
         } else when (val currentState = state) {
             is PaymentFlowState.Loading -> {
@@ -713,6 +715,7 @@ fun PaymentFlowScreen(
                         sinRed = sinRedEnElCobro,
                         // Toque explícito del cajero: si el server dice que no, tiene que verse.
                         onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
+                        alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal,
                         maquina = vistaDeLaMaquina,
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
@@ -784,6 +787,7 @@ fun PaymentFlowScreen(
                     sinRed = sinRedEnElCobro,
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
+                    alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal,
                     // D15: con $0 no hay nada que dividir.
                     // Fase 2 (hz:ca384958:D3): con un combo, en gris con su motivo (un solo pago).
                     motivoSinDividir = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
@@ -862,6 +866,7 @@ fun PaymentFlowScreen(
                     segundoAviso = segundoAviso,
                     sinLista = currentState.sinLista,
                     onReintentar = { if (toqueDeLaFaseVigente(currentState)) viewModel.retry() },
+                    alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal.takeIf { currentState.sinLista == SIN_TERMINALES_CONECTADAS },
                 )
             }
             is PaymentFlowState.Processing, is PaymentFlowState.SentToTerminal -> {

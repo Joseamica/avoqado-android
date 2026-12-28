@@ -14,7 +14,9 @@ import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.domain.ProbeDecision
 import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -707,9 +709,16 @@ class TerminalPaymentService @Inject constructor(
             // él, un servidor que acepta la conexión y no contesta dejaba «Buscando terminales…» minutos. El override de
             // gerente de esta ruta sigue igual que antes (fix 0): ver [listClient].
             val (responseCode, body) = withContext(io) {
-                listClient.newCall(request).execute().use { response ->
-                    // N6 (Codex r2): llegaron las cabeceras, el servidor SÍ contestó: su estado se conserva aunque el cuerpo se corte.
-                    response.code to (try { response.body?.string() } catch (_: java.io.IOException) { null } ?: "")
+                val call = listClient.newCall(request)
+                // hz:9934d7f6:D2: `execute()` no se entera de que ya nadie espera la lista; vencía sola y daba por caído al SERVIDOR.
+                val corte = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
+                try {
+                    call.execute().use { response ->
+                        // N6 (Codex r2): llegaron las cabeceras, el servidor SÍ contestó: su estado se conserva aunque el cuerpo se corte.
+                        response.code to (try { response.body?.string() } catch (_: java.io.IOException) { null } ?: "")
+                    }
+                } finally {
+                    corte.cancel()
                 }
             }
 

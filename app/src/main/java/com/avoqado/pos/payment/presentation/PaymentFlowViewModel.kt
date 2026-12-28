@@ -4924,19 +4924,6 @@ class PaymentFlowViewModel @Inject constructor(
                 if (volvio && eligiendo && _terminalAvailability.value != TerminalAvailability.CHECKING) probeTerminalAvailability()
             }
         }
-        // hz:9934d7f6:D2: la terminal que se prende (o que vuelve tras publicar el SERVIDOR) con «No hay terminales conectadas» a la
-        // vista se ofrece sola. Se pregunta callado cada 5 s y a los 5 min se deja: ahí queda «Reintentar», que lo vuelve a empezar.
-        viewModelScope.launch {
-            combine(_state, _terminalAvailability) { fase, disponibilidad ->
-                disponibilidad == TerminalAvailability.NONE && (fase is PaymentFlowState.SelectingPaymentMethod ||
-                    fase is PaymentFlowState.SelectingTerminal && fase.sinLista != null)
-            }.distinctUntilChanged().collectLatest { sinTerminalALaVista ->
-                if (sinTerminalALaVista) repeat(60) {
-                    delay(5_000)
-                    ofrecerLaTerminalQueVolvio()
-                }
-            }
-        }
         // El «Sin conexión» de un intento fallido deja de ser cierto al volver la red. Un rechazo del servidor se queda.
         viewModelScope.launch {
             combine(conexionDelSaldo, servidorDelSaldo) { conectado, servidor -> conectado && servidor }.collect { enLinea ->
@@ -6342,13 +6329,24 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    /** Sin pasar por CHECKING (la fila no parpadea) y sin contar como consulta: nunca le quita el turno a una que pidió el cajero. */
-    private suspend fun ofrecerLaTerminalQueVolvio() {
-        val consulta = consultaDeTerminales
-        val terminales = (terminalPaymentService.fetchOnlineTerminals(background = true) as? TerminalListResult.Success)?.terminals
-        if (terminales.isNullOrEmpty() || consulta != consultaDeTerminales) return
-        publicarTerminales(terminales)
-        (_state.value as? PaymentFlowState.SelectingTerminal)?.let { _state.value = it.copy(sinLista = null) }
+    /**
+     * hz:9934d7f6:D2: la terminal que se prende (o que vuelve tras publicar el SERVIDOR) con «No hay terminales conectadas» a la vista se
+     * ofrece sola. La corre el propio aviso y sólo mientras se ve: al quitarse, se cancela con todo y su petición. A los 5 min se rinde y
+     * queda «Reintentar». No pasa por CHECKING (la fila no parpadea) ni cuenta como consulta: nunca le gana a una que pidió el cajero.
+     */
+    suspend fun esperarQueVuelvaUnaTerminal() {
+        kotlinx.coroutines.withTimeoutOrNull(5 * 60_000L) {
+            while (true) {
+                delay(5_000)
+                val consulta = consultaDeTerminales
+                val terminales = (terminalPaymentService.fetchOnlineTerminals(background = true) as? TerminalListResult.Success)?.terminals
+                if (terminales.isNullOrEmpty() || consulta != consultaDeTerminales) continue
+                publicarTerminales(terminales)
+                (_state.value as? PaymentFlowState.SelectingTerminal)?.takeIf { it.sinLista == SIN_TERMINALES_CONECTADAS }
+                    ?.let { _state.value = it.copy(sinLista = null) }
+                break
+            }
+        }
     }
 
     private fun publicarTerminales(terminales: List<OnlineTerminal>) {
@@ -6380,7 +6378,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // otras ventas: se dice en lugar de la lista, con «Reintentar».
                     if (result.terminals.isEmpty()) {
                         (_state.value as? PaymentFlowState.SelectingTerminal)?.let {
-                            _state.value = it.copy(sinLista = "No hay terminales conectadas")
+                            _state.value = it.copy(sinLista = SIN_TERMINALES_CONECTADAS)
                         }
                     }
                 }
@@ -11735,6 +11733,8 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 }
+
+internal const val SIN_TERMINALES_CONECTADAS = "No hay terminales conectadas"
 
 /** D68 #12: «No hay terminales conectadas» (en gris) sólo si la sonda lo supo y el aparato SIGUE con red. PURA. */
 internal fun terminalesNoConectadasCon(
