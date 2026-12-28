@@ -1609,7 +1609,7 @@
       },
       {
         "tableName": "aperturas_sin_venta",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `ocurrioAt` INTEGER NOT NULL, `proceso` TEXT NOT NULL, `resultado` TEXT, PRIMARY KEY(`localId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `ocurrioAt` INTEGER NOT NULL, PRIMARY KEY(`localId`))",
         "fields": [
           {
             "fieldPath": "localId",
@@ -1634,17 +1634,6 @@
             "columnName": "ocurrioAt",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "proceso",
-            "columnName": "proceso",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "resultado",
-            "columnName": "resultado",
-            "affinity": "TEXT"
           }
         ],
         "primaryKey": {

@@ -46,7 +46,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,15 +79,11 @@ class CajonSinVenta @Inject constructor(
     /** Cuánto se espera a la impresora: la integrada puede no contestar nunca si su servicio se cae (Codex r2 #2). */
     internal var esperaMs = 30_000L
 
-    /** Con el proceso, no con la pantalla: cerrarla no deja la orden sin su resultado. */
+    /** Con el proceso, no con la pantalla: cerrarla no corta la orden. */
     internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val proceso = UUID.randomUUID().toString()
     private val arrancada = AtomicBoolean()
     private val subiendo = Mutex()
-
-    /** Resultados que el disco no aceptó (lleno): se vuelven a anotar antes de cada subida. */
-    private val sinAnotar = ConcurrentHashMap<String, ResultadoDelCajon>()
 
     private val _abriendo = MutableStateFlow(false)
 
@@ -124,7 +119,7 @@ class CajonSinVenta @Inject constructor(
             }
             val venueId = almacen.venueId ?: return null
             val staffId = almacen.userId ?: return null
-            val fila = AperturaSinVentaEntity(localId, venueId, staffId, System.currentTimeMillis(), proceso)
+            val fila = AperturaSinVentaEntity(localId, venueId, staffId, System.currentTimeMillis())
             // Desde aquí lo suelta la orden, no la pantalla: salir de la mesa con la impresora lenta no deja mandar otra (Codex r1 #2).
             mandada = true
             return alcance.async { try { mandar(impresora, fila) } finally { _abriendo.value = false } }.await()
@@ -141,7 +136,9 @@ class CajonSinVenta @Inject constructor(
             Log.e(TAG, "No se guardó la apertura: ${e.javaClass.simpleName}")
             return AvisoDelCajon(SIN_DISCO, error = true)
         }
-        val (resultado, aviso) = try {
+        // Ya se puede subir: el registro es de quién lo tocó y no espera lo que conteste la impresora.
+        alcance.launch { subir() }
+        return try {
             // Como el recibo del kiosco: la orden corre aparte y aquí sólo se espera el plazo, porque Windows y la Sunmi pueden trabarse sin
             // aceptar la cancelación. Vencido el plazo, la guarda ya no la deja salir: nunca un pulso tarde (Codex r3 #1 y #2).
             val limite = System.nanoTime() + esperaMs * 1_000_000
@@ -149,20 +146,13 @@ class CajonSinVenta @Inject constructor(
                 withContext(GuardaDelPrimerByte { System.nanoTime() < limite }) { impresoras.openCashDrawer(impresora) }
             }
             try { withTimeout(esperaMs) { orden.await() } } finally { orden.cancel() }
-            ResultadoDelCajon.SENT to AvisoDelCajon("Orden enviada al cajón", error = false)
+            AvisoDelCajon("Orden enviada al cajón", error = false)
         } catch (e: TimeoutCancellationException) {
             // Pudo haberla recibido: no se dice que falló ni se repite.
-            ResultadoDelCajon.UNKNOWN to AvisoDelCajon(NO_CONTESTO, error = true)
+            AvisoDelCajon(NO_CONTESTO, error = true)
         } catch (e: Exception) {
-            ResultadoDelCajon.FAILED to AvisoDelCajon("No se pudo abrir el cajón: ${e.message}", error = true)
+            AvisoDelCajon("No se pudo abrir el cajón: ${e.message}", error = true)
         }
-        // Si el disco falla justo aquí, la fila ya existe: [subir] lo vuelve a anotar; y si la app muere antes, sube «sin confirmar».
-        runCatching { dao.anotar(fila.localId, resultado.name) }.onFailure {
-            Log.e(TAG, "No se anotó el resultado: ${it.javaClass.simpleName}")
-            sinAnotar[fila.localId] = resultado
-        }
-        alcance.launch { subir() }
-        return aviso
     }
 
     /**
@@ -173,10 +163,8 @@ class CajonSinVenta @Inject constructor(
         val venueId = almacen.venueId ?: return@withLock
         if (almacen.userId == null || !red.isConnected.value || !red.isServerReachable.value) return@withLock
         try {
-            // Una que sigue sin caber no detiene a las demás: subirlas es justo lo que libera espacio (Codex r2 #1).
-            for ((localId, resultado) in sinAnotar) runCatching { dao.anotar(localId, resultado.name) }.onSuccess { sinAnotar.remove(localId) }
             // Si no se puede borrar una ya confirmada, siguen las demás: el SERVIDOR reconoce el reenvío por su `localId` (Codex r3 #3).
-            for (fila in dao.porSubir(venueId, proceso)) if (enviar(fila)) runCatching { dao.borrar(fila.localId) }
+            for (fila in dao.porSubir(venueId)) if (enviar(fila)) runCatching { dao.borrar(fila.localId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -190,7 +178,6 @@ class CajonSinVenta @Inject constructor(
         val cuerpo = buildJsonObject {
             put("localId", fila.localId)
             put("openedAt", Instant.ofEpochMilli(fila.ocurrioAt).toString())
-            put("result", fila.resultado ?: ResultadoDelCajon.UNKNOWN.name)
             put("staffId", fila.staffId)
         }.toString()
         val request = Request.Builder()

@@ -46,18 +46,12 @@ class CajonSinVentaTest {
     private class Disco : AperturasSinVentaDao {
         val filas = linkedMapOf<String, AperturaSinVentaEntity>()
         var falla = false
-        var fallaAlAnotar = false
         var fallaAlBorrar = false
         override suspend fun guardar(fila: AperturaSinVentaEntity) {
             if (falla) throw IOException("disco lleno")
             filas[fila.localId] = fila
         }
-        override suspend fun anotar(localId: String, resultado: String) {
-            if (fallaAlAnotar) throw IOException("disco lleno")
-            filas[localId]?.let { filas[localId] = it.copy(resultado = resultado) }
-        }
-        override suspend fun porSubir(venueId: String, proceso: String) =
-            filas.values.filter { it.venueId == venueId && (it.resultado != null || it.proceso != proceso) }.sortedBy { it.ocurrioAt }
+        override suspend fun porSubir(venueId: String) = filas.values.filter { it.venueId == venueId }.sortedBy { it.ocurrioAt }
         override suspend fun borrar(localId: String) {
             if (fallaAlBorrar) throw IOException("disco lleno")
             filas.remove(localId)
@@ -107,14 +101,14 @@ class CajonSinVentaTest {
         assertEquals(AvisoDelCajon("Orden enviada al cajón", error = false), caja().abrir(impresora))
         ordenes(1)
         assertTrue(pedidos.isEmpty())
-        assertEquals(listOf("SENT"), disco.filas.values.map { it.resultado })
+        assertEquals(listOf("ana"), disco.filas.values.map { it.staffId })
         assertTrue("Sin internet no se manda nada", mandadas.isEmpty())
     }
 
     @Test fun `se guarda ANTES de mandar la orden`() = runBlocking {
         sesion("CASHIER")
         coEvery { impresoras.openCashDrawer(any()) } answers {
-            assertEquals("La fila ya está en el disco, sin resultado", listOf<String?>(null), disco.filas.values.map { it.resultado })
+            assertEquals("La fila ya está en el disco", 1, disco.filas.size)
         }
         caja().abrir(impresora)
         ordenes(1)
@@ -160,14 +154,14 @@ class CajonSinVentaTest {
         ordenes(1)
     }
 
-    @Test fun `impresora apagada - lo dice y sube como fallida`() = runBlocking {
+    @Test fun `impresora apagada - se lo dice a quien toco y el toque queda registrado`() = runBlocking {
         sesion("CASHIER")
         coEvery { impresoras.openCashDrawer(any()) } throws IOException("sin respuesta")
         val caja = caja()
         assertEquals(AvisoDelCajon("No se pudo abrir el cajón: sin respuesta", error = true), caja.abrir(impresora))
         internet.value = true
         caja.subir()
-        assertEquals("FAILED", mandadas.single()["result"])
+        assertEquals("ana", mandadas.single()["staffId"])
     }
 
     @Test fun `dos toques seguidos son una sola orden`() = runBlocking {
@@ -197,24 +191,9 @@ class CajonSinVentaTest {
         suelta.complete(Unit)
         while (caja.abriendo.value) yield()
         ordenes(1)
-        assertEquals(listOf("SENT"), disco.filas.values.map { it.resultado })
     }
 
-    @Test fun `si el disco no acepto el resultado, sube en cuanto lo acepta y sin reiniciar la app (Codex r1 #3)`() = runBlocking {
-        sesion("CASHIER")
-        disco.fallaAlAnotar = true
-        val caja = caja()
-        assertFalse(caja.abrir(impresora)!!.error)
-        internet.value = true
-        caja.subir()
-        assertTrue("Sigue guardada", mandadas.isEmpty() && disco.filas.size == 1)
-        disco.fallaAlAnotar = false
-        caja.subir()
-        assertEquals("SENT", mandadas.single()["result"])
-        assertTrue(disco.filas.isEmpty())
-    }
-
-    @Test fun `una impresora que nunca contesta no deja muerto el boton, y sube sin confirmar (Codex r2 #2)`() = runBlocking {
+    @Test fun `una impresora que nunca contesta no deja muerto el boton (Codex r2 #2)`() = runBlocking {
         sesion("CASHIER")
         // Como PrinterService: convierte también la cancelación en «falló». No debe leerse como que falló (Codex r3 #1).
         coEvery { impresoras.openCashDrawer(any()) } coAnswers {
@@ -223,9 +202,20 @@ class CajonSinVentaTest {
         val caja = caja().apply { esperaMs = 50 }
         assertEquals(AvisoDelCajon(CajonSinVenta.NO_CONTESTO, error = true), caja.abrir(impresora))
         assertFalse(caja.abriendo.value)
-        internet.value = true
-        caja.subir()
-        assertEquals("UNKNOWN", mandadas.single()["result"])
+        ordenes(1)
+    }
+
+    @Test fun `el registro sube aunque la impresora no haya contestado`() = runBlocking {
+        sesion("CASHIER"); internet.value = true
+        val suelta = CompletableDeferred<Unit>()
+        coEvery { impresoras.openCashDrawer(any()) } coAnswers { suelta.await() }
+        val caja = caja()
+        val toque = async { caja.abrir(impresora) }
+        while (mandadas.isEmpty()) yield()
+        assertTrue("La impresora sigue sin contestar", caja.abriendo.value)
+        assertEquals(setOf("localId", "openedAt", "staffId", "ruta"), mandadas.single().keys)
+        suelta.complete(Unit)
+        assertFalse(toque.await()!!.error)
         ordenes(1)
     }
 
@@ -246,30 +236,18 @@ class CajonSinVentaTest {
 
     @Test fun `si no se puede borrar una confirmada, suben las demas (Codex r3 #3)`() = runBlocking {
         sesion("CASHIER")
-        listOf("a", "b").forEachIndexed { i, id -> disco.guardar(AperturaSinVentaEntity(id, "v1", "ana", i.toLong(), "x", "SENT")) }
+        listOf("a", "b").forEachIndexed { i, id -> disco.guardar(AperturaSinVentaEntity(id, "v1", "ana", i.toLong())) }
         disco.fallaAlBorrar = true
         internet.value = true
         caja().subir()
         assertEquals(listOf("a", "b"), mandadas.map { it["localId"] })
     }
 
-    @Test fun `con el disco lleno suben las que ya estaban listas (Codex r2 #1)`() = runBlocking {
+    @Test fun `la app se cerro a media orden - al abrirla sube el registro y no repite la orden`() = runBlocking {
         sesion("CASHIER")
-        disco.guardar(AperturaSinVentaEntity("lista", "v1", "ana", 1, "x", "SENT"))
-        disco.fallaAlAnotar = true
-        val caja = caja()
-        caja.abrir(impresora)
-        internet.value = true
-        caja.subir()
-        assertEquals("lista", mandadas.single()["localId"])
-    }
-
-    @Test fun `la app se cerro a media orden - otro proceso la sube sin confirmar y no repite la orden`() = runBlocking {
-        sesion("CASHIER")
-        disco.guardar(AperturaSinVentaEntity("k-1", "v1", "beto", 1_000, proceso = "el-de-antes"))
+        disco.guardar(AperturaSinVentaEntity("k-1", "v1", "beto", 1_000))
         internet.value = true
         caja().subir()
-        assertEquals("UNKNOWN", mandadas.single()["result"])
         assertEquals("De quien la abrió, no de quien está adentro", "beto", mandadas.single()["staffId"])
         assertEquals("1970-01-01T00:00:01Z", mandadas.single()["openedAt"])
         ordenes(0)
@@ -295,9 +273,9 @@ class CajonSinVentaTest {
 
     @Test fun `una que no entra no detiene a las demas, y lo de otra sucursal espera`() = runBlocking {
         sesion("CASHIER"); internet.value = true
-        disco.guardar(AperturaSinVentaEntity("mala", "v1", "ana", 1, "x", "SENT"))
-        disco.guardar(AperturaSinVentaEntity("buena", "v1", "ana", 2, "x", "SENT"))
-        disco.guardar(AperturaSinVentaEntity("de-otra", "v2", "ana", 3, "x", "SENT"))
+        disco.guardar(AperturaSinVentaEntity("mala", "v1", "ana", 1))
+        disco.guardar(AperturaSinVentaEntity("buena", "v1", "ana", 2))
+        disco.guardar(AperturaSinVentaEntity("de-otra", "v2", "ana", 3))
         contesta = { if (it["localId"] == "mala") 400 to "{}" else 201 to """{"localId":"${it["localId"]}"}""" }
         caja().subir()
         assertEquals(setOf("mala", "de-otra"), disco.filas.keys)
