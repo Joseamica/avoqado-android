@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -31,12 +32,17 @@ import com.avoqado.pos.designsystem.components.HojaQueEnvia
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import java.nio.file.Files
+import java.util.function.LongSupplier
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** hz:0e9fdf20:D22 en WINDOWS: los clics de afuera también renuevan la espera. El reloj es el de la computadora, así que se espera de verdad. */
+/**
+ * hz:0e9fdf20:D22 en WINDOWS: los clics de afuera también renuevan la espera. El reloj lo pone la prueba: con el de la
+ * computadora, si el CI iba lento pasaba más de un segundo entre dos toques y ya no eran una ráfaga.
+ */
 @OptIn(ExperimentalTestApi::class)
 class CalmaDeLaVentanaEnLaEscenaTest {
     @BeforeTest fun contextoDeEscritorio() {
@@ -46,6 +52,11 @@ class CalmaDeLaVentanaEnLaEscenaTest {
         val actividad = ActividadDeEscritorio(carpeta)
         Escritorio.instalar(actividad, Inyector.crear(actividad))
     }
+
+    private val elDeVerdad = SystemClock.reloj
+    private var ahora = 10_000L
+    @BeforeTest fun ponerElReloj() { SystemClock.reloj = LongSupplier { ahora } }
+    @AfterTest fun regresarlo() { SystemClock.reloj = elDeVerdad }
 
     private var elegidas = 0
     private var cierres = 0
@@ -64,7 +75,7 @@ class CalmaDeLaVentanaEnLaEscenaTest {
 
     private fun ComposeUiTest.espera(ms: Long) {
         waitForIdle()
-        Thread.sleep(ms)
+        ahora += ms
         mainClock.advanceTimeBy(ms)
         waitForIdle()
     }
