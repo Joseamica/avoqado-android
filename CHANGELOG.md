@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
+  lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
+  Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
+  el motivo o se movió el botón al esconder el teclado. Y «Cancelar», «Reagendar» y la ✕ abren o cierran una sola pantalla: antes se encimaban varias y a veces la caja quedaba en blanco. iOS: ficha
+  en `docs/proyectos/ios-por-hacer.md`.
 - **Una cita de un servicio sin duración propia dura lo que dicen los Ajustes (ANDROID y WINDOWS, hz:c4dc4b15:D3 y D4).** «Crear cita» la apartaba
   de 60 minutos aunque «Duración predeterminada» dijera otra cosa. Ahora se ve y se guarda con la de los Ajustes. Se toma al elegir el servicio: si el
   dueño la cambia con la cita abierta, se elige otra vez el servicio. Con mala conexión, la pantalla ya no se congela mientras baja la lista de

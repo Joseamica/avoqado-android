@@ -966,19 +966,20 @@ private fun MainScaffold(
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
-                        onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        onClose = { navController.cierraDesde(backStackEntry) },
+                        onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
+                        onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
+                        onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     route = "reservations/edit/{editingId}",
                     arguments = listOf(navArgument("editingId") { type = NavType.StringType }),
-                ) {
+                ) { formulario ->
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
-                        onClose = { navController.popBackStack() },
+                        onClose = { navController.cierraDesde(formulario) },
                         onOpenReservation = { id ->
                             navController.popBackStack()
                             navController.navigate("reservations/$id")
@@ -991,20 +992,20 @@ private fun MainScaffold(
                         navArgument("reservationId") { type = NavType.StringType },
                         navArgument("startsAt") { type = NavType.StringType; nullable = true },
                     ),
-                ) {
+                ) { hoja ->
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     "reservations/{reservationId}/reschedule",
                     arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                ) { hoja ->
                     val tz = remember(formatter) { formatter.zoneId() }
                     com.avoqado.pos.reservations.presentation.detail.RescheduleSheet(
                         venueTimezone = tz,
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                     )
                 }
             }
@@ -1324,19 +1325,20 @@ private fun MainScaffold(
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
-                        onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        onClose = { navController.cierraDesde(backStackEntry) },
+                        onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
+                        onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
+                        onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     route = "reservations/edit/{editingId}",
                     arguments = listOf(navArgument("editingId") { type = NavType.StringType }),
-                ) {
+                ) { formulario ->
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
-                        onClose = { navController.popBackStack() },
+                        onClose = { navController.cierraDesde(formulario) },
                         onOpenReservation = { id ->
                             navController.popBackStack()
                             navController.navigate("reservations/$id")
@@ -1349,20 +1351,20 @@ private fun MainScaffold(
                         navArgument("reservationId") { type = NavType.StringType },
                         navArgument("startsAt") { type = NavType.StringType; nullable = true },
                     ),
-                ) {
+                ) { hoja ->
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     "reservations/{reservationId}/reschedule",
                     arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                ) { hoja ->
                     val tz = remember(formatter) { formatter.zoneId() }
                     com.avoqado.pos.reservations.presentation.detail.RescheduleSheet(
                         venueTimezone = tz,
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                     )
                 }
             }

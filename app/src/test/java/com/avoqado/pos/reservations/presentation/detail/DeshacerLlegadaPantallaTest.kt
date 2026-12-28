@@ -58,6 +58,10 @@ class DeshacerLlegadaPantallaTest {
 
     private val boton = "↩︎ Deshacer llegada"
     private val pregunta = "¿Deshacer la llegada de Ana López?"
+    private fun confirmar() {
+        rule.ventanaQuieta()
+        rule.onNodeWithText("Deshacer llegada").performClick()
+    }
 
     @Test
     fun `pregunta antes con el nombre y la hora en que se marco, y hasta confirmar la deshace, una vez`() {
@@ -69,9 +73,36 @@ class DeshacerLlegadaPantallaTest {
         rule.onNodeWithText("Se marcó a las ${VenueDateTimeFormatter(reloj).formatTime(llego.checkedInAt!!)}.", substring = true).assertExists()
         verify(exactly = 0) { vm.undoCheckIn(any()) }
 
-        rule.onNodeWithText("Deshacer llegada").performClick()
+        confirmar()
         verify(exactly = 1) { vm.undoCheckIn(llego) }
         rule.onNodeWithText(pregunta).assertDoesNotExist()
+    }
+
+    /** hz:0e9fdf20:D4: picando con la red lenta, la ventana sale bajo el dedo y cancela la cuenta que se abrió al llegar. */
+    @Test
+    fun `P1 una rafaga en la ventana no deshace la llegada`() {
+        pintar()
+        rule.onNodeWithText(boton).performScrollTo().performClick()
+        rule.rafagaQueAcabaEn(rule.onNodeWithText("Deshacer llegada"))
+        verify(exactly = 0) { vm.undoCheckIn(any()) }
+        confirmar()
+        verify(exactly = 1) { vm.undoCheckIn(llego) }
+    }
+
+    /** Codex ventanas r1 #4: su pago entra con la pregunta abierta y la ventana ya dice otra cosa. */
+    @Test
+    fun `P1 si la pregunta cambia espera otra vez`() {
+        pintar()
+        rule.onNodeWithText(boton).performScrollTo().performClick()
+        rule.ventanaQuieta()
+        estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("se conserva en la reserva.", substring = true).assertExists()
+        rule.onNodeWithText("Deshacer llegada").performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.undoCheckIn(any()) }
+        confirmar()
+        verify(exactly = 1) { vm.undoCheckIn(llego) }
     }
 
     @Test
@@ -100,7 +131,7 @@ class DeshacerLlegadaPantallaTest {
 
         estado.update { it.copy(reservation = llego.copy(checkedInAt = "2026-04-29T16:20:00.000Z")) }
         rule.waitForIdle()
-        rule.onNodeWithText("Deshacer llegada").performClick()
+        confirmar()
 
         verify(exactly = 1) { vm.undoCheckIn(match { it.checkedInAt == llego.checkedInAt }) }
     }
@@ -111,13 +142,13 @@ class DeshacerLlegadaPantallaTest {
         pintar()
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(seConserva, substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Deshacer llegada").performClick()
+        confirmar()
 
         estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID)) }
         rule.waitForIdle()
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(seConserva, substring = true).assertExists()
-        rule.onNodeWithText("Deshacer llegada").performClick()
+        confirmar()
 
         // Ya se devolvió, o el banco lo rechazó: ese dinero no se queda en la reserva.
         for (devolucion in listOf("PENDING", "SUCCEEDED", "FAILED")) {
@@ -126,7 +157,7 @@ class DeshacerLlegadaPantallaTest {
             rule.onNodeWithText(boton).performScrollTo().performClick()
             rule.onNodeWithText(pregunta).assertExists()
             rule.onNodeWithText(seConserva, substring = true).assertDoesNotExist()
-            rule.onNodeWithText("Deshacer llegada").performClick()
+            confirmar()
         }
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.pos.presentation.checkout.palabraDelAnticipo
@@ -178,25 +180,32 @@ internal fun NoSePresentoDialog(
     formatter: VenueDateTimeFormatter,
     puedeCancelar: Boolean,
     isOnline: Boolean,
+    hayDedo: State<Boolean>,
     onDismiss: () -> Unit,
     onMarcar: (DestinoDelDeposito?) -> Unit,
 ) {
     var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
-    val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
+    fun dinero() = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
+    // La reserva entera: así no falta nada de lo que se lee. No borra lo elegido.
+    val calma = rememberCalmaDeLaVentana(listOf(r, puedeCancelar, isOnline), hayDedo, hastaConfirmar = true)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,
         onDismiss = onDismiss,
+        enLaVentana = calma.modifier,
         actionButton = {
-            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = isOnline && !dinero.falta, fullWidth = true)
+            PrimaryButton(
+                text = titulo, onClick = { onDismiss(); onMarcar(dinero().deposit) }, modifier = calma.delBoton,
+                enabled = calma.quieta && isOnline && !dinero().falta, fullWidth = true,
+            )
         },
     ) {
         // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(formatter.cuando(r), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.padding(8.dp))
-            if (dinero.opciones.isNotEmpty()) {
-                QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
+            if (dinero().opciones.isNotEmpty()) {
+                QueHacemosConSuDinero(r, dinero().opciones, elegido, onElegir = { elegido = it }, enabled = isOnline && calma.abierta)
             } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
                 Text(
                     (r.montoQueSePregunta?.let { "Sus $it quedan" } ?: "Su dinero queda") + " sin decidir: pide a un gerente que conteste en la reserva.",
