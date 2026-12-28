@@ -4,12 +4,17 @@
 
 ### Fixed
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
-  Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, el pago iba a la de la mesa y la
-  elegida seguía debiendo. Ahora siempre se cobra la cuenta que se eligió. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
+  salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una cuenta ya no sale pagada con la tarjeta de otra (ANDROID y WINDOWS, hz:f240839f:D15).** Si se salía de un cobro con tarjeta sin esperar
   a la terminal y ésta lo confirmaba con otra cuenta en pantalla, al cancelar la segunda antes de mandarla la caja la daba por pagada con el
   dinero de la primera. El dinero siempre quedó en la primera; ahora «Cancelar» sólo toca la tarjeta que mandó esa venta, también con dos
   terminales a la vez.
+- **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
+  lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
+  Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
+  el motivo o se movió el botón al esconder el teclado. Y «Cancelar», «Reagendar» y la ✕ abren o cierran una sola pantalla: antes se encimaban varias y a veces la caja quedaba en blanco. iOS: ficha
+  en `docs/proyectos/ios-por-hacer.md`.
 - **Una cita de un servicio sin duración propia dura lo que dicen los Ajustes (ANDROID y WINDOWS, hz:c4dc4b15:D3 y D4).** «Crear cita» la apartaba
   de 60 minutos aunque «Duración predeterminada» dijera otra cosa. Ahora se ve y se guarda con la de los Ajustes. Se toma al elegir el servicio: si el
   dueño la cambia con la cita abierta, se elige otra vez el servicio. Con mala conexión, la pantalla ya no se congela mientras baja la lista de
@@ -31,6 +36,8 @@
   dedo y esos toques apagaban «Usar su paquete», subían «Lugares» o cerraban la hoja; en «Editar» guardaban y cerraban sin cambios. Ahora se abren
   cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, «Usar su paquete» y «Lugares» cuentan desde el primer toque.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al editar la reserva de un invitado, borrar su teléfono o su correo ya se guarda (ANDROID y WINDOWS, hz:01434b10:D4).** Decía «actualizada», pero el
+  dato seguía ahí y los avisos le podían llegar a ese número o correo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo

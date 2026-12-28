@@ -121,7 +121,7 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.COMPLETE).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
 
-        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", e.message)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa cómo quedó.", e.message)
         // Aunque la relectura diga COMPLETED, no se vuelve éxito: puede haberla completado otra persona.
         assertEquals(ReservationStatus.COMPLETED, e.current?.status)
         coVerify(exactly = 1) { api.complete("r1", any()) }
@@ -136,7 +136,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
 
         assertEquals(
-            "Sin conexión: no sabemos si se guardó. Revisa la reserva. " +
+            "Sin conexión: no sabemos si se guardó. Revisa cómo quedó. " +
                 "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende.",
             e.message,
         )
@@ -374,7 +374,7 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
 
-        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", (e as ReservationRepository.UnknownOutcomeException).message)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa cómo quedó.", (e as ReservationRepository.UnknownOutcomeException).message)
         assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
     }
 
@@ -630,7 +630,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue("un aviso en gris con la reserva releída: $e", e is ReservationRepository.AvisoConReserva)
-        assertEquals("La reserva ya está cancelada.", e!!.message)
+        assertEquals("Ya está cancelada.", e!!.message)
         assertSame(cancelada, (e as ReservationRepository.AvisoConReserva).current)
     }
 
@@ -644,7 +644,7 @@ class ReservasSoloConInternetTest {
 
         // Codex r1 #5: igual que el 409, cierra la confirmación, que todavía propone la hora de antes.
         assertTrue(e is ReservationRepository.YaLaMovieronException)
-        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("No quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test
@@ -673,7 +673,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
-        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("No quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test
@@ -741,7 +741,7 @@ class ReservasSoloConInternetTest {
         val rechazada = vieja.copy(attemptCount = ReservationRepository.MAX_ATTEMPTS, lastError = "Ya no se puede cancelar")
 
         assertEquals(
-            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta.",
+            "Se guardó sin internet en una versión anterior: revisa cómo quedó y repítelo si hace falta.",
             ReservationRepository.motivoDeRevision(vieja),
         )
         assertEquals("Ya no se puede cancelar", ReservationRepository.motivoDeRevision(rechazada))

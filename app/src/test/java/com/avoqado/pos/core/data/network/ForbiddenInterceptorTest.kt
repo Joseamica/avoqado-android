@@ -540,6 +540,29 @@ class ForbiddenInterceptorTest {
         )
     }
 
+    /** hz:801a9cf9:D2 (Codex r12): el «no» era de la cajera que salió; el gerente que ya había entrado leía que a él le falta permiso. */
+    @Test
+    fun `si mientras viajaba entro otra persona, el no de la anterior no le sale, tampoco tras el PIN`() {
+        val sinPin = """{"error":"Forbidden","message":"Permission 'payments:refund' required","required":"payments:refund"}"""
+        val ventasApagadas = """{"message":"La sucursal no está habilitada para registrar ventas","code":"VENUE_SALES_DISABLED"}"""
+        for ((cuerpo, vueltas) in listOf(sinPin to 1, ventasApagadas to 1, overridable403 to 2)) for (sigue in listOf(false, true)) {
+            var miradas = 0
+            // Tras el PIN: seguía al pedirlo y al reenviar, y se fue mientras viajaba el reenvío.
+            val cliente = OkHttpClient.Builder()
+                .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator("tok_quemado")) { assertEquals(7L, it); sigue || ++miradas < 2 * vueltas - 1 })
+                .build()
+            val antes = server.requestCount
+            repeat(vueltas) { server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(cuerpo)) }
+            val pedido = Request.Builder().url(server.url("/refund")).tag(SelloDePeticion::class.java, SelloDePeticion(7)).build()
+            assertEquals("el «no» llega tal cual a quien lo pidió", 403, cliente.newCall(pedido).execute().use { it.code })
+            assertEquals("vueltas $vueltas", vueltas, server.requestCount - antes)
+            val aviso = errorNotifier.forbiddenError.value
+            assertEquals("vueltas $vueltas: sólo a quien sigue", sigue, aviso != null)
+            assertEquals("vueltas $vueltas: y con su dueño", 7L.takeIf { sigue }, aviso?.sesion)
+            errorNotifier.clear()
+        }
+    }
+
     @Test
     fun `403 de plan sigue sin pedir codigo (va al upsell, no al PIN)`() {
         val coordinator = FakeCoordinator("tok_abc")

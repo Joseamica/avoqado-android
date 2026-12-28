@@ -29,10 +29,17 @@ package com.avoqado.pos.transactions.data
 
 import com.avoqado.pos.transactions.data.model.StoreCreditAbono
 import com.avoqado.pos.transactions.data.model.StoreCreditAbonoTolerante
+import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
+import com.avoqado.pos.transactions.data.model.PedidoDeReparto
+import com.avoqado.pos.transactions.data.model.RefundPart
+import com.avoqado.pos.transactions.data.model.RefundPreview
+import com.avoqado.pos.transactions.data.model.Reparto
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.SelloDePeticion
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -41,6 +48,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,7 +70,28 @@ class RefundApiException(
      * prueba (`false`, el default) lo pendiente del saldo a favor se conserva (Codex apps r2-r3, P1).
      */
     val delServidor: Boolean = false,
-) : Exception(message)
+    /** Antes de éste hubo otro envío del MISMO reembolso que se quedó sin respuesta ([EnviosSinRespuesta]). */
+    val trasOtroSinRespuesta: Boolean = false,
+) : Exception(message) {
+    /**
+     * ¿Este «no» prueba que con esa llave no quedó nada escrito, ni de este envío ni de uno anterior? Un 403 no lo prueba: el SERVIDOR
+     * pide el PIN ANTES de reconocer la llave, así que el reembolso pudo quedar hecho y perderse la respuesta (hz:801a9cf9:D2). Tampoco
+     * los que salen del candado de la venta, también antes de la llave (`rechazoDeSaldo.ts` del SERVIDOR).
+     */
+    val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
+        code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
+    /** «No tienes permiso» o «tu sesión venció», y de verdad fue lo único que salió: si es el PRIMER envío, prueba que no entró. */
+    val sinPermiso: Boolean get() = delServidor && !trasOtroSinRespuesta && statusCode in setOf(401, 403)
+}
+
+/**
+ * hz:801a9cf9:D2: OkHttp repite solo un envío si se corta la conexión, y de ahí sólo se ve la última respuesta. Si uno anterior llegó a
+ * salir y se quedó sin respuesta, un «tu sesión venció» o un «sin conexión» del último no prueban que el reembolso no se hizo.
+ */
+private class EnviosSinRespuesta { @Volatile var hubo = false }
+
+/** Ningún envío de este reembolso se quedó sin respuesta: no conectó, o todos los que salieron traen, entero, un «no» de NUESTRO servidor. */
+class ReembolsoNoSalio(causa: IOException) : IOException(causa.message, causa)
 
 @Serializable
 data class RefundResult(
@@ -114,7 +149,24 @@ internal data class AssociatedRefundRequest(
     val customerId: String? = null,
     val idempotencyKey: String? = null,
     val defective: Boolean? = null,
+    /** hz:801a9cf9:D2: de qué cobro sale cada peso, tal como lo enseñó `refund/preview`. Sin ellas, la devolución de siempre. */
+    val parts: List<RefundPart>? = null,
+    /** Con [parts]: los reembolsos de la terminal que ya habían regresado parte de estos productos. */
+    val covers: List<String>? = null,
+    /** hz:801a9cf9:D2: los reembolsos de TODA la cuenta que se veían. Si ya tiene otro, el SERVIDOR lo rechaza sin escribir (409 `PACK_NEW_REFUND`). */
+    val devolucionesDelFolioVistas: List<String>? = null,
 )
+
+@Serializable
+private data class RefundPreviewRequest(
+    val items: List<AssociatedRefundItem>,
+    val includeTip: Boolean,
+    val refundMethod: String? = null,
+    val covers: List<String>? = null,
+)
+
+@Serializable
+private data class RefundPreviewResponse(val data: RefundPreview? = null)
 
 @Serializable
 private data class AssociatedRefundResponse(
@@ -186,6 +238,8 @@ class RefundRepository @Inject constructor(
     private val client: OkHttpClient,
 ) {
     internal var baseUrl = ApiConstants.BASE_URL
+    /** Lo más que tarda un envío del reembolso, sin contar el PIN. Con la sesión a medio renovar se pasa hasta 15 s: de ahí «hasta un minuto». */
+    internal var topeDelEnvioMs = 45_000L
 
     /**
      * Issue an associated refund against an existing payment.
@@ -205,12 +259,47 @@ class RefundRepository @Inject constructor(
         defective: Boolean? = null,
         /** hz:79185340:D3: la misma en cada reenvío del mismo reembolso; el SERVIDOR devuelve el que ya existe en vez de otro. */
         idempotencyKey: String? = null,
+        parts: List<RefundPart>? = null,
+        covers: List<String>? = null,
     ): Result<AssociatedRefundData> = enviarCuerpo(
         paymentId,
-        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective),
+        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective, parts = parts, covers = covers),
     )
 
-    /** El JSON del reembolso. El de saldo a favor se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */
+    /**
+     * hz:801a9cf9:D2: de qué cobros de la cuenta saldría la devolución de estos productos. No escribe nada. Se pregunta siempre CON
+     * propina: no cambia de qué cobros sale, y así la casilla responde sin otra vuelta. Se rinde a los 8 s: lo que cabe en el cobro
+     * abierto no la espera más.
+     */
+    suspend fun previewRefund(paymentId: String, pedido: PedidoDeReparto): Reparto {
+        val venueId = secureStorage.venueId ?: return Reparto.Fallo(null)
+        val cuerpo = jsonReembolsos.encodeToString(RefundPreviewRequest.serializer(),
+            RefundPreviewRequest(pedido.items, includeTip = true, refundMethod = DEVOLVER_CON_SALDO.takeIf { pedido.aSaldo },
+                covers = pedido.covers.takeIf { it.isNotEmpty() }))
+        return try {
+            val request = Request.Builder()
+                .url("$baseUrl/mobile/venues/$venueId/payments/$paymentId/refund/preview")
+                .post(cuerpo.toRequestBody("application/json".toMediaType()))
+                .build()
+            val (code, texto) = withContext(Dispatchers.IO) {
+                clienteDeVistaPrevia.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            when (code) {
+                in 200..299 -> jsonReembolsos.decodeFromString<RefundPreviewResponse>(texto).data?.let { Reparto.Listo(it) } ?: Reparto.Fallo(null)
+                in 400..499 -> Reparto.Fallo(runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(texto) }.getOrNull()?.message)
+                else -> Reparto.Fallo(null)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Vista previa del reembolso: ${e.message}")
+            Reparto.Fallo(null)
+        }
+    }
+
+    private val clienteDeVistaPrevia by lazy { client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /** El JSON del reembolso. Se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */
     fun cuerpoDeReembolso(
         reason: String,
         amountCents: Int? = null,
@@ -222,6 +311,9 @@ class RefundRepository @Inject constructor(
         customerId: String? = null,
         idempotencyKey: String? = null,
         defective: Boolean? = null,
+        parts: List<RefundPart>? = null,
+        covers: List<String>? = null,
+        devolucionesDelFolioVistas: List<String>? = null,
     ): String = jsonReembolsos.encodeToString(
         AssociatedRefundRequest.serializer(),
         AssociatedRefundRequest(
@@ -235,23 +327,30 @@ class RefundRepository @Inject constructor(
             customerId = customerId,
             idempotencyKey = idempotencyKey,
             defective = defective,
+            parts = parts,
+            covers = covers?.takeIf { it.isNotEmpty() },
+            devolucionesDelFolioVistas = devolucionesDelFolioVistas, // vacía sí viaja: «no había ninguno»
         ),
     )
 
     /** Manda un cuerpo ya armado (el reenvío de lo pendiente usa exactamente el que se guardó). Con [sello], sólo sale con esa sesión. */
     suspend fun enviarCuerpo(paymentId: String, body: String, sello: Long? = null): Result<AssociatedRefundData> {
         val venueId = secureStorage.venueId
-            ?: return Result.failure(Exception("No venue ID"))
+            ?: return Result.failure(SesionCambiada()) // se cerró la sesión: tampoco sale
+        val envios = EnviosSinRespuesta()
 
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/payments/$paymentId/refund")
                 .post(body.toRequestBody("application/json".toMediaType()))
+                .tag(EnviosSinRespuesta::class.java, envios)
                 .apply { sello?.let { tag(SelloDePeticion::class.java, SelloDePeticion(it)) } }
                 .build()
 
             val (code, responseBody, delServidor) = withContext(Dispatchers.IO) {
-                client.conPruebaDeOrigen(request) { response, delServidor -> Triple(response.code, response.body?.string() ?: "", delServidor) }
+                clienteDelReembolso.conPruebaDeOrigen(request) { response, delServidor ->
+                    Triple(response.code, response.body?.string() ?: "", delServidor)
+                }
             }
 
             if (code in 200..299) {
@@ -270,13 +369,48 @@ class RefundRepository @Inject constructor(
                 Log.e(TAG, "❌ Associated refund failed: $code - $responseBody")
                 val error = runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(responseBody) }.getOrNull()
                 val mensaje = mensajeDelRechazoDeReembolso(error?.message ?: "Error $code", error?.code, responseBody)
-                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor))
+                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor, envios.hubo))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Associated refund error: ${e.message}")
-            Result.failure(e)
+            Result.failure(when {
+                e !is IOException || !envios.hubo && (e is SesionSinRenovar || e is SesionCambiada) -> e
+                envios.hubo -> IOException("Un envío anterior se quedó sin respuesta", e)
+                else -> ReembolsoNoSalio(e)
+            })
         }
     }
+
+    /**
+     * El de siempre, que además anota en [EnviosSinRespuesta] cada envío desde que sale y hasta leer ENTERO un «no» cierto: uno sin su eco lo
+     * pudo contestar un intermediario, y uno cortado a la mitad no dice por qué. Con plazos cortos: la cajera no puede salir de la pantalla
+     * hasta saber qué pasó. Cada plazo es de un tramo, y varias direcciones, la sesión por renovar o una respuesta a gotas los suman:
+     * [topeDelEnvioMs] corta la vuelta entera, con su respuesta ya leída. Corre en otro hilo porque `cancel()` no despierta a quien busca la
+     * dirección (DNS) ni a quien renueva la sesión: la caja deja de esperar a su hora, y lo cancelado ya no puede salir. Va por dentro de
+     * quien pide el PIN: el tiempo del gerente no cuenta.
+     */
+    private val clienteDelReembolso by lazy {
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).addInterceptor { chain ->
+            val vuelta = client.dispatcher.executorService.submit(Callable { chain.proceed(chain.request()).leidaEntera() })
+            try {
+                vuelta.get(topeDelEnvioMs, TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                chain.call().cancel()
+                throw IOException("Se acabó la espera del reembolso", e)
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            }
+        }.addNetworkInterceptor { chain ->
+            val envios = chain.request().tag(EnviosSinRespuesta::class.java)
+            val antes = envios?.hubo == true
+            envios?.hubo = true
+            val respuesta = chain.proceed(chain.request())
+            val dijoQueNo = respuesta.code in 400..499 && respuesta.code != 408 && respuesta.header(CORRELACION) == chain.request().header(CORRELACION)
+            if (dijoQueNo) respuesta.leidaEntera().also { envios?.hubo = antes } else respuesta
+        }.build()
+    }
+
+    private fun Response.leidaEntera(): Response = newBuilder().body(body?.let { it.bytes().toResponseBody(it.contentType()) }).build()
 
     /**
      * Create an unassociated refund (not tied to any existing order).

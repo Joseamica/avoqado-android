@@ -238,7 +238,7 @@ class ContestarElAnticipoTest {
 
         vm.contestarAnticipo(TODO)
 
-        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", vm.state.value.error)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa cómo quedó.", vm.state.value.error)
         assertTrue("en gris, no en rojo", vm.state.value.errorSinRed)
         assertNull(vm.state.value.justCompletedAction)
         assertEquals("PENDING", vm.state.value.reservation?.refundStatus)

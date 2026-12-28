@@ -254,7 +254,7 @@ class NoSeCierraMientrasGuardaTest {
     private val cita = MutableStateFlow(ReservationDetailUiState())
 
     private fun cancelacion() {
-        val vm = mockk<ReservationDetailViewModel>(relaxed = true) { every { state } returns cita }
+        val vm = mockk<ReservationDetailViewModel>(relaxed = true) { every { state } returns cita; every { cosa } returns "cita" }
         pintar { CancelReservationSheet(onDismiss = { abierta = false }, formatter = VenueDateTimeFormatter(mockk(relaxed = true)), viewModel = vm) }
     }
 
@@ -266,7 +266,7 @@ class NoSeCierraMientrasGuardaTest {
     @Test fun `cancelar reserva no se cierra mientras guarda`() {
         cancelacion()
         cancelando()
-        noSeCierra("Cancelar reserva")
+        noSeCierra("Cancelar cita")
     }
 
     @Test

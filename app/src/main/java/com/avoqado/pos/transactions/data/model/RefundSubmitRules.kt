@@ -324,11 +324,15 @@ fun textoDeSinPermisoParaReembolsar(refundMethod: String?): String =
         "No tienes permiso para emitir reembolsos"
     }
 
+/** La transferencia la hace una persona desde el banco del negocio: aquí sólo queda registrada. */
+fun loTransfiereElNegocio(method: String?, refundMethod: String?): Boolean =
+    refundMethod == "BANK_TRANSFER" || (refundMethod == null && esTransferencia(method))
+
 /** La línea bajo las pastillas: qué pasa con el dinero según lo escogido. */
 fun leyendaDeDevolucion(method: String?, refundMethod: String?): String = when {
     refundMethod == DEVOLVER_CON_SALDO -> "Queda como saldo a favor: no sale dinero de la caja."
     refundMethod == "CASH" || (refundMethod == null && esEfectivo(method)) -> "Sale de la caja: el corte lo descuenta solo."
-    refundMethod == "BANK_TRANSFER" || (refundMethod == null && esTransferencia(method)) -> "Tú le haces la transferencia; aquí sólo queda registrado."
+    loTransfiereElNegocio(method, refundMethod) -> "Tú le haces la transferencia; aquí sólo queda registrado."
     else -> "Se devuelve por el mismo medio con que se pagó."
 }
 
