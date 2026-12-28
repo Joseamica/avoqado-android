@@ -143,14 +143,7 @@ class ForbiddenInterceptor(
         // Algunos módulos tienen errores de dominio mucho más útiles que el modal
         // RBAC global (por ejemplo: "esta terminal es Cremería, escanea en Caja").
         // Si el repositorio ya los presentará, no dupliques ni tapes ese mensaje.
-        if (request.header(LOCAL_ERROR_HEADER) != null) {
-            // hz:4c6cc82a:D14: salvo éste, que no es de ningún módulo: varias pantallas lo leían como falta de un permiso.
-            // La respuesta les llega igual, así que lo que decidan con ella (soltar o conservar un cobro) no cambia.
-            if (response.code == 403 && esSinAcceso(response)) {
-                avisar(request, ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, ErrorNotifier.TITULO_SIN_ACCESO)
-            }
-            return response
-        }
+        if (request.header(LOCAL_ERROR_HEADER) != null) return response
 
         if (response.code != 403) return response
 
@@ -320,10 +313,6 @@ class ForbiddenInterceptor(
 
         return response
     }
-
-    private fun esSinAcceso(response: Response): Boolean =
-        ServerErrorText.humanize(ServerErrorText.mensajeYCodigo(response.peekBody(4096).string()).first) ==
-            ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL
 
     /**
      * hz:801a9cf9:D2 (Codex r12 y r15): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta

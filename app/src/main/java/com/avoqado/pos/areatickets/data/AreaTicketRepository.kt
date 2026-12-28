@@ -92,9 +92,7 @@ internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicke
         else -> apiError?.message ?: when (statusCode) {
             401 -> "La sesión venció. Inicia sesión de nuevo."
             // hz:4c6cc82a:D14: a quien ya dieron de baja no es la terminal la que no puede.
-            403 -> ServerErrorText.humanize(ServerErrorText.mensajeYCodigo(body).first)
-                .takeIf { it == ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL }
-                ?: "Esta terminal no tiene permiso para realizar esta operación."
+            403 -> ServerErrorText.sinAcceso(body) ?: "Esta terminal no tiene permiso para realizar esta operación."
             404 -> "No encontramos ese vale o comprobante en esta sucursal."
             else -> "No se pudo completar la operación de vales."
         }
