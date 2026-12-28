@@ -51,7 +51,7 @@ class CrearClienteCierraLaListaTest {
     private lateinit var vm: CreateReservationViewModel
 
     /** La pantalla entera: lo que se cierra es la hoja «Cliente», que vive en ella. */
-    private fun abrirElAlta() {
+    private fun abrirLaLista() {
         // Un mock relajado no sabe fabricar un `Result`: cada llamada que devuelve uno va resuelta.
         val clientes: CustomersRepository = mockk(relaxed = true)
         coEvery { clientes.fetchCustomers() } returns Result.success(emptyList())
@@ -86,6 +86,10 @@ class CrearClienteCierraLaListaTest {
         rule.onNodeWithText("Seleccionar cliente").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Buscar cliente").assertExists()
+    }
+
+    private fun abrirElAlta() {
+        abrirLaLista()
         // Dentro de la hoja el toque no llega en Robolectric: se llama la acción del botón, como en `BuscarClienteEnTodoElNegocioTest`.
         rule.onNodeWithText("Crear cliente").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
@@ -116,6 +120,18 @@ class CrearClienteCierraLaListaTest {
         rule.onNodeWithText("Crear cliente").assertDoesNotExist()
         rule.onNodeWithText("Ana").assertIsDisplayed()
         assertEquals("c1", vm.draft.value.customerId)
+    }
+
+    /** hz:01434b10:D4: al editar, lo que queda vacío se borra; apagar y prender el interruptor no puede vaciarlo solo. */
+    @Test fun `apagar y prender «Continuar como invitado» conserva lo escrito`() {
+        abrirLaLista()
+        rule.runOnIdle { vm.update { it.copy(isGuest = true, guestName = "Rosa", guestPhone = "5500000000", guestEmail = "rosa@ejemplo.com") } }
+        val escrito = vm.draft.value
+        for (prendido in listOf(false, true)) {
+            rule.onNodeWithText("Continuar como invitado").performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitForIdle()
+            assertEquals(escrito.copy(isGuest = prendido), vm.draft.value)
+        }
     }
 
     @Test fun `si el alta falla no se cierra nada`() {
