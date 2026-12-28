@@ -2338,7 +2338,10 @@ class CartViewModel @Inject constructor(
     fun consumePendingTableCobrar() {
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
-        secureStorage.venueId?.let { tableSession.estacionar(it, session) }
+        secureStorage.venueId?.let { venue ->
+            // Si algo de la mesa cambió en ese instante (una ronda que se confirmó), se niega: otra vez con lo nuevo.
+            if (!tableSession.estacionar(venue, session)) tableSession.current()?.takeIf { it.mode == session.mode }?.let { tableSession.estacionar(venue, it) }
+        }
         if (precioYaDecidido()) _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
     }
 
