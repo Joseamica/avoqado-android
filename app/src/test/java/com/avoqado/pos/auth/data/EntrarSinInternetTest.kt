@@ -57,6 +57,12 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
 
     private fun error(r: SwitchUserResult) = (r as SwitchUserResult.Error).message
 
+    /** De quién cerró sesiones la caja en el SERVIDOR: el aviso viaja aparte, así que se le espera. */
+    private fun cierres(): List<String> {
+        repeat(100) { if (servidor.cierres.isEmpty()) Thread.sleep(50) }
+        return servidor.cierres.toList()
+    }
+
     // MARK: - Cambiar usuario
 
     @Test fun `entra quien ya entro aqui, con sus permisos, y al volver la red su sesion se abre sola`() = runBlocking {
@@ -139,8 +145,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(listOf("staff-ana"), almacen.sesionesGuardadas.map { it.staffId })
         assertTrue(repo.loginWithEmail("ana@x.com", "secreta") is LoginResult.Success)
         assertTrue(almacen.sesionesGuardadas.isEmpty())
-        repeat(100) { if (servidor.cierres.isEmpty()) Thread.sleep(50) }
-        assertEquals(listOf("ana"), servidor.cierres.toList())
+        assertEquals(listOf("ana"), cierres())
         assertEquals("La nueva sigue viva", 200, pedir("/ana-cobro"))
     }
 
@@ -187,7 +192,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertTrue(repo.switchUser("2468", conservar = true) is SwitchUserResult.Success)
         assertTrue(repo.switchUser("1234", conservar = true) is SwitchUserResult.Success)
         assertEquals("staff-ana", almacen.userId)
-        assertEquals(listOf("ana"), servidor.cierres.toList())
+        assertEquals(listOf("ana"), cierres())
         assertEquals(listOf("staff-beto"), almacen.sesionesGuardadas.map { it.staffId })
         assertEquals(200, pedir("/ana-cobro"))
     }
@@ -268,7 +273,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         enLinea = true
         sesiones.soltarLasQueYaSubieron()
         assertTrue(almacen.sesionesGuardadas.isEmpty())
-        assertEquals(listOf("ana"), servidor.cierres.toList())
+        assertEquals(listOf("ana"), cierres())
         assertEquals("La de la pantalla sigue", 200, pedir("/beto-cobro"))
     }
 }
