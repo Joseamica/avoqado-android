@@ -145,7 +145,7 @@ class CableadoDelCobroAbiertoTest {
     @Test fun `F12 solo cobra con Cobrar al frente`() {
         val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
         val f12 = pantalla.substringAfter("AtajoDeTeclado(Key.F12,").substringBefore("AtajoDeTeclado(")
-        assertTrue(f12.contains("ciclo.withResumed{if(f12Cobra())runPrimaryAction(closePhoneCart=true)}"))
+        assertTrue(f12.contains("if(ciclo.lifecycle.currentState==androidx.lifecycle.Lifecycle.State.RESUMED)runPrimaryAction(closePhoneCart=true)"))
     }
 
     /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */

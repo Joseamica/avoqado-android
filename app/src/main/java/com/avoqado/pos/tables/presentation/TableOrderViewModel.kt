@@ -3657,7 +3657,8 @@ class TableOrderViewModel @Inject constructor(
      */
     fun switchToCheck(check: com.avoqado.pos.tables.data.OpenCheckSummary): TableSession.Active? {
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) return null
-        if (hayMutacionEnVuelo) { showBlockedReason("La cuenta se está actualizando. Intenta en un momento."); return null }
+        // 🔴 DINERO (hz:f240839f:D18): desde el toque en «Pagar» hasta que abre el cobro la cuenta es ésa; cambiarla cobraba la otra.
+        if (hayMutacionEnVuelo || seEstaPorCobrar) { showBlockedReason(CUENTA_SE_ACTUALIZA); return null }
         val scopedVenue = venueId ?: return null
         val current = tableSession.current() ?: return null
         val mismaCuenta = current.orderId == check.id
@@ -3791,7 +3792,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
     private val algoEmpezado: Boolean get() =
-        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || cobroDeLaMesa.abierto || preparandoCobro > 0
+        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || cobroDeLaMesa.abierto || seEstaPorCobrar
 
     /**
      * Pasa a la [original] y ahí junta la separada [s]. Si no se pudo, por lo que sea, regresa a la separada (la que todavía debe) y el motivo
@@ -4817,20 +4818,21 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * Antes de cobrar: `true` = el cobro no sigue. Si queda algo «En espera de liberar», abre el aviso y espera lo que elija la cajera.
+     * Antes de cobrar: si queda algo «En espera de liberar», abre el aviso y contesta `true` (el cobro espera lo que elija la cajera).
      * Sólo lee el aparato y a lo más [ESPERA_SIN_LIBERAR_MS]; si no se puede leer, `false`: se cobra como siempre. Sin nada a la vista y con la
      * cuenta recién llegada (la mandó otra tablet, lo de cocina viene detrás), le da ese mismo tiempo a que llegue.
      */
     internal suspend fun avisarSinLiberar(paraDividir: Boolean = false): Boolean {
-        // 🔴 DINERO (hz:f240839f:D18): el toque es de ESTA cuenta. Si mientras se espera pasó a otra de la misma mesa, no se cobra ésa.
-        val tocada = tableSession.current()?.idsDeLaOrden
-        fun esOtra() = tableSession.current()?.let { ahora -> tocada != null && ahora.idsDeLaOrden.none { it in tocada } } == true
-        var aviso = leerSinLiberar(paraDividir) ?: return esOtra()
+        preparandoCobro++
+        try { return quedaSinLiberar(paraDividir) } finally { preparandoCobro-- }
+    }
+
+    private suspend fun quedaSinLiberar(paraDividir: Boolean): Boolean {
+        var aviso = leerSinLiberar(paraDividir) ?: return false
         val enCamino = bajandoPreparacion?.takeIf { it.isActive && aviso.filas.isEmpty() && llevaTiempos() }
         if (enCamino != null) {
             withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) { enCamino.join() }
-            if (esOtra()) return true
-            aviso = leerSinLiberar(paraDividir) ?: return esOtra()
+            aviso = leerSinLiberar(paraDividir) ?: return false
         }
         if (cobroDeLaMesa.yaDecidio(aviso.llaves)) return false
         cobroDeLaMesa.avisoSinLiberar = aviso
@@ -4933,8 +4935,9 @@ class TableOrderViewModel @Inject constructor(
         return error
     }
 
-    /** Cobros de esta cuenta preparándose ahora ([preparePagar]): el cupón no sale mientras tanto. */
+    /** Cobros de esta cuenta preparándose ahora ([avisarSinLiberar], [preparePagar]): el cupón no sale ni se cambia de cuenta mientras tanto. */
     private var preparandoCobro = 0
+    private val seEstaPorCobrar get() = preparandoCobro > 0 || cobroDeLaMesa.avisoSinLiberar != null
 
     private suspend fun prepararElCobro(saldoConfirmadoCents: Int?): Boolean {
         // B3 (visto 1): la cuenta ya se cerró (su cobro y su liberación subieron) con la pantalla abierta: se dice, no se calla.

@@ -551,7 +551,7 @@ fun TableOrderScreen(
     fun prepararPago(dividir: Boolean = false, onReady: () -> Unit) {
         if (preparandoPago) return
         preparandoPago = true
-        pagarScope.launch {
+        pagarScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { // desde este toque ya no se cambia de cuenta (hz:f240839f:D18)
             // hz:fa553db3:D1: con algo sin liberar, primero sale el aviso; lo que elija la cajera vuelve a pasar por aquí.
             try { if (!viewModel.avisarSinLiberar(dividir)) prepararPagoDeMesa(viewModel, onReady) }
             finally { preparandoPago = false }
