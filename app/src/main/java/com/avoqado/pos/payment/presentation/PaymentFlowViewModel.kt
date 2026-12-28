@@ -1930,8 +1930,8 @@ class PaymentFlowViewModel @Inject constructor(
     /** ¿Esta apertura ya arrancó el cobro que está en pantalla? Entonces la pantalla no reparte ni arranca otra vez. */
     fun esElCobroEnCurso(apertura: String): Boolean = apertura == aperturaEnCurso
 
-    /** ¿Sigue la mesa que se va a cobrar? Pudo cerrarse mientras salía «Abrir caja» (otra caja la cobró). */
-    fun hayMesaCobrandose(): Boolean = tableSession.current()?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
+    /** La mesa que se está cobrando. null = ya se cerró o se soltó (p. ej. subió su efectivo guardado mientras salía «Abrir caja»). */
+    fun mesaPorCobrar() = tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
 
     // MARK: - Cancelación durable del cobro (§C.4)
 
@@ -5348,10 +5348,10 @@ class PaymentFlowViewModel @Inject constructor(
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
         /**
-         * 🔴 DINERO (hz:f240839f:D15): la cajera eligió ESTA cuenta ([resumeOrderId]) en «Más › Cuentas», en una cita o en Ventas. Una mesa que
-         * sigue «cobrando» (su «liberar» va por la red o se rechazó) no la reemplaza, salvo que la cuenta elegida sea la de esa mesa.
+         * 🔴 DINERO (hz:f240839f:D18): la mesa que se cobra. La pasa sólo la pantalla de la mesa, con la única lectura que decide
+         * ([mesaPorCobrar]). null = no es cobro de mesa: una que siga «cobrando» (su «liberar» va por la red, D15) no se lo lleva.
          */
-        desdeCuentasAbiertas: Boolean = false,
+        mesa: com.avoqado.pos.tables.data.TableSession.Active? = null,
     ) {
         if (bloquearSinVentas()) return
         PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
@@ -5437,14 +5437,8 @@ class PaymentFlowViewModel @Inject constructor(
         // 🔴 DINERO. El cobro de un pedido web (bandeja «Pedidos en línea») NUNCA adopta una mesa: una sesión que quedó en
         // PAYING reemplazaba abajo a `resumeOrderId` y el dinero liquidaba la cuenta de la mesa (Codex plan r1 #1). Sin mesa
         // tampoco hay ticket ni saldo esperado de mesa. NORMAL queda exactamente como antes.
-        mesaDelCobro = if (origen.esPedidoEnLinea) {
-            null
-        } else {
-            // D15: con una cuenta elegida, sólo la mesa de ESA cuenta (si es la misma, su efectivo sigue por la cola de mesas).
-            tableSession.current()?.takeIf {
-                it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING && (!desdeCuentasAbiertas || resumeOrderId in it.idsDeLaOrden)
-            }
-        }
+        // La única que se adopta sin que la pase su pantalla es la de ESTA cuenta, abierta en «Más › Cuentas»: su efectivo sigue por la cola de mesas.
+        mesaDelCobro = if (origen.esPedidoEnLinea) null else mesa ?: mesaPorCobrar()?.takeIf { resumeOrderId in it.idsDeLaOrden }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
         ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
         cobrosConTarjetaAplicados.clear() // Codex r5 #7: los de la venta anterior no sueltan ésta

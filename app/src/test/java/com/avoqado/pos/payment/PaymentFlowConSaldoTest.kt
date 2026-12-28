@@ -187,7 +187,7 @@ class PaymentFlowConSaldoTest {
             syncOutbox=colaDeMesas,connectivityMonitor=network,cobroConSaldo=coordinator,tarjetasRepository=repo,
             rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos,tableServiceRepository=mesas,
             managerOverrideCoordinator=coordinador)
-        result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida)
+        result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida,mesa=result.mesaPorCobrar())
         result.configurarSaldo(ventaViva={cart},foto={cart.aFoto(null)},vaciar={
             val rows=store.delNegocio("a");clearSawDurable=rows.size==1 && rows.single().mandado && rows.single().foto!=null
             cleared++;cart=CartState()

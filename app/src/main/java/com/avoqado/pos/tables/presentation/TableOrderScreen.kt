@@ -521,7 +521,10 @@ fun TableOrderScreen(
         showSearch = false
     }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
-    LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
+    // En el teléfono el aviso vive en «Ver cuenta», y «Pagar» la cerró: se vuelve a abrir (hz:f240839f:D18).
+    LaunchedEffect(activa == null, showPayment) {
+        if (activa == null && !showPayment) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) }
+    }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
     fun blockIfReadOnly(): Boolean {

@@ -141,11 +141,13 @@ class CableadoDelCobroAbiertoTest {
         assertTrue(delCobro.contains("takeIf{!paymentFlowViewModel.cobroDeMesa&&completion.remainingBalanceCents>0}"))
     }
 
-    /** hz:f240839f:D18: sin su mesa, el cobro abierto en «Mesas» entraba como venta suelta. Entre la pregunta y el arranque no hay espera. */
+    /** hz:f240839f:D18: sin su mesa, el cobro abierto en «Mesas» entraba como venta suelta. Una sola lectura decide. */
     @Test fun `el cobro de una mesa no arranca sin ella`() {
         val flujo = fuente("app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt")
         val puerta = flujo.indexOf("if(!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro))return@LaunchedEffect")
-        val mesa = flujo.indexOf("if(cobroDesdeMesa&&!viewModel.hayMesaCobrandose()){onCancel();return@LaunchedEffect}")
-        assertTrue(puerta in 0 until mesa && mesa < flujo.indexOf("viewModel.startPaymentFlow("))
+        val mesa = flujo.indexOf("valmesa=if(cobroDesdeMesa)viewModel.mesaPorCobrar()?:run{onCancel();return@LaunchedEffect}elsenull")
+        val arranque = flujo.indexOf("viewModel.startPaymentFlow(")
+        assertTrue(puerta in 0 until mesa && mesa < arranque)
+        assertTrue("con la misma lectura", flujo.substring(arranque).substringBefore("aperturaIniciada=true").contains("mesa=mesa,"))
     }
 }

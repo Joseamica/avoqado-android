@@ -195,7 +195,7 @@ class PaymentFlowCancelacionDurableTest {
     }
 
     private fun cobrarConTarjeta(cart: CartState = cardCart()) {
-        viewModel.startPaymentFlow(cart)
+        viewModel.startPaymentFlow(cart, mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
     }
@@ -661,14 +661,14 @@ class PaymentFlowCancelacionDurableTest {
         coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
         every { terminalPaymentService.aplicarDesenlaceTardio(any(), any(), any()) } returns true
 
-        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a")
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceTimeBy(1_000)
         viewModel.salirDejandoPendiente()
         viewModel.startPaymentFlow(
             CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 900))),
-            resumeOrderId = "cuenta-b", desdeCuentasAbiertas = true,
+            resumeOrderId = "cuenta-b",
         )
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         advanceTimeBy(600_000) // contesta la terminal: A sí se cobró
@@ -702,7 +702,7 @@ class PaymentFlowCancelacionDurableTest {
             Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-b")))
         }
 
-        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a")
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceTimeBy(1_000)

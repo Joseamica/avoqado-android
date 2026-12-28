@@ -3465,6 +3465,7 @@ class PagoMixtoViewModelTest {
             habilitarPagoMixtoDeMesa = desdeMesa,
             continuacionDePagoMixto = continuacion,
             prepararMediosDeMesa = prepararMedios,
+            mesa = modelo.mesaPorCobrar(),
         )
     }
 
