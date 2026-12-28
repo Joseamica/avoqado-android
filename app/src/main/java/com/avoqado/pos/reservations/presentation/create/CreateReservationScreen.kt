@@ -61,6 +61,7 @@ import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.avisoDeLaMesa
 import com.avoqado.pos.reservations.domain.loQueFaltaSaber
 import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
+import com.avoqado.pos.reservations.presentation.create.sections.GuestFields
 import com.avoqado.pos.reservations.presentation.create.sections.DateTimeSection
 import com.avoqado.pos.reservations.presentation.create.sections.DetailsSection
 import com.avoqado.pos.reservations.presentation.create.sections.ServiceSection
@@ -224,7 +225,15 @@ fun CreateReservationScreen(
                     primaryText = customerSummary(draft),
                     placeholder = "Seleccionar cliente",
                     secondaryText = customerSubtitle(draft),
-                    enabled = !isSubmitting,
+                    // hz:01434b10:D5: como en Square, el cliente de una reserva guardada no se cambia: de él son su paquete, su anticipo y la
+                    // liga que ya le llegó. Los datos de un invitado sí se corrigen.
+                    enabled = !isSubmitting && !(isEditing && draft.customerId != null),
+                    hint = when {
+                        !isEditing -> null
+                        draft.customerId != null -> "Para cambiar de cliente, cancela esta ${viewModel.cosa} y agenda otra."
+                        draft.guestName.isNullOrBlank() -> "Escribe el nombre para poder guardar."
+                        else -> null
+                    },
                     onClick = { activeSheet = CreateSheet.CUSTOMER },
                 )
 
@@ -302,7 +311,12 @@ fun CreateReservationScreen(
             onDismiss = { activeSheet = null },
         ) { close ->
             when (which) {
-                CreateSheet.CUSTOMER -> CustomerSection(viewModel, onCustomerPicked = close)
+                CreateSheet.CUSTOMER -> if (isEditing) {
+                    // Se desliza: con el teclado abierto, «Correo» queda abajo.
+                    Column(Modifier.verticalScroll(rememberScrollState())) { GuestFields(viewModel) }
+                } else {
+                    CustomerSection(viewModel, onCustomerPicked = close)
+                }
                 CreateSheet.SERVICE -> ServiceSection(viewModel, onServicePicked = close)
                 CreateSheet.DATE_TIME -> DateTimeSection(viewModel)
                 CreateSheet.DETAILS -> DetailsSection(viewModel)

@@ -27,6 +27,9 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.tables.data.TablesRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -51,7 +54,7 @@ class CrearClienteCierraLaListaTest {
     private lateinit var vm: CreateReservationViewModel
 
     /** La pantalla entera: lo que se cierra es la hoja «Cliente», que vive en ella. */
-    private fun abrirLaLista() {
+    private fun montar(guardada: Reservation? = null) {
         // Un mock relajado no sabe fabricar un `Result`: cada llamada que devuelve uno va resuelta.
         val clientes: CustomersRepository = mockk(relaxed = true)
         coEvery { clientes.fetchCustomers() } returns Result.success(emptyList())
@@ -65,10 +68,12 @@ class CrearClienteCierraLaListaTest {
         val reservas: ReservationRepository = mockk(relaxed = true)
         coEvery { reservas.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
         coEvery { reservas.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        if (guardada != null) coEvery { reservas.fetchOne(guardada.id) } returns Result.success(guardada)
+        val estado = SavedStateHandle(if (guardada == null) emptyMap() else mapOf("editingId" to guardada.id))
         val guardado: SecureStorage = mockk(relaxed = true)
         every { guardado.venueTimezone } returns "America/Mexico_City"
         rule.runOnUiThread {
-            vm = CreateReservationViewModel(reservas, clientes, productos, mesas, personal, mockk(relaxed = true), guardado, SavedStateHandle())
+            vm = CreateReservationViewModel(reservas, clientes, productos, mesas, personal, mockk(relaxed = true), guardado, estado)
         }
         // La lista pide su buscador con hiltViewModel(): aquí ya está puesto, sin Hilt.
         val dueno = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }.also {
@@ -83,6 +88,11 @@ class CrearClienteCierraLaListaTest {
                 AvoqadoTheme { CreateReservationScreen(onClose = {}, onOpenReservation = {}, viewModel = vm) }
             }
         }
+        rule.waitForIdle()
+    }
+
+    private fun abrirLaLista() {
+        montar()
         rule.onNodeWithText("Seleccionar cliente").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Buscar cliente").assertExists()
@@ -141,5 +151,43 @@ class CrearClienteCierraLaListaTest {
         rule.onNodeWithText("Ese correo ya existe").assertIsDisplayed()
         rule.onNodeWithText("Buscar cliente").assertExists()
         assertEquals(null, vm.draft.value.customerId)
+    }
+
+    // MARK: - hz:01434b10:D5: editar decía «actualizada» y dejaba al cliente de antes. Como en Square, el cliente ya no se cambia ahí.
+
+    private fun guardada(customerId: String?, guestName: String?) = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s", status = ReservationStatus.CONFIRMED,
+        channel = ReservationChannel.DASHBOARD, startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+        duration = 60, createdAt = "x", updatedAt = "x", customerId = customerId, guestName = guestName,
+    )
+
+    @Test fun `al editar la de un cliente, «Cliente» no abre nada y dice qué hacer`() {
+        montar(guardada(customerId = "c1", guestName = null))
+        rule.runOnIdle { vm.update { it.copy(customerName = "Ana Prueba") } }
+        rule.onNodeWithText("Para cambiar de cliente, cancela esta ${vm.cosa} y agenda otra.").assertIsDisplayed()
+        rule.onNodeWithText("Ana Prueba").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Buscar cliente").assertDoesNotExist()
+        rule.onNodeWithText("Nombre del invitado").assertDoesNotExist()
+    }
+
+    @Test fun `al editar la de un invitado se corrigen sus datos, sin lista ni «Crear cliente»`() {
+        montar(guardada(customerId = null, guestName = "Rosa"))
+        rule.onNodeWithText("Rosa").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Teléfono (opcional)").assertExists()
+        for (no in listOf("Buscar cliente", "Crear cliente", "Continuar como invitado")) rule.onNodeWithText(no).assertDoesNotExist()
+        rule.onAllNodes(hasSetTextAction())[1].performTextInput("5500000000")
+        rule.runOnIdle { assertEquals("5500000000", vm.draft.value.guestPhone) }
+    }
+
+    /** Sin nombre no se abría como invitado: con el renglón fijo no habría cómo ponerle uno, ni guardar nada. */
+    @Test fun `una reserva sin cliente ni nombre pide el nombre`() {
+        montar(guardada(customerId = null, guestName = null))
+        rule.onNodeWithText("Escribe el nombre para poder guardar.").assertIsDisplayed()
+        rule.onNodeWithText("Seleccionar cliente").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasSetTextAction())[0].performTextInput("Rosa")
+        rule.runOnIdle { assertEquals(true to "Rosa", vm.draft.value.let { it.isGuest to it.guestName }) }
     }
 }

@@ -252,9 +252,6 @@ fun CustomerSection(
         item("guest") {
             GuestSection(
                 isGuest = draft.isGuest,
-                guestName = draft.guestName.orEmpty(),
-                guestPhone = draft.guestPhone.orEmpty(),
-                guestEmail = draft.guestEmail.orEmpty(),
                 onGuestToggle = { isOn ->
                     viewModel.update {
                         if (isOn) {
@@ -269,15 +266,7 @@ fun CustomerSection(
                         }
                     }
                 },
-                onGuestNameChange = { value ->
-                    viewModel.update { it.copy(guestName = value.ifBlank { null }) }
-                },
-                onGuestPhoneChange = { value ->
-                    viewModel.update { it.copy(guestPhone = value.ifBlank { null }) }
-                },
-                onGuestEmailChange = { value ->
-                    viewModel.update { it.copy(guestEmail = value.ifBlank { null }) }
-                },
+                viewModel = viewModel,
             )
         }
 
@@ -361,13 +350,8 @@ private fun CustomerRow(
 @Composable
 private fun GuestSection(
     isGuest: Boolean,
-    guestName: String,
-    guestPhone: String,
-    guestEmail: String,
     onGuestToggle: (Boolean) -> Unit,
-    onGuestNameChange: (String) -> Unit,
-    onGuestPhoneChange: (String) -> Unit,
-    onGuestEmailChange: (String) -> Unit,
+    viewModel: CreateReservationViewModel,
 ) {
     Column(
         modifier = Modifier
@@ -416,33 +400,45 @@ private fun GuestSection(
                 ),
             )
         }
+    }
+    if (isGuest) GuestFields(viewModel)
+}
 
-        if (isGuest) {
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+/** Los datos del invitado. Al editar una reserva guardada es lo único que se puede cambiar de «Cliente» (hz:01434b10:D5). */
+@Composable
+fun GuestFields(viewModel: CreateReservationViewModel) {
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = AvoqadoTheme.spacing.lg,
+                vertical = AvoqadoTheme.spacing.sm,
+            ),
+        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+    ) {
+        FieldLabel(text = "Nombre")
+        AvoqadoPillTextField(
+            value = draft.guestName.orEmpty(),
+            onValueChange = { value -> viewModel.update { it.copy(guestName = value.ifBlank { null }) } },
+            placeholder = "Nombre del invitado",
+        )
 
-            FieldLabel(text = "Nombre")
-            AvoqadoPillTextField(
-                value = guestName,
-                onValueChange = onGuestNameChange,
-                placeholder = "Nombre del invitado",
-            )
+        FieldLabel(text = "Teléfono (opcional)")
+        AvoqadoPillTextField(
+            value = draft.guestPhone.orEmpty(),
+            onValueChange = { value -> viewModel.update { it.copy(guestPhone = value.ifBlank { null }) } },
+            placeholder = "Teléfono",
+            keyboardType = KeyboardType.Phone,
+        )
 
-            FieldLabel(text = "Teléfono (opcional)")
-            AvoqadoPillTextField(
-                value = guestPhone,
-                onValueChange = onGuestPhoneChange,
-                placeholder = "Teléfono",
-                keyboardType = KeyboardType.Phone,
-            )
-
-            FieldLabel(text = "Correo (opcional)")
-            AvoqadoPillTextField(
-                value = guestEmail,
-                onValueChange = onGuestEmailChange,
-                placeholder = "correo@ejemplo.com",
-                keyboardType = KeyboardType.Email,
-            )
-        }
+        FieldLabel(text = "Correo (opcional)")
+        AvoqadoPillTextField(
+            value = draft.guestEmail.orEmpty(),
+            onValueChange = { value -> viewModel.update { it.copy(guestEmail = value.ifBlank { null }) } },
+            placeholder = "correo@ejemplo.com",
+            keyboardType = KeyboardType.Email,
+        )
     }
 }
 

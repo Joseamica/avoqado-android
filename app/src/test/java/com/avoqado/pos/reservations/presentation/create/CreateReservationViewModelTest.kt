@@ -656,6 +656,8 @@ class CreateReservationViewModelTest {
         guarda { it.copy(guestPhone = null, guestEmail = null) }
         guarda { it.copy(guestPhone = "5599990000") }
         guarda { it.copy(internalNotes = "x") }
+        // hz:01434b10:D5: el cliente no viaja nunca, ni si algo lo cambia en el formulario.
+        guarda { it.copy(customerId = "c9", internalNotes = "y") }
         assertEquals(
             listOf(
                 // El SERVIDOR no acepta `null` en el teléfono: vacío es «sin teléfono», también en las versiones ya publicadas.
@@ -664,6 +666,7 @@ class CreateReservationViewModelTest {
                 """{"guestPhone":"","guestEmail":null}""",
                 """{"guestPhone":"5599990000"}""",
                 """{"internalNotes":"x"}""",
+                """{"internalNotes":"y"}""",
             ),
             cuerpos,
         )
