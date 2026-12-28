@@ -61,6 +61,7 @@ fun CancelReservationSheet(
             onDismiss()
         }
     }
+    val cosa = com.avoqado.pos.reservations.domain.cosaDe(r, viewModel.cosa)
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
     // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
@@ -79,7 +80,7 @@ fun CancelReservationSheet(
             // Lo de arriba se desplaza; el motivo del fallo y el botón quedan a la vista con el teclado abierto y acostada
             // (hz:94a235df:D15).
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
+                Text("Cancelar $cosa", style = MaterialTheme.typography.headlineSmall)
                 r?.let { Text(formatter.cuando(it), style = MaterialTheme.typography.bodyMedium) }
                 Text(
                     "Esta acción no se puede deshacer.",
@@ -91,7 +92,7 @@ fun CancelReservationSheet(
                     r != null -> DepositoAlCancelar(r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede)
                     state.isLoading -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
                     else -> {
-                        Text("No pudimos leer la reserva.", style = MaterialTheme.typography.bodyMedium)
+                        Text("No pudimos leer la $cosa.", style = MaterialTheme.typography.bodyMedium)
                         OutlinedButton(onClick = viewModel::leerParaCancelar, shape = RoundedCornerShape(50)) { Text("Reintentar") }
                         val isOnline by viewModel.isOnline.collectAsState()
                         if (!isOnline) Text(ReservationRepository.mensajeSinRed(ReservationAction.CANCEL), style = MaterialTheme.typography.bodySmall)
@@ -145,7 +146,7 @@ fun CancelReservationSheet(
 }
 
 private fun porQueNoSeCancela(status: ReservationStatus) = when (status) {
-    ReservationStatus.CHECKED_IN -> "El cliente ya llegó: esta reserva ya no se puede cancelar."
-    ReservationStatus.NO_SHOW -> "Esta reserva ya está en «${status.displayLabel}»." // en minúsculas y sin comillas no se entiende
-    else -> "Esta reserva ya está ${status.displayLabel.lowercase()}."
+    ReservationStatus.CHECKED_IN -> "El cliente ya llegó: ya no se puede cancelar."
+    ReservationStatus.NO_SHOW -> "Ya está en «${status.displayLabel}»." // en minúsculas y sin comillas no se entiende
+    else -> "Ya está ${status.displayLabel.lowercase()}."
 }

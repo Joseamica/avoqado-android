@@ -153,7 +153,7 @@ class QuarantineUndoNoShowTest {
         val vieja = fila(action = "CHECK_IN", lastError = null).copy(attemptCount = 0)
 
         assertEquals(
-            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta.",
+            "Se guardó sin internet en una versión anterior: revisa cómo quedó y repítelo si hace falta.",
             vm().reservationRejectionReason(vieja),
         )
         // Codex A6 #4: la versión anterior pudo mandarla y cerrarse antes de anotar el intento: cero intentos no prueba que no llegó.

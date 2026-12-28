@@ -57,6 +57,7 @@ class CuentaSinCobrarPantallaTest {
     private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
     private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { cosa } returns "cita"
         every { state } returns estado
         every { isOnline } returns enLinea
         every { undo } returns siLlego
@@ -81,12 +82,12 @@ class CuentaSinCobrarPantallaTest {
 
         estado.update { it.copy(reservation = enCurso.copy(status = ReservationStatus.COMPLETED), justCompletedAction = ReservationAction.COMPLETE) }
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertExists()
+        rule.onNodeWithText("¡Cita completada!").assertExists()
         rule.onAllNodesWithText(falta).assertCountEquals(2) // la palomita y la ficha
 
         rule.mainClock.advanceTimeBy(6_000)
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertDoesNotExist()
+        rule.onNodeWithText("¡Cita completada!").assertDoesNotExist()
         rule.onAllNodesWithText(falta).assertCountEquals(1)
     }
 
@@ -137,7 +138,7 @@ class CuentaSinCobrarPantallaTest {
 
         estado.update { it.copy(reservation = it.reservation!!.copy(status = ReservationStatus.COMPLETED), justCompletedAction = ReservationAction.COMPLETE) }
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertExists()
+        rule.onNodeWithText("¡Cita completada!").assertExists()
         rule.onNodeWithText("Falta cobrar", substring = true).assertDoesNotExist()
     }
 

@@ -107,7 +107,7 @@ class DeshacerLlegadaPantallaTest {
 
     @Test
     fun `con anticipo pagado en linea dice que se conserva, y sin anticipo no lo menciona`() {
-        val seConserva = "El depósito pagado en línea se conserva en la reserva."
+        val seConserva = "El depósito pagado en línea se conserva."
         pintar()
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(seConserva, substring = true).assertDoesNotExist()
