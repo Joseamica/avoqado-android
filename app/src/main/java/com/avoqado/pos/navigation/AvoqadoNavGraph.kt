@@ -538,7 +538,7 @@ private fun MainScaffold(
     key(isTablet) {
         com.avoqado.pos.transactions.presentation.PantallaDelReembolso(sesionActual)
         com.avoqado.pos.reservations.presentation.detail.EntregarLoDevuelto(
-            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId },
+            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId }, sesionActual,
         )
         TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
     }

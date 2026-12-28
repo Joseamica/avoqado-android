@@ -7,6 +7,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -14,8 +15,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * hz:0e9fdf20:D24 · Recibir o devolver un anticipo desde esta caja. Todo lo que hace falta para repetir ESE toque ([llave]) y para decirlo sin
- * volver a leer la cita ([deQuien], [cuanto]).
+ * hz:0e9fdf20:D24 · Recibir o devolver un anticipo desde esta caja: con qué preguntar cómo quedó ([llave]) y cómo decirlo sin volver a leer la
+ * cita ([deQuien], [cuanto]). Sin [enDuda] ni [porEntregar], va en camino.
  */
 @Serializable
 data class ToqueEnLaCaja(
@@ -26,16 +27,11 @@ data class ToqueEnLaCaja(
     val paidWith: String,
     /** La caja abierta que se vio; sólo con efectivo. */
     val cashSessionId: String? = null,
-    /** Al recibir: cuánto, y cuándo se pidió el que estaba pintado. */
-    val amount: String? = null,
-    val pedidoEl: String? = null,
-    /** Al devolver: es «Le cobramos todo», de «¿Qué pasó en la caja?». */
-    val contesta: Boolean = false,
     /** «Ana (RES-ANA)». */
     val deQuien: String,
     /** «$300.00». */
     val cuanto: String,
-    /** Se quedó sin respuesta: sólo «Revisar», que lo repite, dice si quedó. */
+    /** Se quedó sin respuesta: sólo «Revisar», que lo pregunta, dice si quedó. */
     val enDuda: Boolean = false,
     /** Ya quedó registrada la devolución y falta dárselos. */
     val porEntregar: Boolean = false,
@@ -65,31 +61,41 @@ class ToquesEnLaCaja internal constructor(guardado: String?, private val escribi
 
     fun de(reservationId: String): ToqueEnLaCaja? = todos.value.find { it.reservationId == reservationId }
 
-    /** El dinero de esta caja que no se sabe si quedó, dicho para quien la va a cerrar. */
-    fun porRevisar(venueId: String?): List<String> = todos.value.filter { it.venueId == venueId && it.cashSessionId != null && !it.porEntregar }.map {
+    private val _cerradas = MutableStateFlow(emptySet<String>())
+    /** Las «Entrégale» que alguien cerró sin tocar «Listo»: siguen pendientes en su cita, y la ventana vuelve al cambiar de persona o abrir la app. */
+    val cerradas: StateFlow<Set<String>> = _cerradas.asStateFlow()
+
+    fun cerrarVentana(llave: String) = _cerradas.update { it + llave }
+    /** Null: todas. */
+    fun abrirVentana(llave: String? = null) = _cerradas.update { if (llave == null) emptySet() else it - llave }
+
+    /** El efectivo de esta caja que no cuadra todavía con lo registrado, dicho para quien la va a cerrar. */
+    fun porRevisar(venueId: String?): List<String> = todos.value.filter { it.venueId == venueId && it.cashSessionId != null }.map {
         val que = if (it.accion == ReservationAction.DEPOSIT_RECEIVE) "el anticipo" else "la devolución del anticipo"
-        "No sabemos si se registró $que de ${it.deQuien}: ${it.cuanto} en efectivo. Abre su cita y toca «Revisar»."
+        if (it.porEntregar) "Falta entregarle ${it.cuanto} en efectivo a ${it.deQuien}: la devolución de su anticipo ya quedó registrada."
+        else "No sabemos si se registró $que de ${it.deQuien}: ${it.cuanto} en efectivo. Abre su cita y toca «Revisar»."
     }
 
-    /** Antes de mandarlo. False: el aparato no lo pudo guardar, y no se manda. */
-    @Synchronized fun empezar(t: ToqueEnLaCaja): Boolean {
-        de(t.reservationId)?.let { return it.llave == t.llave } // «Revisar»: ya estaba guardado
-        val antes = todos.value
-        return cambiar(antes + t).also { if (!it) cambiar(antes) }
+    /** Antes de mandarlo. False: hay otro de esa cita, o el aparato no lo pudo guardar. No se manda. */
+    @Synchronized fun empezar(t: ToqueEnLaCaja): Boolean = de(t.reservationId) == null && guardar(todos.value + t)
+
+    /**
+     * Lo que contestó el SERVIDOR de ése; [como] null, ya no hace falta. Vale en memoria aunque el disco no acepte: tras apagarse volvería como
+     * duda, y «Revisar» contesta lo mismo.
+     */
+    @Synchronized fun quedo(llave: String, como: (ToqueEnLaCaja) -> ToqueEnLaCaja?) {
+        val a = todos.value.mapNotNull { if (it.llave == llave) como(it) else it }
+        if (!guardar(a)) _todos.value = a
     }
 
     /**
-     * Lo que se supo de ése; [como] null, ya no hace falta. Uno que ya se quitó no regresa: la segunda respuesta de dos «Revisar» volvería a decir
-     * «Entrégale». Vale en memoria aunque el disco no acepte: tras apagarse volvería como duda, y «Revisar» contesta lo mismo.
+     * «Listo»: ya se los dieron. Primero el disco: borrado sólo en memoria, al apagarse la tableta volvía a pedir que se los entregaran (Codex
+     * código r2 #4). False: no se pudo guardar, y sigue pendiente.
      */
-    @Synchronized fun quedo(llave: String, como: (ToqueEnLaCaja) -> ToqueEnLaCaja?) {
-        if (todos.value.any { it.llave == llave }) cambiar(todos.value.mapNotNull { if (it.llave == llave) como(it) else it })
-    }
+    @Synchronized fun entregado(llave: String): Boolean = guardar(todos.value.filter { it.llave != llave })
 
-    private fun cambiar(a: List<ToqueEnLaCaja>): Boolean {
-        _todos.value = a
-        return runCatching { escribir(json.encodeToString(a)) }.getOrDefault(false)
-    }
+    private fun guardar(a: List<ToqueEnLaCaja>): Boolean =
+        runCatching { escribir(json.encodeToString(a)) }.getOrDefault(false).also { if (it) _todos.value = a }
 
     private companion object {
         const val LLAVE = "toques"

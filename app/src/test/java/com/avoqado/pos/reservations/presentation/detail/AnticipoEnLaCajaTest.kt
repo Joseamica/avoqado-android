@@ -187,8 +187,8 @@ class AnticipoEnLaCajaTest {
         coVerify(exactly = 0) { caja.guardarMovimientoDelServidor(any()) }
     }
 
-    /** La red se cae justo ahí: ni «Entrégale» ni «listo». «Revisar» repite el mismo toque, y el SERVIDOR contesta lo de la primera vez. */
-    @Test fun `P1 devolver sin respuesta - no se entrega, y Revisar repite el mismo toque con su llave`() {
+    /** La red se cae justo ahí: ni «Entrégale» ni «listo». «Revisar» pregunta por ese toque; no lo repite (Codex código r2 #2). */
+    @Test fun `P1 devolver sin respuesta - no se entrega, y Revisar pregunta sin mover dinero`() {
         val vm = abrir(dejada)
         val llaves = mutableListOf<String?>()
         coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
@@ -198,15 +198,15 @@ class AnticipoEnLaCajaTest {
         assertEquals(ReservationAction.DEPOSIT_PAY_BACK, vm.state.value.porRevisar?.accion)
         assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_PAY_BACK).contains("No entregues nada todavía"))
 
+        coEvery { api.comoQuedoEnLaCaja("r1", false, llaves.single()!!) } returns Result.failure(SocketTimeoutException())
         vm.revisarSiSeRegistro()
         assertNotNull("sigue sin saberse", vm.state.value.porRevisar)
-        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(devuelta) }
+        coEvery { api.comoQuedoEnLaCaja("r1", false, llaves.single()!!) } coAnswers { yaQuedo(devuelta) }
         vm.revisarSiSeRegistro()
         assertEquals("Entrégale \$300.00 en efectivo", entregale)
         assertNull(vm.state.value.porRevisar)
-        assertEquals(3, llaves.size)
-        assertEquals("los tres son el mismo toque", 1, llaves.toSet().size)
-        assertNotNull(llaves.first())
+        coVerify(exactly = 1) { caja.guardarMovimientoDelServidor(movimiento) }
+        coVerify(exactly = 1) { api.payBackDeposit(any(), any(), any(), any(), any()) }
     }
 
     /** Codex código r1 #1 y #2: la duda y el «Entrégale» vivían en la pantalla. */
@@ -225,16 +225,49 @@ class AnticipoEnLaCajaTest {
             toques.porRevisar("v"),
         )
         assertEquals("otra sucursal", emptyList<String>(), toques.porRevisar("otra"))
-        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(devuelta) }
+        coEvery { api.comoQuedoEnLaCaja("r1", false, llaves.single()!!) } coAnswers { yaQuedo(devuelta) }
         vm.revisarSiSeRegistro()
-        assertEquals(1, llaves.toSet().size)
         assertEquals("Entrégale \$300.00 en efectivo", entregale)
 
         toques = alPrender()
         assertEquals("nadie tocó «Listo»: vuelve a salir", "Entrégale \$300.00 en efectivo", entregale)
-        toques.todos.value.single().llave.let { toques.quedo(it) { null }; toques.quedo(it) { t -> t.copy(porEntregar = true) } }
-        assertNull("una segunda respuesta no lo regresa", entregale)
+        assertTrue(abrir(devuelta).state.value.avisoDeLaCaja!!.porEntregar)
+        assertEquals(
+            listOf("Falta entregarle \$300.00 en efectivo a Ana (RES-ANA): la devolución de su anticipo ya quedó registrada."), toques.porRevisar("v"),
+        )
+    }
+
+    /** Codex código r2 #4: borrado sólo en memoria, al reiniciar volvía a pedir que se los entregaran. */
+    @Test fun `P1 Listo - si el aparato no lo guarda sigue pendiente, y guardado ya no vuelve`() {
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(devuelta) }
+        abrir(dejada).devolverEnLaCaja(contesta = false)
+        val llave = toques.todos.value.single().llave
+        discoAcepta = false
+        assertFalse(toques.entregado(llave))
+        assertEquals("Entrégale \$300.00 en efectivo", entregale)
+        discoAcepta = true
+        assertTrue(toques.entregado(llave))
+        assertNull(entregale)
         assertEquals(emptyList<ToqueEnLaCaja>(), alPrender().todos.value)
+    }
+
+    /** Codex código r2 #1: dos peticiones del mismo toque, y el «no» de la primera borraba lo que registró la segunda. */
+    @Test fun `P1 va en camino y se abre otra ficha - espera a que termine, sin preguntar ni mover nada`() {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation>>()
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        abrir(dejada).devolverEnLaCaja(contesta = false)
+        val otra = abrir(dejada)
+        assertFalse(otra.state.value.avisoDeLaCaja!!.enDuda)
+        otra.revisarSiSeRegistro()
+        otra.devolverEnLaCaja(contesta = false)
+        coVerify(exactly = 0) { api.comoQuedoEnLaCaja(any(), any(), any()) }
+        coVerify(exactly = 1) { api.payBackDeposit(any(), any(), any(), any(), any()) }
+
+        respuesta.complete(Result.failure(ReservationApiException(403, "Sin permiso")))
+        assertNull("ese no se registró", otra.state.value.avisoDeLaCaja)
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(devuelta) }
+        otra.devolverEnLaCaja(contesta = false)
+        assertEquals("Entrégale \$300.00 en efectivo", entregale)
     }
 
     @Test fun `P1 se apaga la tableta antes de que conteste - queda en duda`() {
@@ -255,14 +288,14 @@ class AnticipoEnLaCajaTest {
         assertNull(vm.state.value.porRevisar)
     }
 
-    @Test fun `P1 en duda, nadie pone el PIN o no hay internet - la duda sigue, y no empieza otro toque`() {
+    @Test fun `P1 en duda y la pregunta no se pudo contestar - la duda sigue, y no empieza otro toque`() {
         coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(SocketTimeoutException())
         coEvery { api.releer("r1") } returns Result.success(dejada)
         val vm = abrir(dejada)
         vm.devolverEnLaCaja(contesta = false)
         val llave = vm.state.value.porRevisar?.llave
-        for (falla in listOf(ReservationApiException(403, "Sin permiso"), ReservationApiException(429, "Espera"), java.net.ConnectException())) {
-            coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(falla)
+        for (falla in listOf(ReservationApiException(403, "Sin permiso"), ReservationApiException(404, "No está"), ReservationApiException(429, "Espera"), java.net.ConnectException())) {
+            coEvery { api.comoQuedoEnLaCaja("r1", any(), any()) } returns Result.failure(falla)
             vm.revisarSiSeRegistro()
             assertEquals("$falla", llave, vm.state.value.porRevisar?.llave)
         }
@@ -291,12 +324,15 @@ class AnticipoEnLaCajaTest {
         assertEquals(ReservationAction.DEPOSIT_RECEIVE, vm.state.value.porRevisar?.accion)
         assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_RECEIVE).contains("No le cobres otra vez"))
 
-        val dice = "Ya dejó su anticipo: \$300 en efectivo, Beto Ruiz, 28/12 11:03. No le cobres otro."
-        coEvery { api.receiveDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(ReservationApiException(409, dice, "DEPOSIT_ALREADY_PAID"))
+        val dice = "No quedó registrado. Si ya te dio el dinero, recíbelo otra vez."
+        coEvery { api.comoQuedoEnLaCaja("r1", true, llaves.single()!!) } returns
+            Result.failure(ReservationApiException(409, dice, ReservationRepository.INTENTO_DESCARTADO))
         vm.revisarSiSeRegistro()
         assertEquals(dice, vm.state.value.error)
         assertNull(vm.state.value.porRevisar)
-        assertEquals(1, llaves.toSet().size)
+        coEvery { api.receiveDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(dejada) }
+        vm.recibirAnticipo("300", "CASH", null)
+        assertEquals("es otro toque: el de antes ya no puede entrar", 2, llaves.toSet().size)
     }
 
     @Test fun `sin internet no se manda ni queda en duda`() {

@@ -72,8 +72,11 @@ data class ReservationDetailUiState(
     /** El botón «Pedir anticipo». */
     val ofrecePedirAnticipo: Boolean get() = ofreceLaLiga || (ofreceDejarloAqui && reservation?.depositStatus == null)
 
-    /** El de esta ficha mientras va en camino, no: todavía puede contestar. */
-    val porRevisar: ToqueEnLaCaja? get() = enLaCaja?.takeIf { !it.porEntregar && (it.enDuda || pendingAction == null) }
+    /** Lo que se dice hasta arriba de la ficha: en duda, por entregar, o que otra ficha lo mandó y va en camino. */
+    val avisoDeLaCaja: ToqueEnLaCaja? get() = enLaCaja?.takeIf { it.enDuda || it.porEntregar || pendingAction == null }
+
+    /** No se sabe todavía cómo quedó: ni se contesta ni se mueve nada más de su anticipo. */
+    val porRevisar: ToqueEnLaCaja? get() = avisoDeLaCaja?.takeIf { !it.porEntregar }
 
     /** Lo que admite hoy cada manera; null si no se puede. */
     val porLaLiga: AnticipoPorPedir? get() = reservation?.depositRequestable?.takeIf { ofreceLaLiga && it.ok }

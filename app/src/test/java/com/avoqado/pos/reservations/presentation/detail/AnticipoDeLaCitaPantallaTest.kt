@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
@@ -147,19 +148,34 @@ class AnticipoDeLaCitaPantallaTest {
 
     @Test fun `D24 ya registrada la devolucion - dice cuanto y de quien, hasta tocar Listo, y solo en su sucursal`() {
         val toque = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00")
-        val toques = ToquesEnLaCaja(guardado = null) { true }
+        var discoAcepta = true
+        val toques = ToquesEnLaCaja(guardado = null) { discoAcepta }
         toques.empezar(toque)
         var sucursal by mutableStateOf("v")
-        rule.setContent { AvoqadoTheme { EntregarLoDevuelto(toques, sucursal) } }
+        var sesion by mutableStateOf(1L)
+        rule.setContent { AvoqadoTheme { EntregarLoDevuelto(toques, sucursal, sesion) } }
         rule.onNode(isDialog()).assertDoesNotExist()
 
         rule.runOnIdle { toques.quedo("k1") { it.copy(porEntregar = true) } }
         rule.onNodeWithText("Entrégale \$300.00 en efectivo").assertIsDisplayed()
-        rule.onNodeWithText("Es el anticipo de Ana (RES-ANA) y su devolución ya quedó registrada. Cuando se los des, toca «Listo».").assertIsDisplayed()
+        rule.onNodeWithText("Es el anticipo de Ana (RES-ANA) y su devolución ya quedó registrada. Cuando se los des, toca «Listo». Si cierras esta ventana, queda pendiente en su cita.").assertIsDisplayed()
         sucursal = "otra"
         rule.onNode(isDialog()).assertDoesNotExist()
         sucursal = "v"
+        // Codex código r2 #3: la ✕ la quita de enfrente, no la da por entregada. Vuelve desde su cita y al cambiar de persona.
+        for (vuelve in listOf({ toques.abrirVentana("k1") }, { sesion = 2L })) {
+            rule.onNodeWithContentDescription("Cerrar").performClick()
+            rule.onNode(isDialog()).assertDoesNotExist()
+            assertTrue(toques.todos.value.single().porEntregar)
+            rule.runOnIdle(vuelve)
+            rule.onNode(isDialog()).assertExists()
+        }
         rule.ventanaQuieta()
+        discoAcepta = false
+        enLaVentana("Listo").performClick()
+        rule.onNodeWithText("No se pudo guardar en este aparato. Toca «Listo» otra vez.").assertIsDisplayed()
+        rule.ventanaQuieta()
+        discoAcepta = true
         enLaVentana("Listo").performClick()
         rule.onNode(isDialog()).assertDoesNotExist()
         assertTrue(toques.todos.value.isEmpty())

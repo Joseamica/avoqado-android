@@ -200,7 +200,7 @@ fun ReservationDetailScreen(
                     // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
                     val hastaArriba = rememberScrollState()
                     // Quien recibió el anticipo está viendo el final de la ficha: que no se quede sin ver «No sabemos si se registró».
-                    LaunchedEffect(state.porRevisar != null) { if (state.porRevisar != null) hastaArriba.animateScrollTo(0) }
+                    LaunchedEffect(state.avisoDeLaCaja != null) { if (state.avisoDeLaCaja != null) hastaArriba.animateScrollTo(0) }
                     val toques = remember { mutableIntStateOf(0) }
                     val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques.intValue, alSalir = false)
                     Column(
@@ -215,7 +215,10 @@ fun ReservationDetailScreen(
                     ) {
                         Text(r.displayName, style = MaterialTheme.typography.headlineSmall)
                         ReservationStatusBadge(r.status)
-                        AvisoDeRevisar(state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), onRevisar = viewModel::revisarSiSeRegistro)
+                        AvisoDeLaCaja(
+                            state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(),
+                            onRevisar = viewModel::revisarSiSeRegistro, onEntregar = viewModel::entregarlo,
+                        )
                         // D4: quedó «Llegó» por una corrección; lo que falte, en ámbar con «Marcar resuelto».
                         r.noShowCorrection?.let { c -> UndoNoShowTexts.correctedNote(c, c.createdAt?.let { formatter.formatTime(it) }) }?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

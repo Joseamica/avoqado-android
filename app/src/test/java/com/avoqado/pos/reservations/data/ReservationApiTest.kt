@@ -621,6 +621,22 @@ class ReservationApiTest {
     }
 
     @Test
+    fun `D24 Revisar pregunta por ese toque y trae su movimiento, o el no del SERVIDOR`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"reservation":$una,"cashEvent":{"id":"e1"}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"No quedó registrada: no le entregues nada.","code":"DEPOSIT_ATTEMPT_DISCARDED"}"""))
+        assertEquals("e1", api.comoQuedoEnLaCaja("r1", recibio = true, intento = "k1").getOrThrow().movimientoDeCaja?.get("id")?.jsonPrimitive?.content)
+        val no = api.comoQuedoEnLaCaja("r1", recibio = false, intento = "k2").exceptionOrNull() as ReservationApiException
+        assertEquals(ReservationRepository.INTENTO_DESCARTADO to "No quedó registrada: no le entregues nada.", no.code to no.message)
+        assertEquals(
+            listOf("""{"movement":"RECEIVED","attemptKey":"k1"}""", """{"movement":"PAID_BACK","attemptKey":"k2"}"""),
+            List(2) { server.takeRequest() }.map {
+                assertEquals("POST /deposit-request/attempt-outcome", "${it.method} ${it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1")}")
+                it.body.readUtf8()
+            },
+        )
+    }
+
+    @Test
     fun `D24 recibir y devolver en la caja van a su ruta, y traen lo que entro o salio de la caja`() = runTest {
         val dejada = una.trimEnd().removeSuffix("}") + """, "depositAmount": "300", "depositPaidWith": "CASH",
             "depositCollectable": {"offered": true, "ok": false, "motivo": "Ya dejó su anticipo", "code": "X", "max": null},

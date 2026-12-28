@@ -79,15 +79,23 @@ internal fun importeDelAnticipo(tecleado: String, pide: AnticipoPorPedir): Strin
 }
 
 /**
- * hz:0e9fdf20:D24. Recibir o devolver se quedó sin respuesta. Va hasta arriba y en lugar de la pregunta que ya contestó: abajo, junto a su
- * anticipo, quedaba medio tapado (28-dic, en la tableta). Un toque de más no estorba: repite el mismo, con su llave.
+ * hz:0e9fdf20:D24. Recibir o devolver se quedó sin respuesta, o falta entregárselo. Va hasta arriba y en lugar de la pregunta que ya contestó:
+ * abajo, junto a su anticipo, quedaba medio tapado (28-dic, en la tableta).
  */
 @Composable
-fun AvisoDeRevisar(state: ReservationDetailUiState, isOnline: Boolean, ocupada: Boolean, onRevisar: () -> Unit) {
-    val accion = state.porRevisar?.accion ?: return
-    PendingPanel(ReservationRepository.sinSaberSiSeGuardo(accion), lines = emptyList()) {
-        OutlinedButton(onClick = onRevisar, enabled = isOnline && !ocupada && state.pendingAction == null, shape = RoundedCornerShape(50)) {
-            Text(if (state.pendingAction == accion) "Revisando…" else "Revisar")
+internal fun AvisoDeLaCaja(state: ReservationDetailUiState, isOnline: Boolean, ocupada: Boolean, onRevisar: () -> Unit, onEntregar: () -> Unit) {
+    val t = state.avisoDeLaCaja ?: return
+    val cuanto = "${t.cuanto} ${comoLoDejo(t.paidWith)}"
+    when {
+        t.porEntregar -> PendingPanel("Falta entregarle $cuanto. La devolución ya quedó registrada.", lines = emptyList()) {
+            // Abre la misma ventana de antes: ahí se confirma con calma.
+            OutlinedButton(onClick = onEntregar, shape = RoundedCornerShape(50)) { Text("Entregar") }
+        }
+        !t.enDuda -> PendingPanel("Se está registrando: $cuanto. Espera a que termine.", lines = emptyList())
+        else -> PendingPanel(ReservationRepository.sinSaberSiSeGuardo(t.accion), lines = listOf(cuanto)) {
+            OutlinedButton(onClick = onRevisar, enabled = isOnline && !ocupada && state.pendingAction == null, shape = RoundedCornerShape(50)) {
+                Text(if (state.pendingAction == t.accion) "Revisando…" else "Revisar")
+            }
         }
     }
 }

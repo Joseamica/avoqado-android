@@ -152,14 +152,18 @@ class ReservationRepository @Inject constructor(
         // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
         // hz:0e9fdf20:D23: también mandar la liga. El SERVIDOR ya no la manda dos veces en el mismo minuto; con la llave de antes, pasado ese
         // minuto repetía «enviada» sin mandarla.
-        val enLaCaja = (payload as? ActionPayload.EnLaCaja)?.toque
-        if (enLaCaja != null && !this.enLaCaja.empezar(enLaCaja)) return Result.failure(AvisoNeutro(NO_SE_PUDO_GUARDAR_AQUI))
+        val mueve = payload as? ActionPayload.EnLaCaja
+        val pregunta = payload as? ActionPayload.ComoQuedoEnLaCaja
+        val enLaCaja = mueve?.toque ?: pregunta?.toque
+        if (mueve != null && !this.enLaCaja.empezar(mueve.toque)) return Result.failure(AvisoNeutro(NO_SE_PUDO_GUARDAR_AQUI))
         val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
             action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED ||
             action == ReservationAction.DEPOSIT_SEND
         val llave = if (enLaCaja != null) enLaCaja.llave to 0L else if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
         val r = conLlave(toque.takeUnless { porSuDinero || enLaCaja != null }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
-            when (action) {
+            if (pregunta != null) {
+                api.comoQuedoEnLaCaja(reservationId, recibio = action == ReservationAction.DEPOSIT_RECEIVE, llave).map { it as Reservation? }
+            } else when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
                 ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
@@ -188,12 +192,12 @@ class ReservationRepository @Inject constructor(
                 }
                 ReservationAction.DEPOSIT_REMOVE ->
                     api.removeDepositRequest(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).map { it as Reservation? }
-                ReservationAction.DEPOSIT_RECEIVE -> enLaCaja!!.let {
-                    api.receiveDeposit(reservationId, it.amount!!, it.enLaCaja, it.pedidoEl, llave).map { r -> r as Reservation? }
+                ReservationAction.DEPOSIT_RECEIVE -> mueve!!.let {
+                    api.receiveDeposit(reservationId, it.amount!!, it.toque.enLaCaja, it.pedidoEl, llave).map { r -> r as Reservation? }
                 }
-                ReservationAction.DEPOSIT_PAY_BACK -> enLaCaja!!.let {
-                    val paraElGerente = "Para devolverle ${it.cuanto} ${comoLoDejo(it.paidWith)} a ${it.deQuien}"
-                    api.payBackDeposit(reservationId, it.enLaCaja, it.contesta, paraElGerente, llave).map { r -> r as Reservation? }
+                ReservationAction.DEPOSIT_PAY_BACK -> mueve!!.let {
+                    val paraElGerente = "Para devolverle ${it.toque.cuanto} ${comoLoDejo(it.toque.paidWith)} a ${it.toque.deQuien}"
+                    api.payBackDeposit(reservationId, it.toque.enLaCaja, it.contesta, paraElGerente, llave).map { r -> r as Reservation? }
                 }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
@@ -209,7 +213,7 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
         }
-        enLaCaja?.let { anotarComoQuedo(it, r) }
+        enLaCaja?.let { anotarComoQuedo(it, r, preguntando = pregunta != null) }
         val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
         val rechazo = r.exceptionOrNull() as? ReservationApiException
         return when {
@@ -224,13 +228,13 @@ class ReservationRepository @Inject constructor(
         }.also { final -> (final.exceptionOrNull() as? YaLaMovieronException)?.let { _yaLaMovieron.tryEmit(reservationId to it) } }
     }
 
-    /** Sólo un «sí» del SERVIDOR saca «Entrégale». Con la duda de un intento anterior, que éste ni saliera o no lo dejaran no dice nada de aquél. */
-    private fun anotarComoQuedo(t: ToqueEnLaCaja, r: Result<Reservation?>) {
+    /** Sólo un «sí» del SERVIDOR saca «Entrégale». Al preguntar, sólo un «no quedó» lo quita: sin permiso o sin sesión, sigue sin saberse. */
+    private fun anotarComoQuedo(t: ToqueEnLaCaja, r: Result<Reservation?>, preguntando: Boolean) {
         val e = r.exceptionOrNull()
         when {
             r.isSuccess -> enLaCaja.quedo(t.llave) { if (t.accion == ReservationAction.DEPOSIT_PAY_BACK) it.copy(enDuda = false, porEntregar = true) else null }
             e is UnknownOutcomeException -> enLaCaja.quedo(t.llave) { it.copy(enDuda = true) }
-            t.enDuda && (e as? ReservationApiException)?.status !in NO_QUEDO -> Unit
+            preguntando && (e as? ReservationApiException)?.code != INTENTO_DESCARTADO -> Unit
             else -> enLaCaja.quedo(t.llave) { null }
         }
     }
@@ -493,10 +497,13 @@ class ReservationRepository @Inject constructor(
         data class DeEseAnticipo(val pedidoEl: String?) : ActionPayload
 
         /**
-         * hz:0e9fdf20:D24, recibirlo o devolverlo. Sin respuesta, «Revisar» repite ESTE toque, con su llave, y el SERVIDOR contesta lo de la
-         * primera vez. Así nadie cobra ni entrega dos veces por no saber si quedó.
+         * hz:0e9fdf20:D24, recibirlo o devolverlo. Al recibir: [amount], y [pedidoEl], cuándo se pidió el que estaba pintado. Al devolver,
+         * [contesta]: es «Le cobramos todo», de «¿Qué pasó en la caja?».
          */
-        data class EnLaCaja(val toque: ToqueEnLaCaja) : ActionPayload
+        data class EnLaCaja(val toque: ToqueEnLaCaja, val amount: String? = null, val pedidoEl: String? = null, val contesta: Boolean = false) : ActionPayload
+
+        /** «Revisar»: ese toque se quedó sin respuesta. Sólo pregunta: repetirlo podía registrarlo por primera vez (Codex código r2 #2). */
+        data class ComoQuedoEnLaCaja(val toque: ToqueEnLaCaja) : ActionPayload
 
         data class Reschedule(
             val startsAt: String,
@@ -569,8 +576,7 @@ class ReservationRepository @Inject constructor(
         const val PEDIDO_SIN_MANDAR = "Anticipo pedido. $NO_SE_PUDO_MANDAR"
         const val PEDIDO_COPIA_LA_LIGA = "Anticipo pedido. Copia la liga y mándasela al cliente."
         const val NO_SE_PUDO_GUARDAR_AQUI = "No se pudo guardar en este aparato, así que no se registró nada. Inténtalo otra vez."
-        /** El SERVIDOR revisó ese toque y dijo que no. Sin permiso (403) o sin sesión (401) no llegó a revisarlo. */
-        private val NO_QUEDO = setOf(400, 404, 409, 422)
+        const val INTENTO_DESCARTADO = "DEPOSIT_ATTEMPT_DISCARDED"
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
 
         const val ES_OTRA_LLEGADA = "Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala."

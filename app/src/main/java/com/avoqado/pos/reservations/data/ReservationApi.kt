@@ -324,7 +324,21 @@ class ReservationApi @Inject constructor(
         }.toString()
         Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/$que").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
             .apply { contexto?.let { tag(ContextoDelGerente::class.java, ContextoDelGerente(it)) } }
-    }.mapCatching {
+    }.conSuMovimiento()
+
+    /**
+     * ¿Quedó registrado ese toque ([intento], su llave)? Sólo pregunta. 409 [INTENTO_DESCARTADO]: no había quedado, y el SERVIDOR lo descartó:
+     * tampoco puede quedar después.
+     */
+    suspend fun comoQuedoEnLaCaja(id: String, recibio: Boolean, intento: String): Result<Reservation> = escribir(null) {
+        val cuerpo = buildJsonObject {
+            put("movement", JsonPrimitive(if (recibio) "RECEIVED" else "PAID_BACK"))
+            put("attemptKey", JsonPrimitive(intento))
+        }.toString()
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/attempt-outcome").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+    }.conSuMovimiento()
+
+    private fun Result<String>.conSuMovimiento() = mapCatching {
         val leida = json.decodeFromString(DineroEnLaCaja.serializer(), it)
         leida.reservation.copy(movimientoDeCaja = leida.cashEvent)
     }

@@ -329,10 +329,10 @@ class ReservationDetailViewModel @Inject constructor(
         val abierta = (_state.value.caja as? CashDrawerRepository.CajaParaElServidor.Abierta)?.id.takeIf { paidWith == EFECTIVO }
         if (repository.enLaCaja.de(reservationId) != null || (paidWith == EFECTIVO && abierta == null)) return
         val toque = ToqueEnLaCaja(
-            r.venueId, r.id, accion, llave = java.util.UUID.randomUUID().toString(), paidWith, abierta, amount, pedidoEl, contesta,
+            r.venueId, r.id, accion, llave = java.util.UUID.randomUUID().toString(), paidWith, abierta,
             deQuien = "${r.displayName} (${r.confirmationCode})", cuanto = montoDelAnticipo(monto).orEmpty(),
         )
-        ejecutar(accion, ReservationRepository.ActionPayload.EnLaCaja(toque))
+        ejecutar(accion, ReservationRepository.ActionPayload.EnLaCaja(toque, amount, pedidoEl, contesta))
     }
 
     /** hz:0e9fdf20:D24. [pedidoEl]: el anticipo que estaba pintado al tocar, o null. */
@@ -347,12 +347,13 @@ class ReservationDetailViewModel @Inject constructor(
         mover(ReservationAction.DEPOSIT_PAY_BACK, como, r.depositAmount, contesta = contesta)
     }
 
-    /**
-     * El mismo toque, con su misma llave: el SERVIDOR dice cómo quedó y, si no le llegó, lo registra ahora. Va «en duda» aunque el primero siga
-     * en camino (se tocó en otra ficha): que a éste no lo dejen no dice nada de aquél.
-     */
+    /** Pregunta cómo quedó; no lo repite. Mientras va en camino no: su respuesta todavía puede llegar (Codex código r2 #1). */
     fun revisarSiSeRegistro() {
-        _state.value.porRevisar?.let { ejecutar(it.accion, ReservationRepository.ActionPayload.EnLaCaja(it.copy(enDuda = true))) }
+        _state.value.enLaCaja?.takeIf { it.enDuda }?.let { ejecutar(it.accion, ReservationRepository.ActionPayload.ComoQuedoEnLaCaja(it)) }
+    }
+
+    fun entregarlo() {
+        _state.value.enLaCaja?.let { repository.enLaCaja.abrirVentana(it.llave) }
     }
 
     /** [amount]: lo que ya revisó [importeDelAnticipo]. */
@@ -457,7 +458,7 @@ class ReservationDetailViewModel @Inject constructor(
                         cuentaCancelada = r.getOrNull()?.cuentaCancelada,
                     )
                     // Lo dice su propio aviso ([porRevisar]), no uno más.
-                    aviso is ReservationRepository.UnknownOutcomeException && payload is ReservationRepository.ActionPayload.EnLaCaja ->
+                    aviso is ReservationRepository.UnknownOutcomeException && (action == ReservationAction.DEPOSIT_RECEIVE || action == ReservationAction.DEPOSIT_PAY_BACK) ->
                         current.conLaMasNueva(aviso.current).copy(pendingAction = null, sinRespuesta = true)
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).

@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,22 +59,28 @@ internal val ToqueEnLaCaja.queSeLeEntrega: String get() = if (paidWith == EFECTI
 
 /**
  * Desde la raíz de la app: ya quedó registrada la devolución y falta dársela. Sale en cualquier pantalla, y otra vez si la tableta se apagó,
- * hasta que alguien toque «Listo» (Codex código r1 #2).
+ * hasta que alguien toque «Listo» (Codex código r1 #2). La ✕ no dice que ya se los dieron: sólo la quita de enfrente (r2 #3).
  */
 @Composable
-internal fun EntregarLoDevuelto(toques: ToquesEnLaCaja, venueId: String?) {
-    val falta = toques.todos.collectAsState().value.find { it.porEntregar && it.venueId == venueId } ?: return
-    val yaSeEntrego = { toques.quedo(falta.llave) { null } }
+internal fun EntregarLoDevuelto(toques: ToquesEnLaCaja, venueId: String?, sesion: Any? = Unit) {
+    LaunchedEffect(sesion) { toques.abrirVentana() } // otra persona: que se entere
+    val cerradas = toques.cerradas.collectAsState().value
+    val falta = toques.todos.collectAsState().value.find { it.porEntregar && it.venueId == venueId && it.llave !in cerradas } ?: return
     key(falta.llave) {
+        var noSeGuardo by remember { mutableStateOf(false) }
         val calma = rememberCalmaDeLaVentana(falta.llave, remember { mutableStateOf(false) }, hastaConfirmar = true)
         AvoqadoDialog(
             title = falta.queSeLeEntrega,
-            description = "Es el anticipo de ${falta.deQuien} y su devolución ya quedó registrada. Cuando se los des, toca «Listo».",
-            onDismiss = yaSeEntrego,
+            description = "Es el anticipo de ${falta.deQuien} y su devolución ya quedó registrada. Cuando se los des, toca «Listo». Si cierras esta ventana, queda pendiente en su cita.",
+            onDismiss = { toques.cerrarVentana(falta.llave) },
             dismissOnClickOutside = false,
             enLaVentana = calma.modifier,
-            actionButton = { PrimaryButton("Listo", onClick = yaSeEntrego, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true) },
-        ) {}
+            actionButton = {
+                PrimaryButton("Listo", onClick = { noSeGuardo = !toques.entregado(falta.llave) }, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true)
+            },
+        ) {
+            if (noSeGuardo) Text("No se pudo guardar en este aparato. Toca «Listo» otra vez.", color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
