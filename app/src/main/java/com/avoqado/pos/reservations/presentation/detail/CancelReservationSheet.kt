@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +31,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.HojaQueEnvia
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,17 +63,14 @@ fun CancelReservationSheet(
     }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
-    // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían. Cuentan los de
-    // toda la hoja, pero ninguno se descarta (como sí en las ventanas): aquí se vino a elegir, y perder una elección no se nota.
-    // Espera otra vez si cambia lo que se lee, y tras cada intento: uno que falla vuelve a prender el botón bajo el dedo.
-    val toques = remember { Toques() }
-    var intentos by remember { mutableIntStateOf(0) }
-    val asentada = yaSeAsentaron(listOf(r?.let(formatter::cuando), r?.depositDecision, intentos), state.pendingAction != null, toques)
+    // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
+    val calma = rememberCalmaDeLaVentana(
+        listOf(r, state.pendingAction, state.error), dedoDeAntes = remember { mutableStateOf(false) }, hastaConfirmar = true,
+    )
 
-    HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
+    HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss, enLaHoja = calma.modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
-                .cuenta(toques)
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
@@ -92,7 +89,9 @@ fun CancelReservationSheet(
                 )
                 Spacer(Modifier.padding(8.dp))
                 when {
-                    r != null -> DepositoAlCancelar(r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede)
+                    r != null -> DepositoAlCancelar(
+                        r, elegido, onElegir = { elegido = it; calma.eligio() }, enabled = state.pendingAction == null && !yaNoSePuede && calma.abierta,
+                    )
                     state.isLoading -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
                     else -> {
                         Text("No pudimos leer la reserva.", style = MaterialTheme.typography.bodyMedium)
@@ -127,7 +126,6 @@ fun CancelReservationSheet(
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
-                    intentos++
                     viewModel.runAction(
                         ReservationAction.CANCEL,
                         ReservationRepository.ActionPayload.Cancel(
@@ -135,8 +133,8 @@ fun CancelReservationSheet(
                         ),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && asentada,
-                modifier = Modifier.fillMaxWidth(),
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && calma.quieta,
+                modifier = calma.delBoton.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
             ) {

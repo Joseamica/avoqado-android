@@ -1,6 +1,7 @@
 package com.avoqado.pos.escritorio
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +27,7 @@ import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.HojaQueEnvia
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import java.nio.file.Files
@@ -107,5 +109,29 @@ class CalmaDeLaVentanaEnLaEscenaTest {
         onNode(isDialog()).performMouseInput { click(equis) }
         waitForIdle()
         assertEquals(1, cierres)
+    }
+
+    /** hz:0e9fdf20:D4: la franja de la X es de la hoja y no de su contenido, y ahí el clic no contaba. */
+    @Test fun `P1 un clic en la franja de la X de una hoja vuelve a empezar la espera`() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true, LocalConfiguration provides configuracionDeAndroid(1024.dp, 768.dp, 1f)) {
+                MaterialTheme {
+                    val calma = rememberCalmaDeLaVentana("Ana", remember { mutableStateOf(false) }, hastaConfirmar = true)
+                    HojaQueEnvia(enviando = false, onCerrar = { cierres++ }, enLaHoja = calma.modifier.fillMaxWidth()) {
+                        TextButton({ elegidas++ }, enabled = calma.quieta, modifier = calma.delBoton) { Text("Cancelar reserva") }
+                    }
+                }
+            }
+        }
+        espera(1_100)
+        val equis = onNodeWithContentDescription("Cerrar").fetchSemanticsNode().boundsInRoot
+        val boton = onNodeWithText("Cancelar reserva").fetchSemanticsNode().boundsInRoot.center
+        fun clic(donde: Offset) { onAllNodes(isRoot()).onLast().performMouseInput { click(donde) }; waitForIdle() }
+        clic(Offset(equis.left - 60f, equis.center.y))
+        clic(boton)
+        assertEquals(0 to 0, elegidas to cierres)
+        espera(1_100)
+        clic(boton)
+        assertEquals(1 to 0, elegidas to cierres)
     }
 }

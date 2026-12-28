@@ -186,8 +186,8 @@ internal fun NoSePresentoDialog(
 ) {
     var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
     val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
-    // Todo lo que cambia lo que se lee o vuelve a prender el botón. No borra lo elegido.
-    val calma = rememberCalmaDeLaVentana(listOf(formatter.cuando(r), r.depositDecision, puedeCancelar, isOnline), hayDedo)
+    // La reserva entera: así no falta nada de lo que se lee. No borra lo elegido.
+    val calma = rememberCalmaDeLaVentana(listOf(r, puedeCancelar, isOnline), hayDedo, hastaConfirmar = true)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,
@@ -195,7 +195,8 @@ internal fun NoSePresentoDialog(
         enLaVentana = calma.modifier,
         actionButton = {
             PrimaryButton(
-                text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = calma.quieta && isOnline && !dinero.falta, fullWidth = true,
+                text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, modifier = calma.delBoton,
+                enabled = calma.quieta && isOnline && !dinero.falta, fullWidth = true,
             )
         },
     ) {
@@ -204,7 +205,7 @@ internal fun NoSePresentoDialog(
             Text(formatter.cuando(r), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.padding(8.dp))
             if (dinero.opciones.isNotEmpty()) {
-                QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
+                QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it; calma.eligio() }, enabled = isOnline && calma.abierta)
             } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
                 Text(
                     (r.montoQueSePregunta?.let { "Sus $it quedan" } ?: "Su dinero queda") + " sin decidir: pide a un gerente que conteste en la reserva.",

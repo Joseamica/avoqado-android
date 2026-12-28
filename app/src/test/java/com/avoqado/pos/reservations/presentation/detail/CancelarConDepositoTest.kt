@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -12,12 +13,15 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,6 +31,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -153,7 +158,7 @@ class CancelarConDepositoTest {
     }
 
     private fun confirmar() {
-        rule.mainClock.advanceTimeBy(1_100)
+        rule.ventanaQuieta()
         boton(CONFIRMAR).performClick()
         rule.waitForIdle()
     }
@@ -180,7 +185,6 @@ class CancelarConDepositoTest {
 
         rule.onNodeWithText("Motivo (opcional)").performTextInput("Ya no puede")
         boton(QUEDARSELOS).performScrollTo().performClick()
-        boton(CONFIRMAR).assertIsEnabled()
         confirmar()
         boton(GUARDANDO).assertIsNotEnabled().performClick()
         boton(DEVOLVER).assertIsNotEnabled()
@@ -250,6 +254,7 @@ class CancelarConDepositoTest {
         }
         rule.waitForIdle()
         assertEquals("la primera lectura sólo la cierra si ya era otra hora", leida.startsAt == r.startsAt, abierta)
+        rule.mainClock.advanceTimeBy(1_100)
     }
     private var cierres = 0
 
@@ -321,7 +326,10 @@ class CancelarConDepositoTest {
         coEvery { api.releer("r1") } returns Result.success(pregunta)
         coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
         pintarLaHoja(asentada = false)
-        boton(QUEDARSELOS).performScrollTo().performClick() // en la hoja se elige: ese toque sí cuenta
+        boton(QUEDARSELOS).assertIsNotEnabled().performClick() // recién salida, picar tampoco elige por la persona
+        rule.ventanaQuieta()
+        nadaMarcado(2)
+        boton(QUEDARSELOS).performScrollTo().performClick()
         rule.rafagaQueAcabaEn(boton(CONFIRMAR))
         assertTrue(mandados.isEmpty())
         confirmar()
@@ -339,6 +347,34 @@ class CancelarConDepositoTest {
         assertTrue(mandados.isEmpty())
         confirmar()
         assertEquals(1, mandados.size)
+    }
+
+    /** Codex ventanas r2 #2: la franja de arriba no es de la columna de la hoja, y ahí tampoco contaba. */
+    @Test fun `P1 el dedo en la cabecera de la hoja tampoco`() {
+        coEvery { api.releer("r1") } returns Result.success(seDevuelve)
+        coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
+        pintarLaHoja(asentada = false)
+        val titulo = rule.onNodeWithText("Cancelar reserva").fetchSemanticsNode()
+        val pantalla = rule.onNode(isRoot() and hasAnyDescendant(SemanticsMatcher("el título") { it.id == titulo.id }))
+        rule.ventanaQuieta()
+        pantalla.performTouchInput { click(Offset(titulo.boundsInRoot.center.x, titulo.boundsInRoot.top - 40f)) }
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(1, mandados.size)
+    }
+
+    /** Codex ventanas r2 #1: falló sin internet, pasó el segundo, y siguen picando junto al botón cuando la red vuelve. */
+    @Test fun `P1 picar junto al boton ya quieto tambien vuelve a empezar la espera`() {
+        hoja(seDevuelve) { Result.failure(ReservationApiException(409, "Esto cambió. Revisa la reserva.")) }
+        confirmar()
+        rule.ventanaQuieta()
+        boton(CONFIRMAR).assertIsEnabled()
+        rule.rafagaQueAcabaEn(boton(CONFIRMAR))
+        assertEquals(1, mandados.size)
+        confirmar()
+        assertEquals(2, mandados.size)
     }
 
     /** Codex ventanas r1 #2: el fallo vuelve a prender el botón debajo del dedo que sigue picando «Guardando…». */
@@ -461,7 +497,7 @@ class CancelarConDepositoTest {
         sale(seLeDevuelven)
         boton(CONFIRMAR).assertIsNotEnabled().performClick() // recién leída: ese toque ya venía
         assertTrue(mandados.isEmpty())
-        rule.mainClock.advanceTimeBy(1_100)
+        rule.ventanaQuieta()
         boton(CONFIRMAR).assertIsEnabled()
     }
 
@@ -596,6 +632,43 @@ class CancelarConDepositoTest {
         rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, any()) }
+    }
+
+    /** Codex ventanas r2 #3: el toque se descartaba en silencio y se mandaba lo elegido antes. */
+    @Test fun `P1 cambiar de opinion justo al volver el internet cuenta, y se manda lo nuevo`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
+        botonDeLaVentana(DEVOLVER).performClick()
+        enLinea.value = false
+        rule.waitForIdle()
+        enLinea.value = true
+        rule.waitForIdle()
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        rule.waitForIdle()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
+    }
+
+    /** Codex ventanas r2 #4: decía «avísale tú», otra persona le puso su correo y ya dice «Se le avisa por correo». */
+    @Test fun `P1 si cambia cualquier cosa de la reserva espera otra vez`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        estado.update { it.copy(reservation = it.reservation!!.copy(guestEmail = "ana@example.test")) }
+        rule.waitForIdle()
+        rule.onNode(enVentana("Se le avisa por correo")).assertExists()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
     }
 
     @Test fun `en la ventana la fecha va separada de la pregunta, como en la hoja de cancelar`() {

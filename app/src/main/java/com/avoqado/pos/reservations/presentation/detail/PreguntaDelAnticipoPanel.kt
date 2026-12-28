@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -135,10 +136,10 @@ internal fun PreguntaDelAnticipoPanel(
     // Con la ventana abierta, otro aparato contestó o movió la cita: lo que decía ya no es cierto.
     LaunchedEffect(posibles, sinRegreso, r.startsAt) { porConfirmar = null }
     var siVino by remember(r.id, r.status) { mutableStateOf(false) }
-    val toques = remember { Toques() }
+    val toques = remember { mutableIntStateOf(0) }
     val decidiendo = destinos.isNotEmpty() && !(siVino && posibles.isNotEmpty())
     // Lo que se VE: el segundo toque de «Sí vino» no cae en «Todavía no le cobramos», que ahí marca la llegada sin confirmar.
-    val libre = yaSeAsentaron(if (decidiendo) destinos else posibles, state.pendingAction != null, toques) && isOnline && !ocupada
+    val libre = yaSeAsentaron(if (decidiendo) destinos else posibles, state.pendingAction != null, toques.intValue) && isOnline && !ocupada
 
     if (decidiendo) {
         // Nada marcado de antes: si cambia la cita o lo que se puede contestar, se vuelve a elegir.
@@ -214,7 +215,7 @@ internal fun PreguntaDelAnticipoPanel(
         if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
             NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
         } else {
-            val calma = rememberCalmaDeLaVentana(cual to isOnline, hayDedo) // al volver la red, el botón se prende bajo el dedo
+            val calma = rememberCalmaDeLaVentana(listOf(cual, antes, isOnline), hayDedo, hastaConfirmar = true)
             AvoqadoDialog(
                 title = cual.texto,
                 description = antes,
@@ -222,7 +223,10 @@ internal fun PreguntaDelAnticipoPanel(
                 enLaVentana = calma.modifier,
                 actionButton = {
                     // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                    PrimaryButton(cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, enabled = calma.quieta && isOnline, fullWidth = true)
+                    PrimaryButton(
+                        cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, modifier = calma.delBoton,
+                        enabled = calma.quieta && isOnline, fullWidth = true,
+                    )
                 },
             ) {}
         }

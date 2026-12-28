@@ -261,7 +261,7 @@ class BotonesDeLaCitaPantallaTest {
         assertEnGrisYLuegoNo(seVa = GUARDANDO, quedan = confirmada)
     }
 
-    /** El dedo se queda puesto en la orilla de «Guardando…» y se levanta cuando ahí ya está «Marcar llegada», que lo espera en gris. En una sola fila: se recorren. */
+    /** El dedo se queda puesto en la orilla de «Guardando…» y se levanta cuando ahí ya está «Marcar llegada», encendido. En una sola fila: se recorren. */
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun `un dedo que se queda puesto no aprieta el boton que llego a su lugar`() {
@@ -273,13 +273,11 @@ class BotonesDeLaCitaPantallaTest {
         estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_500)
-        rule.onNodeWithText("Marcar llegada").assertIsNotEnabled() // el segundo empieza al levantarlo (hz:0e9fdf20:D4)
+        rule.onNodeWithText("Marcar llegada").assertIsEnabled()
         assertTrue("el dedo ya no queda sobre «Marcar llegada»", dedo in rule.onNodeWithText("Marcar llegada").fetchSemanticsNode().boundsInRoot)
         rule.onRoot().performTouchInput { up() }
 
         rule.waitForIdle()
-        rule.mainClock.advanceTimeBy(1_100)
-        rule.onNodeWithText("Marcar llegada").assertIsEnabled()
         verify(exactly = 0) { vm.runAction(any()) }
     }
 
