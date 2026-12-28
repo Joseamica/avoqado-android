@@ -93,6 +93,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
+import com.avoqado.pos.cashdrawer.data.model.horaQueSeEnsena
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -1002,8 +1003,10 @@ private fun OpenDrawerContent(
     onReimprimirRetiro: (CashDrawerEventEntity) -> Unit = {},
     reimprimiendoRetiro: Boolean = false,
 ) {
-    // En orden del más nuevo al más viejo, sin la apertura.
-    val displayEvents = remember(events) { events.filter { it.type != CashDrawerEventType.OPEN.name }.reversed() }
+    // En orden del más nuevo al más viejo por la hora que enseña cada renglón (hz:ddb06eb6:D2), sin la apertura.
+    val displayEvents = remember(events) {
+        events.filter { it.type != CashDrawerEventType.OPEN.name }.reversed().sortedByDescending { it.horaQueSeEnsena }
+    }
 
     // hz:14c40593:D16: sólo existen las filas que caben. Con todas en una columna, miles de ventas congelaban la tableta.
     LazyColumn(
@@ -1299,11 +1302,8 @@ private fun EventRow(
     onReimprimir: (() -> Unit)? = null,
     reimprimiendo: Boolean = false,
 ) {
-    val timeText = remember(event.createdAt) {
-        java.time.Instant.ofEpochMilli(event.createdAt)
-            .let { com.avoqado.pos.core.util.VenueTimeZone.at(it) }
-            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale("es", "MX")))
-    }
+    // Con el día si se cobró otro día que el que subió, igual que «Llegó después».
+    val timeText = remember(event.horaQueSeEnsena, event.createdAt) { LlegoDespues.horaDelCobro(event.horaQueSeEnsena, event.createdAt) }
 
     val (label, color, sign) = when (event.type) {
         CashDrawerEventType.CASH_SALE.name -> Triple("Venta en efectivo", Success, "+")

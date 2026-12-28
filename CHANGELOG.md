@@ -3,15 +3,24 @@
 ## [Unreleased]
 
 ### Fixed
-- **Más › Caja ya no dice «No hay caja abierta» mientras pregunta (ANDROID y WINDOWS, hz:ddb06eb6:D3).** Si la caja la abrió otro aparato y el internet
-  iba lento, ofrecía «Abrir caja» hasta tener la respuesta del SERVIDOR y todo el historial. Ahora dice «Cargando la caja…» y la enseña en cuanto
-  sabe de ella; si en 5 s no hay respuesta, o no hay conexión, se puede abrir como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
+  lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
+  Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
+  el motivo o se movió el botón al esconder el teclado. Y «Cancelar», «Reagendar» y la ✕ abren o cierran una sola pantalla: antes se encimaban varias y a veces la caja quedaba en blanco. iOS: ficha
+  en `docs/proyectos/ios-por-hacer.md`.
+- **Una cita de un servicio sin duración propia dura lo que dicen los Ajustes (ANDROID y WINDOWS, hz:c4dc4b15:D3 y D4).** «Crear cita» la apartaba
+  de 60 minutos aunque «Duración predeterminada» dijera otra cosa. Ahora se ve y se guarda con la de los Ajustes. Se toma al elegir el servicio: si el
+  dueño la cambia con la cita abierta, se elige otra vez el servicio. Con mala conexión, la pantalla ya no se congela mientras baja la lista de
+  productos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Editar clase» ya guarda cuando quitas al personal o borras las notas (ANDROID y WINDOWS, hz:01434b10:D1).** Al elegir «Cualquiera» o vaciar «Notas
   internas» decía «¡Clase actualizada!», pero al volver a abrir seguían los de antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
   las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
   el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo
   esperado y los totales siguen ocultos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Más › Caja ya no dice «No hay caja abierta» mientras pregunta (ANDROID y WINDOWS, hz:ddb06eb6:D3).** Si la caja la abrió otro aparato y el internet
+  iba lento, ofrecía «Abrir caja» hasta tener la respuesta del SERVIDOR y todo el historial. Ahora dice «Cargando la caja…» y la enseña en cuanto
+  sabe de ella; si en 5 s no hay respuesta, o no hay conexión, se puede abrir como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
   si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
   tableta se cerraba sin leerse. Ahora no hace caso a ningún toque hasta que pasa un segundo quieta, y ya no se cierra tocando afuera. Tampoco
@@ -19,6 +28,10 @@
   que otra persona sí llegó: «Sí, llegó» también espera un segundo. Ni
   cancela la clase; y sólo hay una pregunta abierta a la vez. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **En una clase, picar de más en «Agregar asistente» o «Editar» ya no elige nada solo (ANDROID y WINDOWS, hz:01434b10:D2).** La hoja salía debajo del
+  dedo y esos toques apagaban «Usar su paquete», subían «Lugares» o cerraban la hoja; en «Editar» guardaban y cerraban sin cambios. Ahora se abren
+  cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, «Usar su paquete» y «Lugares» cuentan desde el primer toque.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
@@ -36,6 +49,12 @@
   persona con su PIN, lo que falta no se hace a su nombre: dice «Mesa 5: Entró otra persona antes de este cambio: no se hizo.». Los avisos rojos y
   grises de toda la app ya no se van mientras está en segundo plano o minimizada: al volver los alcanzas a leer. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Caja: la venta en efectivo cobrada sin internet conserva su hora en «Movimientos» (ANDROID y WINDOWS, hz:ddb06eb6:D2).** Al volver la red, el
+  renglón cambiaba a la hora en que subió y varias ventas quedaban todas con la misma. Ahora cada una sigue con la hora en que se cobró y en su orden,
+  también tras cerrar y abrir la app; si se cobró otro día, dice el día («26 dic, 23:50»). Si no se sabe la hora, sale la de llegada, como antes. El
+  corte y el efectivo esperado no cambian. Tras un «Reintentar» dice la hora del primer intento, y la forma de pago que abre el cajón y la mesa cobrada
+  sin internet dicen la misma antes y después de subir. Las ventas de otros aparatos necesitan el SERVIDOR que ya manda `horaDelCobro`; con uno anterior
+  salen con la de llegada, como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ya se puede alargar o acortar una sola cita al reagendar (ANDROID y WINDOWS, hz:4088e050:D3).** En un negocio que agenda por profesionista el
   «Fin» salía apagado. Ahora se elige, el SERVIDOR revisa que la profesionista esté libre y el precio no cambia. Necesita el SERVIDOR que ya
   recibe la duración: con uno anterior, la cita conserva la suya. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -46,8 +65,15 @@
 - **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
   «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. Al vender una tarjeta de regalo se cierra con la X,
   como hoy. iOS: no aplica (es una tecla de la PC).
-- **«Usar puntos» avisa cuando la venta sólo lleva «Otro importe» (ANDROID y WINDOWS, hz:f240839f:D12).** Dejaba tocar «Continuar» y contestaba un error
-  en rojo. Ahora dice «Agrega productos para usar los puntos.» y, con un producto en la venta, se puede. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una venta con sólo «Otro importe» ya se puede dejar en «Pagar después» y usar puntos (ANDROID y WINDOWS, hz:f240839f:D14 y D12).** Contestaba en rojo
+  «No hay productos válidos para crear la orden»; el freno era de la app, el SERVIDOR siempre aceptó esa cuenta. Un importe tan grande que no cabe en la
+  caja no se deja: lo dice. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cobrar» ya no pone la cuenta de una mesa que se quedó a medio cobrar (ANDROID y WINDOWS, hz:f240839f:D14).** Al tocar «Venta nueva» antes de que
+  la mesa se liberara, «Cobrar» enseñaba «Cuenta Mesa N», muchas veces ya pagada, y vaciaba la venta que hubiera ahí. Se podía cobrar otra vez, guardar o
+  dejar para después. Ahora la mesa regresa a «Mesas» y ahí se lee su saldo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Pagar después»: si se perdió la respuesta, ya no se confirma a nombre de otro cliente (ANDROID y WINDOWS, hz:f240839f:D14).** Al cambiar de cliente y
+  reintentar decía «enviada», pero la cuenta estaba a nombre del primero. Ahora dice de quién es y su folio. Lo compara el
+  SERVIDOR (`otherCustomer`), también si rechazó el reenvío; con uno anterior sigue como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,
   «¿Por qué lo rechazas?» y las comandas recientes son otra ventana, y lo que se tocaba ahí no llegaba al reloj del bloqueo: salía el PIN con la persona
   usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. En la tableta también cuentan las letras del teclado de la pantalla,
