@@ -198,13 +198,16 @@ fun ReservationDetailScreen(
                 else -> {
                     val r = state.reservation!!
                     // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
+                    val hastaArriba = rememberScrollState()
+                    // Quien recibió el anticipo está viendo el final de la ficha: que no se quede sin ver «No sabemos si se registró».
+                    LaunchedEffect(state.porRevisar != null) { if (state.porRevisar != null) hastaArriba.animateScrollTo(0) }
                     val toques = remember { mutableIntStateOf(0) }
                     val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques.intValue, alSalir = false)
                     Column(
                         Modifier
                             .cuenta(toques)
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(hastaArriba)
                             .widthIn(max = 880.dp)
                             .align(Alignment.TopCenter)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -212,6 +215,7 @@ fun ReservationDetailScreen(
                     ) {
                         Text(r.displayName, style = MaterialTheme.typography.headlineSmall)
                         ReservationStatusBadge(r.status)
+                        AvisoDeRevisar(state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), onRevisar = viewModel::revisarSiSeRegistro)
                         // D4: quedó «Llegó» por una corrección; lo que falte, en ámbar con «Marcar resuelto».
                         r.noShowCorrection?.let { c -> UndoNoShowTexts.correctedNote(c, c.createdAt?.let { formatter.formatTime(it) }) }?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -245,7 +249,7 @@ fun ReservationDetailScreen(
                                 }
                             }
                         }
-                        PreguntaDelAnticipoPanel(
+                        if (state.porRevisar == null) PreguntaDelAnticipoPanel(
                             state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), formatter, hayDedo, porConfirmar, ::sinVentanas, cosa = viewModel.cosa,
                             conMesas = viewModel.conMesas,
                             onDecidir = viewModel::decidirDeposito,
@@ -319,7 +323,6 @@ fun ReservationDetailScreen(
                             onPedir = viewModel::pedirAnticipo,
                             onRecibir = viewModel::recibirAnticipo,
                             onDevolver = viewModel::devolverEnLaCaja,
-                            onRevisar = viewModel::revisarSiSeRegistro,
                             onMandar = viewModel::mandarLiga,
                             onQuitar = viewModel::quitarAnticipo,
                             onCopiada = viewModel::ligaCopiada,

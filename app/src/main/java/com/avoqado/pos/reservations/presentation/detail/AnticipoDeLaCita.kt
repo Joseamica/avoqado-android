@@ -79,6 +79,20 @@ internal fun importeDelAnticipo(tecleado: String, pide: AnticipoPorPedir): Strin
 }
 
 /**
+ * hz:0e9fdf20:D24. Recibir o devolver se quedó sin respuesta. Va hasta arriba y en lugar de la pregunta que ya contestó: abajo, junto a su
+ * anticipo, quedaba medio tapado (28-dic, en la tableta). Un toque de más no estorba: repite el mismo, con su llave.
+ */
+@Composable
+fun AvisoDeRevisar(state: ReservationDetailUiState, isOnline: Boolean, ocupada: Boolean, onRevisar: () -> Unit) {
+    val accion = state.porRevisar?.first ?: return
+    PendingPanel(ReservationRepository.sinSaberSiSeGuardo(accion), lines = emptyList()) {
+        OutlinedButton(onClick = onRevisar, enabled = isOnline && !ocupada && state.pendingAction == null, shape = RoundedCornerShape(50)) {
+            Text(if (state.pendingAction == accion) "Revisando…" else "Revisar")
+        }
+    }
+}
+
+/**
  * Lo que pagó o le falta pagar. hz:0e9fdf20:D23: desde aquí el personal pide el anticipo, manda o copia su liga y lo quita, con los
  * mismos textos que el panel. hz:0e9fdf20:D24: y aquí mismo lo recibe o lo devuelve, en efectivo o por transferencia. Todo necesita internet, menos copiar una liga que ya se ve. [seOfrece]: ver [ReservationDetailViewModel.ofreceAnticipo].
  */
@@ -102,8 +116,6 @@ internal fun AnticipoDeLaCita(
     /** Con el `depositRequestedAt` del que está pintado. */
     onRecibir: (amount: String, paidWith: String, pedidoEl: String?) -> Unit,
     onDevolver: (contesta: Boolean) -> Unit,
-    /** Repite el toque que se quedó sin respuesta. */
-    onRevisar: () -> Unit,
     /** Los dos, con el `depositRequestedAt` del que está pintado. */
     onMandar: (pedidoEl: String?) -> Unit,
     onQuitar: (pedidoEl: String?) -> Unit,
@@ -132,14 +144,6 @@ internal fun AnticipoDeLaCita(
 
     Column(Modifier.cuenta(toques)) {
         InfoSection(if (r.depositAmount == null) "Anticipo" else r.palabraConMayuscula) {
-            // Un toque sin respuesta va aquí, junto a sus botones en gris, y no en un aviso que se quita solo.
-            state.porRevisar?.let { (accion, _) ->
-                PendingPanel(ReservationRepository.sinSaberSiSeGuardo(accion), lines = emptyList()) {
-                    OutlinedButton(onClick = onRevisar, enabled = quieto && isOnline && !ocupada, shape = RoundedCornerShape(50)) {
-                        Text(if (state.pendingAction == accion) "Revisando…" else "Revisar")
-                    }
-                }
-            }
             if (seOfrece) {
                 OutlinedButton(
                     onClick = { abrir(VentanaDelAnticipo.PEDIR) },

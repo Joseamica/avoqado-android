@@ -5,6 +5,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -22,8 +23,12 @@ import androidx.compose.ui.test.performTouchInput
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.AnticipoEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
@@ -38,6 +43,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,6 +117,29 @@ class AnticipoDeLaCitaPantallaTest {
         enLaVentana("Pedir anticipo de \$100.00").performClick()
         verify(exactly = 1) { vm.pedirAnticipo("100", true) }
         rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun `D24 devolver sin respuesta - lo dice hasta arriba, en lugar de la pregunta que ya contesto`() {
+        val dejado = cita.copy(
+            status = ReservationStatus.CANCELLED, depositAmount = "300", depositStatus = DepositStatus.PAID, depositPaidWith = "CASH",
+            depositDecision = DecisionDelDeposito(options = listOf("KEEP")), depositRequestable = null,
+            depositAtRegister = AnticipoEnLaCaja("CASH", "Lupita", "2026-04-28T16:02:00.000Z", canPayBack = true),
+        )
+        pintar(dejado)
+        rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertIsDisplayed()
+
+        val devolver = ReservationRepository.ActionPayload.DevolverEnLaCaja(ReservationApi.EnLaCaja("CASH", "srv-1"), false, "")
+        estado.update { it.copy(porRevisar = ReservationAction.DEPOSIT_PAY_BACK to devolver) }
+        rule.waitForIdle()
+        rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertDoesNotExist()
+        val aviso = rule.onNodeWithText("No sabemos si se registró. No entregues nada todavía: toca «Revisar».").assertIsDisplayed()
+        assertTrue(aviso.getUnclippedBoundsInRoot().bottom < rule.onNodeWithText("Fecha").getUnclippedBoundsInRoot().top)
+        boton("Revisar").performClick()
+        verify(exactly = 1) { vm.revisarSiSeRegistro() }
+
+        enLinea.value = false
+        rule.waitForIdle()
+        boton("Revisar").assertIsNotEnabled()
     }
 
     @Test fun `un importe que no se puede no deja pedir`() {
