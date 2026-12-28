@@ -199,6 +199,9 @@ class AuthRepository @Inject constructor(
             return LoginResult.Error("No tienes acceso a ninguna sucursal.")
         }
 
+        // hz:45c542ef:D4: si la caja le guardaba otra sesión (le faltaba algo por subir), ésta la reemplaza: se cierra también en el SERVIDOR.
+        val anterior = secureStorage.sesionesGuardadas.firstOrNull { it.staffId == user.id }?.refresh
+
         // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
         var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
@@ -234,6 +237,7 @@ class AuthRepository @Inject constructor(
             return LoginResult.Error(NO_SE_GUARDO_LA_ENTRADA)
         }
 
+        anterior?.let { alcanceDeLaRed.launch { avisarCierreAlServidor(it) } }
         Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
 
         return LoginResult.Success(
@@ -451,7 +455,9 @@ class AuthRepository @Inject constructor(
         venueId: String, pin: String, quien: com.avoqado.pos.auth.data.model.UserData?, pinVersion: String?, credencial: String?, epoca: Long,
     ) {
         if (memoria == null || quien == null || pinVersion == null || credencial == null) return
-        withContext(Dispatchers.IO) { memoria.recordarAcceso(venueId, pin, quien, pinVersion, credencial, epoca) }
+        val recordar = { memoria.recordarAcceso(venueId, pin, quien, pinVersion, credencial, epoca) }
+        // El almacén cifrado puede tropezar una vez. Si tampoco a la segunda, entra igual: sin internet se le dirá que la caja no conoce su PIN.
+        withContext(Dispatchers.IO) { recordar() || recordar() }
     }
 
     /** La del aparato ANTES de preguntar: si mientras tanto se cierra su sesión, lo que llegue ya no se recuerda. */

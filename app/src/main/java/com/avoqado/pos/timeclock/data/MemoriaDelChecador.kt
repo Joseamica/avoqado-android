@@ -123,12 +123,12 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
 
     // MARK: - Entrar sin internet
 
-    /** Alguien acaba de entrar, o de destapar la caja, con su PIN y el SERVIDOR dijo que sí. */
-    fun recordarAcceso(venueId: String, pin: String, quien: UserData, pinVersion: String, credencial: String, epoca: Long) = seguro(Unit) {
+    /** Alguien acaba de entrar, o de destapar la caja, con su PIN y el SERVIDOR dijo que sí. `false` = no se pudo guardar. */
+    fun recordarAcceso(venueId: String, pin: String, quien: UserData, pinVersion: String, credencial: String, epoca: Long): Boolean = seguro(false) {
         synchronized(candado) {
             val r = leer(venueId)
             val otros = r.accesos.filterValues { it.quien.id != quien.id && vigente(it.vistoEn) }
-            escribir(epoca, venueId, r.copy(accesos = otros + (r.llaveDe(pin) to AccesoRecordado(quien, pinVersion, credencial, ahora()))))
+            guardar(epoca, venueId, r.copy(accesos = otros + (r.llaveDe(pin) to AccesoRecordado(quien, pinVersion, credencial, ahora()))))
         }
     }
 
@@ -176,8 +176,11 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     }
 
     private fun escribir(epoca: Long, venueId: String, r: Recuerdos) {
-        almacen.escribirEnEpoca(epoca, LlavesDactilares.checador(venueId), json.encodeToString(r))
+        guardar(epoca, venueId, r)
     }
+
+    private fun guardar(epoca: Long, venueId: String, r: Recuerdos): Boolean =
+        almacen.escribirEnEpoca(epoca, LlavesDactilares.checador(venueId), json.encodeToString(r))
 
     private inline fun <T> seguro(siFalla: T, bloque: () -> T): T = try {
         bloque()

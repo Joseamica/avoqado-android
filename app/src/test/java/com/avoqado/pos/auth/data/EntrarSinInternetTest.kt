@@ -35,7 +35,8 @@ import retrofit2.Retrofit
  */
 class EntrarSinInternetTest : CajaConVariasSesiones() {
     private var reloj = 1_000_000_000_000L
-    private val memoria = MemoriaDelChecador(AlmacenEnMemoria()).apply { ahora = { reloj } }
+    private val almacenCifrado = AlmacenEnMemoria()
+    private val memoria = MemoriaDelChecador(almacenCifrado).apply { ahora = { reloj } }
     private lateinit var repo: AuthRepository
 
     @Before fun armar() {
@@ -126,8 +127,21 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468", conservar = true)))
         assertEquals("Antes de instalarla", listOf("staff-beto"), memoria.accesos("v1").map { it.quien.id })
         fallaElDisco = false
+        almacenCifrado.tropiezos = 1   // el almacén cifrado falla una vez
         assertEquals(RespuestaDelServidor.Entro("carla"), repo.destaparPantalla("1357", puedeRelevo = true, conservar = true))
         assertEquals(setOf("staff-beto", "staff-carla"), memoria.accesos("v1").map { it.quien.id }.toSet())
+    }
+
+    /** Ana dejó algo por subir, Beto cerró la sesión de la caja y Ana regresa con su correo: su sesión de antes ya no la usa nadie. */
+    @Test fun `con correo vuelve quien tenia una sesion guardada - la de antes se cierra tambien en el SERVIDOR`() = runBlocking {
+        assertTrue(repo.switchUser("2468", conservar = true) is SwitchUserResult.Success)
+        almacen.clearSession()
+        assertEquals(listOf("staff-ana"), almacen.sesionesGuardadas.map { it.staffId })
+        assertTrue(repo.loginWithEmail("ana@x.com", "secreta") is LoginResult.Success)
+        assertTrue(almacen.sesionesGuardadas.isEmpty())
+        repeat(100) { if (servidor.cierres.isEmpty()) Thread.sleep(50) }
+        assertEquals(listOf("ana"), servidor.cierres.toList())
+        assertEquals("La nueva sigue viva", 200, pedir("/ana-cobro"))
     }
 
     @Test fun `con su propio PIN no cambia nada`() = runBlocking {

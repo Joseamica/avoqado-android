@@ -111,10 +111,12 @@ class PendingWasteViewModelTest {
     fun `P1 la de quien ya no tiene su sesion en esta caja dice que hacer, y se puede descartar`() = runTest {
         cola.encolar(fila(folio = "a", staffId = YO, creadaEn = 1))
         cola.encolar(fila(folio = "b", staffId = "otra-persona", creadaEn = 2))
+        cola.encolar(fila(folio = "c", staffId = "otra-persona", creadaEn = 3, estado = EstadoMerma.PLAN_BLOCKED))
 
         val gerente = vmDe(esGerente = true).apply { cargar() }
 
-        assertEquals(listOf(TextosMerma.EN_ESPERA, TextosMerma.ESPERA_A_QUIEN_LA_CAPTURO), gerente.filas.value.map { it.explicacion })
+        val espera = TextosMerma.ESPERA_A_QUIEN_LA_CAPTURO
+        assertEquals("Aunque vuelva el plan", listOf(TextosMerma.EN_ESPERA, espera, espera), gerente.filas.value.map { it.explicacion })
         assertTrue(gerente.filas.value.last().sePuedeDescartar)
     }
 

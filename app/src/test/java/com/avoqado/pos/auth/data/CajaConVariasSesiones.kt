@@ -111,6 +111,7 @@ abstract class CajaConVariasSesiones {
                     deQuienEsElRefresh.remove(Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1])?.let { seUso(it); cierres += it }
                     MockResponse().setBody("{}")
                 }
+                ruta.endsWith("/auth/login") -> conSuCorreo(Regex(""""email":"([^@]+)@""").find(cuerpo)!!.groupValues[1])
                 quien == null -> no(401, """{"error":"Unauthorized","message":"Token has expired"}""")
                 "\"pin\":" in cuerpo && (ruta.endsWith("/auth/switch-user") || ruta.endsWith("/auth/screen-unlock")) -> conSuPin(ruta, quien, cuerpo)
                 ruta.endsWith("/auth/switch-user") -> {
@@ -134,6 +135,12 @@ abstract class CajaConVariasSesiones {
             val (a, r) = abrir(entra)
             val user = NetworkModule.provideJson().encodeToString(UserData.serializer(), persona(entra))
             return MockResponse().setBody("""{"result":"SWITCHED","success":true,"accessToken":"$a","refreshToken":"$r","user":$user,$comun}""")
+        }
+
+        private fun conSuCorreo(entra: String): MockResponse {
+            val (a, r) = abrir(entra)
+            val user = NetworkModule.provideJson().encodeToString(UserData.serializer(), persona(entra))
+            return MockResponse().setBody("""{"success":true,"accessToken":"$a","refreshToken":"$r","user":$user}""")
         }
 
         private fun no(codigo: Int, cuerpo: String) = MockResponse().setResponseCode(codigo).setBody(cuerpo)

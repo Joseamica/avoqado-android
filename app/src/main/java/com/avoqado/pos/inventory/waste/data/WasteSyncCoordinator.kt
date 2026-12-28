@@ -182,17 +182,17 @@ class WasteSyncCoordinator @Inject constructor(
         (listOf(secureStorage.userId) + secureStorage.sesionesGuardadas.map { it.staffId }).distinct().forEach { drenar(it) }
     }
 
-    /** hz:45c542ef:D4: ¿todavía va a salir sola alguna merma de [staffId]? La que espera el plan o a una persona no cuenta. */
+    /** hz:45c542ef:D4: ¿todavía va a salir sola alguna merma de [staffId]? También la que espera el plan; la que espera a una persona, no. */
     suspend fun faltaSubirDe(staffId: String): Boolean =
-        dao.todas().any { it.staffId == staffId && (it.estado == EstadoMerma.PENDING || it.estado == EstadoMerma.SENDING) }
+        dao.todas().any { it.staffId == staffId && it.estado in listOf(EstadoMerma.PENDING, EstadoMerma.SENDING, EstadoMerma.PLAN_BLOCKED) }
 
     /**
      * Al cerrar sesión o cambiar de usuario: intenta subir lo PROPIO de [staffId], con un plazo.
      * 🔴 El plazo NO retiene el cierre: lo que no alcance se queda, con su dueño, y sube cuando esa
-     * persona vuelva a entrar en este aparato.
+     * persona vuelva a entrar en este aparato. Quien no debe nada no espera a que termine de subir la de otra persona.
      */
     suspend fun vaciarAntesDeCerrarSesion(staffId: String?, plazoMs: Long = PLAZO_AL_CERRAR_SESION) {
-        if (staffId.isNullOrBlank()) return
+        if (staffId.isNullOrBlank() || !faltaSubirDe(staffId)) return
         withTimeoutOrNull(plazoMs) { candado.withLock { drenar(staffId) } }
     }
 

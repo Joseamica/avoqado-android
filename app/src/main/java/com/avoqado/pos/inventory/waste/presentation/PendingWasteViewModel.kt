@@ -52,7 +52,7 @@ fun porSubir(filas: List<PendingWasteEntity>): Int =
  */
 fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_SIEMPRE, conSesion: Boolean = true): String = when (fila.estado) {
     EstadoMerma.SENDING -> TextosMerma.SUBIENDO
-    EstadoMerma.PLAN_BLOCKED -> TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, plan)
+    EstadoMerma.PLAN_BLOCKED -> if (conSesion) TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, plan) else TextosMerma.ESPERA_A_QUIEN_LA_CAPTURO
     EstadoMerma.VOIDED -> TextosMerma.ESTADO_DESCARTADA
     EstadoMerma.APPLIED -> TextosMerma.ESTADO_APLICADA
     EstadoMerma.NEEDS_REVIEW -> when (fila.ultimoCodigo) {

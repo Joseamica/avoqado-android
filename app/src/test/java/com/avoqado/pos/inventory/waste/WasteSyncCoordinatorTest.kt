@@ -348,6 +348,7 @@ class WasteSyncCoordinatorTest {
 
         motor.drenarAhora()
         assertEquals(EstadoMerma.PLAN_BLOCKED, cola.todas().single().estado)
+        assertTrue("Va a salir sola: la caja le conserva su sesión (hz:45c542ef:D4)", motor.faltaSubirDe(YO))
 
         transporte.respuesta = { CREADO }
         testScheduler.advanceTimeBy(3_600_000)
@@ -605,6 +606,20 @@ class WasteSyncCoordinatorTest {
         assertEquals(YO, f.staffId)
         assertEquals(FOLIO, f.idempotencyKey)
         assertEquals(0, f.intentos)
+    }
+
+    /** hz:45c542ef:D4: al volver la red sube primero la merma de quien ya se fue; quien está y no debe nada no la espera para cambiar de persona. */
+    @Test
+    fun `quien sale sin merma no espera a que termine de subir la de otra persona`() = runTest {
+        cola.encolar(fila())
+        val motor = motor(TransporteFalso(retrasoMs = 60_000))
+        val subiendo = async { motor.drenarAhora() }
+        runCurrent()
+
+        motor.vaciarAntesDeCerrarSesion(staffId = "otra-persona")
+
+        assertEquals(0L, currentTime)
+        subiendo.cancel()
     }
 
     // MARK: - Arranque
