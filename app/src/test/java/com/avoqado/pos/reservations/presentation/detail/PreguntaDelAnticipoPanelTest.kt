@@ -108,7 +108,11 @@ class PreguntaDelAnticipoPanelTest {
 
     private val titulo = "Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?"
     private fun boton(texto: String): SemanticsNodeInteraction = rule.onNode(hasText(texto) and hasClickAction())
-    private fun cerrarLaVentana() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+    private fun cerrarLaVentana() {
+        rule.ventanaQuieta() // la ✕ también espera
+        rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
     private val SI_LE_COBRARON_TODO = "Si ya le cobraron todo, pide a un gerente que conteste."
     /** La ventana sale un segundo en gris. */
     private fun enLaVentana(texto: String): SemanticsNodeInteraction {

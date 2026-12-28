@@ -141,6 +141,9 @@ fun ReservationDetailScreen(
     var marcandoQueNoVino by remember { mutableStateOf(false) }
     val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
     LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
+    val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
+    /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
+    fun sinVentanas() = !vaACobrar() && porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null
 
     val hayDedo = remember { mutableStateOf(false) }
 
@@ -161,7 +164,8 @@ fun ReservationDetailScreen(
                     onCheckIn = { viewModel.runAction(ReservationAction.CHECK_IN) },
                     onComplete = { viewModel.runAction(ReservationAction.COMPLETE) },
                     onNoShow = {
-                        if (r.depositDecision?.noShowOptions.isNullOrEmpty()) viewModel.runAction(ReservationAction.NO_SHOW) else marcandoQueNoVino = true
+                        if (r.depositDecision?.noShowOptions.isNullOrEmpty()) viewModel.runAction(ReservationAction.NO_SHOW)
+                        else if (sinVentanas()) marcandoQueNoVino = true
                     },
                     onReschedule = onReschedule,
                     onEdit = onEdit,
@@ -209,9 +213,10 @@ fun ReservationDetailScreen(
                                     cuenta.isTableOrder -> Text("Está en una mesa: cóbrala ${dondeSeCobra(true, viewModel.conMesas)}.", style = MaterialTheme.typography.bodySmall)
                                     else -> OutlinedButton(
                                         onClick = {
+                                            if (!sinVentanas()) return@OutlinedButton
                                             consultando = true
                                             scope.launch {
-                                                if (viewModel.sePuedeCobrar(cuenta) && porDeshacer == null) cobrando = cuenta.id to cuenta.amountDueCents
+                                                if (viewModel.sePuedeCobrar(cuenta)) cobrando = cuenta.id to cuenta.amountDueCents
                                                 consultando = false
                                             }
                                         },
@@ -227,7 +232,7 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), formatter, hayDedo, cosa = viewModel.cosa,
+                            state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), formatter, hayDedo, porConfirmar, ::sinVentanas, cosa = viewModel.cosa,
                             conMesas = viewModel.conMesas,
                             onDecidir = viewModel::decidirDeposito,
                             onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
@@ -255,7 +260,7 @@ fun ReservationDetailScreen(
                             SiLlegoButton(
                                 online = isOnline,
                                 busy = state.pendingAction == ReservationAction.UNDO_CHECK_IN,
-                                onClick = { if (!vaACobrar()) porDeshacer = r },
+                                onClick = { if (sinVentanas()) porDeshacer = r },
                                 texto = DESHACER_LLEGADA,
                                 ocupado = GUARDANDO,
                                 sinRed = ReservationRepository.mensajeSinRed(ReservationAction.UNDO_CHECK_IN),

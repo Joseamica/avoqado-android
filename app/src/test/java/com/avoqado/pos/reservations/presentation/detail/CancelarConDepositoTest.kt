@@ -365,6 +365,19 @@ class CancelarConDepositoTest {
         assertEquals(1, mandados.size)
     }
 
+    @Test fun `P1 en la hoja, picar una opcion sin parar tampoco confirma con el toque que se resbala`() {
+        hoja(pregunta)
+        repeat(9) {
+            boton(QUEDARSELOS).performClick()
+            rule.mainClock.advanceTimeBy(300)
+        }
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(listOf("KEEP"), mandados.map { it.deposit })
+    }
+
     /** Codex ventanas r2 #1: falló sin internet, pasó el segundo, y siguen picando junto al botón cuando la red vuelve. */
     @Test fun `P1 picar junto al boton ya quieto tambien vuelve a empezar la espera`() {
         hoja(seDevuelve) { Result.failure(ReservationApiException(409, "Esto cambió. Revisa la reserva.")) }
@@ -592,6 +605,7 @@ class CancelarConDepositoTest {
         botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
 
         botonDeLaVentana(QUEDARSELOS).performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         rule.waitForIdle()
         sinVentana()
@@ -632,6 +646,54 @@ class CancelarConDepositoTest {
         rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, any()) }
+    }
+
+    /** Codex ventanas r3 #1: elegir no renovaba la espera, y picar una opción sin parar dejaba el botón prendido. */
+    @Test fun `P1 picar una opcion sin parar tampoco confirma con el toque que se resbala`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
+        repeat(9) {
+            botonDeLaVentana(QUEDARSELOS).performClick()
+            rule.mainClock.advanceTimeBy(300)
+        }
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
+    }
+
+    /** Lo que hace el botón al tocarlo, para tocar dos sin que la pantalla se pinte en medio. */
+    private fun SemanticsNodeInteraction.alTocar() = fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+
+    /** Codex ventanas r3 #2: el botón mandaba lo que estaba elegido al pintarse. */
+    @Test fun `P1 se manda lo ultimo que eligio aunque la pantalla no se haya vuelto a pintar`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
+        botonDeLaVentana(DEVOLVER).performClick()
+        rule.ventanaQuieta()
+        val elegirOtra = botonDeLaVentana(QUEDARSELOS).alTocar()
+        val confirmarla = botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled().alTocar()
+        rule.runOnUiThread { elegirOtra(); confirmarla() }
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
+    }
+
+    /** Codex ventanas r3 #3: con dos dedos salían las dos, y al cerrar una la otra ya estaba lista debajo. */
+    @Test fun `P1 No vino y No se presento a la vez abren una sola ventana`() {
+        ficha(alNoVenir)
+        rule.ventanaQuieta()
+        val noVino = boton(NO_VINO.texto).alTocar()
+        val noSePresento = boton(NO_SE_PRESENTO).alTocar()
+        rule.runOnUiThread { noVino(); noSePresento() }
+        rule.waitForIdle()
+        rule.onAllNodes(isDialog()).assertCountEquals(1)
+        rule.ventanaQuieta()
+        rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        sinVentana()
     }
 
     /** Codex ventanas r2 #3: el toque se descartaba en silencio y se mandaba lo elegido antes. */
@@ -690,6 +752,7 @@ class CancelarConDepositoTest {
         nadaMarcado(2)
         botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
         botonDeLaVentana(QUEDARSELOS).performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         rule.waitForIdle()
         sinVentana()
@@ -710,6 +773,7 @@ class CancelarConDepositoTest {
         rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).assertIsNotEnabled()
         botonDeLaVentana(DEVOLVER).performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).performClick()
         rule.waitForIdle()
         sinVentana()

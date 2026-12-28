@@ -14,10 +14,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -29,9 +32,10 @@ private const val CALMA_MS = 1_000L
  *
  * Decide la hora del propio toque ([hasta]), nunca lo que ya se alcanzó a pintar: entre un toque y su cuadro cabía otro. [quieta] sólo pinta de gris.
  *
- * [hastaConfirmar] (hz:0e9fdf20:D4), para las que mueven dinero: confirmar sólo vale tras un segundo sin tocar otra cosa que una opción ([eligio]), también
- * si la ventana ya estaba quieta. Así no importa por qué se volvió a prender el botón (volvió el internet, falló, cambió lo que dice). Y pasado el
- * primer segundo ya no se descarta nada: una elección perdida mandaba la de antes. Sólo espera el botón ([delBoton]).
+ * [hastaConfirmar] (hz:0e9fdf20:D4), para las que mueven dinero: confirmar sólo vale tras un segundo sin tocar nada, también si la ventana ya estaba
+ * quieta. Así no importa por qué se volvió a prender el botón (volvió el internet, falló, cambió lo que dice). Elegir una opción también cuenta: picar
+ * una sin parar es la misma racha. Y pasado el primer segundo ya no se descarta nada: una elección perdida mandaba la de antes. Sólo espera el botón
+ * ([delBoton]), y otra vez si se mueve: al esconderse el teclado queda donde iba el dedo.
  */
 internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val hastaConfirmar: Boolean) {
     var quieta by mutableStateOf(false)
@@ -42,7 +46,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val h
     private var hasta by mutableLongStateOf(Long.MAX_VALUE)
     private var descarta by mutableStateOf(false)
     private val dedos = mutableSetOf<PointerId>() // entre las dos partes de una hoja: su cabecera y lo demás
-    private var fueElegir = false
+    private var donde by mutableStateOf<Offset?>(null)
 
     /** Para `enLaVentana` de [AvoqadoDialog], o para `enLaHoja` de [HojaQueEnvia]. */
     val modifier = Modifier.pointerInput(Unit) {
@@ -57,10 +61,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val h
     /** Con [hastaConfirmar], para el botón que confirma. */
     val delBoton = Modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.let { if (descarta) it.forEach { c -> c.consume() } } }
-    }
-
-    /** Al escoger una opción: ese toque no renueva la espera. */
-    fun eligio() { fueElegir = true }
+    }.onGloballyPositioned { it.positionInWindow().let { ahi -> if (ahi != donde) { donde = ahi; otraPregunta() } } }
 
     private fun oye(cambios: List<PointerInputChange>): Long {
         // En WINDOWS el ratón y la pantalla táctil traen cada uno su propia hora: ahí vale la de cuando llegó. También si Android cancela el toque:
@@ -68,7 +69,6 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val h
         val ahora = if (enEscritorio || cambios.any { it.isConsumed }) SystemClock.uptimeMillis() else cambios.maxOf { it.uptimeMillis }
         cambios.forEach { if (it.pressed) dedos += it.id else dedos -= it.id }
         if (cambios.any { it.pressed && !it.previousPressed }) {
-            fueElegir = false
             if (ahora < hasta || hastaConfirmar && dedos.size > 1) descarta = true
         }
         if (descarta && !(hastaConfirmar && abierta)) cambios.forEach { it.consume() }
@@ -77,8 +77,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val h
 
     private fun termina(cambios: List<PointerInputChange>, ahora: Long) {
         if (dedos.isNotEmpty() || cambios.none { it.previousPressed }) return
-        val renueva = if (hastaConfirmar) !fueElegir else descarta
-        if (renueva && hasta != Long.MAX_VALUE) hasta = ahora + CALMA_MS // si no ha empezado (falta que se levante el dedo de antes), éste no la empieza
+        if ((hastaConfirmar || descarta) && hasta != Long.MAX_VALUE) hasta = ahora + CALMA_MS // si no ha empezado (falta que se levante el dedo de antes), éste no la empieza
         descarta = false
     }
 
@@ -90,11 +89,11 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val h
 
     @Composable
     internal fun Vigila(loQueDice: Any?, dedoDeAntes: State<Boolean>) {
-        DisposableEffect(loQueDice) {
+        DisposableEffect(loQueDice, donde) {
             otraPregunta()
             onDispose {}
         }
-        LaunchedEffect(loQueDice) {
+        LaunchedEffect(loQueDice, donde) {
             snapshotFlow { dedoDeAntes.value }.first { !it }
             val salio = withFrameMillis { if (enEscritorio) SystemClock.uptimeMillis() else it }
             if (hasta == Long.MAX_VALUE) hasta = salio + CALMA_MS

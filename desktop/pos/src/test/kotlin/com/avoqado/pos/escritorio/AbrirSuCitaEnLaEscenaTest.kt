@@ -217,9 +217,10 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Cancelar")
         esperar("¿Qué hacemos con sus \$300.00?")
         toca("Confirmar cancelación")   // sin contestar está apagado: no sale nada
-        Thread.sleep(1_100) // la hoja sale un segundo en gris, con el reloj de la computadora
-        mainClock.advanceTimeBy(1_100)
+        fun unSegundo() { Thread.sleep(1_100); mainClock.advanceTimeBy(1_100) } // en gris al salir y tras cada toque, con el reloj de la computadora
+        unSegundo()
         toca("El negocio se los queda")
+        unSegundo()
         respuestas[SU_CITA] = cita.substringBefore(",\n                \"depositRequestedAt\"")
             .replace("CONFIRMED", "CANCELLED").replace("PAID", "FORFEITED") + "}"
         toca("Confirmar cancelación")

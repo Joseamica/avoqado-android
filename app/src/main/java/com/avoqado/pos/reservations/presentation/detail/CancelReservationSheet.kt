@@ -62,7 +62,7 @@ fun CancelReservationSheet(
         }
     }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
-    val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    fun dinero() = depositoAlCancelar(r?.depositDecision, elegido)
     // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
     val calma = rememberCalmaDeLaVentana(
         listOf(r, state.pendingAction, state.error), dedoDeAntes = remember { mutableStateOf(false) }, hastaConfirmar = true,
@@ -90,7 +90,7 @@ fun CancelReservationSheet(
                 Spacer(Modifier.padding(8.dp))
                 when {
                     r != null -> DepositoAlCancelar(
-                        r, elegido, onElegir = { elegido = it; calma.eligio() }, enabled = state.pendingAction == null && !yaNoSePuede && calma.abierta,
+                        r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede && calma.abierta,
                     )
                     state.isLoading -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
                     else -> {
@@ -126,14 +126,15 @@ fun CancelReservationSheet(
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
+                    val que = dinero() // al tocar y no al pintar: lo último que eligió
                     viewModel.runAction(
                         ReservationAction.CANCEL,
                         ReservationRepository.ActionPayload.Cancel(
-                            reason.takeIf { it.isNotBlank() }, dinero.deposit?.name, r?.startsAt.takeIf { dinero.deposit != null },
+                            reason.takeIf { it.isNotBlank() }, que.deposit?.name, r?.startsAt.takeIf { que.deposit != null },
                         ),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && calma.quieta,
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero().falta && !seMovio && calma.quieta,
                 modifier = calma.delBoton.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
