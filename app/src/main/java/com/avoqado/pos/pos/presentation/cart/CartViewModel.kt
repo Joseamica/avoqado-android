@@ -845,6 +845,8 @@ fun pagarDespuesGuardadaSinRed(cliente: String) = "Sin conexión: la cuenta de $
 fun pagarDespuesOtroImporte(cliente: String, registradoCents: Int, esperadoCents: Int) =
     "La cuenta de $cliente quedó por ${com.avoqado.pos.core.util.formatMoneyFromCents(registradoCents)}, " +
         "no por ${com.avoqado.pos.core.util.formatMoneyFromCents(esperadoCents)}. Revísala en el panel."
+fun pudoQuedarANombreDe(cliente: String) =
+    "Esta venta pudo quedar guardada a nombre de $cliente. Elige otra vez a $cliente y toca «Continuar»: no se repite."
 fun pagarDespuesACarritosGuardados(cliente: String) = "La venta de $cliente no se pudo dejar para después: quedó en Carritos guardados."
 const val YA_SE_DEJO_PARA_PAGAR_DESPUES = "Esta venta ya se dejó para pagar después."
 const val PAGAR_DESPUES_EN_CURSO = "Se está dejando esta venta para pagar después: espera a que termine."
@@ -5142,12 +5144,12 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** De quién era la cuenta que se mandó en línea y no contestó, por su llave. ponytail: en memoria; si la app muere, el carrito también. */
+    private val altaSinRespuestaDe = mutableMapOf<String?, SelectedCustomer>()
+
     private fun motivoParaNoDiferir(venta: CartState, customerId: String): String? = when {
         venta.isEmpty -> "No hay productos en el carrito"
         venta.items.any { it.brutoSinTope > Int.MAX_VALUE } || venta.items.sumOf { it.brutoSinTope } > Int.MAX_VALUE -> IMPORTE_MUY_GRANDE
-        // 🔴 hz:f240839f:D14 (Codex r2 #1): hasta la 2.25.87 «Guardar carrito» se podía llevar la cuenta de una mesa, a veces ya pagada.
-        // Restaurado aquí, se volvería otra deuda. Ya no se crean; esto es para los que quedaron guardados.
-        venta.items.any { it.type is CartItemType.CustomAmount && it.name.startsWith("Cuenta ") } -> IMPORTE_DE_UNA_MESA
         // D5 (Codex r4 #2): pagar después creaba OTRA cuenta y vaciaba la venta de vales con abono.
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.
@@ -5156,6 +5158,13 @@ class CartViewModel @Inject constructor(
         venta.items.any { it.areaTicketLineId != null } -> VALES_NO_PAGAR_DESPUES
         // Codex r2 (ajeno incluido): el cuerpo pierde el `packId` y el paquete nunca se entregaba al saldar.
         venta.items.any { it.type is CartItemType.CreditPack } -> PAQUETES_NO_PAGAR_DESPUES
+        // 🔴 hz:f240839f:D14 (Codex r2 #1): hasta la 2.25.87 «Guardar carrito» se podía llevar la cuenta de una mesa, a veces ya pagada.
+        // Restaurado aquí, se volvería otra deuda. Ya no se crean; esto es para los que quedaron guardados.
+        venta.items.any { it.type is CartItemType.CustomAmount && it.name.startsWith("Cuenta ") } -> IMPORTE_DE_UNA_MESA
+        // 🔴 hz:f240839f:D14 (Codex r3 #1): el intento anterior se quedó sin respuesta. El SERVIDOR contesta la cuenta que ya creó, a nombre
+        // de quien iba: con otro cliente se leía «enviada» y la debía el primero.
+        altaSinRespuestaDe[venta.llavePagarDespues]?.let { it.id != customerId } == true ->
+            pudoQuedarANombreDe(altaSinRespuestaDe.getValue(venta.llavePagarDespues).name)
         // hz:e0b12f00:D2: una cuenta que queda en $0 es una cortesía; sin permiso la autoriza un gerente con su PIN al COBRAR (una deuda
         // de $0 no tiene nada que diferir, y su reenvío sin red se registraría sin PIN).
         venta.descuentoDeCuentaRegala && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canCompOrders -> CORTESIA_NO_PAGAR_DESPUES
@@ -5378,6 +5387,9 @@ class CartViewModel @Inject constructor(
         marcarCreacionIncierta(s.venta.identidadDeVenta, llave)
         val d = cola.mandar(venueId, enLinea)
         if (d is DesenlacePagarDespues.Rechazada || d is DesenlacePagarDespues.SesionVencida) limpiarCreacionIncierta(llave)
+        if (d is DesenlacePagarDespues.SinRespuesta || d is DesenlacePagarDespues.Pendiente) altaSinRespuestaDe[llave] = s.cliente
+        // Un 403 llega antes de que el SERVIDOR busque la cuenta: no prueba que el intento anterior no la creó.
+        else if (d is DesenlacePagarDespues.Creada || (d is DesenlacePagarDespues.Rechazada && d.code != 403)) altaSinRespuestaDe.remove(llave)
         if (d !is DesenlacePagarDespues.Creada) {
             // No se creó (o, sin respuesta, no se sabe: riesgo aceptado de hoy). La copia vuelve a poderse restaurar.
             copia?.let { savedCartsRepository.soltarPagarDespues(it) }

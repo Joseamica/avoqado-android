@@ -1839,4 +1839,25 @@ class PagarDespuesCarritoTest {
         assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
         assertEquals("DESC10", vm.cartState.value.couponCode)
     }
+
+    /** 🔴 DINERO (Codex r3 #1): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contestaría la de Ana. */
+    @Test
+    fun `D14 tras perder la respuesta la cuenta no se manda a nombre de otra persona`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 10_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.applyOrderDiscount(com.avoqado.pos.pos.data.model.Discount(id = "coupon_c", name = "Diez (DESC10)", value = 10.0, couponCode = "DESC10"))
+        sinRed()
+        assertEquals(ResultadoPagarDespues.Error(PAGAR_DESPUES_CUPON_SIN_RED), vm.createPayLaterOrder("cli-1"))
+
+        responde(201, creada(90.0))
+        val mandados = enviados.size
+        vm.setSelectedCustomer("cli-2", "Bea")
+        assertEquals(ResultadoPagarDespues.Error(pudoQuedarANombreDe("Ana")), vm.createPayLaterOrder("cli-2"))
+        assertEquals("con Bea no sale nada", mandados, enviados.size)
+
+        vm.setSelectedCustomer("cli-1", "Ana")
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        assertTrue(vm.cartState.value.isEmpty)
+    }
 }
