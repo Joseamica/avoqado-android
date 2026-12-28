@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Caja: la venta en efectivo cobrada sin internet conserva su hora en «Movimientos» (ANDROID y WINDOWS, hz:ddb06eb6:D2).** Al volver la red, el
+  renglón cambiaba a la hora en que subió y varias ventas quedaban todas con la misma. Ahora cada una sigue con la hora en que se cobró y en su orden,
+  también tras cerrar y abrir la app; si se cobró otro día, dice el día («26 dic, 23:50»). Si no se sabe la hora, sale la de llegada, como antes. El
+  corte y el efectivo esperado no cambian. Necesita el SERVIDOR que ya manda `horaDelCobro`; con uno anterior se ve como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
   las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
   el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo

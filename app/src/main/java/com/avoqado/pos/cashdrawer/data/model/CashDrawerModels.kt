@@ -75,4 +75,13 @@ data class CashDrawerEventEntity(
      * o la escribió este aparato con la llave de su cobro. false = servidor viejo o fila de antes de la v25: se parea por importe.
      */
     @androidx.room.ColumnInfo(defaultValue = "0") val paymentKeyKnown: Boolean = false,
+    /**
+     * v30 (hz:ddb06eb6:D2) — a qué hora se cobró esta venta, según el SERVIDOR (`horaDelCobro`). Sólo para ENSEÑARLA y ordenar la lista
+     * ([horaQueSeEnsena]). null = no se sabe, o servidor viejo. 🔴 [createdAt] sigue siendo la hora de llegada: con ella deciden las reglas
+     * de dinero de la caja (qué movimientos se mudan, qué venta es la copia de cuál). No pongas ésta ahí.
+     */
+    val horaDelCobro: Long? = null,
 )
+
+/** La hora de un movimiento en pantalla: la del cobro si se sabe; si no, la que ya tenía. */
+internal val CashDrawerEventEntity.horaQueSeEnsena: Long get() = horaDelCobro ?: createdAt

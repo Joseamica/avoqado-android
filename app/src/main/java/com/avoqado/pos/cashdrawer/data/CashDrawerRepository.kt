@@ -2238,7 +2238,7 @@ class CashDrawerRepository @Inject constructor(
             // un campo presente (con llave o `null`) la cambia.
             val anterior = if (event.paymentKeyKnown) null else dao.getEvent(event.id)?.takeIf { it.paymentKeyKnown }
             dao.insertEvent(
-                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true) } ?: event,
+                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true, horaDelCobro = it.horaDelCobro) } ?: event,
             )
             event.id
         }
@@ -5277,6 +5277,7 @@ class CashDrawerRepository @Inject constructor(
             // DASHBOARD) = el SERVIDOR sabe de quién es; ausente (servidor viejo, pago que no pudo leer) = no se sabe: se parea por importe.
             paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             paymentKeyKnown = obj.containsKey(CAMPO_LLAVE_DEL_COBRO),
+            horaDelCobro = parseTimestampOrNull(obj["horaDelCobro"]?.jsonPrimitive?.contentOrNull),
         )
     }
 
