@@ -17,6 +17,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -116,6 +117,17 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468")))
         assertEquals("staff-ana", almacen.userId)
         assertEquals("staff-ana", almacen.selectedStaffIdForCurrentVenue)
+    }
+
+    /** Si la app muere en cuanto entró, al reabrir sin internet la caja ya la conoce: se recuerda antes de instalarla, no por detrás. */
+    @Test fun `P1 la caja ya conoce a quien entra por primera vez cuando aparece en la pantalla`() = runBlocking {
+        repo.alcanceDeLaRed = CoroutineScope(Job().apply { cancel() })   // lo que corre por detrás ya no alcanza a correr
+        fallaElDisco = true
+        assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468", conservar = true)))
+        assertEquals("Antes de instalarla", listOf("staff-beto"), memoria.accesos("v1").map { it.quien.id })
+        fallaElDisco = false
+        assertEquals(RespuestaDelServidor.Entro("carla"), repo.destaparPantalla("1357", puedeRelevo = true, conservar = true))
+        assertEquals(setOf("staff-beto", "staff-carla"), memoria.accesos("v1").map { it.quien.id }.toSet())
     }
 
     @Test fun `con su propio PIN no cambia nada`() = runBlocking {

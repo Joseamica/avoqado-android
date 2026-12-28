@@ -327,8 +327,8 @@ class AuthRepository @Inject constructor(
                 val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) {
                     apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision, conservar.takeIf { it }))
                 } ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
+                recordarAcceso(venueId, pin, response.user, response.pinVersion, response.credencialDeRelevo, epoca)
                 instalarRelevo(response, sello, derivado, conservar)
-                    .also { if (it is SwitchUserResult.Success) recordarAcceso(venueId, pin, response.user, response.pinVersion, response.credencialDeRelevo, epoca) }
             }
         } catch (e: retrofit2.HttpException) {
             if (e.code() >= 500) return sinRespuestaAlCambiar(pin, venueId, sello, huella, laCajitaSigue)
@@ -443,12 +443,15 @@ class AuthRepository @Inject constructor(
         return entro
     }
 
-    /** El SERVIDOR aceptó el PIN de [quien]: desde ahora puede entrar aquí sin internet. Va por detrás: calcular su PIN cuesta ~0.2 s en una D3. */
-    private fun recordarAcceso(
+    /**
+     * El SERVIDOR aceptó el PIN de [quien]: desde ahora puede entrar aquí sin internet. Se guarda antes de ponerla en la pantalla: si la app muere
+     * justo después, la caja ya la conoce. Cuesta ~0.2 s en una D3.
+     */
+    private suspend fun recordarAcceso(
         venueId: String, pin: String, quien: com.avoqado.pos.auth.data.model.UserData?, pinVersion: String?, credencial: String?, epoca: Long,
     ) {
         if (memoria == null || quien == null || pinVersion == null || credencial == null) return
-        alcanceDeLaRed.launch { memoria.recordarAcceso(venueId, pin, quien, pinVersion, credencial, epoca) }
+        withContext(Dispatchers.IO) { memoria.recordarAcceso(venueId, pin, quien, pinVersion, credencial, epoca) }
     }
 
     /** La del aparato ANTES de preguntar: si mientras tanto se cierra su sesión, lo que llegue ya no se recuerda. */
@@ -662,10 +665,12 @@ class AuthRepository @Inject constructor(
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
                         .also { recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca) }
-                    "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado, conservar)) {
-                        is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
-                            .also { recordarAcceso(venueId, pin, r.user, r.pinVersion, r.credencialDeRelevo, epoca) }
-                        is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                    "SWITCHED" -> {
+                        recordarAcceso(venueId, pin, r.user, r.pinVersion, r.credencialDeRelevo, epoca)
+                        when (val entro = instalarRelevo(r.comoLogin(), sello, derivado, conservar)) {
+                            is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
+                            is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                        }
                     }
                     else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
                 }
