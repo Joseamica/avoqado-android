@@ -84,7 +84,7 @@ internal fun importeDelAnticipo(tecleado: String, pide: AnticipoPorPedir): Strin
  */
 @Composable
 fun AvisoDeRevisar(state: ReservationDetailUiState, isOnline: Boolean, ocupada: Boolean, onRevisar: () -> Unit) {
-    val accion = state.porRevisar?.first ?: return
+    val accion = state.porRevisar?.accion ?: return
     PendingPanel(ReservationRepository.sinSaberSiSeGuardo(accion), lines = emptyList()) {
         OutlinedButton(onClick = onRevisar, enabled = isOnline && !ocupada && state.pendingAction == null, shape = RoundedCornerShape(50)) {
             Text(if (state.pendingAction == accion) "Revisando…" else "Revisar")

@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
 import com.avoqado.pos.cashdrawer.data.LlegoDespues
 import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.PaginasDeMas
@@ -110,6 +111,8 @@ class CashDrawerViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
     /** hz:45c542ef:D1: el dedo en «Autorizar retiro». Default para las pruebas que lo construyen a mano. */
     private val dedoAPin: DedoAPin? = null,
+    /** hz:0e9fdf20:D24. Default, como [dedoAPin]. */
+    private val anticipos: ToquesEnLaCaja? = null,
 ) : ViewModel() {
 
     /**
@@ -1332,6 +1335,9 @@ class CashDrawerViewModel @Inject constructor(
 
     /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */
     suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()
+
+    /** hz:0e9fdf20:D24, para la misma hoja: el esperado de aquí no trae lo que se quedó sin respuesta (Codex código r1 #3). */
+    val anticiposPorRevisar: List<String> get() = anticipos?.porRevisar(secureStorage.venueId).orEmpty()
 
     /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
     private suspend fun imprimirElCorte(

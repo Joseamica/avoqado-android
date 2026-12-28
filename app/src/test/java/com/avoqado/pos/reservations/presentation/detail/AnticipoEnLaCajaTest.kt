@@ -11,6 +11,8 @@ import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationApi.EnLaCaja
 import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
@@ -88,11 +90,18 @@ class AnticipoEnLaCajaTest {
     )
     private val movimiento = buildJsonObject { put("id", "e1"); put("sessionId", "srv-1") }
 
+    /** Lo que quedó escrito en el aparato, y si acepta escribir. */
+    private var disco: String? = null
+    private var discoAcepta = true
+    private fun alPrender() = ToquesEnLaCaja(disco) { discoAcepta.also { ok -> if (ok) disco = it } }
+    private var toques = alPrender()
+    private val entregale get() = toques.todos.value.singleOrNull { it.porEntregar }?.queSeLeEntrega
+
     /** La ficha con la ventana ya abierta. */
     private fun abrir(r: Reservation = cita, c: ReservationsCapability = todo, conVentana: Boolean = true): ReservationDetailViewModel {
         coEvery { api.get("r1", any(), any()) } returns Result.success(r)
         return ReservationDetailViewModel(
-            ReservationRepository(api, dao, red), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            ReservationRepository(api, dao, red, toques), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), caja,
         ).also { if (conVentana) it.alAbrirSuVentana() }
     }
@@ -158,11 +167,10 @@ class AnticipoEnLaCajaTest {
             api.payBackDeposit("r1", EnLaCaja("CASH", "srv-1"), false, "Para devolverle \$300.00 en efectivo a Ana (RES-ANA)", any())
         }
         coVerify(exactly = 1) { caja.guardarMovimientoDelServidor(movimiento) }
-        assertEquals("Entrégale \$300.00 en efectivo", vm.state.value.entregar)
+        assertEquals("Entrégale \$300.00 en efectivo", entregale)
         assertNull("la ventana lo dice; sin palomita encima", vm.state.value.justCompletedAction)
-        assertEquals("Devolución registrada", estadoDelAnticipo(vm.state.value.reservation!!))
-        vm.yaSeEntrego()
-        assertNull(vm.state.value.entregar)
+        assertEquals("Devolución registrada en la caja, en efectivo", estadoDelAnticipo(vm.state.value.reservation!!))
+        assertNull(vm.state.value.porRevisar)
     }
 
     @Test fun `P1 otra persona ya lo devolvio - no se entrega y dice quien`() {
@@ -174,7 +182,7 @@ class AnticipoEnLaCajaTest {
         }
         vm.devolverEnLaCaja(contesta = false)
         assertEquals(dice, vm.state.value.error)
-        assertNull(vm.state.value.entregar)
+        assertEquals(emptyList<ToqueEnLaCaja>(), toques.todos.value)
         assertNull(vm.state.value.porRevisar)
         coVerify(exactly = 0) { caja.guardarMovimientoDelServidor(any()) }
     }
@@ -186,19 +194,92 @@ class AnticipoEnLaCajaTest {
         coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
         coEvery { api.releer("r1") } returns Result.success(devuelta)
         vm.devolverEnLaCaja(contesta = false)
-        assertNull("la relectura ya dice «devuelto», pero pudo ser otra persona", vm.state.value.entregar)
-        assertEquals(ReservationAction.DEPOSIT_PAY_BACK, vm.state.value.porRevisar?.first)
+        assertNull("la relectura ya dice «devuelto», pero pudo ser otra persona", entregale)
+        assertEquals(ReservationAction.DEPOSIT_PAY_BACK, vm.state.value.porRevisar?.accion)
         assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_PAY_BACK).contains("No entregues nada todavía"))
 
         vm.revisarSiSeRegistro()
         assertNotNull("sigue sin saberse", vm.state.value.porRevisar)
         coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(devuelta) }
         vm.revisarSiSeRegistro()
-        assertEquals("Entrégale \$300.00 en efectivo", vm.state.value.entregar)
+        assertEquals("Entrégale \$300.00 en efectivo", entregale)
         assertNull(vm.state.value.porRevisar)
         assertEquals(3, llaves.size)
         assertEquals("los tres son el mismo toque", 1, llaves.toSet().size)
         assertNotNull(llaves.first())
+    }
+
+    /** Codex código r1 #1 y #2: la duda y el «Entrégale» vivían en la pantalla. */
+    @Test fun `P1 se cierra la ficha o se apaga la tableta - al volver sigue la duda, con su llave aunque hayan pasado horas`() {
+        val llaves = mutableListOf<String?>()
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.releer("r1") } returns Result.success(devuelta)
+        abrir(dejada).devolverEnLaCaja(contesta = false)
+        assertEquals("otra ficha de la misma cita", ReservationAction.DEPOSIT_PAY_BACK, abrir(devuelta).state.value.porRevisar?.accion)
+
+        toques = alPrender()
+        val vm = abrir(devuelta)
+        assertEquals(ReservationAction.DEPOSIT_PAY_BACK, vm.state.value.porRevisar?.accion)
+        assertEquals(
+            listOf("No sabemos si se registró la devolución del anticipo de Ana (RES-ANA): \$300.00 en efectivo. Abre su cita y toca «Revisar»."),
+            toques.porRevisar("v"),
+        )
+        assertEquals("otra sucursal", emptyList<String>(), toques.porRevisar("otra"))
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(devuelta) }
+        vm.revisarSiSeRegistro()
+        assertEquals(1, llaves.toSet().size)
+        assertEquals("Entrégale \$300.00 en efectivo", entregale)
+
+        toques = alPrender()
+        assertEquals("nadie tocó «Listo»: vuelve a salir", "Entrégale \$300.00 en efectivo", entregale)
+        toques.todos.value.single().llave.let { toques.quedo(it) { null }; toques.quedo(it) { t -> t.copy(porEntregar = true) } }
+        assertNull("una segunda respuesta no lo regresa", entregale)
+        assertEquals(emptyList<ToqueEnLaCaja>(), alPrender().todos.value)
+    }
+
+    @Test fun `P1 se apaga la tableta antes de que conteste - queda en duda`() {
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers {
+            assertEquals("ya estaba guardado antes de mandarlo", true, alPrender().todos.value.single().enDuda)
+            yaQuedo(devuelta)
+        }
+        abrir(dejada).devolverEnLaCaja(contesta = false)
+        coVerify(exactly = 1) { api.payBackDeposit("r1", any(), any(), any(), any()) }
+    }
+
+    @Test fun `P1 el aparato no lo puede guardar - no se manda`() {
+        val vm = abrir(dejada)
+        discoAcepta = false
+        vm.devolverEnLaCaja(contesta = false)
+        coVerify(exactly = 0) { api.payBackDeposit(any(), any(), any(), any(), any()) }
+        assertEquals(ReservationRepository.NO_SE_PUDO_GUARDAR_AQUI, vm.state.value.error)
+        assertNull(vm.state.value.porRevisar)
+    }
+
+    @Test fun `P1 en duda, nadie pone el PIN o no hay internet - la duda sigue, y no empieza otro toque`() {
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.releer("r1") } returns Result.success(dejada)
+        val vm = abrir(dejada)
+        vm.devolverEnLaCaja(contesta = false)
+        val llave = vm.state.value.porRevisar?.llave
+        for (falla in listOf(ReservationApiException(403, "Sin permiso"), ReservationApiException(429, "Espera"), java.net.ConnectException())) {
+            coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(falla)
+            vm.revisarSiSeRegistro()
+            assertEquals("$falla", llave, vm.state.value.porRevisar?.llave)
+        }
+        clearMocks(api, answers = false, childMocks = false)
+        vm.devolverEnLaCaja(contesta = false)
+        coVerify(exactly = 0) { api.payBackDeposit(any(), any(), any(), any(), any()) }
+    }
+
+    /** Codex código r1 #5: el DUEÑO le dejó reembolsar, no cancelar citas. */
+    @Test fun `quien reembolsa y no cancela lo devuelve, y no puede quedarselo`() {
+        val sinCancelar = todo.copy(canCancel = false)
+        for (estado in listOf(ReservationStatus.CANCELLED, ReservationStatus.NO_SHOW)) {
+            val r = dejada.copy(status = estado, depositDecision = DecisionDelDeposito(amount = "300", options = listOf("KEEP")))
+            assertEquals(listOf(DestinoDelDeposito.REFUND), destinosPosibles(r, sinCancelar))
+            assertTrue(puedeDecidir(r, sinCancelar))
+            assertFalse("lo pagado en línea, como siempre", puedeDecidir(r.copy(depositPaidWith = null, depositAtRegister = null), sinCancelar))
+        }
     }
 
     @Test fun `P1 recibir sin respuesta - no se le cobra otra vez, y Revisar dice como quedo`() {
@@ -207,7 +288,7 @@ class AnticipoEnLaCajaTest {
         coEvery { api.receiveDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
         coEvery { api.releer("r1") } returns Result.success(cita)
         vm.recibirAnticipo("300", "CASH", null)
-        assertEquals(ReservationAction.DEPOSIT_RECEIVE, vm.state.value.porRevisar?.first)
+        assertEquals(ReservationAction.DEPOSIT_RECEIVE, vm.state.value.porRevisar?.accion)
         assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_RECEIVE).contains("No le cobres otra vez"))
 
         val dice = "Ya dejó su anticipo: \$300 en efectivo, Beto Ruiz, 28/12 11:03. No le cobres otro."

@@ -15,7 +15,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +34,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.pos.presentation.checkout.palabraDelAnticipo
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
 import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -50,12 +54,36 @@ internal const val EFECTIVO = "CASH"
 internal fun comoLoDejo(paidWith: String?) = if (paidWith == EFECTIVO) "en efectivo" else "por transferencia"
 
 /** hz:0e9fdf20:D24 · lo que se le dice a quien lo entrega, ya registrado. */
-internal fun queSeLeEntrega(r: Reservation): String = montoDelAnticipo(r.depositAmount).let {
-    if (r.depositPaidWith == EFECTIVO) "Entrégale $it en efectivo" else "Ahora transfiérele $it"
+internal val ToqueEnLaCaja.queSeLeEntrega: String get() = if (paidWith == EFECTIVO) "Entrégale $cuanto en efectivo" else "Ahora transfiérele $cuanto"
+
+/**
+ * Desde la raíz de la app: ya quedó registrada la devolución y falta dársela. Sale en cualquier pantalla, y otra vez si la tableta se apagó,
+ * hasta que alguien toque «Listo» (Codex código r1 #2).
+ */
+@Composable
+internal fun EntregarLoDevuelto(toques: ToquesEnLaCaja, venueId: String?) {
+    val falta = toques.todos.collectAsState().value.find { it.porEntregar && it.venueId == venueId } ?: return
+    val yaSeEntrego = { toques.quedo(falta.llave) { null } }
+    key(falta.llave) {
+        val calma = rememberCalmaDeLaVentana(falta.llave, remember { mutableStateOf(false) }, hastaConfirmar = true)
+        AvoqadoDialog(
+            title = falta.queSeLeEntrega,
+            description = "Es el anticipo de ${falta.deQuien} y su devolución ya quedó registrada. Cuando se los des, toca «Listo».",
+            onDismiss = yaSeEntrego,
+            dismissOnClickOutside = false,
+            enLaVentana = calma.modifier,
+            actionButton = { PrimaryButton("Listo", onClick = yaSeEntrego, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true) },
+        ) {}
+    }
 }
 
 /** Lo dejó en la caja y desde aquí se le puede devolver. */
 internal val Reservation.seDevuelveAqui: Boolean get() = depositAtRegister?.canPayBack == true
+
+/** hz:0e9fdf20:D24: al cancelarla o marcar que no vino, lo de la caja no se decide todavía: se dice. Null, no dejó nada ahí. */
+internal val Reservation.loQueDejoAqui: String?
+    get() = if (depositPaidWith == null || !dineroSinDecidir) null
+        else "Dejó ${montoDelAnticipo(depositAmount)} ${comoLoDejo(depositPaidWith)}. Después eliges si se le devuelven."
 
 /** Ya pagó y nadie ha dicho qué se hace con eso. */
 internal val Reservation.dineroSinDecidir: Boolean
@@ -96,13 +124,21 @@ internal fun destinosPosibles(r: Reservation, c: ReservationsCapability): List<D
     } else {
         val deja = r.depositDecision?.options.orEmpty()
         // hz:0e9fdf20:D24: lo de la caja no lo devuelve esa ruta, así que el SERVIDOR no lo pone ahí: se devuelve desde esta ficha.
-        (if (r.seDevuelveAqui && deja.isNotEmpty()) deja + DestinoDelDeposito.REFUND.name else deja)
-            .destinos().filter { it != DestinoDelDeposito.SETTLED || c.canUpdate }
+        (if (r.seDevuelveAqui && deja.isNotEmpty()) deja + DestinoDelDeposito.REFUND.name else deja).destinos().filter {
+            when (it) {
+                DestinoDelDeposito.REFUND -> true
+                DestinoDelDeposito.KEEP -> c.canCancel || !r.seDevuelveAqui
+                DestinoDelDeposito.SETTLED -> c.canUpdate
+            }
+        }
     }
 
-/** En «No se presentó», devolverle o decir que sí vino piden además editar: sin eso sólo quedaría quedarse con el dinero. */
+/**
+ * En «No se presentó», devolverle o decir que sí vino piden además editar: sin eso sólo quedaría quedarse con el dinero. Lo de la caja lo
+ * devuelve quien puede reembolsar, aunque no cancele citas; a quien no, el SERVIDOR le pide el PIN de un gerente (Codex código r1 #5).
+ */
 internal fun puedeDecidir(r: Reservation, c: ReservationsCapability): Boolean =
-    c.canCancel && (c.canUpdate || r.status != ReservationStatus.NO_SHOW)
+    r.seDevuelveAqui || (c.canCancel && (c.canUpdate || r.status != ReservationStatus.NO_SHOW))
 
 /** hz:0e9fdf20:D4 · los renglones de «¿Qué hacemos con sus $300.00?». Nada marcado de antes: [elegido] lo guarda quien los pinta. */
 @Composable
@@ -179,11 +215,8 @@ private fun QueHacemosConSuDinero(
 /** Nada, «Se le devuelven $300.00 a su tarjeta.» o la pregunta. También la usa la clase. */
 @Composable
 internal fun DepositoAlCancelar(r: Reservation, elegido: DestinoDelDeposito?, onElegir: (DestinoDelDeposito) -> Unit, enabled: Boolean) {
-    if (r.depositPaidWith != null && r.dineroSinDecidir) {
-        Text(
-            "Dejó ${montoDelAnticipo(r.depositAmount)} ${comoLoDejo(r.depositPaidWith)}. Después eliges si se le devuelven.",
-            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.md),
-        )
+    r.loQueDejoAqui?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.md))
         return
     }
     val dinero = depositoAlCancelar(r.depositDecision, elegido)
@@ -232,7 +265,10 @@ internal fun NoSePresentoDialog(
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(formatter.cuando(r), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.padding(8.dp))
-            if (dinero().opciones.isNotEmpty()) {
+            val dejo = r.loQueDejoAqui
+            if (dejo != null) {
+                Text(dejo, style = MaterialTheme.typography.bodyMedium)
+            } else if (dinero().opciones.isNotEmpty()) {
                 QueHacemosConSuDinero(r, dinero().opciones, elegido, onElegir = { elegido = it }, enabled = isOnline && calma.abierta)
             } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
                 Text(

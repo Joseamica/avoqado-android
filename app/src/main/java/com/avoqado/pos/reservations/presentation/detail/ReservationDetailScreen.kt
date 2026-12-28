@@ -146,7 +146,7 @@ fun ReservationDetailScreen(
     val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     val ventanaDelAnticipo = remember { mutableStateOf<VentanaDelAnticipo?>(null) }
     /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
-    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null && state.entregar == null
+    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null
     fun sinVentanas() = sinPreguntas() && !vaACobrar() && estaEncima()
 
     // hz:0e9fdf20:D23: se creó con «Pedir anticipo» prendido. Si no se le puede pedir, la ficha dice por qué junto a su botón.
@@ -370,16 +370,6 @@ fun ReservationDetailScreen(
             onDismiss = { successLabel = null },
         )
     }
-    state.entregar?.let { que ->
-        val calma = rememberCalmaDeLaVentana(que, hayDedo, hastaConfirmar = true)
-        AvoqadoDialog(
-            title = que,
-            description = "La devolución ya quedó registrada.",
-            onDismiss = viewModel::yaSeEntrego,
-            enLaVentana = calma.modifier,
-            actionButton = { PrimaryButton("Listo", onClick = viewModel::yaSeEntrego, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true) },
-        ) {}
-    }
     state.notice?.let { AvoqadoSuccessToast(message = it, onDismiss = viewModel::consumeNotice) }
     state.resolveNotice?.let { NoticeToast(it, viewModel::consumeResolveNotice) }
     UndoNoShowOverlays(viewModel.undo, hayDedo)
@@ -412,7 +402,7 @@ internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avo
 
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
 internal fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
-    r.depositPaidWith != null && r.refundStatus == "SUCCEEDED" -> "Devolución registrada"
+    r.depositPaidWith != null && r.refundStatus == "SUCCEEDED" -> "Devolución registrada en la caja, ${comoLoDejo(r.depositPaidWith)}"
     r.depositPaidWith != null && r.dineroSinDecidir -> "Lo dejó ${comoLoDejo(r.depositPaidWith)}"
     r.refundStatus == "PENDING" -> "Devolución en proceso"
     r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre

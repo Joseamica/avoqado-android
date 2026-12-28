@@ -114,6 +114,7 @@ interface FormatterEntryPoint {
     fun solicitudesDeTarjetas(): com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
     fun resolutorDeTarjetas(): com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
+    fun toquesEnLaCaja(): com.avoqado.pos.reservations.data.ToquesEnLaCaja
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
     fun vigilanteDeAvisos(): com.avoqado.pos.notifications.data.VigilanteDeAvisos
@@ -536,6 +537,9 @@ private fun MainScaffold(
     // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
     key(isTablet) {
         com.avoqado.pos.transactions.presentation.PantallaDelReembolso(sesionActual)
+        com.avoqado.pos.reservations.presentation.detail.EntregarLoDevuelto(
+            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId },
+        )
         TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
     }
 

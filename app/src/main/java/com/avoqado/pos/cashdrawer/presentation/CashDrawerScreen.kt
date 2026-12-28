@@ -530,6 +530,7 @@ private fun CerrarCajaDesdeCaja(viewModel: CashDrawerViewModel) {
         efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventos),
         cerrando = viewModel.cerrandoCaja.collectAsState().value,
         preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+        porRevisar = viewModel.anticiposPorRevisar,
         actividadDeOtrosAparatos = produceState(emptyList<String>()) { value = viewModel.actividadDeOtrosAparatos() }.value,
         onConfirm = viewModel::cerrarCaja,
         onDismiss = viewModel::quitarHojaDeCierre,

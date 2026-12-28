@@ -233,7 +233,8 @@ internal fun PreguntaDelAnticipoPanel(
     // Otro aparato contestó y el recuadro se va con su ventana: la ficha no se queda creyendo que sigue abierta.
     DisposableEffect(Unit) { onDispose { porConfirmar.value = null } }
     porConfirmar.value?.let { (cual, antes) ->
-        if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
+        // Siempre con la hora que se ve: si alguien la movió, no se marca la falta en la nueva (Codex código r1 #4).
+        if (cual == RespuestaDelAnticipo.NO_VINO) {
             NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { porConfirmar.value = null }, onMarcar = onNoVino)
         } else {
             val calma = rememberCalmaDeLaVentana(listOf(cual, antes, isOnline), hayDedo, hastaConfirmar = true)

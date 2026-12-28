@@ -1,7 +1,7 @@
 package com.avoqado.pos.reservations.presentation.detail
 
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
-import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
@@ -43,9 +43,7 @@ data class ReservationDetailUiState(
     /** hz:0e9fdf20:D24: la caja de este aparato, leída al abrir una ventana que mueve efectivo. Null, todavía no se lee. */
     val caja: CashDrawerRepository.CajaParaElServidor? = null,
     /** Recibir o devolver se quedó sin respuesta: hasta tocar «Revisar», que repite ESE toque, no se sabe si quedó y nadie cobra ni entrega. */
-    val porRevisar: Pair<ReservationAction, ReservationRepository.ActionPayload>? = null,
-    /** Ya quedó registrada la devolución y ahora sí se entrega. Se queda a la vista hasta que la cierran. */
-    val entregar: String? = null,
+    val enLaCaja: ToqueEnLaCaja? = null,
     /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
     val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
@@ -73,6 +71,9 @@ data class ReservationDetailUiState(
 
     /** El botón «Pedir anticipo». */
     val ofrecePedirAnticipo: Boolean get() = ofreceLaLiga || (ofreceDejarloAqui && reservation?.depositStatus == null)
+
+    /** El de esta ficha mientras va en camino, no: todavía puede contestar. */
+    val porRevisar: ToqueEnLaCaja? get() = enLaCaja?.takeIf { !it.porEntregar && (it.enDuda || pendingAction == null) }
 
     /** Lo que admite hoy cada manera; null si no se puede. */
     val porLaLiga: AnticipoPorPedir? get() = reservation?.depositRequestable?.takeIf { ofreceLaLiga && it.ok }

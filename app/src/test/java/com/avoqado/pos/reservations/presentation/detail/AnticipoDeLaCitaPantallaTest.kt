@@ -20,11 +20,14 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.reservations.data.ReservationApi
-import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
@@ -128,8 +131,8 @@ class AnticipoDeLaCitaPantallaTest {
         pintar(dejado)
         rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertIsDisplayed()
 
-        val devolver = ReservationRepository.ActionPayload.DevolverEnLaCaja(ReservationApi.EnLaCaja("CASH", "srv-1"), false, "")
-        estado.update { it.copy(porRevisar = ReservationAction.DEPOSIT_PAY_BACK to devolver) }
+        val devolver = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00", enDuda = true)
+        estado.update { it.copy(enLaCaja = devolver) }
         rule.waitForIdle()
         rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertDoesNotExist()
         val aviso = rule.onNodeWithText("No sabemos si se registró. No entregues nada todavía: toca «Revisar».").assertIsDisplayed()
@@ -140,6 +143,26 @@ class AnticipoDeLaCitaPantallaTest {
         enLinea.value = false
         rule.waitForIdle()
         boton("Revisar").assertIsNotEnabled()
+    }
+
+    @Test fun `D24 ya registrada la devolucion - dice cuanto y de quien, hasta tocar Listo, y solo en su sucursal`() {
+        val toque = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00")
+        val toques = ToquesEnLaCaja(guardado = null) { true }
+        toques.empezar(toque)
+        var sucursal by mutableStateOf("v")
+        rule.setContent { AvoqadoTheme { EntregarLoDevuelto(toques, sucursal) } }
+        rule.onNode(isDialog()).assertDoesNotExist()
+
+        rule.runOnIdle { toques.quedo("k1") { it.copy(porEntregar = true) } }
+        rule.onNodeWithText("Entrégale \$300.00 en efectivo").assertIsDisplayed()
+        rule.onNodeWithText("Es el anticipo de Ana (RES-ANA) y su devolución ya quedó registrada. Cuando se los des, toca «Listo».").assertIsDisplayed()
+        sucursal = "otra"
+        rule.onNode(isDialog()).assertDoesNotExist()
+        sucursal = "v"
+        rule.ventanaQuieta()
+        enLaVentana("Listo").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertTrue(toques.todos.value.isEmpty())
     }
 
     @Test fun `un importe que no se puede no deja pedir`() {

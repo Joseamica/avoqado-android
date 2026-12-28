@@ -16,9 +16,9 @@ import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
-import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.NoShowCorrection
@@ -108,6 +108,7 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.changes.collect { silentRefresh() }
         }
+        viewModelScope.launch { repository.enLaCaja.todos.collect { conSuToque() } }
         // hz:4088e050:D6: la hoja ya enseña la hora de hoy; la ficha de atrás también, aunque no se pueda volver a pedir.
         viewModelScope.launch {
             repository.yaLaMovieron.collect { (id, e) -> if (id == reservationId) _state.update { it.conLaMasNueva(e.comoEsta(it.reservation)) } }
@@ -319,31 +320,40 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch { caja.cajaParaElServidor().let { leida -> _state.update { it.copy(caja = leida) } } }
     }
 
-    /** Con qué viaja; null si es en efectivo y no hay caja abierta. */
-    private fun enLaCaja(paidWith: String): ReservationApi.EnLaCaja? =
-        if (paidWith != EFECTIVO) ReservationApi.EnLaCaja(paidWith)
-        else (_state.value.caja as? CashDrawerRepository.CajaParaElServidor.Abierta)?.let { ReservationApi.EnLaCaja(paidWith, it.id) }
+    /** Lo que esta caja tiene sin terminar de esta cita, aunque se haya tocado en otra ficha que ya se cerró. */
+    private fun conSuToque() = _state.update { it.copy(enLaCaja = repository.enLaCaja.de(reservationId)) }
+
+    /** No hace nada si es en efectivo y no hay caja abierta, o si de uno anterior no se sabe cómo quedó. */
+    private fun mover(accion: ReservationAction, paidWith: String, monto: String?, amount: String? = null, pedidoEl: String? = null, contesta: Boolean = false) {
+        val r = _state.value.reservation ?: return
+        val abierta = (_state.value.caja as? CashDrawerRepository.CajaParaElServidor.Abierta)?.id.takeIf { paidWith == EFECTIVO }
+        if (repository.enLaCaja.de(reservationId) != null || (paidWith == EFECTIVO && abierta == null)) return
+        val toque = ToqueEnLaCaja(
+            r.venueId, r.id, accion, llave = java.util.UUID.randomUUID().toString(), paidWith, abierta, amount, pedidoEl, contesta,
+            deQuien = "${r.displayName} (${r.confirmationCode})", cuanto = montoDelAnticipo(monto).orEmpty(),
+        )
+        ejecutar(accion, ReservationRepository.ActionPayload.EnLaCaja(toque))
+    }
 
     /** hz:0e9fdf20:D24. [pedidoEl]: el anticipo que estaba pintado al tocar, o null. */
     fun recibirAnticipo(amount: String, paidWith: String, pedidoEl: String?) {
-        if (_state.value.dejandoloAqui == null) return
-        ejecutar(ReservationAction.DEPOSIT_RECEIVE, ReservationRepository.ActionPayload.RecibirAnticipo(amount, enLaCaja(paidWith) ?: return, pedidoEl))
+        if (_state.value.dejandoloAqui != null) mover(ReservationAction.DEPOSIT_RECEIVE, paidWith, amount, amount, pedidoEl)
     }
 
     /** [contesta]: «Le cobramos todo». */
     fun devolverEnLaCaja(contesta: Boolean) {
         val r = _state.value.reservation ?: return
         val como = r.depositAtRegister?.takeIf { it.canPayBack }?.paidWith ?: return
-        val paraElGerente = "Para devolverle ${montoDelAnticipo(r.depositAmount)} ${comoLoDejo(como)} a ${r.displayName} (${r.confirmationCode})"
-        ejecutar(ReservationAction.DEPOSIT_PAY_BACK, ReservationRepository.ActionPayload.DevolverEnLaCaja(enLaCaja(como) ?: return, contesta, paraElGerente))
+        mover(ReservationAction.DEPOSIT_PAY_BACK, como, r.depositAmount, contesta = contesta)
     }
 
-    /** El mismo toque, con su misma llave: el SERVIDOR dice cómo quedó y, si no le llegó, lo registra ahora. */
+    /**
+     * El mismo toque, con su misma llave: el SERVIDOR dice cómo quedó y, si no le llegó, lo registra ahora. Va «en duda» aunque el primero siga
+     * en camino (se tocó en otra ficha): que a éste no lo dejen no dice nada de aquél.
+     */
     fun revisarSiSeRegistro() {
-        _state.value.porRevisar?.let { (accion, payload) -> ejecutar(accion, payload) }
+        _state.value.porRevisar?.let { ejecutar(it.accion, ReservationRepository.ActionPayload.EnLaCaja(it.copy(enDuda = true))) }
     }
-
-    fun yaSeEntrego() = _state.update { it.copy(entregar = null) }
 
     /** [amount]: lo que ya revisó [importeDelAnticipo]. */
     fun pedirAnticipo(amount: String, porWhatsApp: Boolean) {
@@ -403,6 +413,7 @@ class ReservationDetailViewModel @Inject constructor(
                 _state.update { it.copy(pendingAction = null, error = null) }
                 return@launch
             }
+            conSuToque()
             val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
             // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!» (sin mandar a
             // cobrar: si la visita la paga un pase, no hay nada que cobrar; A5 #8).
@@ -442,13 +453,12 @@ class ReservationDetailViewModel @Inject constructor(
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
                         justCompletedAction = action.takeUnless { it == ReservationAction.DEPOSIT_PAY_BACK },
-                        entregar = r.getOrNull()?.takeIf { action == ReservationAction.DEPOSIT_PAY_BACK }?.let(::queSeLeEntrega) ?: current.entregar,
-                        porRevisar = current.porRevisar.takeUnless { action in MUEVEN_LA_CAJA },
                         sinRespuesta = false,
                         cuentaCancelada = r.getOrNull()?.cuentaCancelada,
                     )
-                    aviso is ReservationRepository.UnknownOutcomeException && action in MUEVEN_LA_CAJA && payload != null ->
-                        current.conLaMasNueva(aviso.current).copy(pendingAction = null, porRevisar = action to payload, sinRespuesta = true)
+                    // Lo dice su propio aviso ([porRevisar]), no uno más.
+                    aviso is ReservationRepository.UnknownOutcomeException && payload is ReservationRepository.ActionPayload.EnLaCaja ->
+                        current.conLaMasNueva(aviso.current).copy(pendingAction = null, sinRespuesta = true)
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
                     aviso != null -> current.conLaMasNueva(
@@ -470,7 +480,6 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     else -> current.conLaMasNueva(alDia).copy(
                         pendingAction = null,
-                        porRevisar = current.porRevisar.takeUnless { action in MUEVEN_LA_CAJA },
                         cambioDeHora = current.cambioDeHora || movida,
                         noSeDeshace = if (apiError?.code != "CHECK_IN_UNDO_HAS_PAYMENT") current.noSeDeshace
                             else current.reservation?.depositQuestion?.orderWithoutDeposit?.id,
@@ -644,7 +653,6 @@ class ReservationDetailViewModel @Inject constructor(
             ReservationAction.DEPOSIT_REFUND to DestinoDelDeposito.REFUND,
             ReservationAction.DEPOSIT_SETTLED to DestinoDelDeposito.SETTLED,
         )
-        private val MUEVEN_LA_CAJA = setOf(ReservationAction.DEPOSIT_RECEIVE, ReservationAction.DEPOSIT_PAY_BACK)
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
             "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."
