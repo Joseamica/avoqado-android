@@ -1327,7 +1327,6 @@ class CartViewModel @Inject constructor(
             }
         }
         cobroAbierto = false
-        consumePendingTableCobrar() // hz:f240839f:D15: la mesa que se quedó cobrando mientras este cobro seguía abierto
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {
@@ -2334,9 +2333,9 @@ class CartViewModel @Inject constructor(
      * PAYING: se tocó «Venta nueva» antes de que contestara «liberar mesa», o falló la lectura que sigue. Regresa al piso como al salir de
      * ella: en PAYING, el siguiente cobro de mostrador se le pagaría a esa cuenta. Antes ponía aquí el renglón «Cuenta Mesa N», muchas veces
      * ya pagada, que se podía cobrar otra vez, guardar o dejar para después. Al reabrirla en «Mesas» se lee su saldo de Avoqado.
+     * También con un cobro de aquí todavía abierto (hz:f240839f:D15): no toca el carrito, y con la mesa pegada ese cobro perdía su cuenta.
      */
     fun consumePendingTableCobrar() {
-        if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
         secureStorage.venueId?.let { tableSession.estacionar(it, session) }
