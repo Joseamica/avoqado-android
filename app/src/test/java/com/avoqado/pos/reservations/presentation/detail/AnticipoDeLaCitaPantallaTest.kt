@@ -31,6 +31,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -99,6 +100,7 @@ class AnticipoDeLaCitaPantallaTest {
 
     @Test fun `pedir - el boton dice cuanto, y confirmar espera un segundo sin toques`() {
         pintar()
+        clearMocks(vm, answers = false) // la ficha también se relee al mostrarse
         boton("Pedir anticipo").performClick()
         verify(exactly = 1) { vm.refrescar() } // el teléfono o el precio pudieron cambiar desde que se abrió la ficha
         importe().performTextInput("100")
