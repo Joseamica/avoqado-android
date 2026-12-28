@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
@@ -85,6 +86,13 @@ class ClassSessionDetailViewModel @Inject constructor(
     private var otraLectura = false
     private var clientesEnCamino = false
     private var clientesFaltanPorLaRed = false
+
+    /**
+     * hz:01434b10:D1: si «Editar» abrió con personal o con notas, o ya los mandó (aunque no contestara). Sólo entonces dejarlos vacíos es quitarlos: si
+     * no había, otra caja pudo ponerlos con el formulario abierto y no se borran.
+     */
+    private var habiaPersonal = false
+    private var habiaNotas = false
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
@@ -210,6 +218,10 @@ class ClassSessionDetailViewModel @Inject constructor(
     private fun mostrar(clase: ClassSession) {
         // D1: una clase cancelada no se reactiva (también si sólo lo dijo el 409 de «Sí llegó»).
         if (clase.status == ClassSessionStatus.CANCELLED) claseCancelada = true
+        if (_session.value == null) {
+            habiaPersonal = clase.assignedStaffId != null
+            habiaNotas = !clase.internalNotes.isNullOrBlank()
+        }
         _session.value = if (claseCancelada) clase.copy(status = ClassSessionStatus.CANCELLED) else clase
         _aviso.value = null
         _leida.value = Instant.now()
@@ -411,13 +423,16 @@ class ClassSessionDetailViewModel @Inject constructor(
     }
 
     fun update(capacity: Int, assignedStaffId: String?, internalNotes: String?) {
+        val notas = internalNotes?.takeIf { it.isNotBlank() }
         submit("¡Clase actualizada!") {
+            habiaPersonal = habiaPersonal || assignedStaffId != null
+            habiaNotas = habiaNotas || notas != null
             repository.update(
                 sessionId,
                 UpdateClassSessionRequest(
                     capacity = capacity,
-                    assignedStaffId = assignedStaffId,
-                    internalNotes = internalNotes?.takeIf { it.isNotBlank() },
+                    assignedStaffId = if (habiaPersonal) JsonPrimitive(assignedStaffId) else null,
+                    internalNotes = if (habiaNotas) JsonPrimitive(notas) else null,
                 ),
             )
         }
