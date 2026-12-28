@@ -27,6 +27,7 @@ import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EstadoDeCancelacion
 import com.avoqado.pos.payment.data.IntentoDeCobroEnVuelo
 import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.ResultadoDeDeclaracion
 import com.avoqado.pos.payment.data.TerminalListResult
 import com.avoqado.pos.payment.data.OnlineTerminal
 import com.avoqado.pos.payment.data.TerminalPaymentResult
@@ -614,6 +615,241 @@ class PagoMixtoViewModelTest {
         vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
         runCurrent()
         assertNull((vm.state.value as? PaymentFlowState.SelectingPaymentMethod)?.rechazoDefinitivoUltimoPago)
+    }
+
+    // hz:736a17d8:D6 (D3 + PAX): el banco no contestó la tarjeta preparada y el mesero declaró «Sí, no se cobró». La caja ofrecía la terminal
+    // con ese intento todavía abierto y, al elegirla, se quedaba en «Cobrando…» sin mandar nada hasta cerrar la app.
+    private fun TestScope.tarjetaPreparadaSinRespuesta(montoCents: Int, llaves: MutableList<String>): PaymentFlowViewModel {
+        simularDiscoDePreparacion()
+        val entregarLlave = seguirLlavesDeTerminal()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            llaves += arg<String>(10)
+            entregarLlave(arg(10))
+            TerminalPaymentResult.Undetermined("Sin respuesta", requestId = arg(10))
+        }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(montoCents, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertTrue("montaje: ${vm.state.value}", vm.state.value is PaymentFlowState.Undetermined)
+        assertEquals("montaje: el intento guardado es el que se mandó", llaves.single(), vm.preparacionDeMesa.value.intento?.llave)
+        return vm
+    }
+
+    /** Lo que hace el mesero para volver a cobrar: la mesa ya está de regreso con su tarjeta y toca «Finalizar cobro». */
+    private fun TestScope.cobrarOtraVez(vm: PaymentFlowViewModel) {
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+    }
+
+    private fun salioUnaSolicitudNueva(vm: PaymentFlowViewModel, llaves: List<String>, montoCents: Int) {
+        assertEquals("solicitudes; estado: ${vm.state.value}; prep: ${vm.preparacionDeMesa.value}", 2, llaves.size)
+        assertEquals("cada solicitud lleva su llave", 2, llaves.distinct().size)
+        assertEquals(llaves.last(), vm.preparacionDeMesa.value.intento?.llave)
+        assertEquals(listOf(montoCents), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+    }
+
+    @Test fun `D6 tras declarar que la tarjeta preparada no se cobro sale una solicitud nueva`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        coEvery { terminal.declararNoCobrado(llaves.single(), any(), null) } returns ResultadoDeDeclaracion.Liberada
+
+        vm.declararNoCobrado()
+        runCurrent()
+        cobrarOtraVez(vm)
+
+        salioUnaSolicitudNueva(vm, llaves, 100_000)
+    }
+
+    // Con un abono la caja sí mandaba otra vez la tarjeta, pero con la llave del intento que ya se había declarado sin cobro.
+    @Test fun `D6 un abono con tarjeta declarado sin cobro no reusa su llave`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(40_000, llaves)
+        coEvery { terminal.declararNoCobrado(llaves.single(), any(), null) } returns ResultadoDeDeclaracion.Liberada
+
+        vm.declararNoCobrado()
+        runCurrent()
+        cobrarOtraVez(vm)
+
+        salioUnaSolicitudNueva(vm, llaves, 40_000)
+    }
+
+    @Test fun `D6 con el PIN del gerente la tarjeta preparada tambien se puede volver a cobrar`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        coEvery { terminal.declararNoCobrado(llaves.single(), any(), null) } returns
+            ResultadoDeDeclaracion.Rechazada("Pide a un gerente que ingrese su PIN.", "SUPERVISOR_AUTHORIZATION_REQUIRED")
+        coEvery { terminal.declararNoCobrado(llaves.single(), any(), "1234") } returns ResultadoDeDeclaracion.Liberada
+
+        vm.declararNoCobrado()
+        runCurrent()
+        assertEquals("sin el PIN nada se suelta", llaves.single(), vm.preparacionDeMesa.value.intento?.llave)
+        vm.enviarPinDeGerente("1234")
+        runCurrent()
+        cobrarOtraVez(vm)
+
+        salioUnaSolicitudNueva(vm, llaves, 100_000)
+    }
+
+    // Mientras el banco no contestaba, otra caja pudo abonar: lo leído antes ya no sirve para cobrar (tampoco en efectivo sin red).
+    @Test fun `D6 tras declarar que no se cobro se relee la cuenta`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-otra-caja", 40_000)))
+        coEvery { terminal.declararNoCobrado(llaves.single(), any(), null) } returns ResultadoDeDeclaracion.Liberada
+
+        vm.declararNoCobrado()
+        runCurrent()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals("La cuenta cambió: ahora faltan $600.00", vm.avisoPagoMixto.value)
+        assertEquals("nada se manda solo", 1, llaves.size)
+    }
+
+    // Codex r1 #1: la declaración se aceptó pero su respuesta se perdió; quien se entera es la consulta de cada 5 s, y cerraba con el saldo viejo.
+    @Test fun `D6 si la consulta es la que dice que no se cobro tambien se relee la cuenta`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-otra-caja", 40_000)))
+        coEvery { terminal.resolveOutcome(llaves.single(), any(), any()) } returns
+            TerminalPaymentResult.Error("Un cajero confirmó que no se cobró. Puedes volver a cobrar.", requestId = llaves.single())
+
+        vm.recheckCardCharge()
+        runCurrent()
+
+        assertNull("${vm.state.value}", vm.preparacionDeMesa.value.intento)
+        assertEquals("se cerró sin releer", 60_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
+        assertEquals("La cuenta cambió: ahora faltan $600.00", vm.avisoPagoMixto.value)
+    }
+
+    // Codex r1 #1: igual cuando la mesera pidió cancelarla y consta que no se cobró.
+    @Test fun `D6 si la tarjeta preparada se cancelo tambien se relee la cuenta`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        val enCurso = MutableStateFlow<EstadoDeCancelacion?>(null)
+        every { terminal.contextoDe(llaves.single()) } returns
+            ContextoDeCobro(llaves.single(), "venue-1", "terminal-1", "orden-1", 100_000, 0)
+        every { cancelacion.registrar(any()) } returns true
+        every { cancelacion.estado(llaves.single()) } returns enCurso
+        vm.cancelarVenta()
+        runCurrent()
+        publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-otra-caja", 40_000)))
+        enCurso.value = EstadoDeCancelacion.Cerrada()
+        runCurrent()
+
+        assertNull("${vm.state.value}", vm.preparacionDeMesa.value.intento)
+        assertEquals("se cerró sin releer", 60_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
+    }
+
+    // Codex r1 #2: el envío nunca llegó al SERVIDOR y se declaró desde otra venta: queda «no se cobró» con esta llave, sin orden ni terminal.
+    // Al reabrir, la mesa exigía su orden y se quedaba en «Falta confirmar el pago anterior» para siempre.
+    @Test fun `D6 al reabrir una tarjeta declarada que nunca llego al servidor se puede volver a cobrar`() = runTest {
+        for ((orden, terminalId, libre) in listOf(Triple(null, "", true), Triple("otra-orden", "terminal-1", false))) {
+            simularDiscoDePreparacion()
+            val conFila = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))!!
+            val numero = conFila.pagos.single().numero
+            assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, conFila.copy(
+                numerosAutorizados = listOf(numero),
+                saldoBaseEsperadoCents = 100_000,
+                intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-tarjeta", 100_000, 0, 100_000, operadorId = "staff-1"),
+            ), 0L))
+            coEvery { terminal.consultarEstado("k-tarjeta", "venue-1", any()) } returns ConsultaDeEstado(
+                ChargeStatusProbe.Known("FAILED", inProgress = false, outcome = "NOT_CHARGED", outcomeEvidence = "OPERATOR_RECONCILED",
+                    orderId = orden, terminalId = terminalId),
+                sinRespuesta = false,
+            )
+            // Como el servicio real: mientras guarde ese pendiente, ningún cobro de la mesa sale (Codex r2 #1).
+            var pendiente: String? = "k-tarjeta"
+            every { terminal.soltarSinCobro("k-tarjeta") } answers { pendiente = null }
+            val enviados = mutableListOf<Pair<String, Int>>()
+            coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+                pendiente?.let { TerminalPaymentResult.Undetermined("Sin respuesta", requestId = it, inherited = true) }
+                    ?: TerminalPaymentResult.Undetermined("Sin respuesta", requestId = arg(10)).also { enviados += arg<String>(10) to arg<Int>(1) }
+            }
+            val vm = modelo()
+            abrir(vm, prepararMedios = true)
+            runCurrent()
+
+            assertEquals("orden $orden: ${vm.state.value}", libre, vm.preparacionDeMesa.value.intento == null)
+            assertEquals("orden $orden", libre, vm.state.value == PaymentFlowState.SelectingPaymentMethod(100_000))
+            vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+            runCurrent()
+            assertEquals("orden $orden: ${vm.state.value}", if (libre) listOf(100_000) else emptyList<Int>(), enviados.map { it.second })
+            assertTrue(enviados.none { it.first == "k-tarjeta" })
+        }
+    }
+
+    @Test fun `D6 si la declaracion no se acepta el intento sigue abierto`() = runTest {
+        val llaves = mutableListOf<String>()
+        val vm = tarjetaPreparadaSinRespuesta(100_000, llaves)
+        val enDisco = vm.preparacionDeMesa.value
+        for (respuesta in listOf(
+            ResultadoDeDeclaracion.SinConexion, ResultadoDeDeclaracion.SesionRenovada,
+            ResultadoDeDeclaracion.Rechazada("Ese cobro sí pasó.", "ALREADY_CHARGED"),
+        )) {
+            coEvery { terminal.declararNoCobrado(llaves.single(), any(), null) } returns respuesta
+            vm.declararNoCobrado()
+            runCurrent()
+            assertTrue("$respuesta: ${vm.state.value}", vm.state.value is PaymentFlowState.Undetermined)
+            assertEquals("$respuesta", enDisco, vm.preparacionDeMesa.value)
+        }
+        assertEquals(1, llaves.size)
+    }
+
+    // El mismo hueco por «Reintentar»: el servicio regresa sin llave cuando la solicitud no salió de la caja (no se pudo guardar en disco).
+    @Test fun `D6 si la tarjeta preparada no salio de la caja se puede volver a cobrar`() = runTest {
+        simularDiscoDePreparacion()
+        val llaves = mutableListOf<String>()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            llaves += arg<String>(10)
+            if (llaves.size == 1) TerminalPaymentResult.Error("No se pudo guardar el intento. No se envió el cobro.")
+            else TerminalPaymentResult.Undetermined("Sin respuesta", requestId = arg(10))
+        }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        if (vm.state.value is PaymentFlowState.Error) vm.retry()
+        runCurrent()
+        cobrarOtraVez(vm)
+
+        salioUnaSolicitudNueva(vm, llaves, 100_000)
+    }
+
+    // La cuenta ya traía OTRO cobro sin confirmar: el servicio no manda la tarjeta preparada. Declarado aquél, la mesa preguntaba por el intento
+    // que nunca salió (404) y se quedaba en «Falta confirmar el pago anterior», también al reabrir la app.
+    @Test fun `D6 si la tarjeta espero otro cobro de la cuenta al resolverlo la mesa se puede cobrar`() = runTest {
+        simularDiscoDePreparacion()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Undetermined("Sin respuesta", requestId = "solicitud-previa", inherited = true)
+        coEvery { terminal.consultarEstado(any(), any(), any()) } returns ConsultaDeEstado(ChargeStatusProbe.NotFound, sinRespuesta = false)
+        coEvery { terminal.declararNoCobrado("solicitud-previa", any(), null) } returns ResultadoDeDeclaracion.Liberada
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertTrue("${vm.state.value}", (vm.state.value as PaymentFlowState.Undetermined).fromPreviousSale)
+
+        vm.declararNoCobrado()
+        runCurrent()
+        assertEquals("Listo, puedes cobrar", vm.previousChargeResolved.value)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(listOf(100_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
     }
 
     @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
