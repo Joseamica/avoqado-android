@@ -29,8 +29,20 @@ import com.avoqado.pos.dactilar.rememberDelDedo
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import kotlinx.coroutines.launch
 
-/** Cuadros que espera [TecladoDelGerente] al rehacerse la pantalla: cada ventana dentro de otra tarda uno en volver a abrirse. */
+/** Cuadros que espera [yaVolvieronLasVentanas]: cada ventana dentro de otra tarda uno en volver a abrirse. */
 private const val CUADROS_PARA_LAS_DEMAS = 10
+
+/** false mientras se rehace la pantalla: lo que va en la raíz y encima de todo espera a que las demás ventanas ya estén. */
+@Composable
+internal fun yaVolvieronLasVentanas(): Boolean {
+    var yaVolvieron by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // ponytail: cuadros fijos; una ventana que lea algo antes de volver a abrirse quedaría encima, como antes.
+        repeat(CUADROS_PARA_LAS_DEMAS) { withFrameNanos { } }
+        yaVolvieron = true
+    }
+    return yaVolvieron
+}
 
 /**
  * El teclado del gerente de TODA la app: va UNA vez, en la raíz, para cualquier acción bloqueada.
@@ -42,13 +54,7 @@ private const val CUADROS_PARA_LAS_DEMAS = 10
 @Composable
 fun TecladoDelGerente(coordinator: ManagerOverrideCoordinator, venueId: () -> String?) {
     val actual by coordinator.prompt.collectAsState()
-    var yaVolvieron by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        // ponytail: cuadros fijos; una ventana que lea algo antes de volver a abrirse quedaría encima, como antes.
-        repeat(CUADROS_PARA_LAS_DEMAS) { withFrameNanos { } }
-        yaVolvieron = true
-    }
-    if (!yaVolvieron) return
+    if (!yaVolvieronLasVentanas()) return
     actual?.let { prompt ->
         ManagerOverrideSheet(
             prompt = prompt,

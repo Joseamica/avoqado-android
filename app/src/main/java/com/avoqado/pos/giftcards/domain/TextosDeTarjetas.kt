@@ -96,6 +96,7 @@ object TextosDeTarjetas {
     const val VENDIDAS_EN_INFORMES = "Tarjetas de regalo vendidas"
     const val OBLIGATORIO_CON_ENTREGA = "Obligatorio con WhatsApp o correo"
     const val DEVUELVE_COMPLETO = "Ahora reembolsa completo cada cobro de esta venta."
+    const val FALTA_DEVOLVER = "Todavía falta reembolsar esto:"
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."

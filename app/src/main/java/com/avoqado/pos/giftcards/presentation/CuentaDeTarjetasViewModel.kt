@@ -15,8 +15,12 @@ import com.avoqado.pos.giftcards.domain.LlavesDeTarjetas
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.RefundRepository
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -24,6 +28,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +48,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     val refundRepository: RefundRepository,
     val terminalPaymentService: TerminalPaymentService,
     val ajustes: TpvSettingsRepository,
+    private val reembolsos: RefundPendingStore,
     /** Permisos 4e-3 (hz:1c2e2347:D7): el teclado del PIN del gerente. null (pruebas viejas) = apagado, como siempre. */
     coordinador: ManagerOverrideCoordinator? = null,
 ): ViewModel() {
@@ -51,6 +58,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     val cuenta = valor.asStateFlow()
     private val pagos = MutableStateFlow<List<Transaction>>(emptyList())
     val pagosPorDevolver = pagos.asStateFlow()
+    private val sinConfirmarValor = MutableStateFlow<PendingRefund?>(null)
+    /** hz:801a9cf9:D2: el reembolso de esta venta que se quedó sin respuesta. Mientras siga, no se hace otro ni se libera la cancelación. */
+    val sinConfirmar = sinConfirmarValor.asStateFlow()
     private val avisoValor = MutableStateFlow<String?>(null)
     val aviso = avisoValor.asStateFlow()
     private val avisoDeVentanaValor = MutableStateFlow<String?>(null)
@@ -72,6 +82,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     }
     private var dialogo: Ventana? = null
     private var dialogoTerminado = false
+    /** hz:801a9cf9:D2: la canceló ESTA ventana. Con un «no», que otra caja la tenga en curso no abre aquí la hoja de reembolso. */
+    var laCancelo = false
+        private set
     /** El trabajo que tiene abierto el teclado del gerente. Al irse la pantalla (salir o girar la tableta) se va con ella: su PIN no serviría. */
     private var conTeclado: Job? = null
     fun vigente(): Boolean = contexto?.let(::vigente) == true
@@ -127,6 +140,10 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private suspend fun leerCuenta(c: Contexto) {
         valor.value=valor.value?.let { it.copy(cancel=it.cancel.copy(allowed=false,desde=null)) }
         pagos.value=emptyList()
+        val sabido=ReembolsoEnPantalla.sabido(almacen.generacion)
+        val guardado=reembolsos.deLaSucursal(c.venue).firstOrNull { it.orderId == c.orden && it.idempotencyKey != sabido }
+        if (!vigente(c)) return
+        sinConfirmarValor.value=guardado
         if (!enLinea()) return
         val r = repo.cuenta(c.venue,c.orden)
         if (!vigente(c)) return
@@ -135,14 +152,16 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 if (r.valor.orderId != c.orden) { valor.value=null;avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
                 valor.value=r.valor
                 avisoValor.value=r.valor.cancel.message
-                if (muestraLiberar) prepararDevoluciones(c)
+                // Con el PRIMER reembolso el SERVIDOR ya la da por cancelada: si se pagó en dos cobros, falta el otro (hz:801a9cf9:D2).
+                val cancelada=ofrece && r.valor.cancel.reason == "ALREADY_CANCELLED"
+                if ((muestraLiberar || cancelada) && guardado == null) prepararDevoluciones(c,cancelada)
             }
             // Sin aviso, la pantalla no enseña «Volver a consultar la cuenta».
             else -> avisoValor.value=(r as? Respuesta.Rechazo)?.fallo?.message?.ifBlank { null } ?: "No se pudo consultar la cuenta. Reintenta."
         }
     }
-    private suspend fun prepararDevoluciones(c: Contexto) {
-        avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
+    private suspend fun prepararDevoluciones(c: Contexto, cancelada: Boolean) {
+        if (!cancelada) avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
         if (!enLinea()) return
         // D22: `fetchOrderDetail` lanza si no se pudo saber; aquí sigue contando como no tener los cobros.
         val detalle=try { ordenes.fetchOrderDetail(c.orden) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
@@ -157,13 +176,15 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             if (tx == null || tx.id != pago.id) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de reembolsar.";return }
             if (tx.remainingRefundable.aCentavos() > 0) completos.add(tx)
         }
-        if (vigente(c)) pagos.value=completos
+        if (!vigente(c)) return
+        pagos.value=completos
+        if (cancelada && completos.isNotEmpty()) avisoValor.value=TextosDeTarjetas.FALTA_DEVOLVER
     }
     fun abrirDialogo(liberar: Boolean = false) {
         val desde=valor.value?.cancel?.desde
         if (ocupacion.value || !(if (liberar) muestraLiberar && desde != null else muestraCancelar)) return
         dialogo=Ventana(liberar,UUID.randomUUID().toString(),desde)
-        dialogoTerminado=false;avisoDeVentanaValor.value=null
+        dialogoTerminado=false;laCancelo=false;avisoDeVentanaValor.value=null
     }
     /**
      * Permisos 4e-3 (hz:1c2e2347:D7): si de la ventana salió algo y no había terminado, la cuenta se relee y devuelve ese trabajo.
@@ -188,7 +209,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private suspend fun terminarVentana(c: Contexto, texto: String? = null) {
         dialogoTerminado=true
         leerCuenta(c)
-        if (texto != null && vigente(c)) avisoValor.value=texto
+        // Ya cancelada por otra caja: que falte un cobro, o que no se pudo saber, importa más que el «no» de esta ventana.
+        val cancelada=valor.value?.cancel?.takeIf { it.reason == "ALREADY_CANCELLED" }
+        if (texto != null && vigente(c) && (cancelada == null || avisoValor.value == cancelada.message)) avisoValor.value=texto
     }
     /**
      * Permisos 4e-3 (hz:1c2e2347:D7): manda lo de la ventana [d], con el PIN del gerente si a quien toca le falta el permiso; con él, sin
@@ -237,6 +260,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 is Respuesta.Ok -> {
                     // Permisos 4e-3 (hz:1c2e2347:D7): queda en curso, y la relectura trae la fecha que pide «Liberar» o dice que otra caja
                     // ya devolvió.
+                    laCancelo=true
                     valor.value=valor.value?.copy(cancel=Cancelacion(false,"IN_PROGRESS"))
                     terminarVentana(c)
                 }
@@ -259,11 +283,28 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             }
         }
     }
+    /** hz:801a9cf9:D2: el reembolso completo de un cobro, por el mismo camino que los de Ventas. Girar la tableta quita la hoja, pero no lo corta. */
+    fun enviarReembolso(pedido: PendingRefund): Deferred<DesenlaceDeReembolso> {
+        val sesion=almacen.generacion
+        val suyo=pedido.loPide(almacen).copy(orderId=pedido.orderId ?: contexto?.orden)
+        return viewModelScope.async { ReembolsoEnPantalla.reembolsar(refundRepository,reembolsos,suyo,sesion,reenvio=false) }
+    }
+    /** «Confirmar estado»: lo mismo, con su misma llave. Nunca hace otro. */
+    fun confirmarReembolso(): Job? {
+        val c=contexto?.takeIf(::vigente) ?: return null
+        val guardado=sinConfirmarValor.value ?: return null
+        val sesion=almacen.generacion
+        if (ocupacion.value || !enLinea()) return null
+        return operar(c) {
+            ReembolsoEnPantalla.reembolsar(refundRepository,reembolsos,guardado,sesion,reenvio=true)
+            if (vigente(c)) leerCuenta(c)
+        }
+    }
     fun consumirExito() { exitoValor.value=null }
     fun cerrar() {
         conTeclado?.cancel()
         generacion++;contexto=null;dialogo=null
-        valor.value=null;pagos.value=emptyList();avisoValor.value=null
+        valor.value=null;pagos.value=emptyList();sinConfirmarValor.value=null;avisoValor.value=null
         exitoValor.value=null;ocupacion.value=false
     }
 }

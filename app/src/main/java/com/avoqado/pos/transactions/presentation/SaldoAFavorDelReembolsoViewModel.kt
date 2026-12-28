@@ -24,7 +24,7 @@ import javax.inject.Inject
 /**
  * El saldo a favor de la hoja de Reembolso (spec 2026-10-30 §4, §7; A3): a quién se abona (la clienta de la venta o la que se escoja
  * con «Cambiar») y su teléfono obligatorio. Mismo comportamiento y textos que el Cambio (A2). El envío NO vive aquí: lo lleva
- * `TransactionsViewModel.enviarReembolsoASaldo`, que sobrevive a la hoja.
+ * `TransactionsViewModel.enviarReembolso`, que sobrevive a la hoja.
  */
 @HiltViewModel
 class SaldoAFavorDelReembolsoViewModel @Inject constructor(
