@@ -389,6 +389,8 @@ class ReservationApiException(
     val overridable: Boolean = false,
     /** hz:4088e050:D6: el horario que tiene hoy la reserva, en el 409 APPOINTMENT_TIME_CHANGED. */
     val horarioDeHoy: HorarioDeHoy? = null,
+    /** hz:c4dc4b15:D3: cuánto dura hoy el servicio, en el 409 APPOINTMENT_WINDOW_CHANGED. */
+    val duracionCorrecta: Int? = null,
 ) : Exception(message)
 
 /** [updatedAt]: de cuándo es, para no ponerlo sobre una lectura más nueva. */
@@ -429,6 +431,7 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
                 null
             }
         },
+        duracionCorrecta = (details?.get("expectedBaseDurationMin") as? JsonPrimitive)?.intOrNull,
         required = (payload?.get("required") as? JsonPrimitive)?.contentOrNull,
         overridable = (payload?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true,
     )
