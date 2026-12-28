@@ -222,7 +222,7 @@ class AnticipoEnLaCajaTest {
         val vm = abrir(dejada)
         conRed = false
         vm.devolverEnLaCaja(contesta = false)
-        assertEquals("Sin conexión: para devolver el anticipo necesitas internet. Inténtalo cuando regrese.", vm.state.value.error)
+        assertEquals("Sin conexión: para registrar la devolución del anticipo necesitas internet. Inténtalo cuando regrese.", vm.state.value.error)
         assertNull(vm.state.value.porRevisar)
         coVerify(exactly = 0) { api.payBackDeposit(any(), any(), any(), any(), any()) }
     }
