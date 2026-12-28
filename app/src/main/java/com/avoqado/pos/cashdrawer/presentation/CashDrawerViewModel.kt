@@ -513,17 +513,19 @@ class CashDrawerViewModel @Inject constructor(
         // El aviso de un retiro es de la visita en que se hizo: este ViewModel vive días, y volver a Caja horas después con el
         // mismo «El retiro quedó registrado…» hacía creer que se había registrado otro (hz:45c542ef:D5).
         _avisoDelRetiro.value = null
-        if (topeDeLaVisita == null) visita++
-        val estaVisita = visita
-        val hayAQuienPreguntar = conectividad.isOnline() && !aparatoEnNinguna
-        topeDeLaVisita?.cancel()
-        _preguntandoPorLaCaja.value = hayAQuienPreguntar
-        topeDeLaVisita = viewModelScope.launch {
-            if (!hayAQuienPreguntar) return@launch
-            // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
-            withContext(Dispatchers.Default) { delay(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) }
-            _preguntandoPorLaCaja.value = false
+        // Girar, «Cerrar caja» o «Corte parcial» preguntan otra vez en la MISMA visita: lo que ya se ofrece no se quita (Codex r2 #6).
+        if (topeDeLaVisita == null) {
+            visita++
+            val hayAQuienPreguntar = conectividad.isOnline() && !aparatoEnNinguna
+            _preguntandoPorLaCaja.value = hayAQuienPreguntar
+            topeDeLaVisita = viewModelScope.launch {
+                if (!hayAQuienPreguntar) return@launch
+                // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
+                withContext(Dispatchers.Default) { delay(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) }
+                _preguntandoPorLaCaja.value = false
+            }
         }
+        val estaVisita = visita
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
@@ -550,10 +552,10 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** La pantalla volvió y no toca preguntar: se relee lo guardado y, aunque falle, no se queda en «Cargando…». */
+    /** La pantalla volvió y no toca preguntar: sólo se relee lo guardado. «Cargando…» se quita ANTES: la lectura puede fallar o no terminar. */
     suspend fun alVolverSinPreguntar() {
-        releerSinTronar()
         if (topeDeLaVisita == null) _preguntandoPorLaCaja.value = false
+        releerSinTronar()
     }
 
     /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
@@ -1153,6 +1155,8 @@ class CashDrawerViewModel @Inject constructor(
      * después, la restaura: para entonces el corte ya no se enseña (Opus r4 #1).
      */
     fun cajaALaVista(restaurada: Boolean) {
+        // «Cierre del día» usa este ViewModel y no avisa al salir: si lo suyo ya se contestó, «Caja» es otra visita (hz:ddb06eb6:D3).
+        if (!restaurada && !_preguntandoPorLaCaja.value) topeDeLaVisita = null
         if (!restaurada) olvidarElCierre() else if (SystemClock.elapsedRealtime() - seGiroA > LO_QUE_TARDA_UN_GIRO_MS) _corteALaVista.value = null
     }
 

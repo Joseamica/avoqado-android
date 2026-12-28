@@ -62,10 +62,12 @@ class CajaCargandoMientrasPreguntaTest {
 
     private val red = MutableStateFlow(true)
     @Volatile private var fallaLaLectura = false
+    @Volatile private var lecturaAtorada: CompletableDeferred<Unit>? = null
     private val guardaLaCaja = CompletableDeferred<Unit>()
     private val dao = object : FakeCashDrawerDao() {
         override suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity? {
             if (fallaLaLectura) throw IllegalStateException("no se pudo leer lo guardado")
+            lecturaAtorada?.await()
             return super.getOpenSession(venueId, cajaId)
         }
 
@@ -111,6 +113,7 @@ class CajaCargandoMientrasPreguntaTest {
     fun soltar() {
         termino = true
         guardaLaCaja.complete(Unit)
+        lecturaAtorada?.complete(Unit)
         // Lo que quedó en camino termina aquí, no en la prueba que sigue. Su hilo principal es éste: hay que hacerlo avanzar.
         hasta("termine lo que quedó en camino") {
             pedidos.forEach { it.respuesta.complete(null) }
@@ -247,7 +250,37 @@ class CajaCargandoMientrasPreguntaTest {
         assertCincoSegundos((System.nanoTime() - desde) / 1_000_000)
     }
 
+    /** Codex r2 #6: ya se sabía que no hay caja; girar pregunta otra vez, pero no quita «Abrir caja». */
+    @Test
+    fun `girar cuando ya se ofrece abrir no vuelve a Cargando`() {
+        rule.caja(vm)
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        // Conteste lo que pregunte, hasta que ya no haya nada en camino.
+        hasta("acabe de preguntar") { cajas.forEach(::sinCaja); historiales.forEach { it.respuesta.complete(null) }; ofreceAbrir() && vm.puedePonerseAlDia() }
+        val antes = cajas.size
+        rule.girar(vm)
+        hasta("pregunte otra vez") { cajas.size > antes }
+        assertTrue("se quitó «Abrir caja»", ofreceAbrir())
+        assertEquals(0, cuantos("Cargando la caja…"))
+    }
+
     // MARK: - Otra visita
+
+    /** Codex r2 #2: «Cierre del día» usa este mismo ViewModel y no avisa al salir: lo que preguntó no es de la visita a «Caja». */
+    @Test
+    fun `lo que pregunto Cierre del dia no termina la espera de Caja`() {
+        app()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() && !vm.preguntandoPorLaCaja.value }
+        entra()
+        diceCargando("al entrar a Caja")
+        historiales[0].respuesta.complete(null)
+        hasta("pregunte otra vez por la caja") { cajas.size > 1 }
+        diceCargando("al acabar el historial de Cierre del día")
+        conCaja(cajas[1])
+        hasta("salga la caja que otro abrió", tope = 2_000) { cuantos("Caja abierta") > 0 }
+    }
 
     /** Codex r1 #1. */
     @Test
@@ -352,6 +385,19 @@ class CajaCargandoMientrasPreguntaTest {
         hasta("ofrezca abrir la caja") { ofreceAbrir() }
         sale()
         fallaLaLectura = true
+        entra()
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
+    /** Codex r2 #5: la lectura ni falla ni termina, y ahí no hay reloj que la corte. */
+    @Test
+    fun `si al volver sin conexion la lectura no termina no se queda cargando`() {
+        red.value = false
+        app(pestana = true)
+        entra()
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        sale()
+        lecturaAtorada = CompletableDeferred()
         entra()
         hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
     }
