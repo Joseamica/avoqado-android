@@ -106,7 +106,7 @@ class CajonSinVenta @Inject constructor(
         val localId = UUID.randomUUID().toString()
         val llave = "cajon:$localId"
         try {
-            when (pin.autorizar(llave, ABRIR_CAJON_SIN_VENTA, permisos.canOpenDrawerWithoutSale, "Queda registrado a tu nombre.")) {
+            when (pin.autorizar(llave, ABRIR_CAJON_SIN_VENTA, permisos.canOpenDrawerWithoutSale, "Para abrir el cajón sin una venta")) {
                 is PinAtado.Envio.SinPin, is PinAtado.Envio.ConPin -> Unit
                 PinAtado.Envio.SinRed -> return AvisoDelCajon(SIN_RED, error = true)
                 PinAtado.Envio.NoMandar -> return if (pin.prendido()) null else AvisoDelCajon(SIN_PERMISO, error = true)

@@ -39,5 +39,6 @@ class TextoDelTecladoTest {
         assertEquals("Pide a un gerente su PIN.", aQuienPedirElPin("un:permiso-nuevo"))
         assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("tpv-terminal:settings"))
         assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("giftCards:enable"))
+        assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("cash-drawer:open-no-sale"))   // también la trae el cajero
     }
 }
