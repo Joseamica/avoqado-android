@@ -63,7 +63,7 @@ class CreateReservationDraftTest {
 
     @Test
     fun `una reserva de mesa viaja sin servicio`() {
-        val req = CreateReservationDraft(customerId = "c1", tableId = "m1").toRequest(ZoneId.of("America/Mexico_City"))
+        val req = CreateReservationDraft(customerId = "c1", tableId = "m1", durationMinutes = 90).toRequest(ZoneId.of("America/Mexico_City"))
         assertEquals(null, req.productId)
         assertEquals("m1", req.tableId)
     }
