@@ -77,7 +77,7 @@ class ReservasSoloConInternetTest {
         val editar = repo.updateReservation("r1", UpdateReservationRequest(), "k-edit")
 
         assertEquals(
-            "Sin conexión: para crear una reserva necesitas internet. Inténtalo cuando regrese.",
+            "Sin conexión: para agendar necesitas internet. Inténtalo cuando regrese.",
             (crear.exceptionOrNull() as ReservationRepository.OfflineRequiredException).message,
         )
         assertEquals(
@@ -170,6 +170,15 @@ class ReservasSoloConInternetTest {
         assertTrue("$e", e is ReservationRepository.UnknownOutcomeException)
         assertEquals(null, (e as ReservationRepository.UnknownOutcomeException).current)
         assertTrue("10 s de la escritura + 5 s de la relectura", testScheduler.currentTime <= 15_000)
+    }
+
+    /** El tope de la petición no alcanza a la renovación de la sesión, que trae el suyo. */
+    @Test
+    fun `una relectura que no contesta (renovando la sesion) se corta a los 5 s`() = runTest {
+        coEvery { api.releer("r1") } coAnswers { awaitCancellation() }
+
+        assertTrue(repo.releer("r1").exceptionOrNull() is SocketTimeoutException)
+        assertEquals(5_000L, testScheduler.currentTime)
     }
 
     @Test

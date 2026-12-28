@@ -490,4 +490,31 @@ class AnticipoDelClienteTest {
         val segundos = (System.nanoTime() - desde) / 1_000_000_000.0
         assertTrue("tardó $segundos s", segundos < 7)
     }
+
+    // MARK: - hz:0e9fdf20:D4 · lo que pagó al reservar en línea es un «depósito»
+
+    @Test fun `lo que pago al reservar se llama deposito en todos los textos, y si el SERVIDOR no lo dice sigue siendo anticipo`() = runTest {
+        for ((campo, palabra) in listOf(""","paidWhenBooking":true""" to "depósito", ""","paidWhenBooking":false""" to "anticipo", "" to "anticipo")) {
+            server.enqueue(MockResponse().setBody(
+                """{"deposits":[{"reservationId":"cita-1","guestName":"Ana","startsAt":"2026-12-28T22:00:00.000Z","amount":"300"$campo}],
+                  "accounts":[{"reservationId":"cita-2","orderId":"orden-2","orderNumber":"RES-77","guestName":"Ana",
+                    "startsAt":"2026-12-28T16:00:00.000Z","productIds":["corte"],"amount":"300","remaining":"500"$campo}]}""",
+            ))
+            val leidos = apiReal().unusedDeposits("ana").getOrThrow()
+            assertEquals(
+                "Ana trae $300.00 de $palabra de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.",
+                textoDelAnticipo(leidos.sinUsar.single(), "4:00 p. m.", puedeAbrir = true),
+            )
+            assertEquals(
+                "Ana trae $300.00 de $palabra de su cita de hoy a las 4:00 p. m. No le cobres aquí ese servicio: quítalo de esta venta, " +
+                    "pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el $palabra descontado.",
+                textoDelAnticipo(leidos.sinUsar.single(), "4:00 p. m.", puedeAbrir = false),
+            )
+            assertEquals(
+                "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su $palabra descontado: faltan $500.00. " +
+                    "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo.",
+                textoDeLaCuenta(leidos.cuentas.single(), "10:00 a. m."),
+            )
+        }
+    }
 }

@@ -785,4 +785,52 @@ class CalendarViewModelTest {
         assertEquals("2026-12-24", vm.state.value.today.toString())
         assertEquals("2026-12-23", vm.state.value.selectedDate.toString())
     }
+
+    // MARK: - hz:0e9fdf20:D4: las canceladas, terminadas y «No se presentó» sólo se piden si se van a ver
+
+    @Test
+    fun `pide todos los estados solo si alguno se va a ver`() = runTest(dispatcher) {
+        val deFabrica = CalendarUiState().visibleStatuses
+        val prender = mapOf<String, (CalendarViewModel) -> Unit>(
+            "terminadas" to { it.setVisibleStatuses(deFabrica + ReservationStatus.COMPLETED) },
+            "no se presentó" to { it.setVisibleStatuses(deFabrica + ReservationStatus.NO_SHOW) },
+            "canceladas" to { it.setShowCancelled(true) },
+        )
+        for ((cual, prende) in prender) {
+            contestan(Result.success(emptyList()))
+            val pedidas = mutableListOf<Boolean>()
+            coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), capture(pedidas)) } returns Result.success(emptyList())
+            val vm = calendario()
+            advanceUntilIdle()
+            prende(vm)
+            vm.setView(CalendarView.WEEK)
+            advanceUntilIdle()
+            vm.refresh(showLoading = false, background = true)
+            advanceUntilIdle()
+            assertEquals(cual, listOf(false, true, true), pedidas)
+
+            vm.setVisibleStatuses(setOf(ReservationStatus.PENDING))
+            vm.setShowCancelled(false)
+            vm.setView(CalendarView.DAY)
+            advanceUntilIdle()
+            assertEquals(cual, listOf(false, true, true, false), pedidas)
+        }
+    }
+
+    /** Una lectura que falla no esconde lo que ya se leyó: se queda, con la hora de cuándo es. */
+    @Test
+    fun `P1 prender canceladas sin poder leerlas conserva la clase ya leida y dice desde cuando`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()), Result.success(listOf(clase("c1"))))
+        val vm = calendario()
+        advanceUntilIdle()
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), any()) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+
+        vm.setShowCancelled(true)
+        vm.setView(CalendarView.DAY)
+        advanceUntilIdle()
+
+        assertNull("el letrero taparía la clase", vm.state.value.sinLeer)
+        assertEquals(1, vm.state.value.visibleClassSessions.size)
+        assertNotNull(vm.state.value.sinActualizarDesde)
+    }
 }

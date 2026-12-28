@@ -391,18 +391,21 @@ class UsarPuntosCarritoTest {
         coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
 
-    /** hz:f240839f:D12: con sólo «Otro importe» el alta no crea la cuenta; se dice antes de tocar «Continuar», no en rojo después. */
-    @Test fun `con solo Otro importe pide agregar productos, y con uno ya se puede`() = runTest {
+    /** hz:f240839f:D14: una venta con sólo «Otro importe» también abre su cuenta, así que también puede usar puntos. */
+    @Test fun `con solo Otro importe se crea la cuenta y se abre para canjear`() = runTest {
         val vm = vm()
+        vm.cobrarSeMonto()
+        assertEquals("vacía, como siempre", USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
         vm.addCustomAmount("Otro importe", 5_000)
         vm.setSelectedCustomer("cli-1", "Ana")
         vm.leerPuntosParaElAtajo()
         advanceUntilIdle()
-        assertEquals(USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
-        vm.addProduct(cafe)
-        assertNull("producto y «Otro importe» sí llevan cuenta", vm.motivoSinUsarPuntos())
-        vm.clearCart()
-        assertEquals("vacía, como siempre", USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
+        assertNull(vm.motivoSinUsarPuntos())
+        responde(201, """{"success":true,"order":{"id":"ord-1","total":50.0}}""")
+        vm.usarPuntos()
+        advanceUntilIdle()
+        assertEquals(ResultadoPagarDespues.Creada, vm.resultadoUsarPuntos.value)
+        assertEquals("ord-1", vm.cuentaDelAtajoDeEstaSesion()?.orderId)
     }
 
     @Test fun `una venta de pura promocion si puede usar puntos`() = runTest {
@@ -416,7 +419,6 @@ class UsarPuntosCarritoTest {
         assertNull(vm.motivoSinUsarPuntos())
     }
 
-    /** No son productos para el alta, pero su razón es otra: «Agrega productos» mandaría a la cajera por el camino equivocado. */
     @Test fun `un paquete solo sigue diciendo que se cobra en el momento`() = runTest {
         val vm = vm()
         vm.addCreditPack(com.avoqado.pos.articles.data.model.CreditPack(id = "pack-1", name = "8 clases", price = 800.0))

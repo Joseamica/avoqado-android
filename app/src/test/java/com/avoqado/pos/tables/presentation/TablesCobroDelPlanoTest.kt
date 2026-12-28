@@ -303,7 +303,7 @@ class TablesCobroDelPlanoTest {
                 f.floor.startOrdering(selected) { entered = true }
                 assertTrue("El productor real debe abrir la sesión", entered)
                 val panel = f.panel()
-                panel.loadCheck(); advanceUntilIdle()
+                panel.loadCheck(); esperarHasta("leer la cuenta") { panel.chequeAlDia.value }; advanceUntilIdle()
                 assertTrue(panel.chequeAlDia.value)
                 assertEquals(187.0, panel.check.value!!.total, 0.0)
                 assertTrue(panel.exitToFloor())
@@ -743,7 +743,7 @@ class TablesCobroDelPlanoTest {
         try {
             f.floor.startOrdering(table) {}
             coEvery { repository.getOrderDetail(f.venue, "o1") } returns Result.success(PreCuentaProducto4Fixtures.order("base"))
-            val panel = f.panel(); panel.loadCheck(); advanceUntilIdle()
+            val panel = f.panel(); panel.loadCheck(); esperarHasta("leer la cuenta") { panel.chequeAlDia.value }; advanceUntilIdle()
             assertTrue(panel.chequeAlDia.value)
             coEvery { repository.getOrderDetail(f.venue, "o1") } coAnswers { started.complete(Unit); get.await() }
             panel.printPreBill()

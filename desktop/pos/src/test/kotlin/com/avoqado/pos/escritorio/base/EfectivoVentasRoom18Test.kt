@@ -45,8 +45,9 @@ class EfectivoVentasRoom18Test {
                 BundledSQLiteDriver().open(archivo.toString()).use { db ->
                     // v19 (D1, 28-oct) sólo agrega la copia del ticket, nula, y v20–v23 (máquina de efectivo) sólo su tabla
                     // `cobros_en_maquina`: lo de la v18 llega igual. v27 sólo agrega `cajaId` (nulo) a las sesiones del cajón.
-                    // v28, sólo `autorizacion` (nula) a la cola de mermas. v29, sólo la tabla `checadas_pendientes`.
-                    assertEquals(29L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
+                    // v28, sólo `autorizacion` (nula) a la cola de mermas. v29, sólo la tabla `checadas_pendientes`. v30, sólo
+                    // `horaDelCobro` (nula) a los movimientos del cajón.
+                    assertEquals(30L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
                     antes.forEach { (tabla, foto) ->
                         assertEquals(foto, fotografiar(db, tabla, foto.columnas), "$variante perdió datos de $tabla")
                     }

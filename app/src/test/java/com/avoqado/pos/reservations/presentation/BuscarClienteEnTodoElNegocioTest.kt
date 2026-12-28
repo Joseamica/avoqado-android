@@ -182,6 +182,7 @@ class BuscarClienteEnTodoElNegocioTest {
         pintar { ClassSessionDetailScreen({}, {}, onChargeSeeded = null, viewModel = vm) }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         compose.onNodeWithText("Agregar asistente").tocar()
+        dejarLeer() // la hoja sale cuando dejan de tocar (hz:01434b10:D2)
     }
 
     private fun abrirClienteDeLaCita(): CreateReservationViewModel {

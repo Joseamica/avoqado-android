@@ -53,7 +53,7 @@ class ReservationRepositoryTest {
     @Test
     fun `cancelar con red manda el motivo al servidor`() = runTest {
         every { connectivity.isOnline() } returns true
-        coEvery { api.cancel("r1", any(), any()) } returns Result.success(Unit)
+        coEvery { api.cancel("r1", any(), any()) } returns Result.success(null)
 
         repo.runAction("r1", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel(reason = "Cliente cambió de plan"))
 

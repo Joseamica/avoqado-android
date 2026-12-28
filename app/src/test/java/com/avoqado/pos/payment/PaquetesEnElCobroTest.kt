@@ -141,7 +141,7 @@ class PaquetesEnElCobroTest {
         val m = vm()
         var anotador: ((String) -> Boolean)? = null
         every { terminal.antesDelProximoEnvio = any() } answers { anotador = firstArg() }
-        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), posHandlesReview = any()) } coAnswers {
             assertNotNull("El anotador tiene que estar puesto ANTES de enviar", anotador)
             anotador!!("req-1")
             TerminalPaymentResult.Error("Rechazo de prueba", requestId = "req-1")
@@ -159,7 +159,7 @@ class PaquetesEnElCobroTest {
     @Test
     fun `el intento que el servidor rechazo sin crearlo se quita`() = runTest {
         val m = vm()
-        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), posHandlesReview = any()) } returns
             TerminalPaymentResult.Error("Terminal ocupada", requestId = "req-1", noSeCreo = true)
         m.startPaymentFlow(cart)
         m.selectPaymentMethod(PaymentMethod.CARD)
@@ -168,6 +168,6 @@ class PaquetesEnElCobroTest {
         runCurrent()
 
         verify(exactly = 1) { cola.quitarIntento(cart.identidadDeVenta, IntentoDeCobro(IntentoDeCobro.Tipo.TARJETA, "req-1")) }
-        coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), posHandlesReview = any()) }
     }
 }

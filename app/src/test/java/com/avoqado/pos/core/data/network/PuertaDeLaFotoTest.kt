@@ -127,6 +127,17 @@ class PuertaDeLaFotoTest {
         assertFalse(fotoAlLlegar.last()); assertNull(enDisco("order-F"))
     }
 
+    /** hz:0dc01bdd:D1: el cuerpo es el de la app (los null son «sin cambio»). */
+    @Test fun `D1 cambiar sólo el tipo de pedido no la borra aqui sino al salir de la cola, y con comensales si`() {
+        tomar()
+        post("orders/order-F/details", """{"name":null,"notes":null,"covers":null,"customerId":null,"orderType":"PICKUP"}""")
+        assertNotNull(enDisco("order-F"))
+        for (body in listOf("""{"covers":8,"orderType":"PICKUP"}""", """{"customerId":"c1"}""")) {
+            tomar(); post("orders/order-F/details", body)
+            assertNull(body, enDisco("order-F"))
+        }
+    }
+
     /** hz:6ee38407:D2 R3-1: «Terminar comanda» (cuerpo de un solo uso) sólo toca la cocina: ninguna foto de mesa se borra, salga o no. */
     @Test fun `D2 R3-1 Terminar comanda de cocina no borra fotos de mesas, con 200 ni con 4xx`() {
         val unSoloUso = object : RequestBody() {

@@ -19,9 +19,12 @@ import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.DevolucionesDeLaClase
+import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.UpdateClassSessionRequest
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
@@ -50,7 +54,7 @@ class ClassSessionDetailViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
     private val classCheckoutSeed: ClassCheckoutSeed,
     savedStateHandle: SavedStateHandle,
-    reservationRepository: ReservationRepository,
+    private val reservationRepository: ReservationRepository,
     capabilityProvider: Provider<ReservationsCapability>,
     connectivity: ConnectivityMonitor,
 ) : ViewModel() {
@@ -83,6 +87,13 @@ class ClassSessionDetailViewModel @Inject constructor(
     private var clientesEnCamino = false
     private var clientesFaltanPorLaRed = false
 
+    /**
+     * hz:01434b10:D1: si «Editar» abrió con personal o con notas, o ya los mandó (aunque no contestara). Sólo entonces dejarlos vacíos es quitarlos: si
+     * no había, otra caja pudo ponerlos con el formulario abierto y no se borran.
+     */
+    private var habiaPersonal = false
+    private var habiaNotas = false
+
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
@@ -91,6 +102,10 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
+
+    /** Lo que corre es cancelar la clase entera: puede tardar 35 s y el botón lo dice (hz:0e9fdf20:D4). */
+    private val _cancelando = MutableStateFlow(false)
+    val cancelando: StateFlow<Boolean> = _cancelando.asStateFlow()
 
     private val _message = MutableStateFlow<Result<String>?>(null)
     val message: StateFlow<Result<String>?> = _message.asStateFlow()
@@ -139,6 +154,7 @@ class ClassSessionDetailViewModel @Inject constructor(
     fun undoNoShow(noShow: ClassSessionAttendee) {
         val s = _session.value ?: return
         if (!canUndo(noShow)) return
+        if (_isSubmitting.value || _alInscribir.value != null) return // un toque de más al inscribir a otra (hz:0e9fdf20:D22)
         val time = UndoNoShowTexts.hhmm(s.startsAt, secureStorage.venueTimezone) ?: "--:--"
         undo.start(noShow.id, UndoNoShowTexts.title(UndoNoShowTexts.shortName(noShow.customer, noShow.guestName), s.title, time))
     }
@@ -202,6 +218,10 @@ class ClassSessionDetailViewModel @Inject constructor(
     private fun mostrar(clase: ClassSession) {
         // D1: una clase cancelada no se reactiva (también si sólo lo dijo el 409 de «Sí llegó»).
         if (clase.status == ClassSessionStatus.CANCELLED) claseCancelada = true
+        if (_session.value == null) {
+            habiaPersonal = clase.assignedStaffId != null
+            habiaNotas = !clase.internalNotes.isNullOrBlank()
+        }
         _session.value = if (claseCancelada) clase.copy(status = ClassSessionStatus.CANCELLED) else clase
         _aviso.value = null
         _leida.value = Instant.now()
@@ -378,22 +398,41 @@ class ClassSessionDetailViewModel @Inject constructor(
         }
     }
 
-    fun removeAttendee(reservationId: String) {
-        submit("¡Asistente eliminado!") { repository.removeAttendee(sessionId, reservationId) }
+    fun removeAttendee(reservationId: String, deposit: DestinoDelDeposito? = null) {
+        submit("¡Asistente eliminado!") { repository.removeAttendee(sessionId, reservationId, deposit?.name) }
     }
 
+    /** hz:0e9fdf20:D4: la lista de la clase no dice si alguien pagó en línea; su ficha sí. */
+    suspend fun loQuePago(reservationId: String): Result<Reservation> = reservationRepository.releer(reservationId)
+
+    /**
+     * Lo que se mandó devolver al cancelarla. Pudieron pagar más con la ventana abierta: vale lo que contestó el SERVIDOR, no lo que ella decía. En
+     * cero sólo si ella había anunciado algo.
+     */
+    var devuelto: DevolucionesDeLaClase? = null
+        private set
+
     fun cancel() {
-        submit("Sesión cancelada") { repository.cancel(sessionId) }
+        submit("Sesión cancelada") {
+            _cancelando.value = true
+            val anunciado = (_session.value?.cancelRefunds?.count ?: 0) > 0
+            repository.cancel(sessionId)
+                .onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 || anunciado } }
+                .also { _cancelando.value = false }
+        }
     }
 
     fun update(capacity: Int, assignedStaffId: String?, internalNotes: String?) {
+        val notas = internalNotes?.takeIf { it.isNotBlank() }
         submit("¡Clase actualizada!") {
+            habiaPersonal = habiaPersonal || assignedStaffId != null
+            habiaNotas = habiaNotas || notas != null
             repository.update(
                 sessionId,
                 UpdateClassSessionRequest(
                     capacity = capacity,
-                    assignedStaffId = assignedStaffId,
-                    internalNotes = internalNotes?.takeIf { it.isNotBlank() },
+                    assignedStaffId = if (habiaPersonal) JsonPrimitive(assignedStaffId) else null,
+                    internalNotes = if (habiaNotas) JsonPrimitive(notas) else null,
                 ),
             )
         }
@@ -440,6 +479,7 @@ class ClassSessionDetailViewModel @Inject constructor(
         if (_isSubmitting.value) return
         viewModelScope.launch {
             _isSubmitting.value = true
+            _message.value = null // dos seguidas dicen lo mismo: sin esto, la segunda no se enseña
             val result = block().map { success }
             _message.value = result
             if (result.isSuccess) refresh()

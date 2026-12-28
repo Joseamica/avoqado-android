@@ -13,6 +13,7 @@ import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
+import com.avoqado.pos.tables.presentation.etiquetaConTipo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -709,11 +710,10 @@ class KdsHttpException(val status: Int, val codigo: String?, message: String) : 
  * Lo que la pantalla de cocina dice arriba de una comanda. Ola 9 (Codex r13 #4): el nombre de la cuenta del SERVIDOR (`etiqueta`) sólo
  * cuando dice otra cosa que el número de la mesa (una ficha con nombre, «Juan»); una mesa se nombra con la regla del POS
  * ([etiquetaDeMesa], hz:3a60856a:D4: «mesa-3» ⇒ «Mesa 3», «Table 2» ⇒ «Mesa 2», «Bar 1» tal cual), igual que el resto del POS. Sin mesa,
- * el tipo de la orden.
+ * el tipo de la orden. hz:0dc01bdd:D1: con mesa, el tipo va detrás sólo si no se queda ahí («Mesa 8 · Para llevar»).
  */
 internal fun tipoDeLaComanda(etiqueta: String?, mesa: String?, orderType: String): String = when {
-    etiqueta != null && etiqueta != mesa -> etiqueta
-    mesa != null -> etiquetaDeMesa(mesa)
+    mesa != null -> etiquetaConTipo(etiqueta?.takeIf { it != mesa } ?: etiquetaDeMesa(mesa), orderType)
     etiqueta != null -> etiqueta
     else -> when (orderType) {
         "DINE_IN" -> EN_EL_LOCAL

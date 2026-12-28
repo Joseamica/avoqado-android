@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -91,6 +92,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
+import com.avoqado.pos.cashdrawer.data.model.horaQueSeEnsena
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -974,13 +976,9 @@ private fun OpenDrawerContent(
     onReimprimirRetiro: (CashDrawerEventEntity) -> Unit = {},
     reimprimiendoRetiro: Boolean = false,
 ) {
-    // En orden del más nuevo al más viejo, sin la apertura.
-    // Conteo ciego: sin las ventas en efectivo (cada una con su monto es el esperado en partes).
-    val displayEvents = remember(events, showExpected) {
-        com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
-            .movimientosALaVista(events, puedeVerEsperado = showExpected)
-            .filter { it.type != CashDrawerEventType.OPEN.name }
-            .reversed()
+    // En orden del más nuevo al más viejo por la hora que enseña cada renglón (hz:ddb06eb6:D2), sin la apertura.
+    val displayEvents = remember(events) {
+        events.filter { it.type != CashDrawerEventType.OPEN.name }.reversed().sortedByDescending { it.horaQueSeEnsena }
     }
 
     // hz:14c40593:D16: sólo existen las filas que caben. Con todas en una columna, miles de ventas congelaban la tableta.
@@ -1194,7 +1192,7 @@ private fun OpenDrawerContent(
 
                     if (!showExpected) {
                         Text(
-                            text = "Las ventas en efectivo se revelan al cerrar la caja.",
+                            text = "Las ventas en efectivo salen sin importe. El total se revela al cerrar la caja.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1204,12 +1202,7 @@ private fun OpenDrawerContent(
                         // Sin esto quedaba el título "Movimientos" flotando sobre un hueco
                         // enorme, que se lee como si la pantalla estuviera a medio cargar.
                         Text(
-                            text = if (showExpected) {
-                                "Todavía no hay movimientos. Los cobros en efectivo, " +
-                                    "entradas y retiros aparecerán aquí."
-                            } else {
-                                "Todavía no hay entradas ni retiros. Aparecerán aquí."
-                            },
+                            text = "Todavía no hay movimientos. Los cobros en efectivo, entradas y retiros aparecerán aquí.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md),
@@ -1222,6 +1215,7 @@ private fun OpenDrawerContent(
         items(displayEvents, key = { it.id }) { event ->
             EventRow(
                 event = event,
+                importeOculto = CorteTicketBuilder.importeOculto(event, puedeVerEsperado = showExpected),
                 // Sólo los retiros llevan papel (para las firmas): se reimprime el mismo, sin registrar nada.
                 onReimprimir = if (event.type == CashDrawerEventType.PAY_OUT.name) { { onReimprimirRetiro(event) } } else null,
                 reimprimiendo = reimprimiendoRetiro,
@@ -1275,12 +1269,14 @@ internal fun nombreDeLaSalida(note: String?): String =
     if (note?.startsWith(CorteTicketBuilder.PREFIJO_REEMBOLSO) == true) "Reembolso en efectivo" else "Retiro de efectivo"
 
 @Composable
-private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? = null, reimprimiendo: Boolean = false) {
-    val timeText = remember(event.createdAt) {
-        java.time.Instant.ofEpochMilli(event.createdAt)
-            .let { com.avoqado.pos.core.util.VenueTimeZone.at(it) }
-            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale("es", "MX")))
-    }
+private fun EventRow(
+    event: CashDrawerEventEntity,
+    importeOculto: Boolean,
+    onReimprimir: (() -> Unit)? = null,
+    reimprimiendo: Boolean = false,
+) {
+    // Con el día si se cobró otro día que el que subió, igual que «Llegó después».
+    val timeText = remember(event.horaQueSeEnsena, event.createdAt) { LlegoDespues.horaDelCobro(event.horaQueSeEnsena, event.createdAt) }
 
     val (label, color, sign) = when (event.type) {
         CashDrawerEventType.CASH_SALE.name -> Triple("Venta en efectivo", Success, "+")
@@ -1326,13 +1322,24 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = "$sign${formatCurrency(event.amountCents)}",
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            textDecoration = if (noCuenta) TextDecoration.LineThrough else null,
-        )
+        if (importeOculto) {
+            Text(
+                text = CierreDelDiaPorCaja.SE_REVELA,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                // Con la letra más grande del teléfono se parte en dos renglones en vez de aplastar el nombre.
+                modifier = Modifier.widthIn(max = 170.dp),
+            )
+        } else {
+            Text(
+                text = "$sign${formatCurrency(event.amountCents)}",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+                textDecoration = if (noCuenta) TextDecoration.LineThrough else null,
+            )
+        }
         if (onReimprimir != null) {
             IconButton(onClick = onReimprimir, enabled = !reimprimiendo) {
                 Icon(imageVector = Icons.Filled.Print, contentDescription = "Reimprimir retiro")

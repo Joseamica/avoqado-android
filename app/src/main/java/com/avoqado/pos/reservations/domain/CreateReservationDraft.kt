@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.domain
 
+import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
@@ -12,6 +13,13 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
+/**
+ * hz:c4dc4b15:D3: cuánto se aparta. Sin duración propia, o sin servicio, lo que dicen los Ajustes ([deLosAjustes]; `null`: sin leer).
+ * Una clase no los usa, igual que en el panel.
+ */
+fun minutosAlReservar(servicio: Product?, deLosAjustes: Int?): Int? =
+    servicio?.duration ?: if (servicio?.type == "CLASS") 60 else deLosAjustes
+
 data class CreateReservationDraft(
     val customerId: String? = null,
     val customerName: String? = null,    // display
@@ -22,7 +30,8 @@ data class CreateReservationDraft(
     val productId: String? = null,
     val productName: String? = null,
     val productType: String? = null,
-    val durationMinutes: Int = 60,
+    /** `null`: la de los Ajustes, que todavía no se leen. */
+    val durationMinutes: Int? = null,
     val date: LocalDate = VenueTimeZone.now().toLocalDate(),
     val time: LocalTime = LocalTime.of(9, 0),
     val partySize: Int = 1,
@@ -60,7 +69,8 @@ data class CreateReservationDraft(
         allowDuplicate: Boolean = false,
     ): CreateReservationRequest {
         val startLocal = VenueTimeZone.fromLocalDateTime(date.atTime(time), zone.id)
-        val endLocal = startLocal.plusMinutes(durationMinutes.toLong())
+        val minutos = requireNotNull(durationMinutes) { "No se guarda sin saber cuánto dura" }
+        val endLocal = startLocal.plusMinutes(minutos.toLong())
         val iso = DateTimeFormatter.ISO_INSTANT
         return CreateReservationRequest(
             customerId = customerId.takeUnless { isGuest },
@@ -70,7 +80,7 @@ data class CreateReservationDraft(
             partySize = partySize,
             startsAt = iso.format(startLocal.toInstant()),
             endsAt = iso.format(endLocal.toInstant()),
-            duration = durationMinutes,
+            duration = minutos,
             productId = productId,
             productIds = if (useBaseWindow) productId?.let(::listOf) else null,
             windowSemantics = if (useBaseWindow) "base" else null,

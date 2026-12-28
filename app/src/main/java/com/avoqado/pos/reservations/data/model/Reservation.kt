@@ -72,6 +72,10 @@ data class Reservation(
     val refundStatus: String? = null,
     /** «¿Qué pasó en la caja?»: sólo si el SERVIDOR la está haciendo. */
     val depositQuestion: PreguntaDelAnticipo? = null,
+    /** hz:0e9fdf20:D4: qué se puede hacer con lo que ya pagó. Null si no hay nada que decidir o en un SERVIDOR anterior: manda [depositQuestion]. */
+    val depositDecision: DecisionDelDeposito? = null,
+    /** hz:0e9fdf20:D4: nadie pregunta por su dinero, pero un gerente lo puede devolver en el panel. */
+    val depositRefundable: Boolean = false,
     /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
     val checkInMethod: String? = null,
     /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
@@ -88,6 +92,17 @@ data class Reservation(
 /** Un anticipo pagado que nadie ha usado. [amount] en pesos, como texto («300»); sin él, la ficha se abre igual. */
 @Serializable
 data class PreguntaDelAnticipo(val amount: String? = null, val orderWithoutDeposit: CuentaSinAnticipo? = null)
+
+/** Lo que el SERVIDOR deja contestar: en la ficha ([options]), al cancelar y al marcar «No se presentó». Textos sueltos: uno nuevo se ignora. */
+@Serializable
+data class DecisionDelDeposito(
+    val amount: String? = null,
+    val options: List<String> = emptyList(),
+    /** `REFUND`: se le devuelve sin preguntar · `ASK`: se contesta con [cancelOptions]. */
+    val onCancel: String? = null,
+    val cancelOptions: List<String> = emptyList(),
+    val noShowOptions: List<String> = emptyList(),
+)
 
 /** Su cuenta, si se abrió sin descontarle el anticipo. */
 @Serializable

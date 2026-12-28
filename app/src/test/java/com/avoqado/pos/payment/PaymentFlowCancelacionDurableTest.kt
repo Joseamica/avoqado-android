@@ -180,7 +180,10 @@ class PaymentFlowCancelacionDurableTest {
 
     /** El cobro sale y queda EN VUELO (la terminal todavía no contesta). */
     private fun cobroEnVuelo(resultadoTardio: TerminalPaymentResult = TerminalPaymentResult.Undetermined("x", "req-1")) {
-        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        // Una mesa manda además lo que faltaba según la pantalla (hz:1df30f99:D1).
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
+        } coAnswers {
             kotlinx.coroutines.delay(600_000)
             resultadoTardio
         }

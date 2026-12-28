@@ -154,6 +154,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
     var notaDe by rememberSaveable { mutableStateOf<String?>(null) }
     val ficha = fichaDe?.let { id -> vendibles.firstOrNull { it.id == id } }
     val familia = familiaDe?.let { familias[it] }
+    val vendeComida = remember { viewModel.vendeComida }
     val lineaConNota = notaDe?.let { id -> estado.lineas.firstOrNull { it.id == id } }
 
     val tocar: (Product) -> Unit = { if (estado.congelado) Unit else if (it.hasModifiers) fichaDe = it.id else viewModel.tocar(it) }
@@ -229,6 +230,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                     },
                     onDismiss = { fichaDe = null },
                     teclasDeLaHoja = viewModel::procesarTecla,
+                    conNotasRapidas = vendeComida,
                 )
             }
             familia?.let { f ->
@@ -236,7 +238,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
             }
             lineaConNota?.let { linea ->
                 NotaDeLineaPendiente(isTablet = tableta, nota = linea.itemNote.orEmpty(),
-                    onGuardar = { viewModel.ponerNota(linea.id, it); notaDe = null }, onCerrar = { notaDe = null })
+                    onGuardar = { viewModel.ponerNota(linea.id, it); notaDe = null }, onCerrar = { notaDe = null }, conNotasRapidas = vendeComida)
             }
             if (camara) {
                 BackHandler { camara = false }
