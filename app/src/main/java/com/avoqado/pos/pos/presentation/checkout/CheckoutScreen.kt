@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1792,6 +1793,11 @@ fun CheckoutScreen(
                 // Refresh state
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
+            onTocarCantidad = cartViewModel::tocarCantidad,
+            onTeclearCantidad = { cantidad ->
+                cartViewModel.teclearCantidad(item.id, cantidad)
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            },
             onUpdateNote = { note ->
                 cartViewModel.updateItemNote(item.id, note)
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
@@ -3386,6 +3392,9 @@ internal fun CartItemDetailPanel(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    /** hz:3d4be3d8:D3: la casilla se tocó o se soltó, y cada número que se teclea en ella ([CartViewModel.teclearCantidad]). */
+    onTocarCantidad: () -> Unit = {},
+    onTeclearCantidad: (Int) -> Unit = onUpdateQuantity,
 ) {
     // Ni el panel de tablet ni el de teléfono son una hoja: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2).
     BackHandler(onBack = onDismiss)
@@ -3423,6 +3432,8 @@ internal fun CartItemDetailPanel(
                     onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                     onDelete = onDelete,
                     onDismiss = onDismiss,
+                    onTocarCantidad = onTocarCantidad,
+                    onTeclearCantidad = onTeclearCantidad,
                 )
             }
         }
@@ -3449,6 +3460,8 @@ internal fun CartItemDetailPanel(
                 onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
+                onTocarCantidad = onTocarCantidad,
+                onTeclearCantidad = onTeclearCantidad,
             )
         }
     }
@@ -3464,7 +3477,11 @@ private fun CartItemDetailContent(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    onTocarCantidad: () -> Unit,
+    onTeclearCantidad: (Int) -> Unit,
 ) {
+    // Mientras se teclea, la casilla enseña ese número aunque las piezas de más hayan ido a otro renglón (hz:3d4be3d8:D3).
+    var tecleada by remember(item.id) { mutableStateOf<Int?>(null) }
     // Se reinicia al cambiar de articulo: sin la llave, tocar otra linea del
     // carrito con la nota abierta editaria la nota del articulo equivocado.
     var showNote by remember(item.id) { mutableStateOf(false) }
@@ -3575,6 +3592,7 @@ private fun CartItemDetailContent(
                     modifier = Modifier
                         .size(36.dp)
                         .clickable(enabled = item.quantity > 1) {
+                            tecleada = null
                             onUpdateQuantity(item.quantity - 1)
                         },
                     contentAlignment = Alignment.Center,
@@ -3587,11 +3605,15 @@ private fun CartItemDetailContent(
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                     )
                 }
-                CantidadTecleable(cantidad = item.quantity, onCantidad = onUpdateQuantity)
+                CantidadTecleable(
+                    cantidad = tecleada ?: item.quantity,
+                    onCantidad = { tecleada = it; onTeclearCantidad(it) },
+                    modifier = Modifier.onFocusChanged { tecleada = null; onTocarCantidad() },
+                )
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clickable { onUpdateQuantity(item.quantity + 1) },
+                        .clickable { tecleada = null; onUpdateQuantity(item.quantity + 1) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

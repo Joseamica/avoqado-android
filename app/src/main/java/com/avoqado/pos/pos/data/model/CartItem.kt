@@ -26,6 +26,13 @@ sealed class CartItemType {
 @Serializable
 data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza: Int?)
 
+/**
+ * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y nada lo recalcula. La [firma] es la del
+ * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento.
+ */
+@Serializable
+data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String)
+
 @Serializable
 data class CartItem(
     val id: String = UUID.randomUUID().toString(),
@@ -131,7 +138,24 @@ data class CartItem(
     val piezasEnCocina: Int = 0,
     /** Con qué nota se mandaron: si ahora es otra (una alergia), la cocina las recibe otra vez; si la devuelven a como estaba, no. */
     val notaEnCocina: String? = null,
+    /** hz:3d4be3d8:D3: lo puso la caja, no una persona: aparte de `itemDiscount*`, que piden motivo, permiso o PIN y se refrescan. */
+    val automatico: AutomaticoDelRenglon? = null,
+    /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía. */
+    val automaticoQuitado: Boolean = false,
 ) {
+    /** Nada puesto a mano (cortesía, precio, descuento), ni de un combo, ni de un vale: ésos mandan sobre el automático. */
+    internal val admiteAutomatico: Boolean
+        get() = !isCortesia && itemDiscountId == null && itemDiscountType == null && priceAdjustment == null &&
+            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
+
+    /** hz:3d4be3d8:D3: el automático que de verdad rebaja este renglón. Vuelve solo al deshacer lo puesto a mano, salvo que se quitara. */
+    val automaticoVigente: AutomaticoDelRenglon?
+        get() = automatico.takeIf { admiteAutomatico && !automaticoQuitado }
+
+    /** El nombre que se enseña junto a la rebaja: el elegido a mano o el del automático, si llega a un centavo (el SERVIDOR no guarda uno de $0). */
+    val nombreDelDescuento: String?
+        get() = automaticoVigente?.nombre?.takeIf { itemDiscountCents > 0 } ?: itemDiscountName
+
     /** hz:fb02e3e1:D6: las piezas que la cocina todavía no tiene, con la nota de ahora. */
     val piezasPorMandar: Int
         get() = if (itemNote.orEmpty().trim() == notaEnCocina.orEmpty().trim()) (quantity - piezasEnCocina).coerceAtLeast(0) else quantity
@@ -192,9 +216,12 @@ data class CartItem(
      * con $15 de tamaño son $10, no $7.
      *
      * Cortesía: 0 por la misma razón que [grossPrice].
+     *
+     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con la misma cuenta.
      */
     val itemDiscountCents: Int
-        get() = if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
+        get() = automaticoVigente?.let { descuentoDeLineaCents("PERCENTAGE", it.porcentaje, lineBeforeDiscountCents) }
+            ?: if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
 
     /**
      * D15 (hz:87f4b879:D15): esta línea REGALA el producto: es cortesía, o lleva un descuento de catálogo tipo cortesía (`COMP`). El
