@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,7 +30,8 @@ import com.avoqado.pos.pos.data.model.CartItem
 import java.math.BigDecimal
 
 /*
- * hz:3d4be3d8:D3: cómo se lee en la caja el descuento que se puso solo. Lo usan el renglón del carrito, su detalle y «Por producto».
+ * hz:3d4be3d8:D3: cómo se lee en la caja el descuento que se puso solo. Lo usan el renglón del carrito, su detalle, «Por
+ * producto» y «Cancelar productos».
  */
 
 /** «Hora feliz (20 %)». Si el nombre ya dice su porcentaje («20% café»), no se repite. */
@@ -43,35 +46,31 @@ internal val AutomaticoDelRenglon.etiqueta: String
 private val CartItem.automaticoALaVista: AutomaticoDelRenglon?
     get() = automaticoVigente?.takeIf { itemDiscountCents > 0 }
 
-/**
- * Las piezas que un cambio de cantidad mandó a otro renglón: sin decirlo, el número de éste no se mueve y parece que el toque falló.
- * [con]: el automático que llevan; null = a precio completo. [yaNoAplica]: el de este renglón, si en este momento ya no toca ninguno.
- */
-data class PiezasAparte(val cuantas: Int, val con: AutomaticoDelRenglon?, val yaNoAplica: AutomaticoDelRenglon?) {
-    val texto: String
-        get() {
-            val van = if (cuantas == 1) "1 más va aparte" else "$cuantas más van aparte"
-            return when {
-                con != null -> "$van, con «${con.etiqueta}»."
-                yaNoAplica != null -> "$van, a precio completo: «${yaNoAplica.nombre}» ya no aplica."
-                else -> "$van, a precio completo."
-            }
-        }
+/** Los renglones a los que el contador de [id] mandó piezas desde [antes], con cuántas. */
+private fun List<CartItem>.conPiezasAparte(antes: List<CartItem>, id: String): List<Pair<CartItem, Int>> =
+    filter { it.id != id }.map { r -> r to r.quantity - (antes.find { it.id == r.id }?.quantity ?: 0) }.filter { (_, deMas) -> deMas > 0 }
+
+/** Quita una de las piezas que fueron aparte; null = no hay ninguna. */
+internal fun List<CartItem>.sinUnaAparte(antes: List<CartItem>, id: String): List<CartItem>? {
+    val ultimo = conPiezasAparte(antes, id).lastOrNull()?.first ?: return null
+    return mapNotNull { if (it !== ultimo) it else it.copy(quantity = it.quantity - 1).takeIf { queda -> queda.quantity > 0 } }
 }
 
-/** Cada toque del «+» suma al aviso; un cambio que se queda en el renglón (null) lo quita. */
-internal fun PiezasAparte?.sumando(nuevas: PiezasAparte?): PiezasAparte? =
-    if (this != null && nuevas != null && copy(cuantas = nuevas.cuantas) == nuevas) copy(cuantas = cuantas + nuevas.cuantas) else nuevas
-
-/** Lo que [antes] → [despues] mandó aparte al cambiar la cantidad del renglón [id]; null si todas se quedaron en él. */
-internal fun piezasAparte(antes: List<CartItem>, despues: List<CartItem>, id: String, ahora: AutomaticoDelRenglon?): PiezasAparte? {
-    fun deMas(renglon: CartItem) = renglon.quantity - (antes.find { it.id == renglon.id }?.quantity ?: 0)
-    val destino = despues.find { it.id != id && deMas(it) > 0 } ?: return null
-    return PiezasAparte(
-        cuantas = deMas(destino),
-        con = destino.automaticoALaVista,
-        yaNoAplica = despues.find { it.id == id }?.automaticoALaVista.takeIf { ahora == null },
-    )
+/**
+ * Lo que se lee bajo el contador de [id]: sin decirlo, su número no se mueve y parece que el toque falló. null = nada fue aparte. [ahora]: el
+ * automático que le toca en este momento a otra pieza; sin él, se dice que el de este renglón ya no aplica.
+ */
+internal fun avisoDePiezasAparte(antes: List<CartItem>, despues: List<CartItem>, id: String, ahora: AutomaticoDelRenglon?): String? {
+    val yaNoAplica = despues.find { it.id == id }?.automaticoALaVista?.takeIf { ahora == null }
+    return despues.conPiezasAparte(antes, id).joinToString(" ") { (aparte, cuantas) ->
+        val van = if (cuantas == 1) "1 más va aparte" else "$cuantas más van aparte"
+        val con = aparte.automaticoALaVista
+        when {
+            con != null -> "$van, con «${con.etiqueta}»."
+            yaNoAplica != null -> "$van, a precio completo: «${yaNoAplica.nombre}» ya no aplica."
+            else -> "$van, a precio completo."
+        }
+    }.ifEmpty { null }
 }
 
 /** «Hora feliz (20 %) −$10.00». Nada si no rebaja. Si no caben juntos, el importe baja al siguiente renglón: nunca se sale ni se corta. */
@@ -82,19 +81,19 @@ internal fun LineaDelAutomatico(
     modifier: Modifier = Modifier,
     estilo: TextStyle = MaterialTheme.typography.bodySmall,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    // `DiscountText` no se lee sobre la superficie oscura (3.4:1).
+    colorDelImporte: Color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Success else DiscountText,
     maxLineas: Int = 2,
 ) {
     val automatico = item.automaticoALaVista ?: return
     FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
         Text(text = automatico.etiqueta, style = estilo, color = color, maxLines = maxLineas, overflow = TextOverflow.Ellipsis)
-        Text(
-            text = "−${formatMoneyFromCents(item.itemDiscountCents)}",
-            style = estilo,
-            // `DiscountText` no se lee sobre la superficie oscura (3.4:1).
-            color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Success else DiscountText,
-        )
+        Text(text = "−${formatMoneyFromCents(item.itemDiscountCents)}", style = estilo, color = colorDelImporte)
     }
 }
+
+/** Un nombre larguísimo no saca de la pantalla lo que va abajo en el detalle. */
+private const val LINEAS_DEL_NOMBRE = 3
 
 /**
  * El automático en el detalle del producto: su rebaja con «Quitar» o, si se quitó, su nombre en gris con «Volver a poner». Con algo puesto a
@@ -115,18 +114,24 @@ internal fun AutomaticoEnElDetalle(item: CartItem, onCambiar: ((quitar: Boolean)
     ) {
         if (puesto) {
             LineaDelAutomatico(
-                item, Modifier.weight(1f), MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface, maxLineas = Int.MAX_VALUE,
+                item, Modifier.weight(1f), MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface,
+                maxLineas = LINEAS_DEL_NOMBRE,
             )
         } else {
             Text(
                 text = automatico.etiqueta,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = LINEAS_DEL_NOMBRE,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
         if (onCambiar != null) {
-            TextButton(onClick = { onCambiar(puesto) }) { Text(if (puesto) "Quitar" else "Volver a poner") }
+            val boton = if (puesto) "Quitar" else "Volver a poner"
+            TextButton(onClick = { onCambiar(puesto) }) {
+                Text(boton, Modifier.semantics { contentDescription = "$boton ${automatico.nombre}" })
+            }
         }
     }
     HorizontalDivider()

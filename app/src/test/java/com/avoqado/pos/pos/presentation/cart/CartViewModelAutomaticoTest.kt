@@ -244,8 +244,10 @@ class CartViewModelAutomaticoTest {
 
         vm.abrirDetalle()
         repeat(2) {
-            assertNull("«1» no manda nada aparte", vm.teclearCantidad(id, 1))
-            assertEquals("11 más van aparte, a precio completo: «Hora feliz» ya no aplica.", vm.teclearCantidad(id, 13)?.texto)
+            vm.teclearCantidad(id, 1)
+            assertNull("«1» no manda nada aparte", vm.piezasAparte(id))
+            vm.teclearCantidad(id, 13)
+            assertEquals("11 más van aparte, a precio completo: «Hora feliz» ya no aplica.", vm.piezasAparte(id))
         }
 
         assertEquals(listOf(2, 11), vm.items.map { it.quantity })
@@ -292,15 +294,102 @@ class CartViewModelAutomaticoTest {
         val vm = createViewModel()
         vm.addProduct(limonada)
         val id = vm.unico.id
-        assertNull("sigue la hora", vm.updateQuantity(id, 2))
+        vm.updateQuantity(id, 2)
+        assertNull("sigue la hora", vm.piezasAparte(id))
 
         bajan(regla("Tarde", 20.0))
-        assertEquals("1 más va aparte, con «Tarde (20 %)».", vm.updateQuantity(id, 3)?.texto)
-        assertNull("bajar se queda en el renglón", vm.updateQuantity(id, 1))
+        vm.updateQuantity(id, 3)
+        assertEquals("1 más va aparte, con «Tarde (20 %)».", vm.piezasAparte(id))
 
         vm.abrirCobro()
-        assertNull(vm.updateQuantity(id, 2))
-        assertEquals(listOf(1, 1), vm.items.map { it.quantity })
+        vm.updateQuantity(id, 1)
+        assertEquals("con el cobro abierto no se mueve", listOf(2, 1), vm.items.map { it.quantity })
+        vm.cerrarCobro(null, null)
+        vm.updateQuantity(id, 1)
+        assertNull("se quitó la de aparte", vm.piezasAparte(id))
+        assertEquals(listOf(2), vm.items.map { it.quantity })
+    }
+
+    /** Pasos del contador en el detalle: «+», «−» o el número que se teclea, dígito por dígito. */
+    private fun CartViewModel.contar(id: String, pasos: String) = pasos.split(" ").forEach { paso ->
+        val hay = items.first { it.id == id }.quantity
+        when (paso) {
+            "+" -> updateQuantity(id, hay + 1)
+            "−" -> updateQuantity(id, hay - 1)
+            else -> paso.indices.forEach { teclearCantidad(id, paso.take(it + 1).toInt()) }
+        }
+    }
+
+    @Test
+    fun `P1 el contador del detalle da siempre el total que se pidio, con hora feliz o sin reglas`() {
+        listOf("+ + + 5" to 5, "13 + 13" to 13, "13 − 12" to 12, "+ + −" to 3, "13 13" to 13, "+ 1 + 4 −" to 3, "− − + 2" to 2).forEach { (pasos, total) ->
+            listOf(true, false).forEach { conAutomaticos ->
+                transcurrido = 0
+                val vm = createViewModel(conAutomaticos)
+                vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+                val id = vm.unico.id
+                terminaLaHora()
+                vm.abrirDetalle()
+                vm.contar(id, pasos)
+
+                val aparte = vm.items.drop(1).sumOf { it.quantity }
+                assertEquals("$pasos (reglas=$conAutomaticos)", total, vm.items.sumOf { it.quantity })
+                if (!conAutomaticos) assertEquals("sin reglas todo sigue en su renglón", 1, vm.items.size)
+                assertEquals(pasos, aparte.takeIf { it > 0 }, vm.piezasAparte(id)?.substringBefore(" ")?.toInt())
+            }
+        }
+    }
+
+    @Test
+    fun `P1 un toque de mas al menos no borra el producto`() {
+        val vm = createViewModel()
+        vm.addProduct(limonada)
+        val id = vm.unico.id
+        terminaLaHora()
+        vm.abrirDetalle()
+        vm.updateQuantity(id, 2)
+        // Dos toques antes de que la pantalla se vuelva a pintar: los dos mandan «uno menos que 1».
+        repeat(2) { vm.updateQuantity(id, 0) }
+        assertEquals(listOf(1), vm.items.map { it.quantity })
+    }
+
+    @Test
+    fun `si la venta cambia por otro lado, el contador empieza de ahi y el aviso se va`() {
+        val vm = createViewModel()
+        vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+        val id = vm.unico.id
+        terminaLaHora()
+        vm.abrirDetalle()
+        vm.updateQuantity(id, 3)
+        assertNotNull(vm.piezasAparte(id))
+
+        vm.addProductByWeight(jamon, 0.5)
+        assertNull(vm.piezasAparte(id))
+        vm.updateQuantity(id, 1)
+        assertEquals("ya no son de este contador: baja su renglón", listOf(1, 1, 1), vm.items.map { it.quantity })
+
+        vm.updateQuantity(id, 2)
+        assertNotNull(vm.piezasAparte(id))
+        vm.abrirDetalle()
+        assertNull(vm.piezasAparte(id))
+    }
+
+    /** El «−» quita lo agregado después aunque el renglón ya no pueda bajar de lo que traía al cobrarse una parte. */
+    @Test
+    fun `con una parte ya cobrada el menos quita lo de aparte y ahi se detiene`() {
+        val vm = createViewModel()
+        vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+        val id = vm.unico.id
+        vm.markPendingSplitOrder("orden-1")
+        terminaLaHora()
+        vm.abrirDetalle()
+
+        vm.contar(id, "+ −")
+        assertEquals(listOf(2), vm.items.map { it.quantity })
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+        vm.contar(id, "−")
+        assertEquals(listOf(2), vm.items.map { it.quantity })
+        assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
     }
 
     @Test
@@ -619,7 +708,7 @@ class CartViewModelAutomaticoTest {
             vm.updateQuantity(id, 1)
             assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
             vm.abrirDetalle()
-            assertNull(vm.teclearCantidad(id, 1))
+            vm.teclearCantidad(id, 1)
             assertEquals(antes, vm.items)
 
             vm.teclearCantidad(id, 13)

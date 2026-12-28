@@ -34,7 +34,7 @@ class RenglonAutomaticoTest {
     }
 
     private fun alSubir(items: List<CartItem>, id: String, cantidad: Int, ahora: AutomaticoDelRenglon?) =
-        piezasAparte(items, items.conCantidad(id, cantidad, ahora), id, ahora)
+        avisoDePiezasAparte(items, items.conCantidad(id, cantidad, ahora), id, ahora)
 
     @Test
     fun `dice cuantas piezas van aparte y con que`() {
@@ -44,13 +44,13 @@ class RenglonAutomaticoTest {
             alSubir(dos, "a", 13, ahora = null) to "11 más van aparte, a precio completo: «Hora feliz» ya no aplica.",
             alSubir(dos, "a", 3, ahora = automatico("Tarde", 15.0)) to "1 más va aparte, con «Tarde (15 %)».",
             alSubir(listOf(renglon("a", automatico = null)), "a", 12, ahora = automatico()) to "11 más van aparte, con «Hora feliz (20 %)».",
-        ).forEach { (aparte, leido) -> assertEquals(leido, aparte?.texto) }
+        ).forEach { (aviso, leido) -> assertEquals(leido, aviso) }
     }
 
     @Test
     fun `si se juntan con uno igual al que se le quito, no dice que la hora acabo`() {
         val venta = listOf(renglon("a"), renglon("b", cantidad = 4).copy(automaticoQuitado = true))
-        assertEquals("2 más van aparte, a precio completo.", alSubir(venta, "a", 3, ahora = automatico("Tarde", 15.0))?.texto)
+        assertEquals("2 más van aparte, a precio completo.", alSubir(venta, "a", 3, ahora = automatico("Tarde", 15.0)))
     }
 
     @Test
@@ -62,12 +62,23 @@ class RenglonAutomaticoTest {
     }
 
     @Test
-    fun `cada toque del mas se suma al aviso, y otro descuento empieza de nuevo`() {
-        val sin = PiezasAparte(1, con = null, yaNoAplica = automatico())
-        val con = PiezasAparte(1, con = automatico("Tarde", 15.0), yaNoAplica = null)
-        assertEquals(1, null.sumando(sin)?.cuantas)
-        assertEquals(3, sin.sumando(sin).sumando(sin)?.cuantas)
-        assertEquals(con, sin.sumando(con))
-        assertNull("el cambio que se queda en el renglón lo quita", sin.sumando(null))
+    fun `si la regla cambia a la mitad dice las dos cosas, y se quita primero la ultima`() {
+        val antes = listOf(renglon("a", cantidad = 2))
+        val tarde = automatico("Tarde", 15.0)
+        val despues = antes.conCantidad("a", 3, tarde).conCantidad("a", 4, ahora = null)
+        assertEquals(
+            "1 más va aparte, con «Tarde (15 %)». 2 más van aparte, a precio completo: «Hora feliz» ya no aplica.",
+            avisoDePiezasAparte(antes, despues, "a", ahora = null),
+        )
+        assertEquals(listOf(2, 1, 1), despues.sinUnaAparte(antes, "a")?.map { it.quantity })
+    }
+
+    @Test
+    fun `las que cayeron en un renglon que ya estaba se quitan sin tocar las suyas`() {
+        val antes = listOf(renglon("a", cantidad = 2), renglon("b", cantidad = 4, automatico = null))
+        val despues = antes.conCantidad("a", 3, ahora = null)
+        assertEquals(listOf(2, 5), despues.map { it.quantity })
+        assertEquals(antes, despues.sinUnaAparte(antes, "a"))
+        assertNull(antes.sinUnaAparte(antes, "a"))
     }
 }

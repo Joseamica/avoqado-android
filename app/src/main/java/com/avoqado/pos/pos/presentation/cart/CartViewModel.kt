@@ -1,5 +1,8 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.giftcards.domain.aFoto
 import com.avoqado.pos.giftcards.domain.aCartState
@@ -2934,42 +2937,55 @@ class CartViewModel @Inject constructor(
      * `quantity ≠ 1` junto a `weightQuantity`. Dos pesadas = dos renglones ([addProductByWeight]). La pantalla ya oculta el
      * selector; esto lo cierra para cualquier otro camino. **iOS** pone la misma regla en su `CartViewModel.items`.
      */
-    fun updateQuantity(itemId: String, newQuantity: Int): PiezasAparte? = ponerCantidad(itemId, newQuantity, tecleada = false)
+    fun updateQuantity(itemId: String, newQuantity: Int) = ponerCantidad(itemId, newQuantity, tecleada = false)
 
-    /** El número que se está tecleando: en qué renglón, los renglones desde los que cuenta y cómo quedaron con el último dígito. */
-    private class Tecleo(val itemId: String, val antes: List<CartItem>, val despues: List<CartItem>)
-    private var tecleo: Tecleo? = null
+    /** El contador del detalle: de qué renglón, la venta desde la que cuenta, cómo la dejó y lo que dice de las piezas aparte. */
+    private class Conteo(val itemId: String, val antes: List<CartItem>, val despues: List<CartItem>, val aviso: String?)
+    private var conteo by mutableStateOf<Conteo?>(null)
 
-    /** Se abrió el detalle de un renglón: lo que se teclee en él cuenta desde la venta de este momento. */
-    fun abrirDetalle() { tecleo = null }
+    /** El detalle de un renglón se abrió o se cerró: su contador empieza desde la venta de este momento. */
+    fun abrirDetalle() { conteo = null }
+
+    /** Lo que el contador de ese renglón tiene aparte, para decirlo bajo él. null = nada, o la venta ya cambió por otro lado. */
+    fun piezasAparte(itemId: String): String? =
+        conteo?.takeIf { it.itemId == itemId && it.despues == _cartState.value.items }?.aviso
 
     /**
-     * 🔴 DINERO. La cantidad que se TECLEA. La casilla avisa cada dígito («1», «13»), a veces repite el mismo, y al soltarla enseña otra vez
-     * las piezas de ese renglón: quien cree que no entró teclea «13» de nuevo. Mientras el detalle siga abierto, todo cuenta desde la venta
-     * de cuando se abrió, o del último cambio que no se tecleó. Si no, al ir aparte las piezas de más (hz:3d4be3d8:D3), cada vez se sumaban.
+     * 🔴 DINERO. La cantidad que se TECLEA es el total de ese producto, con las piezas que este mismo detalle mandó aparte
+     * (hz:3d4be3d8:D3). La casilla avisa cada dígito («1», «13»), a veces repite el mismo, y al soltarla enseña otra vez las piezas de ese
+     * renglón: quien cree que no entró teclea «13» de nuevo. Por eso cuenta desde la venta de cuando se abrió el detalle, haya habido «+»,
+     * «−» o números antes; sólo un cambio que no salió de este contador la mueve. Si no, cada vez se sumaban.
      */
-    fun teclearCantidad(itemId: String, cantidad: Int): PiezasAparte? = ponerCantidad(itemId, cantidad, tecleada = true)
+    fun teclearCantidad(itemId: String, cantidad: Int) = ponerCantidad(itemId, cantidad, tecleada = true)
 
-    /** Regresa lo que fue a otro renglón, para decirlo en el detalle; null si todo se quedó en éste o no se pudo cambiar. */
-    private fun ponerCantidad(itemId: String, newQuantity: Int, tecleada: Boolean): PiezasAparte? {
-        if (cobroLoImpide()) return null
-        if (esLineaFija(itemId)) return null
-        if (newQuantity <= 0) {
-            quitarPorElCajero(itemId)
-            return null
+    private fun ponerCantidad(itemId: String, newQuantity: Int, tecleada: Boolean) {
+        if (cobroLoImpide()) return
+        if (esLineaFija(itemId)) return
+        val previo = conteo?.takeIf { it.itemId == itemId }
+        fun desde(items: List<CartItem>) = previo?.takeIf { it.despues == items }?.antes ?: items
+        // El «−» quita primero de lo que fue aparte, y el renglón se queda como está.
+        val hoy = _cartState.value.items
+        val esElMenos = !tecleada && hoy.any { it.id == itemId && newQuantity == it.quantity - 1 }
+        fun menosUnaAparte(items: List<CartItem>) = if (esElMenos) items.sinUnaAparte(desde(items), itemId) else null
+        if (menosUnaAparte(hoy) == null) {
+            if (newQuantity <= 0) {
+                // Con el contador en uso, un toque de más al «−» no borra el producto.
+                if (previo == null) quitarPorElCajero(itemId)
+                return
+            }
+            if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
         }
-        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return null
         val ahora = automaticoDeOtraPieza(itemId)
-        val previo = tecleo?.takeIf { tecleada && it.itemId == itemId }
-        lateinit var cambio: Tecleo
+        lateinit var nuevo: Conteo
         _cartState.update { state ->
             // Se compara aquí adentro: lo que otro hilo haya cambiado mientras tanto no se pisa.
-            val antes = previo?.takeIf { it.despues == state.items }?.antes ?: state.items
-            cambio = Tecleo(itemId, antes, antes.conCantidad(itemId, newQuantity, ahora))
-            state.copy(items = cambio.despues)
+            val antes = desde(state.items)
+            val despues = menosUnaAparte(state.items)
+                ?: (if (tecleada) antes else state.items).conCantidad(itemId, newQuantity.coerceAtLeast(1), ahora)
+            nuevo = Conteo(itemId, antes, despues, avisoDePiezasAparte(antes, despues, itemId, ahora))
+            state.copy(items = despues)
         }
-        if (tecleada) tecleo = cambio
-        return piezasAparte(cambio.antes, cambio.despues, itemId, ahora)
+        conteo = nuevo
     }
 
     /** hz:3d4be3d8:D3: el descuento automático que le toca en este momento a otra pieza de ese renglón. */
