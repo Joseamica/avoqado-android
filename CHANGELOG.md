@@ -20,6 +20,10 @@
   que otra persona sí llegó: «Sí, llegó» también espera un segundo. Ni
   cancela la clase; y sólo hay una pregunta abierta a la vez. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **En una clase, picar de más en «Agregar asistente» o «Editar» ya no elige nada solo (ANDROID y WINDOWS, hz:01434b10:D2).** La hoja salía debajo del
+  dedo y esos toques apagaban «Usar su paquete», subían «Lugares» o cerraban la hoja; en «Editar» guardaban y cerraban sin cambios. Ahora se abren
+  cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, «Usar su paquete» y «Lugares» cuentan desde el primer toque.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
@@ -37,6 +41,12 @@
   persona con su PIN, lo que falta no se hace a su nombre: dice «Mesa 5: Entró otra persona antes de este cambio: no se hizo.». Los avisos rojos y
   grises de toda la app ya no se van mientras está en segundo plano o minimizada: al volver los alcanzas a leer. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Caja: la venta en efectivo cobrada sin internet conserva su hora en «Movimientos» (ANDROID y WINDOWS, hz:ddb06eb6:D2).** Al volver la red, el
+  renglón cambiaba a la hora en que subió y varias ventas quedaban todas con la misma. Ahora cada una sigue con la hora en que se cobró y en su orden,
+  también tras cerrar y abrir la app; si se cobró otro día, dice el día («26 dic, 23:50»). Si no se sabe la hora, sale la de llegada, como antes. El
+  corte y el efectivo esperado no cambian. Tras un «Reintentar» dice la hora del primer intento, y la forma de pago que abre el cajón y la mesa cobrada
+  sin internet dicen la misma antes y después de subir. Las ventas de otros aparatos necesitan el SERVIDOR que ya manda `horaDelCobro`; con uno anterior
+  salen con la de llegada, como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ya se puede alargar o acortar una sola cita al reagendar (ANDROID y WINDOWS, hz:4088e050:D3).** En un negocio que agenda por profesionista el
   «Fin» salía apagado. Ahora se elige, el SERVIDOR revisa que la profesionista esté libre y el precio no cambia. Necesita el SERVIDOR que ya
   recibe la duración: con uno anterior, la cita conserva la suya. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

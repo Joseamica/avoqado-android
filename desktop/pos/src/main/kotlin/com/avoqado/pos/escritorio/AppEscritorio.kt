@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.pos.designsystem.LocalModoLigero
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
+import com.avoqado.pos.designsystem.components.ToquesDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.diagnostico.DatosDelEquipo
 import com.avoqado.pos.escritorio.dibujo.AvisoDeDibujo
@@ -106,7 +107,7 @@ fun AppEscritorio(
             val candado = remember { runCatching { Escritorio.inyector.getInstance(CandadoDePantalla::class.java) }.getOrNull() }
             AvoqadoTheme(darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()), windowSizeClass = windowSizeClass) {
                 ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones, LocalAjustesDelAparato provides ajustesDelAparato, LocalCandado provides candado,
-                    com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides { sonido?.sonar() }) { Box(Modifier.fillMaxSize().anilloDeFoco(MovimientoConTab::loTapaElCobro)) {
+                    com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides { sonido?.sonar() }) { Box(Modifier.fillMaxSize().anilloDeFoco(MovimientoConTab::loTapaElCobro).then(ToquesDelPos.modifier)) {
                     Column(Modifier.fillMaxSize()) {
                         // La PC tarda en dibujar (hz:a5fa2439:D2): la banda va en su propio renglón y la app se recorre lo que
                         // mide mientras se ve. Nada queda debajo de ella y la pantalla no se vuelve a crear cuando se va.
