@@ -1428,7 +1428,7 @@ class TableOrderViewModel @Inject constructor(
         // descarta; al llegar la cuenta al día se lee el suyo (Codex android r7 #3 y #6).
         olvidarLealtad()
         // Un GET nuevo todavía no acredita el cargo anterior, incluso si falla la lectura o el disco.
-        tableSession.start(session.copy(serviceChargeCents = 0))
+        tableSession.cambiar { it.copy(serviceChargeCents = 0) }
         venueId?.let { restoreDraft(it, session) }
         if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
         cuentaDeLosDescuentos = session.orderId
@@ -3264,7 +3264,7 @@ class TableOrderViewModel @Inject constructor(
     suspend fun preparePagar(openSplit: Boolean): Boolean {
         val ok = preparePagar()
         if (ok && openSplit) {
-            tableSession.current()?.let { tableSession.start(it.copy(openSplitOnArrival = true)) }
+            tableSession.cambiar { it.copy(openSplitOnArrival = true) }
         }
         return ok
     }
@@ -3680,8 +3680,9 @@ class TableOrderViewModel @Inject constructor(
             nombreDeCuenta = if (mismaCuenta) current.nombreDeCuenta else check.name,
         )
         if (!mismaCuenta && !tableSession.estacionar(scopedVenue, current)) return null
-        val next = if (mismaCuenta) candidate.also { tableSession.start(it) }
-            else tableSession.abrirDesdePiso(scopedVenue, candidate) ?: return null
+        val next = if (mismaCuenta) candidate.takeIf {
+            tableSession.startIfCurrent(it, current, scopedVenue, contextoDeSesion, tableSession.entradasActuales())
+        } ?: return null else tableSession.abrirDesdePiso(scopedVenue, candidate) ?: return null
         clearPending()
         _porPesar.value = emptyList()
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
@@ -4766,7 +4767,7 @@ class TableOrderViewModel @Inject constructor(
         cobroDeLaMesa.ultimoPago = null
         cobroDeLaMesa.olvidarDecisionSinCobro()
         if (venueId != venueDeSesion || tableSession.contextoActual() != contextoDeSesion) return
-        tableSession.current()?.let { tableSession.start(it.copy(mode = TableSession.Mode.ORDERING)) }
+        tableSession.cambiar { it.copy(mode = TableSession.Mode.ORDERING) }
         loadCheck()
     }
 
@@ -5014,6 +5015,7 @@ class TableOrderViewModel @Inject constructor(
                     else -> null
                 }
                 if (porLaCola != null && vId != null) mostrarAvisoDeColas(vId, session, porLaCola) else showBlockedReason(when {
+                    tableSession.current() == null -> CUENTA_CERRADA
                     saldo == null || trabajo?.rechazados != 0 -> motivo
                     saldo is SaldoSinRed.EnGris -> motivoGrisHonesto(session, saldo.motivo)
                     !vigente -> CUENTA_SE_ACTUALIZA

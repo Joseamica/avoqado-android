@@ -94,11 +94,15 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
-    /** …y si se cierra después de esa revisión (otro hilo), la escritura misma la compara: `start` a secas la revivía. */
-    @Test fun `D18 Pagar pone la mesa a cobrar solo si sigue siendo la misma`() {
-        val preparar = File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt").readText()
-            .substringAfter("private suspend fun prepararElCobro(").substringBefore("fun exitToFloor()")
-        assertFalse(preparar.contains(" tableSession.start("))
+    /** …y si se cierra en otro hilo justo antes de escribirla: `start` a secas, con una copia, la revivía ya cerrada (Codex r2 #1 y r3 #1). */
+    @Test fun `D18 la pantalla de la mesa nunca escribe una copia de la cuenta sin comparar`() {
+        assertFalse(File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt").readText().contains("tableSession.start("))
+        session.start(TableSession.Active("t1", "5", null, "o1", "ORD-1", 3, 10000, TableSession.Mode.PAYING))
+        session.cambiar { it.copy(mode = TableSession.Mode.ORDERING) }
+        assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+        session.finalizar("v-cuenta-garantizada", setOf("o1"))
+        session.cambiar { it.copy(serviceChargeCents = 0) }
+        assertNull(session.current())
     }
 
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {

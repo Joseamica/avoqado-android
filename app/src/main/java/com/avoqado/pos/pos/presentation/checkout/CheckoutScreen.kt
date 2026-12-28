@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -565,8 +566,8 @@ fun CheckoutScreen(
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
-        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let { session ->
-            tablesViewModel.tableSession.start(session.copy(openSplitOnArrival = false))
+        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let {
+            tablesViewModel.tableSession.cambiar { it.copy(openSplitOnArrival = false) }
             showSplitPayment = true
         }
     }
@@ -911,14 +912,16 @@ fun CheckoutScreen(
     // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
     // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
     // Sólo con «Cobrar» al frente (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
-    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    // Si va llegando, la tecla espera a que termine de entrar; si se va, muere con la pantalla.
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val alFrente = rememberCoroutineScope()
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
             cuentaDelAtajo == null,
     ) {
-        if (ciclo.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) runPrimaryAction(closePhoneCart = true)
+        alFrente.launch { ciclo.withResumed { runPrimaryAction(closePhoneCart = true) } }
     }
     AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
         // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).
