@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
+import com.avoqado.pos.core.data.sync.tipoDelPedido
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1277,6 +1278,7 @@ class TableServiceRepository @Inject constructor(
         aunqueSalgaDeLaMesa(venueId, orderId, "SPLIT_BY_SEAT", siNo = "No se pudo dividir por puesto") { quien, eraLocal ->
             runCatching {
                 detrasDeSuSeparacion(venueId, orderId)
+                if (tipoVaDetras(venueId, orderId)) throw PorLaCola() // el SERVIDOR le copia a cada cuenta el tipo que tenga en ese momento
                 apiService.splitOrderBySeat(venueId, orderId)
                 syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
                 Aplicado.AHORA
@@ -1313,7 +1315,9 @@ class TableServiceRepository @Inject constructor(
         // Sin `version`: ésta no salió de ninguna lectura del SERVIDOR.
         val cheque = com.avoqado.pos.tables.domain.soloEstos(OrderDetail(nueva, orderNumber = folio, status = leida.status,
             paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
-            orderType = leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
+            // hz:0dc01bdd:D1: el SERVIDOR aplica antes el tipo que sigue por subir y la nueva nace con él.
+            orderType = tipoDelPedido(syncOutbox.tiposElegidos(venueId, suyas + listOfNotNull(leida.separadaDe?.newLocalOrderId)),
+                borrador.elTipoVisto.hasta, borrador.elTipoVisto.tipo), discountAmount = leida.discountAmount, discounts = leida.discounts,
             serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
             promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1674,23 +1678,84 @@ class TableServiceRepository @Inject constructor(
     /**
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
      * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
+     *
+     * hz:0dc01bdd:D1: con el tipo de pedido, se escribe en la cola ANTES de tocar la red ([alGuardarse]): de ahí lo leen la comanda y la pantalla,
+     * se salga el mesero de la mesa o se cierre la app.
      */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> {
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {}): Result<DetallesGuardados> {
         val cambios = (cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request) as kotlinx.serialization.json.JsonObject)
             .filterValues { it !is kotlinx.serialization.json.JsonNull }
+        suspend fun mandar() = DetallesGuardados(Aplicado.AHORA, apiService.updateOrderDetails(venueId, orderId, request).data?.removedDiscounts.orEmpty().map { it.name })
+        // Con el tipo, otro toque no espera al primero: los dos van a la cola en su orden y gana el último.
+        if (request.orderType != null) return elegirElTipo(venueId, orderId, cambios, alGuardarse, ::mandar)
         // hz:dcc82294:D6: el freno es por lo que cambia: con la red lenta, el nombre y en seguida los comensales salen los dos.
         return aunqueSalgaDeLaMesa(venueId, orderId, "UPDATE_DETAILS ${cambios.keys.sorted()}", siNo = "No se pudo actualizar la cuenta") { quien, eraLocal ->
             runCatching {
                 detrasDeSuSeparacion(venueId, orderId)
                 detrasDeOtroIgual(venueId, orderId, "UPDATE_DETAILS")
-                val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
-                DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
+                mandar()
             }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR), quien = quien) {
                 putOrderRef(orderId, eraLocal)
                 cambios.forEach { (k, v) -> put(k, v) }
             }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
         }
     }
+
+    private suspend fun elegirElTipo(venueId: String, orderId: String, cambios: Map<String, kotlinx.serialization.json.JsonElement>,
+        alGuardarse: suspend () -> Unit, mandar: suspend () -> DetallesGuardados): Result<DetallesGuardados> {
+        val id = java.util.UUID.randomUUID().toString()
+        return aunqueSalgaDeLaMesa(venueId, orderId, "UPDATE_DETAILS $id", siNo = "No se pudo actualizar la cuenta") { quien, eraLocal ->
+            var directo = false
+            when (val fin = RondaConLlave.enviar(
+                guardarRetenido = {
+                    guardandoTipo.withLock {
+                        directo = !eraLocal && !tipoVaDetras(venueId, orderId)
+                        syncOutbox.enqueue(venueId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject {
+                            putOrderRef(orderId, eraLocal)
+                            cambios.forEach { (k, v) -> put(k, v) }
+                        }, id = id, retenido = directo, expectedActorStaffId = quien.second)
+                    }
+                    alGuardarse()
+                },
+                enLinea = { runCatching {
+                    if (!directo) throw PorLaCola()
+                    if (quienToca() != quien) throw IllegalStateException(com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA) // saldría con la sesión de ella
+                    mandar()
+                } },
+                soltar = { syncOutbox.soltar(venueId, id) },
+                descartar = { syncOutbox.elTipoYaNoEspera(orderId); syncOutbox.descartar(venueId, id) },
+                esErrorDeRed = { isNetworkError(it) && !it.sinConfirmarTrasAutorizar() }, // con el PIN del gerente nada va a la cola (D28)
+                confirmar = { syncOutbox.elTipoYaNoEspera(orderId); syncOutbox.confirmar(venueId, id) },
+            )) {
+                is RondaConLlave.Desenlace.Enviada -> Result.success(fin.valor)
+                RondaConLlave.Desenlace.Encolada -> { quedoEnLaFila(id); Result.success(DetallesGuardados(Aplicado.AL_SINCRONIZAR)) }
+                is RondaConLlave.Desenlace.Rechazada -> Result.failure(fin.error)
+                is RondaConLlave.Desenlace.NoSeGuardo -> Result.failure(IllegalStateException("No se pudo guardar en este aparato. Libera espacio e inténtalo otra vez."))
+            }.onFailure { Log.e(TAG, "❌ updateOrderDetails (tipo) failed: ${it.message}") }
+        }
+    }
+
+    /** hz:0dc01bdd:D1: se llama justo antes de pedir una cuenta fuera de la mesa; va con ella a [tipoElegidoAqui]. null = no se pudo leer la cola. */
+    suspend fun alPedirLaCuenta(venueId: String): com.avoqado.pos.core.data.sync.AlPedirLaCuenta? =
+        try { syncOutbox.alPedirLaCuenta(venueId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
+     * hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y que la lectura pedida en [alPedir] todavía no trae (la misma regla que en
+     * la mesa); null = manda lo leído, o no se pudo leer. Sin [alPedir] no se sabe qué traía: vale lo elegido aquí.
+     */
+    suspend fun tipoElegidoAqui(venueId: String, orderId: String, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? = try {
+        val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
+        syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo))
+            .let { com.avoqado.pos.core.data.sync.tipoDelPedido(it, alPedir?.leidaHasta(it) ?: 0, leido = null) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
+    private val guardandoTipo = Mutex()
+
+    /** hz:0dc01bdd:D1: con otro tipo de la cuenta por subir, o su separación, va detrás: directo, el de antes llegaría después y le ganaría. */
+    private suspend fun tipoVaDetras(venueId: String, orderId: String): Boolean = try {
+        syncOutbox.separacionEnCamino(venueId, orderId) || syncOutbox.tiposElegidos(venueId, llavesEnLaCola(venueId, orderId)).any { !it.confirmado }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
     suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String, etiqueta: String? = null): Result<Unit> =

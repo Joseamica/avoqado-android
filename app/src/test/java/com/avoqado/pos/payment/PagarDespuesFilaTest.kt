@@ -8,6 +8,8 @@ import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.payment.data.PayLaterRow
 import com.avoqado.pos.payment.data.PayLaterRow.Estado
+import com.avoqado.pos.payment.data.cuentaDeOtroCliente
+import com.avoqado.pos.payment.data.model.DeOtroCliente
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.SavedCart
 import io.mockk.coEvery
@@ -485,7 +487,7 @@ class PagarDespuesFilaTest {
         assertEquals("Error 404", pendiente.motivo)
         assertEquals("la venta conserva su llave", "pay-later:1", pendiente.venta?.llavePagarDespues)
         assertTrue("nada vuelve a Carritos guardados", guardados.savedCarts.value.isEmpty())
-        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any()) }
+        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any(), any()) }
     }
 
     @Test
@@ -570,7 +572,7 @@ class PagarDespuesFilaTest {
         llavePagarDespues = "pay-later:1", cobroIniciadoEn = 5L, venueId = "venue-A")
 
     private fun cierra(code: Int, body: String, contentType: String = "application/json") {
-        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, correlationId = "cid", body = body)
+        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, correlationId = "cid", body = body)
     }
 
     private fun colaConGuardados(): Pair<PayLaterQueue, SavedCartsRepository> {
@@ -591,7 +593,24 @@ class PagarDespuesFilaTest {
         assertTrue(q.filas.value.isEmpty())
         assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")),
             guardados.savedCarts.value)
-        coVerify(exactly = 1) { ordenes.cerrarLlaveDePagarDespues("venue-A", "pay-later:1") }
+        coVerify(exactly = 1) { ordenes.cerrarLlaveDePagarDespues("venue-A", "pay-later:1", "cli-1") }
+    }
+
+    /** 🔴 DINERO (Codex r5 #1): se rechaza el reenvío y la llave ya tenía cuenta por el MISMO importe, pero de otro cliente. */
+    @Test
+    fun `D14 el reenvio se rechaza y la cuenta que ya existia es de otro cliente - queda por revisar`() = runTest {
+        val (q, _) = colaConGuardados()
+        val f = fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna)
+        q.guardar(f)
+        responde(403, """{"message":"Sin permiso"}""")
+        val total = java.math.BigDecimal(f.totalEsperadoCents).movePointLeft(2)
+        cierra(200, """{"released":false,"order":{"id":"ord-1","total":$total,"otherCustomer":{"name":"Eva","orderNumber":"ORD-7"}}}""")
+
+        q.drenar()
+
+        val queda = q.filas.value.single()
+        assertEquals(Estado.REVISAR, queda.estado)
+        assertEquals(cuentaDeOtroCliente(DeOtroCliente("Eva", "ORD-7")), queda.motivo)
     }
 
     @Test
@@ -694,7 +713,7 @@ class PagarDespuesFilaTest {
         val (q, guardados) = colaConGuardados()
         q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
         responde(400, """{"message":"Producto inválido"}""")
-        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } answers {
+        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any(), any()) } answers {
             every { storage.venueId } returns "venue-B"
             OrderRepository.RespuestaCruda(200, "application/json", null, """{"success":true,"released":true}""")
         }
@@ -756,7 +775,7 @@ class PagarDespuesFilaTest {
     fun `D9 si no se puede cerrar la llave (sin permiso, sin red o un portal) queda RECHAZADA como antes y nada vuelve`() = runTest {
         for (cerrar in listOf<() -> Unit>(
             { cierra(403, """{"message":"Sin permiso"}""") },
-            { coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } throws java.io.IOException("sin red") },
+            { coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any(), any()) } throws java.io.IOException("sin red") },
             { cierra(200, "<html>portal</html>", contentType = "text/html") },
         )) {
             val (q, guardados) = colaConGuardados()
@@ -782,7 +801,7 @@ class PagarDespuesFilaTest {
         q.drenar()
 
         assertEquals(Estado.RECHAZADA, fila(q, "pay-later:1")?.estado)
-        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any()) }
+        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any(), any()) }
     }
 
     @Test

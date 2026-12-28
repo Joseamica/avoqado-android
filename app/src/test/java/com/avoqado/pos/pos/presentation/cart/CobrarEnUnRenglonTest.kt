@@ -40,7 +40,7 @@ class CobrarEnUnRenglonTest {
                 CartPanelView(
                     cartState = venta, onCharge = {}, onClearCart = {}, deshacerVales = null, onDeshacerVales = {}, onDiscountTap = {}, onCustomerRemove = {},
                     sucursal = null, onSplitPayment = {}, onRemoveStampReward = {}, avisoDescuentoDelCliente = null, onQuitarDescuentoDelCliente = {},
-                    onAccionDescuentoDelCliente = {}, anticiposDelCliente = {}, premioPorVer = null,
+                    onAccionDescuentoDelCliente = {}, anticiposDelCliente = {}, premioPorVer = null, conTipoSinProductos = false,
                 )
             }
         }

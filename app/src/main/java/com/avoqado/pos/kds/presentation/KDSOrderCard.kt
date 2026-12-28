@@ -274,14 +274,15 @@ fun KDSOrderCard(
 
 @Composable
 private fun OrderTypeBadge(orderType: String) {
-    val backgroundColor = when (orderType.lowercase()) {
-        "para llevar" -> Color(0xFFFFF3E0)
-        "a domicilio", "delivery" -> Color(0xFFE3F2FD)
+    // «Mesa 5 · Para llevar» lleva el mismo color que «Para llevar»: naranja lo que se empaca, azul lo que se lleva a su casa (hz:0dc01bdd:D1).
+    val backgroundColor = when (orderType.lowercase().substringAfterLast(" · ")) {
+        "para llevar", "recoger", "para recoger" -> Color(0xFFFFF3E0)
+        "a domicilio", "delivery", "entrega" -> Color(0xFFE3F2FD)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
-    val textColor = when (orderType.lowercase()) {
-        "para llevar" -> Color(0xFFE65100)
-        "a domicilio", "delivery" -> Color(0xFF1565C0)
+    val textColor = when (orderType.lowercase().substringAfterLast(" · ")) {
+        "para llevar", "recoger", "para recoger" -> Color(0xFFE65100)
+        "a domicilio", "delivery", "entrega" -> Color(0xFF1565C0)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 

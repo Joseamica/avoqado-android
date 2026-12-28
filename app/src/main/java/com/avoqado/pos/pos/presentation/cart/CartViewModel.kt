@@ -654,9 +654,6 @@ data class CartState(
         get() = desgloseDelCombo?.totalCents ?: (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
 
-    /** Lleva productos (los de una promoción también). Sólo con «Otro importe» no: el SERVIDOR no abre una cuenta sin productos. */
-    val conProductos: Boolean get() = items.any { it.type is CartItemType.ProductItem }
-
     /**
      * D10 (27-oct, founder «Sí, gris en esos casos»): por qué «Por producto» sale en gris, o null si se puede. En estas dos
      * ventas la tablet no puede saber el reparto exacto del SERVIDOR (Codex D10 r2): una promoción guarda sus piezas
@@ -776,6 +773,12 @@ const val VALES_VENTA_CAMBIO_AL_LEER = "La venta cambió mientras se leía el va
 /** Tablero D3 (Codex r9): guardar o diferir una venta a medias se llevaba su saldo a otra venta. Mismo texto en iOS. */
 const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
+
+/** hz:f240839f:D14 (Codex r1 #3): el total ya no cabe en la caja, que enseñaría otro más chico que el que Avoqado registra. */
+const val IMPORTE_MUY_GRANDE = "El importe es demasiado grande. Revisa la cantidad."
+
+const val IMPORTE_DE_UNA_MESA =
+    "Ese importe es la cuenta de una mesa: cóbrala en «Mesas». Si no es de una mesa, quítalo y agrégalo con una nota que no empiece con «Cuenta»."
 
 /** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
 fun ventaGuardadaAlCambiarDePersona(total: String, sucursal: String? = null) =
@@ -1224,10 +1227,6 @@ class CartViewModel @Inject constructor(
     fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
         if (venta.isEmpty) return null
-        // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
-        // Tras un abono su renglón dice «Saldo pendiente»; el de una venta de mostrador a medias va ligado a su orden (hayVentaAMedias).
-        if (cobrandoUnaMesa() && !hayVentaAMedias() &&
-            venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" || it.name == "Saldo pendiente" }) return null
         val total = venta.totalDisplay
         // hz:77a30fe8:D8: sin sucursal, la sesión se cerró sola: quien tiene varias puede volver a entrar a otra, así que se dice cuál es.
         val sucursal = if (secureStorage.venueId != null) null
@@ -2330,42 +2329,18 @@ class CartViewModel @Inject constructor(
      * the cart so the resulting order links back to the reservation.
      */
     /**
-     * TABLE_SERVICE — when arriving at Cobrar with a PAYING table session, seed
-     * the cart with ONE "Cuenta Mesa N" line for the order total so the NORMAL
-     * payment flow (tips, cash/terminal, split) charges the right amount. The
-     * PaymentFlowViewModel seam then pays the EXISTING table order instead of
-     * creating a new one. Idempotent: re-arriving with the same session doesn't
-     * duplicate the line.
+     * 🔴 DINERO (hz:427d8cf9:D4 y hz:f240839f:D14). Las mesas se cobran en su pantalla. A «Cobrar» sólo llega la sesión que se quedó en
+     * PAYING: se tocó «Venta nueva» antes de que contestara «liberar mesa», o falló la lectura que sigue. Regresa al piso como al salir de
+     * ella: en PAYING, el siguiente cobro de mostrador se le pagaría a esa cuenta. Antes ponía aquí el renglón «Cuenta Mesa N», muchas veces
+     * ya pagada, que se podía cobrar otra vez, guardar o dejar para después. Al reabrirla en «Mesas» se lee su saldo de Avoqado.
      */
     fun consumePendingTableCobrar() {
         if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
-        // 🔴 DINERO (hz:427d8cf9:D4). Una venta de mostrador o de vales a medio cobrar se queda, y la mesa regresa al piso como al salir de
-        // ella: sembrarla soltaba esa venta debiendo y, con la sesión en PAYING, su saldo se le pagaba a la cuenta de la mesa. Al dividir
-        // una mesa no se escribe ese vínculo: su resto vive en la sesión.
-        if (precioYaDecidido()) {
-            secureStorage.venueId?.let { tableSession.estacionar(it, session) }
-            _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
-            return
-        }
-        val label = "Cuenta ${session.etiqueta}"
-        // Mid-split re-entry: the cart already carries the live remainder line
-        // ("Saldo pendiente") — never wipe it and re-seed the original total.
-        // Sólo si es de ESTA cuenta: el resto de otra mesa se le cobraba a ésta.
-        if (session.idsDeLaOrden.any { it in mesaEnElCarrito } &&
-            _cartState.value.items.any { it.name == label || it.name == "Saldo pendiente" }) return
-        mesaEnElCarrito = session.idsDeLaOrden
-        clearCart()
-        soltarClientaDeLaClase()
-        // session.totalCents tracks the REMAINING balance after partial
-        // payments (updateRemaining), so an empty-cart re-seed charges exactly
-        // what's still owed.
-        addCustomAmount(name = label, amountCents = session.totalCents)
+        secureStorage.venueId?.let { tableSession.estacionar(it, session) }
+        if (precioYaDecidido()) _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
     }
-
-    /** De qué cuenta es la mesa que [consumePendingTableCobrar] puso en el carrito (los ids de su orden). */
-    private var mesaEnElCarrito = emptySet<String>()
 
     /** D13 (Codex r4 #2): una sola inscripción a la vez, en el orden en que llegaron. */
     private var consumiendoClase = false
@@ -2536,6 +2511,8 @@ class CartViewModel @Inject constructor(
                     (it.type as CartItemType.ProductItem).productId == product.id &&
                     it.selectedModifiers.isEmpty() &&
                     !it.isCortesia &&
+                    // hz:0dc01bdd:D3 (Codex r1 #7): como en Mesas, uno con nota no se junta: el segundo flan no va «Para llevar» porque el primero sí.
+                    it.itemNote.isNullOrBlank() &&
                     it.promotionInstanceId == null &&
                     // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
                     it.weightKg == null &&
@@ -2647,7 +2624,10 @@ class CartViewModel @Inject constructor(
         Log.d("🛒", "Added weighted product: ${product.name} (${weightKg} kg)")
     }
 
-    /** Cumplimiento de la venta rápida (selector en el header del carrito). */
+    /** hz:0dc01bdd:D3: el giro del negocio (`Venue.type`). Se descifra en cada lectura: la pantalla lo recuerda. */
+    val giro: String? get() = secureStorage.venueType
+
+    /** El tipo de pedido de la venta rápida (selector en el header del carrito). */
     fun setOrderType(orderType: String) {
         if (cobroLoImpide()) return
         _cartState.update { it.copy(orderType = orderType) }
@@ -3279,6 +3259,7 @@ class CartViewModel @Inject constructor(
         SavedCart(
             id = state.carritoGuardadoId ?: UUID.randomUUID().toString(),
             name = cartName,
+            orderType = state.orderType,
             // 🔴 D5 (Codex r6): se guarda con un vale de ESTA mercancía pedido sin respuesta: la copia nace marcada (D1) y
             // restaurarla pregunta; si no, después de «Recuperar» salía como segundo vale.
             cobroIniciadoEn = savedCartsRepository.savedCarts.value.firstOrNull { it.id == state.carritoGuardadoId }?.cobroIniciadoEn
@@ -3521,6 +3502,7 @@ class CartViewModel @Inject constructor(
         // hz:83064746:D6 (Codex r3 #6): y conserva a su vendedor, aunque entretanto haya entrado otra sesión (tu propio PIN).
         val vendedorOriginal = _cartState.value.selectedStaffId
         val nombreDelVendedor = _cartState.value.selectedStaffName
+        val tipoOriginal = _cartState.value.orderType // hz:0dc01bdd:D1: el saldo sigue siendo «Recoger»
         // El recibo retira su copia; una respuesta tardía no puede tocar la venta siguiente.
         val copiaRetirada = carritoGuardadoDelCobro?.let { savedCartsRepository.deleteCart(it) } ?: true
         if (!copiaRetirada) Log.w("🛒", "No se confirmó el retiro de la copia marcada $carritoGuardadoDelCobro")
@@ -3577,7 +3559,7 @@ class CartViewModel @Inject constructor(
                 // un descuento fijo de toda la cuenta se quedaría entero en los renglones que quedan.
                 if (remainingBalanceCents > 0 && _cartState.value.totalCents != remainingBalanceCents) {
                     clearCart()
-                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor) }
+                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, orderType = tipoOriginal) }
                     addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 }
                 RamaCobro.RENGLONES_PAGADOS
@@ -3585,7 +3567,7 @@ class CartViewModel @Inject constructor(
             remainingBalanceCents > 0 -> {
                 // El cliente sobrevive: `clearCart()` no lo toca, a propósito.
                 clearCart()
-                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, restoDeLaDivision = restoDeLaDivision) }
+                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, orderType = tipoOriginal, restoDeLaDivision = restoDeLaDivision) }
                 addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 RamaCobro.QUEDA_SALDO
             }
@@ -3601,7 +3583,7 @@ class CartViewModel @Inject constructor(
                 // Sólo si el vaciado de arriba se negó (`bloqueoDeEntrega`). hz:83064746:D5: la venta siguiente es otra también para la
                 // tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien entró; el vendedor conservado era de la venta que terminó.
                 val (id, nombre) = vendedorDeLaSesion()
-                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
+                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre, orderType = "DINE_IN") }
             }
             // 🔴 Arrastrar al cliente a la venta siguiente es PEOR que perderlo:
             // perderlo deja un dato faltante; arrastrarlo atribuye lealtad, CFDI e
@@ -4885,6 +4867,8 @@ class CartViewModel @Inject constructor(
             selectedStaffId = _cartState.value.selectedStaffId,
             selectedStaffName = _cartState.value.selectedStaffName,
             llavePagarDespues = savedCart.llavePagarDespues,
+            // hz:0dc01bdd:D3: «Recoger» guardado vuelve «Recoger»; una copia de una versión anterior no lo traía.
+            orderType = savedCart.orderType ?: "DINE_IN",
             autorizacionDelDescuento = savedCart.autorizacionDelDescuento,
             descuentosDeClienteQuitados = savedCart.descuentosDeClienteQuitados,
             // Codex código r1 #2: la misma venta para la máquina en cada restauración (un cobro en duda sigue frenando la tarjeta).
@@ -5101,8 +5085,7 @@ class CartViewModel @Inject constructor(
         val cliente = _selectedCustomer.value?.id
         val sinFila = (venta.pendingStampRewardId != null && venta.premioAplica) || venta.couponCode != null || venta.pideAprobacionDeGerente
         return com.avoqado.pos.pos.presentation.cart.motivoSinUsarPuntos(
-            // Un vale o un paquete solos pasan, para que `noSeDifiere` diga SU razón (hz:f240839f:D12).
-            conProductos = venta.conProductos || venta.items.any { it.type is CartItemType.CreditPack || it.areaTicketLineId != null },
+            conProductos = !venta.isEmpty,
             clienteId = cliente,
             puedeCanjear = puedeCanjearPuntos(),
             puedeCrear = com.avoqado.pos.core.domain.RoleManager(secureStorage).hasVenuePermission("orders:create"),
@@ -5161,6 +5144,7 @@ class CartViewModel @Inject constructor(
 
     private fun motivoParaNoDiferir(venta: CartState, customerId: String): String? = when {
         venta.isEmpty -> "No hay productos en el carrito"
+        venta.items.any { it.brutoSinTope > Int.MAX_VALUE } || venta.items.sumOf { it.brutoSinTope } > Int.MAX_VALUE -> IMPORTE_MUY_GRANDE
         // D5 (Codex r4 #2): pagar después creaba OTRA cuenta y vaciaba la venta de vales con abono.
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.
@@ -5169,6 +5153,9 @@ class CartViewModel @Inject constructor(
         venta.items.any { it.areaTicketLineId != null } -> VALES_NO_PAGAR_DESPUES
         // Codex r2 (ajeno incluido): el cuerpo pierde el `packId` y el paquete nunca se entregaba al saldar.
         venta.items.any { it.type is CartItemType.CreditPack } -> PAQUETES_NO_PAGAR_DESPUES
+        // 🔴 hz:f240839f:D14 (Codex r2 #1): hasta la 2.25.87 «Guardar carrito» se podía llevar la cuenta de una mesa, a veces ya pagada.
+        // Restaurado aquí, se volvería otra deuda. Ya no se crean; esto es para los que quedaron guardados.
+        venta.items.any { it.type is CartItemType.CustomAmount && it.name.startsWith("Cuenta ") } -> IMPORTE_DE_UNA_MESA
         // hz:e0b12f00:D2: una cuenta que queda en $0 es una cortesía; sin permiso la autoriza un gerente con su PIN al COBRAR (una deuda
         // de $0 no tiene nada que diferir, y su reenvío sin red se registraría sin PIN).
         venta.descuentoDeCuentaRegala && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canCompOrders -> CORTESIA_NO_PAGAR_DESPUES
@@ -5233,9 +5220,6 @@ class CartViewModel @Inject constructor(
             // ligada, quitarle la clase dejaría la cuenta de la cita sin ella.
             val request = venta.copy(reservationId = venta.reservationId.takeIf { venta.productoDeLaCita != null })
                 .pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
-            if (!OrderRepository.hasProductItems(request)) {
-                return ResultadoPagarDespues.Error("No hay productos válidos para crear la orden")
-            }
             // El carrito ya enseñó el total con el premio: la cuenta que queda abierta tiene que ser ésa (se canjea al crearla).
             val premio = venta.pendingStampRewardId?.takeIf { venta.premioAplica }
             // D5: el cupón, igual que el premio, sólo se aplica con el SERVIDOR enfrente: nunca a la fila de reenvío.

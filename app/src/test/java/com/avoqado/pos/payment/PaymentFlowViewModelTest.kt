@@ -2414,6 +2414,28 @@ class PaymentFlowViewModelTest {
         assertEquals(listOf("Taco", 2, listOf("Sin cebolla"), "bien dorado"), listOf(renglon.productName, renglon.quantity, renglon.modifiers, renglon.notes))
     }
 
+    /** hz:0dc01bdd:D1: la cajera eligió «Para llevar» y la comanda decía «En el local»: la cocina no empacaba. */
+    @Test
+    fun `D1 la comanda dice el tipo que eligio la cajera`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-abcd1234")))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-tipo", receiptAccessKey = null))
+        conImpresoraDeCocina()
+        val tipos = mutableListOf<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), capture(tipos), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+
+        viewModel.startPaymentFlow(CartState(orderType = "TAKEOUT", items = listOf(
+            CartItem(id = "line-1", type = CartItemType.ProductItem("prod-1"), name = "Taco", unitPrice = 1000))))
+        viewModel.confirmCashCustom(1000)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Para llevar"), tipos)
+    }
+
     @Test
     fun `active print stations route the kitchen ticket through the comanda printer instead of the legacy fan-out`() = runTest {
         coEvery {

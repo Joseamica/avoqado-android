@@ -21,6 +21,8 @@ import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.SavedCartItem
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -99,6 +101,7 @@ class PagarDespuesCarritoTest {
         repository: OrderRepository = ordenes,
         terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
         semilla: ClassCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+        mesa: com.avoqado.pos.tables.data.TableSession = com.avoqado.pos.tables.data.TableSession(),
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -112,7 +115,7 @@ class PagarDespuesCarritoTest {
         validateReferralUseCase = mockk(relaxed = true),
         captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
-        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        tableSession = mesa,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = vales,
         walletScanRepository = mockk(relaxed = true),
@@ -242,6 +245,116 @@ class PagarDespuesCarritoTest {
         vm.setSelectedCustomer("cli-1", "Ana")
         vm.applyOrderDiscount(Discount(id = "d", name = "Descuento", value = 100.0))
         responde(201, creada(0.0))
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+    }
+
+    // ---- hz:f240839f:D14: una cuenta sólo con «Otro importe» ----
+
+    /** El SERVIDOR acepta un renglón sin producto con nombre y precio; el freno era de la app. */
+    @Test
+    fun `D14 solo con Otro importe la cuenta se crea por ese importe`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        val renglon = JSONObject(enviados.single()).getJSONArray("items").getJSONObject(0)
+        assertEquals("Compostura", renglon.getString("name"))
+        assertEquals(5_000, renglon.getInt("unitPrice"))
+        assertTrue("sin producto", renglon.isNull("productId"))
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue(fila.filas.value.isEmpty())
+    }
+
+    @Test
+    fun `D14 solo con Otro importe y sin red queda en la fila y lo dice`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        sinRed()
+
+        assertEquals(ResultadoPagarDespues.Aviso(pagarDespuesGuardadaSinRed("Ana")), vm.createPayLaterOrder("cli-1"))
+        assertEquals(PayLaterRow.Estado.PENDIENTE, fila.filas.value.single().estado)
+        assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    private fun mesaEnCobro(modo: com.avoqado.pos.tables.data.TableSession.Mode = com.avoqado.pos.tables.data.TableSession.Mode.PAYING) =
+        com.avoqado.pos.tables.data.TableSession().apply {
+            start(com.avoqado.pos.tables.data.TableSession.Active(tableId = "t5", tableNumber = "5", areaName = null, orderId = "orden-mesa",
+                orderNumber = "ORD-5", version = 1, totalCents = 45_000, mode = modo))
+        }
+
+    /**
+     * 🔴 DINERO (Codex r1 #1). La mesa ya se cobró, pero su sesión se quedó en PAYING. Su importe no entra a «Cobrar»: ahí se podía dejar
+     * para después al abrir otra mesa, y el CLIENTE debía otra vez lo que ya pagó. La venta del mostrador sigue y es la única que se difiere.
+     */
+    @Test
+    fun `D14 la cuenta de una mesa que se quedo cobrando no entra a Cobrar ni se deja para despues`() = runTest {
+        val mesa = mesaEnCobro()
+        val vm = createViewModel(mesa = mesa)
+        vm.consumePendingTableCobrar()
+        assertTrue("la cuenta de la mesa no se pone aquí", vm.cartState.value.isEmpty)
+        assertNull("la mesa ya no se está cobrando", mesa.current())
+
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        assertEquals(1, JSONObject(enviados.single()).getJSONArray("items").length())
+    }
+
+    /** 🔴 DINERO (Codex r1 #3): 43 × $1,000,000 no cabe en 32 bits; la caja enseñaba $50,327.04 y Avoqado registraba $43,000,000. */
+    @Test
+    fun `D14 un importe que no cabe en la caja no se deja para despues`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 100_000_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.updateQuantity(vm.cartState.value.items.single().id, 43)
+        assertEquals("lo que enseña", 5_032_704, vm.cartState.value.totalCents)
+
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_MUY_GRANDE), vm.createPayLaterOrder("cli-1"))
+        // Dos renglones que caben solos, pero juntos no.
+        vm.clearCart()
+        repeat(2) { vm.addCustomAmount("Compostura $it", 100_000_000) }
+        vm.cartState.value.items.forEach { vm.updateQuantity(it.id, 15) }
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_MUY_GRANDE), vm.createPayLaterOrder("cli-1"))
+        assertTrue("no sale nada", enviados.isEmpty())
+        assertTrue("no se guarda nada", fila.filas.value.isEmpty())
+    }
+
+    /** 🔴 DINERO (Codex r2 #2 y #4): el peso y los extras también se cuentan completos; lo que va de cortesía no cuenta. */
+    @Test
+    fun `D14 el tope cuenta el peso y los extras y no las cortesias`() {
+        fun pieza(precio: Int) = CartItem(type = CartItemType.CustomAmount, name = "Compostura", unitPrice = precio, quantity = 1)
+        assertEquals(6_442_450_943L, pieza(64_434_819).copy(weightKg = 99.984).brutoSinTope)
+        val conExtras = pieza(10_000).copy(selectedModifiers = List(3) {
+            com.avoqado.pos.pos.data.model.SelectedModifier("g", "Extras", "m$it", "Extra", 1_500_000_000)
+        })
+        assertEquals(4_500_010_000L, conExtras.brutoSinTope)
+        assertEquals(0L, conExtras.copy(isCortesia = true).brutoSinTope)
+        assertEquals(10_000L, pieza(10_000).brutoSinTope)
+    }
+
+    /** 🔴 DINERO (Codex r2 #1): un carrito que se guardó con la cuenta de una mesa antes de actualizar no se vuelve otra deuda. */
+    @Test
+    fun `D14 la cuenta de una mesa que venia en un carrito viejo no se deja para despues`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Cuenta Mesa 5", 45_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_DE_UNA_MESA), vm.createPayLaterOrder("cli-1"))
+        assertTrue(enviados.isEmpty() && fila.filas.value.isEmpty())
+        assertEquals("la venta se queda en el carrito", 45_000, vm.cartState.value.totalCents)
+    }
+
+    /** Con una mesa abierta PIDIENDO, el mostrador sigue vendiendo: su venta sí se deja para después. */
+    @Test
+    fun `D14 con una mesa pidiendo la venta de mostrador si se deja para despues`() = runTest {
+        val vm = createViewModel(mesa = mesaEnCobro(com.avoqado.pos.tables.data.TableSession.Mode.ORDERING))
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
 
         assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
     }
@@ -443,6 +556,7 @@ class PagarDespuesCarritoTest {
         val vm = createViewModel()
         vm.addProduct(cafe)
         vm.setSelectedCustomer("cli-1", "Ana")
+        vm.setOrderType("TAKEOUT")
         val respuesta = CompletableDeferred<OrderRepository.RespuestaCruda>()
         coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers { respuesta.await() }
 
@@ -460,6 +574,7 @@ class PagarDespuesCarritoTest {
         assertEquals("Ana", deAna.name)
         assertEquals("cli-1", deAna.attachedCustomerId)
         assertEquals(listOf("Café"), deAna.items.map { it.name })
+        assertEquals("con su tipo de pedido (hz:0dc01bdd:D3)", "TAKEOUT", deAna.orderType)
         assertEquals("dice por qué volvió (hz:0fd37c8c:D1, Codex r2 #2)", "Producto inválido", deAna.motivoPagarDespues)
     }
 
@@ -1725,5 +1840,38 @@ class PagarDespuesCarritoTest {
         assertTrue("el cuerpo lleva el cupón", enviados.single().contains("\"couponCode\":\"DESC10\""))
         assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
         assertEquals("DESC10", vm.cartState.value.couponCode)
+    }
+
+    /** 🔴 DINERO (Codex r3 y r4): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contesta la de Ana. */
+    @Test
+    fun `D14 tras perder la respuesta la cuenta de Ana no se da por enviada a nombre de Bea`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 10_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.applyOrderDiscount(com.avoqado.pos.pos.data.model.Discount(id = "coupon_c", name = "Diez (DESC10)", value = 10.0, couponCode = "DESC10"))
+        sinRed()
+        assertEquals(ResultadoPagarDespues.Error(PAGAR_DESPUES_CUPON_SIN_RED), vm.createPayLaterOrder("cli-1"))
+
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0,"otherCustomer":{"name":"Ana","orderNumber":"ORD-7"}}}""")
+        vm.setSelectedCustomer("cli-2", "Bea")
+        assertEquals(ResultadoPagarDespues.Error(com.avoqado.pos.payment.data.cuentaDeOtroCliente(com.avoqado.pos.payment.data.model.DeOtroCliente("Ana", "ORD-7"))), vm.createPayLaterOrder("cli-2"))
+        assertEquals("la venta sigue en el carrito", 9_000, vm.cartState.value.totalCents)
+
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0}}""")
+        vm.setSelectedCustomer("cli-1", "Ana")
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    /** Sin cupón va por la fila: tampoco dice «enviada», y su fila queda por revisar con el motivo. */
+    @Test
+    fun `D14 por la fila la cuenta que ya era de Ana queda por revisar`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 10_000)
+        vm.setSelectedCustomer("cli-2", "Bea")
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":100.0,"otherCustomer":{"name":"Ana","orderNumber":"ORD-7"}}}""")
+        val aviso = com.avoqado.pos.payment.data.cuentaDeOtroCliente(com.avoqado.pos.payment.data.model.DeOtroCliente("Ana", "ORD-7"))
+        assertEquals(ResultadoPagarDespues.Aviso(aviso), vm.createPayLaterOrder("cli-2"))
+        assertEquals(PayLaterRow.Estado.REVISAR to aviso, fila.filas.value.single().let { it.estado to it.motivo })
     }
 }

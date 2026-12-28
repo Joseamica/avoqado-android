@@ -8,9 +8,14 @@ data class ReservationAvailabilitySlot(
     val endsAt: String? = null,
     val available: Boolean = true,
     val reason: String? = null,
+    /** Quién está libre a esa hora. `null`: el SERVIDOR no lo dijo. */
+    val availableStaff: List<AvailableStaffContract>? = null,
 ) {
     val isFull: Boolean get() = !available && reason == "FULL"
 }
+
+@Serializable
+data class AvailableStaffContract(val id: String)
 
 @Serializable
 data class ReservedTablesContract(val tableIds: List<String>)

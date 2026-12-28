@@ -44,6 +44,14 @@ class RondaConLlaveTest {
         assertEquals(listOf("guardar", "enLinea", "descartar"), pasos)
     }
 
+    /** hz:0dc01bdd:D1: el tipo de pedido no sale de la cola al entrar: se queda como confirmado. */
+    @Test
+    fun `con su propio confirmar, el exito no descarta`() = runTest {
+        RondaConLlave.enviar(guardarRetenido = {}, enLinea = { Result.success(7) }, soltar = { pasos += "soltar" }, descartar = { pasos += "descartar" },
+            esErrorDeRed = { it is IOException }, confirmar = { pasos += "confirmar" })
+        assertEquals(listOf("confirmar"), pasos)
+    }
+
     @Test
     fun `P1 Ronda 2 una excepcion en soltar en el camino de red tampoco tumba la app`() = runTest {
         val d = RondaConLlave.enviar(
