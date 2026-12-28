@@ -97,7 +97,7 @@ class DeshacerLlegadaPantallaTest {
         rule.ventanaQuieta()
         estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID)) }
         rule.waitForIdle()
-        rule.onNodeWithText("se conserva en la reserva.", substring = true).assertExists()
+        rule.onNodeWithText("se conserva.", substring = true).assertExists()
         rule.onNodeWithText("Deshacer llegada").performClick()
         rule.waitForIdle()
         verify(exactly = 0) { vm.undoCheckIn(any()) }

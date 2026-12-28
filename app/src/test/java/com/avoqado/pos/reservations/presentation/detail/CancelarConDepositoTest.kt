@@ -369,7 +369,7 @@ class CancelarConDepositoTest {
         coEvery { api.releer("r1") } returns Result.success(seDevuelve)
         coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
         pintarLaHoja(asentada = false)
-        val titulo = rule.onNodeWithText("Cancelar reserva").fetchSemanticsNode()
+        val titulo = rule.onNodeWithText("Cancelar cita").fetchSemanticsNode()
         val pantalla = rule.onNode(isRoot() and hasAnyDescendant(SemanticsMatcher("el título") { it.id == titulo.id }))
         rule.ventanaQuieta()
         pantalla.performTouchInput { click(Offset(titulo.boundsInRoot.center.x, titulo.boundsInRoot.top - 40f)) }
