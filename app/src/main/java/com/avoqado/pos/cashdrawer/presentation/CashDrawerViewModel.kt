@@ -40,10 +40,10 @@ import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
@@ -148,10 +148,17 @@ class CashDrawerViewModel @Inject constructor(
 
     /**
      * hz:ddb06eb6:D3: se le está preguntando al SERVIDOR al entrar. Sin caja guardada, la pantalla dice «Cargando la caja…» y no «No hay
-     * caja abierta»: pudo abrirla otro aparato. Con tope: nadie se queda sin poder abrir porque el SERVIDOR no conteste.
+     * caja abierta»: pudo abrirla otro aparato. Con tope: nadie se queda sin poder abrir porque el SERVIDOR no conteste. Fuera de la
+     * pantalla se queda en `true`: así el primer cuadro de la próxima visita ya dice «Cargando…».
      */
     private val _preguntandoPorLaCaja = MutableStateFlow(false)
     val preguntandoPorLaCaja: StateFlow<Boolean> = _preguntandoPorLaCaja.asStateFlow()
+
+    /** Cambia al volver a entrar: sólo lo que se preguntó en ESTA visita termina su «Cargando…». */
+    private var visita = 0
+
+    /** El tope de esta visita; `null` = se salió y todavía no se vuelve. Girar no lo toca. */
+    private var topeDeLaVisita: Job? = null
 
     /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
     private val _abriendoCaja = MutableStateFlow(false)
@@ -474,7 +481,10 @@ class CashDrawerViewModel @Inject constructor(
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
-        candadoDelSync.withLock { repository.syncFromApi().also { _confirmadoConServidor.value = it } }
+        candadoDelSync.withLock {
+            val visitaQuePregunta = visita
+            repository.syncFromApi { yaSeSupoDeLaCaja(visitaQuePregunta) }.also { _confirmadoConServidor.value = it }
+        }
 
     /**
      * 🔴 D7 (Codex r3 #1 y r4 #1, #2): entrar a Caja, abrir «Corte parcial» y tocar «Imprimir corte» le preguntan al SERVIDOR.
@@ -503,11 +513,23 @@ class CashDrawerViewModel @Inject constructor(
         // El aviso de un retiro es de la visita en que se hizo: este ViewModel vive días, y volver a Caja horas después con el
         // mismo «El retiro quedó registrado…» hacía creer que se había registrado otro (hz:45c542ef:D5).
         _avisoDelRetiro.value = null
-        if (conectividad.isOnline() && !aparatoEnNinguna) viewModelScope.launch { esperarLaRespuestaDeLaCaja() }
+        if (topeDeLaVisita == null) visita++
+        val estaVisita = visita
+        val hayAQuienPreguntar = conectividad.isOnline() && !aparatoEnNinguna
+        topeDeLaVisita?.cancel()
+        _preguntandoPorLaCaja.value = hayAQuienPreguntar
+        topeDeLaVisita = viewModelScope.launch {
+            if (!hayAQuienPreguntar) return@launch
+            // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
+            withContext(Dispatchers.Default) { delay(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) }
+            _preguntandoPorLaCaja.value = false
+        }
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
             sincronizarOUsarLaQueVa()
+            // Se cortó la conexión o no se llegó a preguntar: ya no hay qué esperar.
+            if (_preguntandoPorLaCaja.value) yaSeSupoDeLaCaja(estaVisita)
             // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
             // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
             mostrarElSiguienteAvisoDeCajaYaCerrada()
@@ -515,19 +537,23 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun esperarLaRespuestaDeLaCaja() {
-        val antes = repository.respuestasDeLaCaja.value
-        _preguntandoPorLaCaja.value = true
-        try {
-            // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
-            withContext(Dispatchers.Default) {
-                withTimeoutOrNull(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) { repository.respuestasDeLaCaja.first { it != antes } }
-            }
-            // Se pinta antes de quitar «Cargando…», o saldría «No hay caja abierta» entre las dos.
-            if (_currentSession.value == null) releerSinTronar()
-        } finally {
+    /**
+     * Si hay caja, se ve: también si contestó después del tope o si la pidió otra visita. «No hay caja abierta» sólo lo dice la visita
+     * que preguntó: mientras la respuesta venía en camino, otro aparato pudo abrirla. Con la pantalla cerrada no se dice nada.
+     */
+    private fun yaSeSupoDeLaCaja(visitaQuePregunto: Int) {
+        viewModelScope.launch {
+            if (_currentSession.value == null) releerSinTronar() // antes de quitar «Cargando…», o saldría «No hay caja abierta» en medio
+            if (visitaQuePregunto != visita || topeDeLaVisita == null) return@launch
+            topeDeLaVisita?.cancel()
             _preguntandoPorLaCaja.value = false
         }
+    }
+
+    /** La pantalla volvió y no toca preguntar: se relee lo guardado y, aunque falle, no se queda en «Cargando…». */
+    suspend fun alVolverSinPreguntar() {
+        releerSinTronar()
+        if (topeDeLaVisita == null) _preguntandoPorLaCaja.value = false
     }
 
     /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
@@ -568,8 +594,12 @@ class CashDrawerViewModel @Inject constructor(
             }
     }
 
-    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
-    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+    /**
+     * Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto.
+     * [alVolver] de otra pestaña sin saber de ninguna caja, la lectura en camino es de la visita anterior: se pregunta igual.
+     */
+    fun puedePonerseAlDia(alVolver: Boolean = false): Boolean = pausas == 0 && errorMessage.value == null &&
+        (!candadoDelSync.isLocked || (alVolver && topeDeLaVisita == null && _currentSession.value == null)) &&
         _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
         printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
         conectividad.isConnected.value && conectividad.isServerReachable.value
@@ -1113,8 +1143,9 @@ class CashDrawerViewModel @Inject constructor(
             return
         }
         olvidarElCierre()
-        // La próxima visita vuelve a preguntar: sin esto, su primer cuadro decía «No hay caja abierta» (hz:ddb06eb6:D3).
-        if (_currentSession.value == null) _cajaLeida.value = false
+        topeDeLaVisita?.cancel()
+        topeDeLaVisita = null
+        _preguntandoPorLaCaja.value = true
     }
 
     /**

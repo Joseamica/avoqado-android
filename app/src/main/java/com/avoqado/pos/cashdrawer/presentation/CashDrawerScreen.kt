@@ -160,7 +160,7 @@ fun CashDrawerScreen(
     }
     LaunchedEffect(Unit) {
         // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
-        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar() else viewModel.releerSinTronar()
+        if (!yaEntro || viewModel.puedePonerseAlDia(alVolver = true)) viewModel.alEntrar() else viewModel.alVolverSinPreguntar()
         yaEntro = true
     }
 }
@@ -842,7 +842,7 @@ private fun CurrentDrawerContent(
         AvisoDeCajaSinConexion()
     }
 
-    if (session == null && (!cajaLeida || preguntandoPorLaCaja)) {
+    if (session == null && !abriendoCaja && (!cajaLeida || preguntandoPorLaCaja)) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = "Cargando la caja…",

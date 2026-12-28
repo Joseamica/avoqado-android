@@ -195,12 +195,12 @@ class CorteNoEsperaALosValesTest {
         clearMocks(repo, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
 
         vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
-        coVerify(exactly = 0) { repo.syncFromApi() }
+        coVerify(exactly = 0) { repo.syncFromApi(any()) }
         vm.redDelCorteCambio("s1", enLinea = false, cerrada = true)
         vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
         vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
 
-        coVerify(exactly = 1) { repo.syncFromApi() }
+        coVerify(exactly = 1) { repo.syncFromApi(any()) }
     }
 
     // MARK: - El servidor contesta
@@ -412,7 +412,7 @@ class CorteNoEsperaALosValesTest {
         coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
         val sincronizando = CompletableDeferred<Boolean>()
-        coEvery { repo.syncFromApi() } coAnswers { sincronizando.await() }
+        coEvery { repo.syncFromApi(any()) } coAnswers { sincronizando.await() }
 
         vm.printPartialCorte(abierta, emptyList())
         assertTrue("dice «Imprimiendo…» desde el primer toque", vm.isPrintingCorte.value)
@@ -425,7 +425,7 @@ class CorteNoEsperaALosValesTest {
         assertFalse(vm.isPrintingCorte.value)
 
         // Terminado el primero, otro toque sí imprime: la guarda se soltó.
-        coEvery { repo.syncFromApi() } returns true
+        coEvery { repo.syncFromApi(any()) } returns true
         vm.printPartialCorte(abierta, emptyList())
         assertEquals(2, papeles.size)
     }
@@ -453,7 +453,7 @@ class CorteNoEsperaALosValesTest {
         coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
         val sincronizando = CompletableDeferred<Boolean>()
-        coEvery { repo.syncFromApi() } coAnswers { sincronizando.await() }
+        coEvery { repo.syncFromApi(any()) } coAnswers { sincronizando.await() }
 
         vm.printPartialCorte(abierta, emptyList())
         imprimir(vm)
@@ -469,7 +469,7 @@ class CorteNoEsperaALosValesTest {
     fun `un toque al parcial con el corte de caja en curso tampoco imprime otro papel`() {
         val respuesta = CompletableDeferred<EndOfDaySummary?>()
         coEvery { repo.getEndOfDayDe(VENUE_ID) } coAnswers { respuesta.await() }
-        coEvery { repo.syncFromApi() } returns true
+        coEvery { repo.syncFromApi(any()) } returns true
         val vm = vm()
 
         imprimir(vm)

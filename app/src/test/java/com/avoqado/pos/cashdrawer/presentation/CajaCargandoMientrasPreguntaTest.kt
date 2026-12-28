@@ -1,21 +1,30 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.cashdrawer.sesionJson
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,6 +34,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +44,7 @@ import org.robolectric.annotation.Config
 /**
  * hz:ddb06eb6:D3 (visto en la D3, 27-dic, con 3 s por respuesta): la caja la abrió otro aparato y éste todavía no la conoce. Mientras el
  * SERVIDOR contestaba, y luego mientras mandaba el historial, Más › Caja decía «No hay caja abierta» y ofrecía abrir otra.
+ * Cada visita espera SU respuesta: ni el historial ni la espera de la visita anterior la terminan (Codex r1).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h900dp")
@@ -41,110 +52,329 @@ class CajaCargandoMientrasPreguntaTest {
 
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private val contestaLaCaja = CountDownLatch(1)
-    private val contestaElHistorial = CountDownLatch(1)
-    @Volatile private var preguntas = 0
+    /** Una petición que ya salió. No contesta hasta que la prueba lo diga; `null` = se corta la conexión. */
+    private class Pedido(val ruta: String) { val respuesta = CompletableFuture<String?>() }
 
-    private lateinit var vm: CashDrawerViewModel
+    private val pedidos = CopyOnWriteArrayList<Pedido>()
+    private val cajas get() = pedidos.filter { it.ruta.endsWith("/current") }
+    private val historiales get() = pedidos.filter { it.ruta.endsWith("/history") }
+    @Volatile private var termino = false
 
-    @After
-    fun soltar() {
-        contestaLaCaja.countDown()
-        contestaElHistorial.countDown()
-        // Lo que quedó en camino termina aquí, no en la prueba que sigue. Su hilo principal es éste: hay que hacerlo avanzar.
-        hasta("termine lo que quedó en camino") { vm.viewModelScope.coroutineContext.job.children.none { it.isActive } }
+    private val red = MutableStateFlow(true)
+    @Volatile private var fallaLaLectura = false
+    private val guardaLaCaja = CompletableDeferred<Unit>()
+    private val dao = object : FakeCashDrawerDao() {
+        override suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity? {
+            if (fallaLaLectura) throw IllegalStateException("no se pudo leer lo guardado")
+            return super.getOpenSession(venueId, cajaId)
+        }
+
+        override suspend fun insertSession(session: CashDrawerSessionEntity) {
+            if (session.deviceName != DEL_SERVIDOR) guardaLaCaja.await()
+            super.insertSession(session)
+        }
     }
 
-    /** [caja]: lo que contesta `/current`; lo demás (el historial) no contesta hasta el final de la prueba. */
-    private fun pantalla(caja: () -> String = { SIN_CAJA }, enLinea: Boolean = true): CashDrawerViewModel {
+    private val vm by lazy {
         val almacen = cashDrawerSecureStorageConCola()
         val cliente = mockk<OkHttpClient> {
             every { newCall(any()) } answers {
-                val request = firstArg<Request>()
+                val peticion = firstArg<Request>()
                 llamadaFalsa().also { call ->
                     every { call.execute() } answers {
-                        if (!enLinea) throw IOException("sin red")
-                        if (!request.url.encodedPath.endsWith("/current")) {
-                            contestaElHistorial.await(20, TimeUnit.SECONDS)
-                            throw IOException("sin historial")
-                        }
-                        preguntas++
-                        contestaLaCaja.await(20, TimeUnit.SECONDS)
-                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                            .body(caja().toResponseBody("application/json".toMediaType())).build()
+                        if (!red.value || termino) throw IOException("sin red")
+                        val cuerpo = Pedido(peticion.url.encodedPath).also { pedidos += it }.respuesta.get(30, TimeUnit.SECONDS)
+                            ?: throw IOException("se cortó")
+                        Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(cuerpo.toResponseBody("application/json".toMediaType())).build()
                     }
                 }
             }
         }
-        return CashDrawerViewModel(
-            repository = cashDrawerRepo(dao = FakeCashDrawerDao(), client = cliente, secureStorage = almacen),
+        CashDrawerViewModel(
+            repository = cashDrawerRepo(dao = dao, client = cliente, secureStorage = almacen),
             printerService = mockk(relaxed = true),
             roleManager = mockk<RoleManager>(relaxed = true) { every { puedeOperarCajon } returns true },
             tpvSettingsRepository = mockk(relaxed = true),
-            conectividad = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns enLinea },
+            conectividad = mockk<ConnectivityMonitor>(relaxed = true) {
+                every { isOnline() } answers { red.value }
+                every { isConnected } returns red
+                every { isServerReachable } returns MutableStateFlow(true)
+            },
             permissionOverrideRepository = mockk(relaxed = true),
             comprobantes = mockk(relaxed = true),
             secureStorage = almacen,
-        ).also { vm = it }
+        )
     }
 
-    private fun hasta(que: String, listo: () -> Boolean) = rule.waitUntil(que, 10_000) { rule.waitForIdle(); listo() }
+    @After
+    fun soltar() {
+        termino = true
+        guardaLaCaja.complete(Unit)
+        // Lo que quedó en camino termina aquí, no en la prueba que sigue. Su hilo principal es éste: hay que hacerlo avanzar.
+        hasta("termine lo que quedó en camino") {
+            pedidos.forEach { it.respuesta.complete(null) }
+            vm.viewModelScope.coroutineContext.job.children.none { it.isActive }
+        }
+    }
+
+    private fun hasta(que: String, tope: Long = 10_000, listo: () -> Boolean) = rule.waitUntil(que, tope) { rule.waitForIdle(); listo() }
     private fun cuantos(texto: String) = rule.onAllNodes(hasText(texto)).fetchSemanticsNodes().size
-
-    private fun entraYEspera(vm: CashDrawerViewModel) {
-        rule.caja(vm)
-        hasta("le pregunte al SERVIDOR") { preguntas > 0 && vm.cajaLeida.value }
-        assertEquals("todavía no se sabe si hay caja", 0, cuantos("No hay caja abierta"))
-        assertEquals("se podría abrir otra", 0, cuantos("Abrir caja"))
-        assertEquals(1, cuantos("Cargando la caja…"))
+    private fun ofreceAbrir() = cuantos("No hay caja abierta") > 0 && cuantos("Abrir caja") > 0
+    private fun diceCargando(cuando: String) {
+        rule.waitForIdle()
+        assertEquals("$cuando: todavía no se sabe si hay caja", 0, cuantos("No hay caja abierta"))
+        assertEquals("$cuando: se podría abrir otra", 0, cuantos("Abrir caja"))
+        assertEquals(cuando, 1, cuantos("Cargando la caja…"))
     }
+
+    // MARK: - Entrar y salir de verdad: la pantalla se desmonta y nace otra
+
+    private var enCaja by mutableStateOf(false)
+
+    /** [pestana]: como la barra de la app, que guarda lo de la pestaña que se deja; sin ella, como «Regresar» y volver a tocar «Caja». */
+    private fun app(pestana: Boolean = false) {
+        vm
+        rule.setContent {
+            val pestanas = rememberSaveableStateHolder()
+            AvoqadoTheme {
+                if (enCaja && pestana) {
+                    pestanas.SaveableStateProvider("mas") { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) }
+                } else if (enCaja) {
+                    CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm)
+                }
+            }
+        }
+    }
+
+    private fun entra() = rule.runOnIdle { enCaja = true }.also { rule.waitForIdle() }
+    private fun sale() = rule.runOnIdle { enCaja = false }.also { rule.waitForIdle() }
+    private fun pasan(ms: Long) { Thread.sleep(ms); rule.waitForIdle() }
+
+    /** Lo que tarda en ofrecer abrir, con el reloj de verdad, desde que se llama. */
+    private fun tardaEnOfrecerAbrir(): Long {
+        val desde = System.nanoTime()
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        return (System.nanoTime() - desde) / 1_000_000
+    }
+
+    private fun assertCincoSegundos(ms: Long) = assertTrue("fueron $ms ms", ms in 4_500..7_400)
+
+    /** Entra con el reloj detenido y para en el primer cuadro que enseña «Caja». */
+    private fun primerCuadro(revisa: () -> Unit) {
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { enCaja = true }
+        repeat(10) { if (cuantos("Caja actual") == 0) rule.mainClock.advanceTimeByFrame() }
+        assertTrue("nunca se vio la pantalla", cuantos("Caja actual") > 0)
+        revisa()
+        rule.mainClock.autoAdvance = true
+    }
+
+    private fun sinCaja(pedido: Pedido) = pedido.respuesta.complete("""{"success":true,"data":null}""")
+    private fun conCaja(pedido: Pedido) = pedido.respuesta.complete(sesionJson("srv-1", startingAmount = 500.00))
+
+    // MARK: - Una visita
 
     @Test
-    fun `mientras el SERVIDOR contesta dice Cargando y la caja sale sin esperar al historial`() {
-        entraYEspera(pantalla(caja = { sesionJson("srv-1", startingAmount = 500.00) }))
-        contestaLaCaja.countDown()
-        hasta("salga la caja de otro aparato") { cuantos("Caja abierta") > 0 }
-        assertEquals("el historial no había contestado", 1L, contestaElHistorial.count)
+    fun `mientras el SERVIDOR contesta dice Cargando y la caja sale sin esperar al historial ni al tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        diceCargando("al entrar")
+        conCaja(cajas[0])
+        hasta("salga la caja de otro aparato", tope = 2_000) { cuantos("Caja abierta") > 0 }
+        assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
         assertEquals(0, cuantos("Cargando la caja…"))
     }
 
     @Test
-    fun `si el SERVIDOR dice que no hay caja se ofrece abrirla sin esperar al historial`() {
-        entraYEspera(pantalla())
-        contestaLaCaja.countDown()
-        hasta("ofrezca abrir la caja") { cuantos("No hay caja abierta") > 0 && cuantos("Abrir caja") > 0 }
-        assertEquals("el historial no había contestado", 1L, contestaElHistorial.count)
+    fun `si el SERVIDOR dice que no hay caja se ofrece abrirla sin esperar al historial ni al tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        diceCargando("al entrar")
+        sinCaja(cajas[0])
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+        assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
     }
 
     @Test
-    fun `si el SERVIDOR no contesta la espera tiene tope`() {
-        entraYEspera(pantalla())
-        hasta("ofrezca abrir la caja") { cuantos("No hay caja abierta") > 0 && cuantos("Abrir caja") > 0 }
-        assertEquals("el SERVIDOR seguía sin contestar", 1L, contestaLaCaja.count)
+    fun `si se corta la conexion se ofrece abrirla sin esperar al tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        cajas[0].respuesta.complete(null)
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
+    @Test
+    fun `si el SERVIDOR no contesta la espera es de 5 segundos`() {
+        app()
+        entra()
+        assertCincoSegundos(tardaEnOfrecerAbrir())
+        assertTrue("el SERVIDOR seguía sin contestar", cajas.none { it.respuesta.isDone })
+    }
+
+    /** Codex r1 #2. */
+    @Test
+    fun `si contesta despues del tope la caja sale en ese momento sin esperar al historial`() {
+        app()
+        entra()
+        tardaEnOfrecerAbrir()
+        pasan(2_000) // que también haya vencido lo que empezó el ViewModel al nacer: aquí ya nadie está esperando
+        conCaja(cajas[0])
+        hasta("salga la caja que contestó tarde", tope = 2_000) { cuantos("Caja abierta") > 0 }
+        assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
     }
 
     @Test
     fun `sin conexion no se queda cargando`() {
-        val vm = pantalla(enLinea = false)
-        rule.caja(vm)
-        hasta("ofrezca abrir la caja") { cuantos("No hay caja abierta") > 0 && cuantos("Abrir caja") > 0 }
+        red.value = false
+        app()
+        entra()
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
         assertEquals(0, cuantos("Cargando la caja…"))
+    }
+
+    @Test
+    fun `girar no corta la espera ni la empieza otra vez`() {
+        val desde = System.nanoTime()
+        rule.caja(vm)
+        pasan(2_500)
+        rule.girar(vm)
+        diceCargando("al girar")
+        tardaEnOfrecerAbrir()
+        assertCincoSegundos((System.nanoTime() - desde) / 1_000_000)
+    }
+
+    // MARK: - Otra visita
+
+    /** Codex r1 #1. */
+    @Test
+    fun `el historial de la visita anterior no termina la espera de la nueva`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() && ofreceAbrir() }
+        sale()
+        entra()
+        diceCargando("al volver")
+        historiales[0].respuesta.complete(null)
+        hasta("pregunte otra vez por la caja") { cajas.size > 1 }
+        diceCargando("al acabar el historial viejo")
+        conCaja(cajas[1])
+        hasta("salga la caja que otro abrió", tope = 2_000) { cuantos("Caja abierta") > 0 }
+    }
+
+    /** La respuesta que ya venía en camino se pidió antes de volver: otro aparato pudo abrir la caja mientras tanto. */
+    @Test
+    fun `la respuesta que pidio la visita anterior no dice que no hay caja`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sale()
+        entra()
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        diceCargando("con la respuesta de la visita anterior")
+    }
+
+    /** Codex r1 #3. */
+    @Test
+    fun `con el SERVIDOR colgado la segunda visita tiene sus 5 segundos completos`() {
+        app()
+        entra()
+        pasan(3_000)
+        sale()
+        entra()
+        assertCincoSegundos(tardaEnOfrecerAbrir())
+    }
+
+    /** Codex r1 #3, por la barra de la app: la pantalla se restaura y con la pregunta anterior en camino no volvía a preguntar. */
+    @Test
+    fun `con el SERVIDOR colgado volver por la pestana tambien espera sus 5 segundos`() {
+        app(pestana = true)
+        entra()
+        pasan(3_000)
+        sale()
+        entra()
+        assertCincoSegundos(tardaEnOfrecerAbrir())
+    }
+
+    /** Codex r1 #3: heredaba la espera de la visita con red. */
+    @Test
+    fun `volver sin conexion no espera`() {
+        app()
+        entra()
+        diceCargando("con red")
+        sale()
+        red.value = false
+        entra()
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
     }
 
     /** Visto en la CPAD, 28-dic: el ViewModel vive días, y de la segunda visita en adelante el primer cuadro decía «No hay caja abierta». */
     @Test
-    fun `al volver a entrar tampoco parpadea No hay caja abierta`() {
-        val vm = pantalla()
-        entraYEspera(vm)
-        contestaLaCaja.countDown()
-        hasta("ofrezca abrir la caja") { cuantos("No hay caja abierta") > 0 }
-        vm.cajaSeVa(gira = false)
-        assertEquals("la siguiente visita empieza sin saber", false, vm.cajaLeida.value)
-        rule.runOnIdle { vm.alEntrar() }
-        hasta("vuelva a decir si hay caja") { vm.cajaLeida.value && cuantos("No hay caja abierta") > 0 }
+    fun `el primer cuadro de la segunda visita ya dice Cargando`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sinCaja(cajas[0])
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        sale()
+        primerCuadro { assertEquals("No hay caja abierta", 0, cuantos("No hay caja abierta")) }
+    }
+
+    /** Codex r1 #4. */
+    @Test
+    fun `lo que la visita anterior termina de leer despues de salir no quita el primer Cargando`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() && ofreceAbrir() }
+        sale()
+        historiales[0].respuesta.complete(null)
+        hasta("la visita anterior termine de leer") { cajas.size > 1 && vm.cajaLeida.value }
+        primerCuadro { assertEquals("No hay caja abierta", 0, cuantos("No hay caja abierta")) }
+        sinCaja(cajas[1])
+        hasta("conteste lo que se preguntó con la pantalla cerrada") { historiales.size > 1 }
+        diceCargando("con lo que se preguntó antes de volver")
+    }
+
+    /** Codex r1 #5. */
+    @Test
+    fun `si al volver sin conexion no se puede leer lo guardado no se queda cargando`() {
+        red.value = false
+        app(pestana = true)
+        entra()
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        sale()
+        fallaLaLectura = true
+        entra()
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
+    /** Codex r1 #6. */
+    @Test
+    fun `salir y volver mientras se abre sigue diciendo Abriendo`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sinCaja(cajas[0])
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        rule.runOnIdle { vm.openSession(50_000) }
+        hasta("diga que se está abriendo") { cuantos("Abriendo caja…") > 0 }
+        sale()
+        entra()
+        assertEquals(1, cuantos("Abriendo caja…"))
+        assertEquals(0, cuantos("Cargando la caja…"))
+        guardaLaCaja.complete(Unit)
+        hasta("salga la caja recién abierta") { cuantos("Caja abierta") > 0 }
     }
 
     private companion object {
-        const val SIN_CAJA = """{"success":true,"data":null}"""
+        const val DEL_SERVIDOR = "Sunmi D3"
     }
 }
