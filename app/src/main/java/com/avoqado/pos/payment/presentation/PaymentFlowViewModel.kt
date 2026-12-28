@@ -665,6 +665,9 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var ventaEnCurso = 0
 
+    /** hz:f240839f:D15: la solicitud que ESTA venta mandó a la terminal. El servicio es uno para todas: «Cancelar» sólo toca la propia. */
+    private var envioDeEstaVenta: String? = null
+
     /**
      * Qué dice la pantalla de resultado de un cobro encolado, EN VIVO (30-sep-2026: «Se sincronizará
      * cuando haya conexión» se quedaba pegado aunque la cola ya hubiera subido la venta).
@@ -5341,6 +5344,11 @@ class PaymentFlowViewModel @Inject constructor(
         habilitarPagoMixtoDeMesa: Boolean = false,
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
+        /**
+         * 🔴 DINERO (hz:f240839f:D15): la cajera eligió ESTA cuenta ([resumeOrderId]) en «Más › Cuentas», en una cita o en Ventas. Una mesa que
+         * sigue «cobrando» (su «liberar» va por la red o se rechazó) no la reemplaza, salvo que la cuenta elegida sea la de esa mesa.
+         */
+        desdeCuentasAbiertas: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
         PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
@@ -5415,6 +5423,7 @@ class PaymentFlowViewModel @Inject constructor(
         paymentGeneration++
         cobroDeValesId = java.util.UUID.randomUUID().toString()
         ventaEnCurso++
+        envioDeEstaVenta = null
         cancelacionFallida = false
         // Una venta nueva arranca sin cobro propio: el pendiente de SU orden se lee vivo de la lista, al elegir tarjeta.
         undeterminedRequestId = null
@@ -5428,7 +5437,10 @@ class PaymentFlowViewModel @Inject constructor(
         mesaDelCobro = if (origen.esPedidoEnLinea) {
             null
         } else {
-            tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
+            // D15: con una cuenta elegida, sólo la mesa de ESA cuenta (si es la misma, su efectivo sigue por la cola de mesas).
+            tableSession.current()?.takeIf {
+                it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING && (!desdeCuentasAbiertas || resumeOrderId in it.idsDeLaOrden)
+            }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
         ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
@@ -7076,18 +7088,19 @@ class PaymentFlowViewModel @Inject constructor(
                 val preparandoUltimo = (_state.value as? PaymentFlowState.Processing)?.takeIf { it.registrandoUltimoDeMesa }
                 if (preparandoUltimo == null) _state.value = PaymentFlowState.SentToTerminal(total)
                 val generation = paymentGeneration
+                val venta = ventaEnCurso
                 cobroConservado = null // D1: el cobro nuevo es ahora el dueño de la venta
                 // El servicio entrega la llave de ESTE envío bajo el candado antes de tocar la red.
-                if (envioMixto != null || pendingGrantQueue != null) {
-                    terminalPaymentService.antesDelProximoEnvio = { requestId ->
-                        envioMixto?.requestId = requestId
-                        val preparado = pendingGrantQueue == null ||
-                            anotarIntentoDePaquetes(com.avoqado.pos.customers.data.IntentoDeCobro.Tipo.TARJETA, requestId)
-                        if (preparado && preparandoUltimo != null && _state.value === preparandoUltimo) {
-                            _state.value = PaymentFlowState.SentToTerminal(total, ultimoPagoDeMesa = preparandoUltimo.ultimoPagoDeMesa)
-                        }
-                        preparado
+                envioDeEstaVenta = null
+                terminalPaymentService.antesDelProximoEnvio = { requestId ->
+                    envioDeEstaVenta = requestId
+                    envioMixto?.requestId = requestId
+                    val preparado = pendingGrantQueue == null ||
+                        anotarIntentoDePaquetes(com.avoqado.pos.customers.data.IntentoDeCobro.Tipo.TARJETA, requestId)
+                    if (preparado && preparandoUltimo != null && _state.value === preparandoUltimo) {
+                        _state.value = PaymentFlowState.SentToTerminal(total, ultimoPagoDeMesa = preparandoUltimo.ultimoPagoDeMesa)
                     }
+                    preparado
                 }
                 // D4: el apartado de ESTE envío, por si la sesión se suelta mientras viaja (Codex D4 r2 #4); la consulta posterior de
                 // este mismo cobro lo vuelve a usar (r3 #1).
@@ -7127,7 +7140,8 @@ class PaymentFlowViewModel @Inject constructor(
                     posHandlesReview = (soloPaquetes() || estaVentaSeCalifica() && customerDisplay.customerCapturesInput.value &&
                         !esParteMixta(total - tipCapturado)).takeIf { it },
                 )
-                if (generation == paymentGeneration || aperturaMixta == null) recordarIntentoDeCobro(terminalResult)
+                // hz:f240839f:D15: la respuesta tardía de otra venta no es «el último intento» de ésta (al cancelarla, la pagaría con ese dinero).
+                if (generation == paymentGeneration || aperturaMixta == null && !otraVenta(venta)) recordarIntentoDeCobro(terminalResult)
                 if (terminalResult is TerminalPaymentResult.Success && terminalResult.alreadyRecovered) return
                 if (generation != paymentGeneration) {
                     // El cajero canceló mientras el envío seguía en vuelo (hasta 330 s): no se
@@ -9680,14 +9694,18 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.SentToTerminal || estado is PaymentFlowState.Processing) {
             terminalPaymentService.intentoEnVuelo()?.let { enVuelo ->
                 val ctx = terminalPaymentService.contextoDe(enVuelo.requestId)
-                return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId, enVuelo = true)
+                // hz:f240839f:D15: la que mandó esta venta, o la de su misma cuenta reabierta. La de otra venta no se cancela desde aquí.
+                val esDeEstaVenta = enVuelo.requestId == envioDeEstaVenta || ctx?.orderId != null && ctx.orderId == createdOrderId
+                if (esDeEstaVenta) return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId, enVuelo = true)
             }
         }
         // 2) Un cobro de ESTE flujo cuyo desenlace no consta, o el último intento que sí llegó a
         //    crearse. Un cobro de una venta ANTERIOR no es de este flujo: no se cancela desde aquí.
         val requestId = when {
             estado is PaymentFlowState.Undetermined && estado.fromPreviousSale -> null
-            estado is PaymentFlowState.Undetermined || estado is PaymentFlowState.SentToTerminal -> cobroPendienteDeEstaVenta()
+            // hz:f240839f:D15: un importe rápido no tiene orden con qué buscarlo, y el servicio sólo recuerda el último envío.
+            estado is PaymentFlowState.SentToTerminal -> cobroPendienteDeEstaVenta() ?: envioDeEstaVenta
+            estado is PaymentFlowState.Undetermined -> cobroPendienteDeEstaVenta()
             // Un rechazo de admisión correlacionado ya probó que ese cobro no se creó: no hay a
             // quién preguntarle, y esperar a la terminal dejaría la orden abierta para siempre.
             else -> ultimoIntento?.takeIf { !it.noSeCreo }?.requestId

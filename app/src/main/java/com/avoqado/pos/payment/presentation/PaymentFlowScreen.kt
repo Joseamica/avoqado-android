@@ -510,6 +510,7 @@ fun PaymentFlowScreen(
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
             prepararMediosDeMesa = habilitarPagoMixtoDeMesa,
+            desdeCuentasAbiertas = desdeCuentasAbiertas,
         )
         aperturaIniciada = true
     }
