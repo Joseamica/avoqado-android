@@ -217,11 +217,11 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Cancelar")
         esperar("¿Qué hacemos con sus \$300.00?")
         toca("Confirmar cancelación")   // sin contestar está apagado: no sale nada
-
+        Thread.sleep(1_100) // la hoja sale un segundo en gris, con el reloj de la computadora
+        mainClock.advanceTimeBy(1_100)
         toca("El negocio se los queda")
         respuestas[SU_CITA] = cita.substringBefore(",\n                \"depositRequestedAt\"")
             .replace("CONFIRMED", "CANCELLED").replace("PAID", "FORFEITED") + "}"
-        mainClock.advanceTimeBy(1_100) // el botón sale un segundo en gris
         toca("Confirmar cancelación")
         esperar("Confirmar cancelación", quede = false)
         val borradas = peticiones.filter { (metodo) -> metodo == "DELETE" }
