@@ -399,7 +399,11 @@ class ReservationDetailViewModel @Inject constructor(
                             else it.copy(depositQuestion = current.reservation?.depositQuestion, depositDecision = current.reservation?.depositDecision)
                         },
                     ).copy(pendingAction = null, error = quedoMal)
-                    r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
+                    r.isSuccess -> current.conLaMasNueva(
+                        // Salió, y esa respuesta no trae la hora. Si la relectura falla, seguía «Sin enviar» y le mandaban otro mensaje.
+                        r.getOrNull() ?: current.reservation?.takeIf { action == ReservationAction.DEPOSIT_SEND }
+                            ?.copy(depositLinkSentAt = java.time.Instant.now().toString()),
+                    ).copy(
                         pendingAction = null,
                         justCompletedAction = action,
                         sinRespuesta = false,

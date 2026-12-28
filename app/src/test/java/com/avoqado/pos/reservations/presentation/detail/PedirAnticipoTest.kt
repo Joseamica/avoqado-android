@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -288,6 +289,15 @@ class PedirAnticipoTest {
         vm.quitarAnticipo()
         assertNotEquals(quitadas[2].first, quitadas[3].first)
         assertEquals(listOf(pedida.depositRequestedAt, otro.depositRequestedAt), quitadas.takeLast(2).map { it.second })
+    }
+
+    @Test fun `P1 la liga salio y la relectura falla - ya no dice Sin enviar`() {
+        val vm = abrir(pedida)
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
+        vm.mandarLiga()
+        assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
+        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
     }
 
     @Test fun `P1 ya se leyo que salio, y mandarla otra vez a proposito es otro mensaje`() {
