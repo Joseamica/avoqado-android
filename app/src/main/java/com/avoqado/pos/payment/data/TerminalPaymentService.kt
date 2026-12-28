@@ -14,9 +14,7 @@ import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.domain.ProbeDecision
 import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -688,8 +686,9 @@ class TerminalPaymentService @Inject constructor(
      * el mismo camino de siempre ([TerminalListResult.Error] → fail-open) sin
      * interrumpir a nadie. En `false` —el usuario eligió "Cobrar con terminal"—
      * el "no" SÍ tiene que verse: es justo lo que pidió.
+     * @param sinOpinar la búsqueda que se repite sola: no dice si hay conexión ([com.avoqado.pos.core.data.network.SinOpinar]).
      */
-    suspend fun fetchOnlineTerminals(background: Boolean = false): TerminalListResult {
+    suspend fun fetchOnlineTerminals(background: Boolean = false, sinOpinar: Boolean = false): TerminalListResult {
         val venueId = secureStorage.venueId ?: return TerminalListResult.Error("No venue selected")
         val token = secureStorage.accessToken ?: return TerminalListResult.Error("Not authenticated")
 
@@ -700,9 +699,8 @@ class TerminalPaymentService @Inject constructor(
                 .apply {
                     if (background) {
                         header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-                        // hz:9934d7f6:D2: nadie la pidió; su 500 suelto no deja a la caja «Sin conexión» ni le cierra el selector a la cajera.
-                        tag(com.avoqado.pos.core.data.network.ColaConReloj::class.java, com.avoqado.pos.core.data.network.ColaConReloj)
                     }
+                    if (sinOpinar) tag(com.avoqado.pos.core.data.network.SinOpinar::class.java, com.avoqado.pos.core.data.network.SinOpinar)
                 }
                 .get()
                 .build()
@@ -711,16 +709,9 @@ class TerminalPaymentService @Inject constructor(
             // él, un servidor que acepta la conexión y no contesta dejaba «Buscando terminales…» minutos. El override de
             // gerente de esta ruta sigue igual que antes (fix 0): ver [listClient].
             val (responseCode, body) = withContext(io) {
-                val call = listClient.newCall(request)
-                // hz:9934d7f6:D2: `execute()` no se entera de que ya nadie espera la lista; vencía sola y daba por caído al SERVIDOR.
-                val corte = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
-                try {
-                    call.execute().use { response ->
-                        // N6 (Codex r2): llegaron las cabeceras, el servidor SÍ contestó: su estado se conserva aunque el cuerpo se corte.
-                        response.code to (try { response.body?.string() } catch (_: java.io.IOException) { null } ?: "")
-                    }
-                } finally {
-                    corte.cancel()
+                listClient.newCall(request).execute().use { response ->
+                    // N6 (Codex r2): llegaron las cabeceras, el servidor SÍ contestó: su estado se conserva aunque el cuerpo se corte.
+                    response.code to (try { response.body?.string() } catch (_: java.io.IOException) { null } ?: "")
                 }
             }
 

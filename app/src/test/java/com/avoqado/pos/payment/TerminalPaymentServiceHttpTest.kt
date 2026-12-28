@@ -112,26 +112,23 @@ class TerminalPaymentServiceHttpTest {
         }
     }
 
-    // hz:9934d7f6:D2: sin el corte, la petición de una pantalla ya cerrada vencía sola a los 8 s y daba por caído al SERVIDOR.
+    // hz:9934d7f6:D2: la búsqueda que se repite sola daba por caído al SERVIDOR y le cerraba «Seleccionar terminal» a la cajera.
     @Test
-    fun `D2 dejar de esperar la lista corta la peticion de verdad`() = runBlocking {
-        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
-        val empezo = System.nanoTime()
-        kotlinx.coroutines.withTimeoutOrNull(500) { service.fetchOnlineTerminals(background = true) }
-        assertTrue("esperó a que venciera", System.nanoTime() - empezo < 3_000_000_000)
-    }
-
-    @Test
-    fun `D2 un 500 suelto de la lista que nadie pidio no deja a la caja sin conexion, y el de Reintentar si cuenta`() = runBlocking {
+    fun `D2 la busqueda que se repite sola no dice nada de la conexion, y las demas si`() = runBlocking {
         val monitor = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>(relaxed = true)
-        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) } returns true
-        val cliente = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.ConnectivityInterceptor(monitor)).build()
+        val cliente = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.ConnectivityInterceptor(monitor))
+            .retryOnConnectionFailure(false).build()
         val servicio = TerminalPaymentService(secureStorage, cliente).apply { baseUrl = service.baseUrl }
+        val respuestas = listOf(
+            MockResponse().setResponseCode(500),
+            MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST),
+            MockResponse().setResponseCode(200).setBody("""{"terminals":[]}"""),
+        )
+        respuestas.forEach { server.enqueue(it); servicio.fetchOnlineTerminals(background = true, sinOpinar = true) }
+        io.mockk.verify { monitor wasNot io.mockk.Called }
+
         enqueue(500)
-        servicio.fetchOnlineTerminals(background = true)
-        io.mockk.verify(exactly = 0) { monitor.reportServerError() }
-        enqueue(500)
-        servicio.fetchOnlineTerminals()
+        servicio.fetchOnlineTerminals(background = true) // la del arranque del cobro, igual que siempre
         io.mockk.verify(exactly = 1) { monitor.reportServerError() }
     }
 

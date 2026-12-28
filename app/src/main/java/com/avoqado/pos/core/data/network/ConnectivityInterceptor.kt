@@ -12,11 +12,15 @@ import java.io.IOException
  */
 object ColaConReloj
 
+/** hz:9934d7f6:D2: la app pregunta sola cada pocos segundos; ni su falla ni su éxito dicen si hay conexión: lo deciden las de siempre. */
+object SinOpinar
+
 class ConnectivityInterceptor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        if (chain.request().tag(SinOpinar::class.java) != null) return chain.proceed(chain.request())
         val response = try {
             chain.proceed(chain.request())
         } catch (e: IOException) {
@@ -25,7 +29,7 @@ class ConnectivityInterceptor(
             // OkHttp también cancela al vencer el plazo y aquí no se distingue: ésa sigue contando como falla, y quien cancela
             // una así le quita antes el plazo ([cancelarPorAbandono]). Una sesión que no se pudo renovar tampoco se ignora:
             // su falla viene de OTRA llamada, que el servidor sí contestó mal.
-            val laCanceloLaApp = e !is SesionSinRenovar && chain.laCanceloLaApp()
+            val laCanceloLaApp = e !is SesionSinRenovar && chain.call().isCanceled() && chain.call().timeout().timeoutNanos() == 0L
             // hz:2ff61ccf:D4: la sesión sin renovar nace de un 401: el SERVIDOR sí contestó ESTA petición. Cuenta como un 5xx.
             val seAplaza = e is SesionSinRenovar && connectivityMonitor.aplazarLaCaida()
             if (!laCanceloLaApp && !seAplaza) connectivityMonitor.reportServerError()
@@ -35,16 +39,13 @@ class ConnectivityInterceptor(
         // D12 · RendirseRapido: alguien contestó, con el código que sea (un 5xx también).
         connectivityMonitor.anotarRespuesta()
         if (isServerDown(response)) {
-            // hz:9934d7f6:D2: el 500 de una cola espera a la salud; si en ese rato la app canceló su petición, ya no habla por el SERVIDOR.
-            if (!chain.laCanceloLaApp() && !connectivityMonitor.aplazarLaCaida()) connectivityMonitor.reportServerError()
+            if (!connectivityMonitor.aplazarLaCaida()) connectivityMonitor.reportServerError()
         } else if (response.isSuccessful) {
             connectivityMonitor.reportServerSuccess()
         }
 
         return response
     }
-
-    private fun Interceptor.Chain.laCanceloLaApp() = call().isCanceled() && call().timeout().timeoutNanos() == 0L
 
     private fun isServerDown(response: Response): Boolean {
         // ngrok tunnel offline / edge errors
