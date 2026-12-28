@@ -6,10 +6,12 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import com.avoqado.pos.pos.domain.horaDelServidor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -20,6 +22,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -48,10 +51,14 @@ class ProductsRepositoryAutomaticosTest {
     /** El disco del aparato: sobrevive a [reiniciar]. */
     private val disco = mutableMapOf<String, CachedPayloadEntity>()
     private val dao = mockk<CachedPayloadDao> {
-        coEvery { this@mockk.get(any()) } answers { disco[firstArg<String>()] }
+        coEvery { this@mockk.get(any()) } answers { disco[firstArg<String>()].also { alLeer(firstArg()) } }
         coEvery { upsert(any()) } answers { firstArg<CachedPayloadEntity>().let { disco[it.cacheKey] = it } }
     }
-    private val enDisco get() = disco["${PayloadCache.TYPE_AUTOMATICOS}:venue-a"]?.json
+    private val llaveDeA = "${PayloadCache.TYPE_AUTOMATICOS}:venue-a"
+    private val enDisco get() = disco[llaveDeA]?.json
+
+    /** Lo que pasa en el aparato mientras se lee esa llave del disco (lo leído ya es lo de antes). */
+    private var alLeer: (String) -> Unit = {}
 
     private val cliente = OkHttpClient.Builder().addInterceptor { cadena ->
         if (sinRed) throw IOException("sin red")
@@ -95,6 +102,7 @@ class ProductsRepositoryAutomaticosTest {
 
         val bajaron = repo.automaticos.value!!
         assertEquals(hora, bajaron.catalogAt)
+        assertEquals("venue-a", bajaron.venueId)
         assertEquals(
             listOf(
                 ReglaAutomatica(
@@ -124,7 +132,7 @@ class ProductsRepositoryAutomaticosTest {
     @Test
     fun `se leen del disco aunque los productos ya esten en pantalla`() = runBlocking {
         conDosReglas()
-        val guardadas = disco.remove("${PayloadCache.TYPE_AUTOMATICOS}:venue-a")!!
+        val guardadas = disco.remove(llaveDeA)!!
         sinRed = true
         val repo = reiniciar()
         repo.fetchProducts()
@@ -262,6 +270,71 @@ class ProductsRepositoryAutomaticosTest {
         assertNull(repo.error.value)
     }
 
+    @Test
+    fun `si cambia la sucursal mientras se leen del disco no se publican`() = runBlocking {
+        conDosReglas()
+        val repo = reiniciar()
+        alLeer = { llave -> if (llave == llaveDeA) sucursal = "venue-b" }
+        repo.hidratarDelDisco("venue-a")
+        assertNull(repo.automaticos.value)
+
+        // Control: sin el cambio, la misma lectura sí las publica.
+        alLeer = {}
+        sucursal = "venue-a"
+        repo.hidratarDelDisco("venue-a")
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+    }
+
+    @Test
+    fun `lo que baja mientras se lee el disco no lo pisa lo guardado`() = runBlocking {
+        conDosReglas()
+        val repo = reiniciar()
+        contesta("[$cafes]", catalogAt = "2026-12-28T18:05:00.000Z")
+        alLeer = { llave ->
+            if (llave == llaveDeA) {
+                alLeer = {}
+                runBlocking { repo.fetchProducts() }
+            }
+        }
+        repo.hidratarDelDisco("venue-a")
+
+        assertEquals("2026-12-28T18:05:00.000Z", repo.automaticos.value?.catalogAt)
+        assertEquals(listOf("r2"), repo.reglas())
+    }
+
+    @Test
+    fun `del disco salen las reglas antes que los productos`() = runBlocking {
+        conDosReglas()
+        val repo = reiniciar()
+        val pasos = mutableListOf<String>()
+        alLeer = { llave -> pasos += "${llave.substringBefore(':')}: ${repo.products.value.size} productos, ${repo.reglas().size} reglas" }
+        repo.hidratarDelDisco("venue-a")
+
+        assertEquals(
+            listOf("${PayloadCache.TYPE_AUTOMATICOS}: 0 productos, 0 reglas", "${PayloadCache.TYPE_PRODUCTS}: 0 productos, 2 reglas"),
+            pasos,
+        )
+        assertEquals(1, repo.products.value.size)
+    }
+
+    @Test
+    fun `lo guardado que dice ser de otra sucursal no se usa`() = runBlocking {
+        conDosReglas()
+        disco[llaveDeA] = disco.getValue(llaveDeA).let { it.copy(json = it.json.replace("venue-a", "venue-b")) }
+        val repo = reiniciar()
+        repo.hidratarDelDisco("venue-a")
+        assertEquals(1, repo.products.value.size)
+        assertNull(repo.automaticos.value)
+    }
+
+    /** Relojes inyectados: la respuesta llega [tarda] ms después de salir y, en el camino, la hora del aparato se mueve [salto] ms. */
+    private fun ProductsRepository.conRelojes(tarda: Long, salto: Long = 0) {
+        var monotono = 900_000L
+        instante = { InstanteMonotonico("arranque-1", monotono) }
+        horaDePared = { respuesta!!.sentRequestAtMillis + tarda + salto }
+        enCamino = { monotono += tarda }
+    }
+
     /**
      * El SERVIDOR toma `catalogAt` al recibir la petición. Si la respuesta tarda 5 s, la pareja es con el instante en que SALIÓ: con el de
      * llegada, la caja iría 5 s atrasada. Lo que tardó se prueba con el `sentRequestAtMillis` que pone OkHttp y los relojes inyectados.
@@ -269,18 +342,49 @@ class ProductsRepositoryAutomaticosTest {
     @Test
     fun `una respuesta que tarda 5 segundos no atrasa la hora`() = runBlocking {
         val repo = reiniciar()
-        val llegada = 900_000L
-        repo.instante = { InstanteMonotonico("arranque-1", llegada) }
-        repo.horaDePared = { respuesta!!.sentRequestAtMillis + 5_000 }
+        repo.conRelojes(tarda = 5_000)
 
         contesta("[$panes]")
         repo.fetchProducts()
 
         val g = repo.automaticos.value!!
         assertEquals("arranque-1", g.arranque)
-        assertEquals(llegada - 5_000, g.transcurridoAlBajar)
+        assertEquals(900_000, g.transcurridoAlBajar)
         assertEquals(respuesta!!.sentRequestAtMillis, g.relojDelAparatoAlBajar)
         // Al llegar, en el SERVIDOR ya pasaron esos 5 s.
-        assertEquals(Instant.parse("2026-12-28T18:00:05Z"), Instant.parse(g.catalogAt).plusMillis(llegada - g.transcurridoAlBajar))
+        assertEquals(Instant.parse("2026-12-28T18:00:05Z"), horaDelServidor(g, "arranque-1", 905_000, repo.horaDePared()))
+    }
+
+    /** Alguien corrige la hora del aparato con la petición en camino: el error máximo es lo que tardó la respuesta, no las 3 horas. */
+    @Test
+    fun `mover el reloj del aparato con la peticion en camino no mueve la hora del SERVIDOR`() = runBlocking {
+        val tresHoras = Duration.ofHours(3).toMillis()
+        val diezMinutos = Duration.ofMinutes(10).toMillis()
+        listOf(tresHoras, -tresHoras).forEach { salto ->
+            val repo = reiniciar()
+            repo.conRelojes(tarda = 5_000, salto = salto)
+            contesta("[$panes]")
+            repo.fetchProducts()
+
+            val g = repo.automaticos.value!!
+            val enElServidor = Instant.parse("2026-12-28T18:10:05Z")
+            // En el mismo arranque, y tras reiniciar (WINDOWS siempre va por aquí), cuando cuenta el reloj del aparato ya movido.
+            listOf("arranque-1", "arranque-2").forEach { arranque ->
+                val calculada = horaDelServidor(g, arranque, 905_000 + diezMinutos, repo.horaDePared() + diezMinutos)
+                assertTrue("$arranque, salto $salto: $calculada", calculada in enElServidor.minusSeconds(5)..enElServidor)
+            }
+        }
+    }
+
+    @Test
+    fun `un reloj monotono que retrocede en el camino no tumba el catalogo`() = runBlocking {
+        val repo = reiniciar()
+        repo.conRelojes(tarda = -800_000)
+        contesta("[$panes]")
+        repo.fetchProducts()
+
+        assertNull(repo.error.value)
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertEquals(100_000L, repo.automaticos.value?.transcurridoAlBajar)
     }
 }

@@ -34,10 +34,12 @@ data class ReglaAutomatica(
 
 /**
  * Lo que bajó en UNA respuesta del catálogo: las reglas y la hora del SERVIDOR ([catalogAt]), en pareja con los dos relojes del aparato
- * cuando SALIÓ la petición: el monótono ([arranque] + [transcurridoAlBajar]) y el de pared ([relojDelAparatoAlBajar]).
+ * cuando SALIÓ la petición: el monótono ([arranque] + [transcurridoAlBajar]) y el de pared ([relojDelAparatoAlBajar]). Sólo valen en
+ * [venueId]: quien las usa compara con su sucursal, porque la firma de otro negocio no sale de esta caja.
  */
 @Serializable
 data class AutomaticosGuardados(
+    val venueId: String,
     val reglas: List<ReglaAutomatica>,
     val catalogAt: String,
     val arranque: String,

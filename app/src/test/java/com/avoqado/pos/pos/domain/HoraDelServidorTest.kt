@@ -18,7 +18,7 @@ class HoraDelServidorTest {
     private val relojAlBajar = catalogAt.toEpochMilli() + 3 * hora
 
     private fun guardado(arranque: String = "arranque-a", catalogo: String = catalogAt.toString()) = AutomaticosGuardados(
-        reglas = emptyList(), catalogAt = catalogo, arranque = arranque,
+        venueId = "venue-a", reglas = emptyList(), catalogAt = catalogo, arranque = arranque,
         transcurridoAlBajar = 1_000 * segundo, relojDelAparatoAlBajar = relojAlBajar,
     )
 
