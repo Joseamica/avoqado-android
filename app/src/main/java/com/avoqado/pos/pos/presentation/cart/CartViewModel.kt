@@ -777,6 +777,9 @@ const val VENTA_A_MEDIAS_NO_SE_GUARDA =
 /** hz:f240839f:D14 (Codex r1 #3): el total ya no cabe en la caja, que enseñaría otro más chico que el que Avoqado registra. */
 const val IMPORTE_MUY_GRANDE = "El importe es demasiado grande. Revisa la cantidad."
 
+const val IMPORTE_DE_UNA_MESA =
+    "Ese importe es la cuenta de una mesa: cóbrala en «Mesas». Si no es de una mesa, quítalo y agrégalo con una nota que no empiece con «Cuenta»."
+
 /** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
 fun ventaGuardadaAlCambiarDePersona(total: String, sucursal: String? = null) =
     "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»" +
@@ -5141,7 +5144,10 @@ class CartViewModel @Inject constructor(
 
     private fun motivoParaNoDiferir(venta: CartState, customerId: String): String? = when {
         venta.isEmpty -> "No hay productos en el carrito"
-        venta.items.any { !it.cabeEnElTotal } || venta.items.sumOf { it.lineBeforeDiscountCents.toLong() } > Int.MAX_VALUE -> IMPORTE_MUY_GRANDE
+        venta.items.any { it.brutoSinTope > Int.MAX_VALUE } || venta.items.sumOf { it.brutoSinTope } > Int.MAX_VALUE -> IMPORTE_MUY_GRANDE
+        // 🔴 hz:f240839f:D14 (Codex r2 #1): hasta la 2.25.87 «Guardar carrito» se podía llevar la cuenta de una mesa, a veces ya pagada.
+        // Restaurado aquí, se volvería otra deuda. Ya no se crean; esto es para los que quedaron guardados.
+        venta.items.any { it.type is CartItemType.CustomAmount && it.name.startsWith("Cuenta ") } -> IMPORTE_DE_UNA_MESA
         // D5 (Codex r4 #2): pagar después creaba OTRA cuenta y vaciaba la venta de vales con abono.
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.

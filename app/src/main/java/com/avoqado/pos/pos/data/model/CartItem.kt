@@ -5,6 +5,7 @@ import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import java.util.UUID
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -163,9 +164,13 @@ data class CartItem(
             else -> (effectiveUnitPrice + selectedModifiers.sumOf { it.priceInCents }) * quantity
         }
 
-    /** hz:f240839f:D14: precio × cantidad cabe en centavos de 32 bits; si no, [lineBeforeDiscountCents] da otro número, mucho más chico. */
-    val cabeEnElTotal: Boolean
-        get() = weightKg != null || (effectiveUnitPrice.toLong() + selectedModifiers.sumOf { it.priceInCents }) * quantity <= Int.MAX_VALUE
+    /** hz:f240839f:D14: lo mismo que [grossPrice], en 64 bits: si pasa de `Int.MAX_VALUE`, la caja enseña otro número, mucho más chico. */
+    val brutoSinTope: Long
+        get() {
+            if (isCortesia) return 0
+            val extras = selectedModifiers.sumOf { it.priceInCents.toLong() }
+            return weightKg?.let { (it * effectiveUnitPrice).roundToLong() + extras } ?: ((effectiveUnitPrice + extras) * quantity)
+        }
 
     /**
      * Lo que aporta la línea al SUBTOTAL del ticket: su precio de lista, sin

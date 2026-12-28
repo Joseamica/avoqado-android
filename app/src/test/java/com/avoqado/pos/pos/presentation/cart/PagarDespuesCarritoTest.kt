@@ -322,6 +322,30 @@ class PagarDespuesCarritoTest {
         assertTrue("no se guarda nada", fila.filas.value.isEmpty())
     }
 
+    /** 🔴 DINERO (Codex r2 #2 y #4): el peso y los extras también se cuentan completos; lo que va de cortesía no cuenta. */
+    @Test
+    fun `D14 el tope cuenta el peso y los extras y no las cortesias`() {
+        fun pieza(precio: Int) = CartItem(type = CartItemType.CustomAmount, name = "Compostura", unitPrice = precio, quantity = 1)
+        assertEquals(6_442_450_943L, pieza(64_434_819).copy(weightKg = 99.984).brutoSinTope)
+        val conExtras = pieza(10_000).copy(selectedModifiers = List(3) {
+            com.avoqado.pos.pos.data.model.SelectedModifier("g", "Extras", "m$it", "Extra", 1_500_000_000)
+        })
+        assertEquals(4_500_010_000L, conExtras.brutoSinTope)
+        assertEquals(0L, conExtras.copy(isCortesia = true).brutoSinTope)
+        assertEquals(10_000L, pieza(10_000).brutoSinTope)
+    }
+
+    /** 🔴 DINERO (Codex r2 #1): un carrito que se guardó con la cuenta de una mesa antes de actualizar no se vuelve otra deuda. */
+    @Test
+    fun `D14 la cuenta de una mesa que venia en un carrito viejo no se deja para despues`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Cuenta Mesa 5", 45_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_DE_UNA_MESA), vm.createPayLaterOrder("cli-1"))
+        assertTrue(enviados.isEmpty() && fila.filas.value.isEmpty())
+        assertEquals("la venta se queda en el carrito", 45_000, vm.cartState.value.totalCents)
+    }
+
     /** Con una mesa abierta PIDIENDO, el mostrador sigue vendiendo: su venta sí se deja para después. */
     @Test
     fun `D14 con una mesa pidiendo la venta de mostrador si se deja para despues`() = runTest {

@@ -1012,7 +1012,8 @@ class OrderRequestPromotionTest {
 
     /** El carrito con que la pantalla de la mesa abre su cobro: un renglón con el saldo. */
     private fun carritoT4(): CartState = tableSession.current()!!.let { mesa ->
-        CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta ${mesa.etiqueta}", unitPrice = mesa.totalCents, quantity = 1)))
+        CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta ${mesa.etiqueta}", unitPrice = mesa.totalCents, quantity = 1)),
+            selectedStaffId = secureStorage.selectedStaffIdForCurrentVenue.orEmpty())
     }
 
     private suspend fun TestScope.cobrarMesaT4(
