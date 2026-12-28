@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -590,12 +594,18 @@ fun PrinterConfigContent(
 
         // Feedback message
         feedbackMessage?.let { msg ->
+            // Los botones quedan al ras de la pantalla y el aviso salía debajo, sin verse: la cajera no sabía si la orden salió.
+            val aLaVista = remember { BringIntoViewRequester() }
+            LaunchedEffect(msg) {
+                withFrameNanos { } // sin medidas todavía no se desliza
+                aLaVista.bringIntoView()
+            }
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
                 text = msg,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (msg.startsWith("Error")) MaterialTheme.colorScheme.error else Success,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(aLaVista),
             )
         }
 
