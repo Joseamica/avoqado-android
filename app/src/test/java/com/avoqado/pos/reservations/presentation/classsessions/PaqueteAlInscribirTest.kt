@@ -2,19 +2,26 @@ package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -49,6 +56,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import android.os.SystemClock
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+import io.mockk.coVerify
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import kotlinx.coroutines.awaitCancellation
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -66,6 +84,7 @@ class PaqueteAlInscribirTest {
     private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
+    private val reservas = mockk<ReservationRepository>()
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
@@ -85,9 +104,19 @@ class PaqueteAlInscribirTest {
 
     private fun abrir(respuesta: PackageUse?, cobra: Boolean = true) = abrir(cobra) { Result.success(ClassSessionAttendee(id = "r1", packageUse = respuesta)) }
 
-    private fun abrir(cobra: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
+    private fun abrir(cobra: Boolean = true, hoja: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
         contesta = respuesta
-        val vm = ClassSessionDetailViewModel(
+        val vm = modelo()
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        compose.setContent {
+            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
+        }
+        compose.onNodeWithText("Asistentes (0/10)").tocar()
+        if (hoja) abrirHoja()
+    }
+
+    private fun modelo() = ClassSessionDetailViewModel(
             repository = mockk<ClassSessionRepository>().also {
                 every { it.changes } returns MutableSharedFlow()
                 coEvery { it.fetchOne("s1", any()) } answers { lecturas++; Result.success(clase) }
@@ -100,7 +129,7 @@ class PaqueteAlInscribirTest {
             secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
             classCheckoutSeed = porCobrar,
             savedStateHandle = SavedStateHandle(mapOf("sessionId" to "s1")),
-            reservationRepository = mockk(),
+            reservationRepository = reservas,
             capabilityProvider = { ReservationsCapability(true, true, true, true) },
             connectivity = mockk<ConnectivityMonitor>(relaxed = true).also {
                 every { it.isConnected } returns MutableStateFlow(true)
@@ -108,20 +137,18 @@ class PaqueteAlInscribirTest {
                 every { it.isFullyConnected } returns true
             },
         )
-        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
-        compose.setContent {
-            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
-        }
-        compose.onNodeWithText("Asistentes (0/10)").tocar()
-        abrirHoja()
-    }
 
     @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
     private fun abrirHoja() {
         compose.onNodeWithText("Agregar asistente").tocar()
         compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.waitForIdle()
+    }
+    /** Un segundo sin tocar. Con la pantalla al día antes y después: adelantar el reloj no le avisa del último toque. */
+    private fun conCalma() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_100)
         compose.waitForIdle()
     }
     private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
@@ -432,4 +459,299 @@ class PaqueteAlInscribirTest {
         soloInscribir()
         assertEquals(antes + 1, lecturas)
     }
+
+    // hz:0e9fdf20:D22: quien pica con la red lenta no aprieta lo que sale debajo del dedo: apartaba otro lugar y descontaba otra clase.
+
+    @Test fun `P1 la ventana recien salida no toma los toques que ya venian`() {
+        for ((pregunta, boton) in listOf(
+            YaSeConto("Ya tiene lugar en esta clase.", aMano = false) to "Agregar otro lugar",
+            YaSeConto("¿Fue por esta clase?", aMano = true) to "No, usar su paquete",
+        )) {
+            val antes = pedidas.size
+            val respuesta: suspend () -> Result<ClassSessionAttendee> = {
+                if (pedidas.size == antes + 1) Result.failure(pregunta) else Result.success(ClassSessionAttendee(id = "r2"))
+            }
+            if (antes == 0) abrir(respuesta = respuesta) else { contesta = respuesta; abrirHoja() }
+            soloInscribir()
+            repeat(12) {
+                compose.onNodeWithText(boton).performClick()
+                compose.mainClock.advanceTimeBy(350)
+            }
+            assertEquals(boton, antes + 1, pedidas.size)
+
+            conCalma()
+            compose.onNodeWithText(boton).performClick()
+            compose.waitForIdle()
+            assertEquals(boton, true, pedidas.last().addAnother)
+            assertEquals(boton, antes + 2, pedidas.size)
+        }
+    }
+
+    /** En un teléfono, el «+» de la tercera queda debajo de «Agregar otro lugar»; en una tableta, justo afuera de la ventana. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 en un telefono, picar el mas no aparta otro lugar`() = picarElMasDeLaTercera()
+    @Test fun `P1 en una tableta, picar el mas no cierra la ventana sin leerse`() = picarElMasDeLaTercera()
+
+    private fun picarElMasDeLaTercera() {
+        clientas = (1..8).map { ana.copy(id = "c$it", firstName = "Ana$it") }
+        clase = clase.copy(acceptsPackages = true)
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase, con su paquete «8 clases».", aMano = false))
+        val mas = compose.onAllNodesWithContentDescription("Solo inscribir")[2]
+        val dedo = mas.fetchSemanticsNode().boundsInWindow.center
+        mas.tocar()
+        repeat(12) {
+            compose.onNode(isDialog()).performTouchInput { click(dedo) }
+            compose.mainClock.advanceTimeBy(350)
+        }
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        seLee("Ana3 G. ya estaba en esta clase")
+    }
+
+    private fun yaEstaba() {
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase, con su paquete «8 clases».", aMano = false))
+        soloInscribir()
+    }
+    private fun centroDe(texto: String) = compose.onNodeWithText(texto).fetchSemanticsNode().boundsInWindow.center
+
+    /** El dedo se quedó puesto desde que el botón estaba en gris: soltarlo ya encendido no aparta otro lugar. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 soltar un dedo que empezo en gris no aparta otro lugar`() {
+        yaEstaba()
+        val otro = centroDe("Agregar otro lugar")
+        compose.onNode(isDialog()).performTouchInput { down(otro) }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNode(isDialog()).performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNode(isDialog()).performTouchInput { click(otro) } // el segundo empieza al soltar
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(otro) } // con calma, sí
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** Los toques de la ráfaga que caen junto al botón, en el margen de la tarjeta o afuera, también cuentan. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 una rafaga junto al boton que acaba en el no aparta otro lugar`() {
+        yaEstaba()
+        val otro = compose.onNodeWithText("Agregar otro lugar").fetchSemanticsNode().boundsInWindow
+        for (junto in listOf(Offset(otro.right + 8f, otro.center.y), Offset(otro.center.x, otro.bottom + 120f))) {
+            repeat(6) {
+                compose.onNode(isDialog()).performTouchInput { click(junto) }
+                compose.mainClock.advanceTimeBy(300)
+            }
+            compose.onNode(isDialog()).performTouchInput { click(otro.center) }
+            compose.waitForIdle()
+            assertEquals(1, pedidas.size)
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 la equis tampoco toma los toques que ya venian`() {
+        yaEstaba()
+        val equis = compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInWindow.center
+        repeat(5) {
+            compose.onNode(isDialog()).performTouchInput { click(equis) }
+            compose.mainClock.advanceTimeBy(350)
+        }
+        seLee("Ana G. ya estaba en esta clase")
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        noSeLee("Ana G. ya estaba en esta clase")
+    }
+
+    /** Decide la hora del toque, no lo que se alcanzó a pintar: uno que cae justo al vencer el segundo también lo renueva. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque al filo del segundo lo renueva aunque no se haya pintado`() {
+        yaEstaba()
+        val otro = centroDe("Agregar otro lugar")
+        compose.onNode(isDialog()).performTouchInput { click(otro) }
+        compose.mainClock.autoAdvance = false
+        repeat(3) {
+            compose.mainClock.advanceTimeBy(970)
+            compose.onNode(isDialog()).performTouchInput { click(otro) }
+            compose.mainClock.advanceTimeBy(60) // aquí vencía el segundo de antes
+            compose.onNode(isDialog()).performTouchInput { click(otro) }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+    }
+
+    /** Con un dedo apoyado, el otro toca «Intentar otra vez» y el aviso cambia: lo que sigue picando no cierra el nuevo sin leerse. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 con otro dedo apoyado, el aviso que cambia tampoco toma los toques de antes`() {
+        abrir { Result.failure(if (pedidas.size == 1) InscripcionSinConfirmar() else ClassSessionRepository.OfflineRequiredException()) }
+        soloInscribir()
+        conCalma()
+        val apoyado = centroDe("No se pudo confirmar")
+        val otraVez = centroDe("Intentar otra vez")
+        compose.onNode(isDialog()).performTouchInput { down(0, apoyado); down(1, otraVez); up(1) }
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+        compose.onNodeWithText("Sin conexión. No se sabe", substring = true).assertExists()
+        val ahoraNo = centroDe("Ahora no")
+        repeat(6) {
+            compose.onNode(isDialog()).performTouchInput { down(1, ahoraNo); up(1) }
+            compose.mainClock.advanceTimeBy(300)
+        }
+        compose.onNodeWithText("Sin conexión. No se sabe", substring = true).assertExists()
+        compose.onNode(isDialog()).performTouchInput { up(0) }
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(ahoraNo) }
+        compose.waitForIdle()
+        noSeLee("No se pudo confirmar")
+    }
+
+    /** El dedo que ya estaba en la lista cuando salió la ventana no le llega a ella: el segundo empieza al levantarlo. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un dedo apoyado desde antes tambien cuenta`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { if (pedidas.size == 1) { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) } else Result.success(ClassSessionAttendee(id = "r2")) }
+        soloInscribir()
+        val lista = compose.onAllNodes(isRoot()).onFirst()
+        lista.performTouchInput { down(center) }
+        llega.complete(Unit)
+        conCalma()
+        conCalma()
+        lista.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        conCalma()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** Si Android cancela el toque (la palma, otro lápiz), Compose lo suelta con la hora en que bajó: el segundo cuenta desde que se supo. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque que Android cancela tambien renueva el segundo`() {
+        yaEstaba()
+        val equis = compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInWindow.center
+        compose.onNode(isDialog()).performTouchInput { down(equis) }
+        compose.mainClock.advanceTimeBy(1_400)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(compose.mainClock.currentTime - SystemClock.uptimeMillis()))
+        compose.onNode(isDialog()).performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        seLee("Agregar otro lugar")
+        conCalma()
+        compose.onNode(isDialog()).performTouchInput { click(equis) }
+        compose.waitForIdle()
+        noSeLee("Agregar otro lugar")
+    }
+
+    /** Entre que llega la respuesta y sale la ventana, la lista ya respondía: un toque abría «Quitar» de otra clienta. */
+    @Test fun `P1 con el aviso puesto, el bote de otra clienta no abre nada`() {
+        clase = clase.copy(reservations = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz")))
+        yaEstaba()
+        val bote = compose.onNodeWithContentDescription("Eliminar")
+        bote.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        noSeLee("¿Quitar a Eva Ruiz de la clase?")
+        conCalma()
+        compose.onNodeWithText("Entendido").performClick()
+        compose.waitForIdle()
+        bote.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        seLee("¿Quitar a Eva Ruiz de la clase?")
+    }
+
+    /** Un dedo en la lista y el otro en la ventana: levantar el de la ventana no empieza el segundo mientras el de antes siga puesto. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 con el dedo de antes puesto, tocar con el otro no adelanta el segundo`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { if (pedidas.size == 1) { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) } else Result.success(ClassSessionAttendee(id = "r2")) }
+        soloInscribir()
+        val lista = compose.onAllNodes(isRoot()).onFirst()
+        lista.performTouchInput { down(center) }
+        llega.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        conCalma()
+        lista.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        conCalma()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** «Sí llegó» de otra persona vuelve a descontarle su clase: ni se abre mientras se inscribe, ni la confirma una ráfaga. */
+    @Test fun `P1 una rafaga no corrige la llegada de otra clienta`() {
+        clase = clase.copy(noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)))
+        coEvery { reservas.previewUndoNoShow("r9", any()) } returns Result.success(UndoNoShowPlan(creditToReconsume = 1))
+        coEvery { reservas.undoNoShow("r9", any(), any()) } coAnswers { awaitCancellation() }
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) }
+        soloInscribir()
+        fun siLlego() {
+            compose.onNodeWithText(UndoNoShowTexts.BUTTON).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
+        siLlego()
+        llega.complete(Unit)
+        compose.waitForIdle()
+        siLlego()
+        coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+        conCalma()
+        compose.onNodeWithText("Entendido").performClick()
+        compose.waitForIdle()
+
+        siLlego()
+        repeat(6) {
+            compose.onNodeWithText("Sí, llegó").performClick()
+            compose.mainClock.advanceTimeBy(300)
+        }
+        coVerify(exactly = 0) { reservas.undoNoShow(any(), any(), any()) }
+        conCalma()
+        compose.onNodeWithText("Sí, llegó").performClick()
+        compose.waitForIdle()
+        coVerify(exactly = 1) { reservas.undoNoShow("r9", any(), any()) }
+    }
+
+    /** Al revés que la de arriba: «Sí llegó» empezó primero y su respuesta llega cuando ya inscriben a otra. */
+    @Test fun `P1 mientras se revisa Si llego no se abre otra pregunta, y al cerrarla si`() {
+        clase = clase.copy(
+            reservations = listOf(ClassSessionAttendee(id = "r8", guestName = "Luz Paz")),
+            noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)),
+        )
+        val revisa = CompletableDeferred<Unit>()
+        coEvery { reservas.previewUndoNoShow("r9", any()) } coAnswers { revisa.await(); Result.success(UndoNoShowPlan(creditToReconsume = 1)) }
+        abrir(hoja = false) { awaitCancellation() }
+        // Los tres toques antes de que la pantalla se pinte otra vez, como en una ráfaga.
+        val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
+        val bote = compose.onNodeWithContentDescription("Eliminar").alTocar()
+        val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
+        compose.runOnUiThread { siLlego(); agregar(); bote() }
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        noSeLee("¿Quitar a Luz Paz de la clase?")
+        revisa.complete(Unit)
+        compose.waitForIdle()
+        seLee("Sí, llegó")
+        compose.runOnUiThread { agregar(); bote() }
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        noSeLee("¿Quitar a Luz Paz de la clase?")
+        conCalma()
+        compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitForIdle()
+        abrirHoja()
+        seLee("Buscar cliente")
+    }
+
+    @Test fun `P1 con la hoja de agregar ya pedida, Si llego no empieza`() {
+        clase = clase.copy(noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)))
+        coEvery { reservas.previewUndoNoShow("r9", any()) } returns Result.success(UndoNoShowPlan(creditToReconsume = 1))
+        abrir(hoja = false) { awaitCancellation() }
+        val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
+        val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
+        compose.runOnUiThread { agregar(); siLlego() }
+        compose.waitForIdle()
+        seLee("Buscar cliente")
+        coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+    }
+
+    private fun SemanticsNodeInteraction.alTocar(): () -> Boolean = fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
 }

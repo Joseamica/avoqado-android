@@ -6,10 +6,19 @@
 - **Más › Caja ya no dice «No hay caja abierta» mientras pregunta (ANDROID y WINDOWS, hz:ddb06eb6:D3).** Si la caja la abrió otro aparato y el internet
   iba lento, ofrecía «Abrir caja» hasta tener la respuesta del SERVIDOR y todo el historial. Ahora dice «Cargando la caja…» y la enseña en cuanto
   sabe de ella; si en 5 s no hay respuesta, o no hay conexión, se puede abrir como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Editar clase» ya guarda cuando quitas al personal o borras las notas (ANDROID y WINDOWS, hz:01434b10:D1).** Al elegir «Cualquiera» o vaciar «Notas
+  internas» decía «¡Clase actualizada!», pero al volver a abrir seguían los de antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
   las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
   el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo
   esperado y los totales siguen ocultos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
+  si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
+  tableta se cerraba sin leerse. Ahora no hace caso a ningún toque hasta que pasa un segundo quieta, y ya no se cierra tocando afuera. Tampoco
+  quita a otra persona: «Inscribir y cobrar» queda encima del bote de basura de la lista, y «¿Quitar a…?» se confirmaba sola. Ni marca
+  que otra persona sí llegó: «Sí, llegó» también espera un segundo. Ni
+  cancela la clase; y sólo hay una pregunta abierta a la vez. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo

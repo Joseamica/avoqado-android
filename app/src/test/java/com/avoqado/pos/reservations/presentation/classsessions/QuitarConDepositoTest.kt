@@ -1,6 +1,9 @@
 package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -140,7 +143,9 @@ class QuitarConDepositoTest {
     private fun enVentana(texto: String): SemanticsNodeInteraction =
         rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
     private fun tocar(texto: String) {
+        rule.waitForIdle() // adelantar el reloj no le avisa a la pantalla del último toque
         rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
+        rule.waitForIdle()
         enVentana(texto).performClick()
         rule.waitForIdle()
     }
@@ -217,6 +222,20 @@ class QuitarConDepositoTest {
         assertEquals(listOf("Ana López" to "REFUND"), quitadas)
     }
 
+    /** Al acabar de revisar, la ventana se encoge y «Quitar» sube a donde estaba «Reintentar»: el segundo toque era para repetir la consulta. */
+    @Test fun `P1 dos toques en Reintentar no quitan a nadie`() {
+        coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
+        abrir(clase(devoluciones(1, "300"))) // lo que se pagó es de otra
+        abrirQuitar()
+        lee("Ana López", null)
+        tocar("Reintentar")
+        sale(LA_DE_HOY)
+        enVentana("Quitar").assertIsNotEnabled().performClick()
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+    }
+
     @Test fun `sin internet la ventana dice por que no se puede revisar`() {
         coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
         abrir(clase(devoluciones(1, "300")))
@@ -228,6 +247,37 @@ class QuitarConDepositoTest {
         conectado.value = true
         rule.waitForIdle()
         noSale(SIN_INTERNET)
+    }
+
+    /** hz:0e9fdf20:D22: en la tableta, picando junto al «+» se abrió esta ventana y el último toque quitó a otra clienta. */
+    @Test fun `P1 una rafaga que cae en la ventana no quita a nadie`() {
+        abrir(clase(""))
+        abrirQuitar()
+        rafagaQueAcabaEn("Quitar")
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+    }
+
+    @Test fun `P1 una rafaga que cae en la ventana no cancela la clase`() {
+        abrir(clase(""))
+        coEvery { api.cancel("s1") } returns Result.success(clase(""","status":"CANCELLED""""))
+        abrirCancelar()
+        rafagaQueAcabaEn("Cancelar sesión")
+        coVerify(exactly = 0) { api.cancel("s1") }
+        tocar("Cancelar sesión")
+        coVerify(exactly = 1) { api.cancel("s1") }
+    }
+
+    /** Pica junto al botón y el último toque cae en él: antes sólo contaban los que caían en el botón. */
+    private fun rafagaQueAcabaEn(texto: String) {
+        val boton = enVentana(texto).fetchSemanticsNode().boundsInWindow
+        repeat(8) {
+            rule.onNode(isDialog()).performTouchInput { click(Offset(boton.left - 4f, boton.center.y)) }
+            rule.mainClock.advanceTimeBy(300)
+        }
+        rule.onNode(isDialog()).performTouchInput { click(boton.center) }
+        rule.waitForIdle()
     }
 
     @Test fun `quitar a dos seguidas - la segunda tambien dice que quedo`() {
@@ -394,6 +444,9 @@ class QuitarConDepositoTest {
         abrirCancelar()
         picar("Cancelar sesión")
         coVerify(exactly = 0) { api.cancel("s1") }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_100) // la ✕ también espera
+        rule.waitForIdle()
         rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
 
