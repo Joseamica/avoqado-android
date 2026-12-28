@@ -635,6 +635,18 @@ class AvisoSinLiberarTest {
         }
     }
 
+    /** Codex r7: la caja regresó sola a la otra cuenta y la pantalla todavía enseña la primera: ese toque no cobra la otra. */
+    @Test fun `con otra cuenta activa que la de la pantalla no se cobra`() = conMesa { vm ->
+        val vista = session.current()
+        assertTrue(vm.esLaCuentaALaVista(vista))
+        assertNotNull(vm.switchToCheck(OpenCheckSummary("cuenta-2", "2", total = 1000.0, version = 1)))
+        assertFalse(vm.esLaCuentaALaVista(vista))
+        assertEquals(CUENTA_SE_ACTUALIZA, vm.blockedNotice.value)
+        assertTrue("al día, sí", vm.esLaCuentaALaVista(session.current()))
+        // Abierta sin internet: al sincronizar cambia de id y sigue siendo la misma.
+        assertTrue(vm.esLaCuentaALaVista(session.current()?.copy(orderId = "local", localOrderId = "cuenta-2")))
+    }
+
     /** …también mientras «Pagar» lee del aparato cuánto se debe (sin internet espera su turno): se guardaba el efectivo en la otra. */
     @Test fun `mientras Pagar revisa la cola no se cambia de cuenta`() {
         val otra = OpenCheckSummary("cuenta-2", "2", total = 1000.0, version = 1)

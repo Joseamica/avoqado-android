@@ -152,6 +152,10 @@ class CableadoDelCobroAbiertoTest {
     @Test fun `Dividir la cuenta se cierra al cambiar de cuenta`() {
         val mesa = fuente("app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt")
         assertTrue(mesa.contains("AlCambiarDeCuenta(viewModel){session=it.sesion;showSplitModes=false;if(it.cobrar)firePagar()}"))
+        // …y ni ese último toque ni «Pagar» cobran otra que la que se ve (Codex r7 #1).
+        assertTrue(mesa.contains("valvale=showSplitModes&&viewModel.esLaCuentaALaVista(session)"))
+        assertTrue(mesa.contains("onPartesIguales={alElegir{cobrarLaMesa(viewModel){firePartesIguales()}}}"))
+        assertTrue(mesa.contains("funfirePagar(){if(viewModel.esLaCuentaALaVista(session))cobrarLaMesa(viewModel){abrirElCobro()}}"))
     }
 
     /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */

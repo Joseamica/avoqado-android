@@ -595,7 +595,7 @@ fun TableOrderScreen(
         // no hacer nada.
     }
 
-    fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }
+    fun firePagar() { if (viewModel.esLaCuentaALaVista(session)) cobrarLaMesa(viewModel) { abrirElCobro() } }
 
     // «Dividir la cuenta» se abrió para la otra: se cierra, o «En partes iguales» cobraba ésta (hz:f240839f:D18).
     AlCambiarDeCuenta(viewModel) { session = it.sesion; showSplitModes = false; if (it.cobrar) firePagar() }
@@ -1549,22 +1549,27 @@ fun TableOrderScreen(
     }
 
     if (showSplitModes) {
+        // Un último toque en esta ventana, ya cerrada o con otra cuenta activa, no hace nada (hz:f240839f:D18).
+        fun alElegir(hacer: () -> Unit) {
+            val vale = showSplitModes && viewModel.esLaCuentaALaVista(session)
+            showSplitModes = false
+            if (vale) hacer()
+        }
         SplitModesDialog(
             seatsWithItems = viewModel.seatsWithItems,
             motivoParaNoSeparar = separarEnGris,
             onDismiss = { showSplitModes = false },
             onPorPuesto = {
-                showSplitModes = false
-                viewModel.splitBySeat { ok, msg ->
-                    viewModel.mostrarResultado(ok, msg)
-                    if (ok) exitOnce()
+                alElegir {
+                    viewModel.splitBySeat { ok, msg ->
+                        viewModel.mostrarResultado(ok, msg)
+                        if (ok) exitOnce()
+                    }
                 }
             },
-            onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
-            onPartesIguales = {
-                showSplitModes = false
-                cobrarLaMesa(viewModel) { firePartesIguales() } // con esta ventana abierta la mesa pudo pasar a otro mesero
-            },
+            onPorArticulo = { alElegir { showSplitCheckDialog = true } },
+            // con esta ventana abierta la mesa pudo pasar a otro mesero
+            onPartesIguales = { alElegir { cobrarLaMesa(viewModel) { firePartesIguales() } } },
         )
     }
 

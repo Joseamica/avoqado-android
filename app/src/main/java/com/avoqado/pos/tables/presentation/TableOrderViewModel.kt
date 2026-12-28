@@ -4937,6 +4937,17 @@ class TableOrderViewModel @Inject constructor(
 
     /** Cobros de esta cuenta preparándose ahora ([avisarSinLiberar], [preparePagar]): el cupón no sale ni se cambia de cuenta mientras tanto. */
     private var preparandoCobro = 0
+    /**
+     * 🔴 DINERO (hz:f240839f:D18): el toque es de la cuenta que la pantalla enseña. Si la activa ya es otra (el regreso de «Deshacer separación») y
+     * la pantalla aún no se entera, no se cobra ni se divide ésa. Sin cuenta activa, sigue: [preparePagar] dice por qué.
+     */
+    fun esLaCuentaALaVista(vista: TableSession.Active?): Boolean {
+        val activa = tableSession.current() ?: return true
+        if (vista == null || activa.idsDeLaOrden.any { it in vista.idsDeLaOrden }) return true
+        showBlockedReason(CUENTA_SE_ACTUALIZA)
+        return false
+    }
+
     /** Del toque en «Pagar» o «En partes iguales» a que se cierra el cobro: preparándose, su aviso, «Dividir importe» y el cobro mismo. */
     private val seEstaCobrando get() = cobroDeLaMesa.run { preparandoCobro > 0 || avisoSinLiberar != null || dividiendo || abierto }
 
