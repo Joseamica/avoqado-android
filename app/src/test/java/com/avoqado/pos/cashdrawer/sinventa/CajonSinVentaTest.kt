@@ -171,7 +171,7 @@ class CajonSinVentaTest {
         val caja = caja()
         val primera = async { caja.abrir(impresora) }
         while (!caja.abriendo.value) yield()
-        assertNull(caja.abrir(impresora))
+        assertEquals(CajonSinVenta.EN_CAMINO, caja.abrir(impresora)!!.texto)
         suelta.complete(Unit)
         assertFalse(primera.await()!!.error)
         ordenes(1)
@@ -187,7 +187,7 @@ class CajonSinVentaTest {
         while (disco.filas.isEmpty()) yield()
         pantalla.cancelAndJoin()
         assertTrue("La orden sigue en camino", caja.abriendo.value)
-        assertNull(caja.abrir(impresora))
+        assertEquals(CajonSinVenta.EN_CAMINO, caja.abrir(impresora)!!.texto)
         suelta.complete(Unit)
         while (caja.abriendo.value) yield()
         ordenes(1)
@@ -206,6 +206,29 @@ class CajonSinVentaTest {
         caja.subir()
         assertEquals("SENT", mandadas.single()["result"])
         assertTrue(disco.filas.isEmpty())
+    }
+
+    @Test fun `una impresora que nunca contesta no deja muerto el boton, y sube sin confirmar (Codex r2 #2)`() = runBlocking {
+        sesion("CASHIER")
+        coEvery { impresoras.openCashDrawer(any()) } coAnswers { CompletableDeferred<Unit>().await() }
+        val caja = caja().apply { esperaMs = 50 }
+        assertEquals(AvisoDelCajon(CajonSinVenta.NO_CONTESTO, error = true), caja.abrir(impresora))
+        assertFalse(caja.abriendo.value)
+        internet.value = true
+        caja.subir()
+        assertEquals("UNKNOWN", mandadas.single()["result"])
+        ordenes(1)
+    }
+
+    @Test fun `con el disco lleno suben las que ya estaban listas (Codex r2 #1)`() = runBlocking {
+        sesion("CASHIER")
+        disco.guardar(AperturaSinVentaEntity("lista", "v1", "ana", 1, "x", "SENT"))
+        disco.fallaAlAnotar = true
+        val caja = caja()
+        caja.abrir(impresora)
+        internet.value = true
+        caja.subir()
+        assertEquals("lista", mandadas.single()["localId"])
     }
 
     @Test fun `la app se cerro a media orden - otro proceso la sube sin confirmar y no repite la orden`() = runBlocking {

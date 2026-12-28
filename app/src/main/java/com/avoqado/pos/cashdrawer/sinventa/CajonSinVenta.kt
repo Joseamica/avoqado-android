@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -74,6 +76,9 @@ class CajonSinVenta @Inject constructor(
 ) {
     internal var pin: PinAtado = pinAtado(teclado, ajustes, almacen, red)
 
+    /** Cuánto se espera a la impresora: la integrada puede no contestar nunca si su servicio se cae (Codex r2 #2). */
+    internal var esperaMs = 30_000L
+
     /** Con el proceso, no con la pantalla: cerrarla no deja la orden sin su resultado. */
     internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -104,9 +109,9 @@ class CajonSinVenta @Inject constructor(
         }
     }
 
-    /** Desde el hilo principal ([PinAtado]). null: no hay nada que decir (segundo toque, o el gerente cerró su teclado). */
+    /** Desde el hilo principal ([PinAtado]). null: no hay nada que decir (el gerente cerró su teclado). */
     suspend fun abrir(impresora: SavedPrinter): AvisoDelCajon? {
-        if (!_abriendo.compareAndSet(expect = false, update = true)) return null
+        if (!_abriendo.compareAndSet(expect = false, update = true)) return AvisoDelCajon(EN_CAMINO, error = false)
         val localId = UUID.randomUUID().toString()
         val llave = "cajon:$localId"
         var mandada = false
@@ -135,13 +140,15 @@ class CajonSinVenta @Inject constructor(
             Log.e(TAG, "No se guardó la apertura: ${e.javaClass.simpleName}")
             return AvisoDelCajon(SIN_DISCO, error = true)
         }
-        val aviso = try {
-            impresoras.openCashDrawer(impresora)
-            AvisoDelCajon("Orden enviada al cajón", error = false)
+        val (resultado, aviso) = try {
+            withTimeout(esperaMs) { impresoras.openCashDrawer(impresora) }
+            ResultadoDelCajon.SENT to AvisoDelCajon("Orden enviada al cajón", error = false)
+        } catch (e: TimeoutCancellationException) {
+            // Pudo haberla recibido: no se dice que falló ni se repite.
+            ResultadoDelCajon.UNKNOWN to AvisoDelCajon(NO_CONTESTO, error = true)
         } catch (e: Exception) {
-            AvisoDelCajon("No se pudo abrir el cajón: ${e.message}", error = true)
+            ResultadoDelCajon.FAILED to AvisoDelCajon("No se pudo abrir el cajón: ${e.message}", error = true)
         }
-        val resultado = if (aviso.error) ResultadoDelCajon.FAILED else ResultadoDelCajon.SENT
         // Si el disco falla justo aquí, la fila ya existe: [subir] lo vuelve a anotar; y si la app muere antes, sube «sin confirmar».
         runCatching { dao.anotar(fila.localId, resultado.name) }.onFailure {
             Log.e(TAG, "No se anotó el resultado: ${it.javaClass.simpleName}")
@@ -159,7 +166,8 @@ class CajonSinVenta @Inject constructor(
         val venueId = almacen.venueId ?: return@withLock
         if (almacen.userId == null || !red.isConnected.value || !red.isServerReachable.value) return@withLock
         try {
-            for ((localId, resultado) in sinAnotar) { dao.anotar(localId, resultado.name); sinAnotar.remove(localId) }
+            // Una que sigue sin caber no detiene a las demás: subirlas es justo lo que libera espacio (Codex r2 #1).
+            for ((localId, resultado) in sinAnotar) runCatching { dao.anotar(localId, resultado.name) }.onSuccess { sinAnotar.remove(localId) }
             for (fila in dao.porSubir(venueId, proceso)) if (enviar(fila)) dao.borrar(fila.localId)
         } catch (e: CancellationException) {
             throw e
@@ -197,6 +205,8 @@ class CajonSinVenta @Inject constructor(
         const val TAG = "CajonSinVenta"
         const val SIN_PERMISO = "Tu usuario no tiene permiso para abrir el cajón sin una venta. Pide a alguien con permiso que entre con su usuario."
         const val SIN_RED = "Sin conexión no se puede pedir el PIN. Pide a alguien con permiso que entre con su usuario."
+        const val EN_CAMINO = "La impresora todavía no contesta la orden anterior."
+        const val NO_CONTESTO = "La impresora no contestó. Revisa si el cajón se abrió antes de tocar otra vez."
         const val SIN_DISCO = "No se pudo guardar el registro y el cajón no se abrió. Cierra y vuelve a abrir la app."
     }
 }
