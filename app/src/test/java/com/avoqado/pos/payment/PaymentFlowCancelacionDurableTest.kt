@@ -751,6 +751,23 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals(listOf("DELETE:order-b"), transporte.llamadas.filter { it.startsWith("DELETE") || it.startsWith("CANCEL") })
     }
 
+    // Codex r4: dos terminales a la vez. La otra terminó primero y el servicio ya no recuerda ésta: «Cancelar» sí.
+    @Test
+    fun `D15 cancelar un importe rapido pide cancelar su tarjeta aunque otra terminal haya terminado antes`() = runTest {
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        cobrarConTarjeta(CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.CustomAmount, name = "Importe", unitPrice = 900))))
+        advanceTimeBy(1_000)
+        assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SentToTerminal)
+        every { terminalPaymentService.intentoEnVuelo() } returns null
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue("${transporte.llamadas}", "CANCEL:req-1" in transporte.llamadas)
+    }
+
     // MARK: - Pendiente: ámbar, con salida
 
     @Test

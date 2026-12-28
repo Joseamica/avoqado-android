@@ -118,6 +118,20 @@ class MesaQueLlegaACobrarTest {
         assertNull(vm.avisoDeVales.value)
     }
 
+    // hz:f240839f:D15 (Codex r4): «Cobrar» se quedó abierto, se cobró una mesa y se volvió. Con el cobro abierto no se toca nada; al cerrarlo, sí.
+    @Test
+    fun `P1 con un cobro abierto la mesa regresa al piso al cerrarlo`() = runTest {
+        vm.addProduct(Product(id = "prod-refresco", name = "Refresco", priceValue = 30.0))
+        vm.abrirCobro()
+        llega(mesa("5", "order-mesa", 25000))
+        assertEquals("el cobro abierto no se toca", "order-mesa", mesas.current()?.orderId)
+
+        vm.cerrarCobro(null, null)
+
+        assertNull("con la mesa en PAYING, el siguiente cobro se lo llevaría ella", mesas.current())
+        assertEquals(listOf("Refresco" to 3000), renglones())
+    }
+
     @Test
     fun `al reabrirla en Mesas se vuelve a leer su saldo de Avoqado`() = runTest {
         val cuenta = mesa("5", "order-mesa", 25000)
