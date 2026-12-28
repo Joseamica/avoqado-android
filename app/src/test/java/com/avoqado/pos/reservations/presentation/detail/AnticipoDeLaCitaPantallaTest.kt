@@ -175,6 +175,7 @@ class AnticipoDeLaCitaPantallaTest {
         sucursal = "v"
         // Codex código r2 #3: la ✕ la quita de enfrente, no la da por entregada. Vuelve desde su cita y al cambiar de persona.
         for (vuelve in listOf({ toques.abrirVentana("k1") }, { sesion = 2L })) {
+            rule.ventanaQuieta() // la ✕ también espera
             rule.onNodeWithContentDescription("Cerrar").performClick()
             rule.onNode(isDialog()).assertDoesNotExist()
             assertTrue(toques.todos.value.single().porEntregar)
