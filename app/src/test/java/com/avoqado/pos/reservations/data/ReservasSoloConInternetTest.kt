@@ -172,6 +172,15 @@ class ReservasSoloConInternetTest {
         assertTrue("10 s de la escritura + 5 s de la relectura", testScheduler.currentTime <= 15_000)
     }
 
+    /** El tope de la petición no alcanza a la renovación de la sesión, que trae el suyo. */
+    @Test
+    fun `una relectura que no contesta (renovando la sesion) se corta a los 5 s`() = runTest {
+        coEvery { api.releer("r1") } coAnswers { awaitCancellation() }
+
+        assertTrue(repo.releer("r1").exceptionOrNull() is SocketTimeoutException)
+        assertEquals(5_000L, testScheduler.currentTime)
+    }
+
     @Test
     fun `Codex A3 8 - no saber si se guardo no manda a recargar las pantallas (la caja no ve sin conexion)`() = runTest {
         conRed()

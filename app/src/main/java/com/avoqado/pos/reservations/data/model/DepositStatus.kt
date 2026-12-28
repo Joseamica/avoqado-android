@@ -52,6 +52,6 @@ val DepositStatus.displayLabel: String
         DepositStatus.REFUNDED -> "Reembolsado"
         DepositStatus.FORFEITED -> "Retenido"
         DepositStatus.EXPIRED -> "Expirado"
-        DepositStatus.DISPUTED -> "En disputa"
+        DepositStatus.DISPUTED -> "Reclamado al banco"
         DepositStatus.UNKNOWN -> "Desconocido"
     }
