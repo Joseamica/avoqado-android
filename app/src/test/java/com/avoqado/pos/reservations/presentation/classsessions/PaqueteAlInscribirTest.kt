@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material3.Text
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -23,6 +25,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.SavedStateHandle
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -39,6 +45,7 @@ import com.avoqado.pos.reservations.data.YaSeConto
 import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.PackageUse
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import io.mockk.coEvery
@@ -94,6 +101,7 @@ class PaqueteAlInscribirTest {
         descuentoDelCliente = DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0),
     )
     private var clientas = listOf(ana)
+    private lateinit var modelo: ClassSessionDetailViewModel
     private lateinit var atras: OnBackPressedDispatcher
 
     private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
@@ -106,11 +114,11 @@ class PaqueteAlInscribirTest {
 
     private fun abrir(cobra: Boolean = true, hoja: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
         contesta = respuesta
-        val vm = modelo()
+        modelo = modelo()
         val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         compose.setContent {
             atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
+            AvoqadoTheme { ClassSessionDetailScreen({}, { ediciones++ }, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = modelo, buscador = buscador) }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         if (hoja) abrirHoja()
@@ -142,7 +150,9 @@ class PaqueteAlInscribirTest {
 
     private fun abrirHoja() {
         compose.onNodeWithText("Agregar asistente").tocar()
-        compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.mainClock.advanceTimeBy(500) // la hoja sale cuando dejan de tocar (hz:01434b10:D2)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600) // y el primer medio segundo no elige a nadie (hz:99e19f75:D12)
         compose.waitForIdle()
     }
     /** Un segundo sin tocar. Con la pantalla al día antes y después: adelantar el reloj no le avisa del último toque. */
@@ -748,9 +758,174 @@ class PaqueteAlInscribirTest {
         val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
         val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
         compose.runOnUiThread { agregar(); siLlego() }
-        compose.waitForIdle()
+        conCalma()
         seLee("Buscar cliente")
         coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+    }
+
+    // hz:01434b10:D2: la hoja y «Editar» salían debajo del dedo que seguía picando: apagaba «Usar su paquete», subía «Lugares» o guardaba.
+
+    private var ediciones = 0
+    private fun rafaga(donde: Offset, veces: Int = 7) = repeat(veces) {
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { click(donde) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        assertEquals(0, ediciones)
+    }
+    private fun abrirClase() {
+        clase = clase.copy(acceptsPackages = true, reservations = listOf(ClassSessionAttendee(id = "r8", guestName = "Luz Paz")))
+        abrir(hoja = false) { Result.success(ClassSessionAttendee(id = "r1")) }
+    }
+
+    @Test fun `P1 picar Agregar asistente abre una hoja, sin toques encima y con el paquete prendido`() {
+        abrirClase()
+        rafaga(centroDe("Agregar asistente"))
+        conCalma()
+        conCalma()
+        compose.onNodeWithText("Usar su paquete").assertIsOn()
+        soloInscribir()
+        assertEquals(1 to true, pedidas.single().let { it.partySize to it.usePackage })
+        conCalma()
+        noSeLee("Buscar cliente") // y no quedó otra detrás
+    }
+
+    /** Lo que tumbó las dos esperas anteriores: una elección de verdad se perdía. La hoja acepta todo desde que sale. */
+    @Test fun `P1 apagar el paquete apenas sale la hoja si cuenta`() {
+        abrirClase()
+        compose.mainClock.autoAdvance = false
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { click(centroDe("Agregar asistente")) }
+        fun salio() = compose.onAllNodes(hasText("Usar su paquete")).fetchSemanticsNodes().isNotEmpty()
+        repeat(100) { if (!salio()) compose.mainClock.advanceTimeByFrame() }
+        compose.onNodeWithText("Usar su paquete").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.autoAdvance = true
+        conCalma()
+        soloInscribir()
+        assertNull(pedidas.single().usePackage)
+    }
+
+    @Test fun `P1 picar Editar abre una sola vez, cuando dejan de picar`() {
+        abrirClase()
+        rafaga(centroDe("Editar"))
+        conCalma()
+        conCalma()
+        assertEquals(1, ediciones)
+    }
+
+    @Test fun `un toque solo abre, y mientras tanto se ve que se registro`() {
+        abrirClase()
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { click(centroDe("Agregar asistente")) }
+        compose.waitForIdle()
+        noSeLee("Agregar asistente") // gira, apagado
+        compose.onNodeWithText("Editar").assertIsNotEnabled()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        seLee("Buscar cliente")
+    }
+
+    /** Un dedo que baja mientras espera es parte de la ráfaga aunque se quede puesto: abre cuando se levanta. */
+    @Test fun `P1 con el dedo sostenido no abre hasta que se levanta`() {
+        abrirClase()
+        val pantalla = compose.onAllNodes(isRoot()).onFirst()
+        val boton = centroDe("Agregar asistente")
+        pantalla.performTouchInput { click(boton) }
+        compose.mainClock.advanceTimeBy(200)
+        pantalla.performTouchInput { down(boton) }
+        conCalma()
+        conCalma()
+        noSeLee("Buscar cliente")
+        pantalla.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        conCalma()
+        seLee("Buscar cliente")
+    }
+
+    /** El pulgar con que se detiene la tableta, o la mano que ya venía deslizando la lista: sin esto se quedaba girando hasta soltarla. */
+    @Test fun `P1 el dedo que ya estaba apoyado, aunque se mueva, no la deja esperando`() {
+        abrirClase()
+        val pantalla = compose.onAllNodes(isRoot()).onFirst()
+        val boton = centroDe("Agregar asistente")
+        pantalla.performTouchInput { down(0, Offset(5f, bottom - 5f)); down(1, boton); up(1) }
+        repeat(6) {
+            pantalla.performTouchInput { moveBy(0, Offset(0f, -20f)) }
+            compose.mainClock.advanceTimeBy(100)
+        }
+        compose.waitForIdle()
+        seLee("Buscar cliente")
+    }
+
+    @Test fun `P1 con la apertura en camino no se abre otra pregunta, y al reves`() {
+        clase = clase.copy(noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)))
+        coEvery { reservas.previewUndoNoShow("r9", any()) } returns Result.success(UndoNoShowPlan(creditToReconsume = 1))
+        abrirClase()
+        val editar = compose.onNodeWithText("Editar").alTocar()
+        val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
+        val bote = compose.onNodeWithContentDescription("Eliminar").alTocar()
+        val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
+        compose.runOnUiThread { editar(); agregar(); bote(); siLlego() }
+        conCalma()
+        assertEquals(1, ediciones)
+        noSeLee("Buscar cliente")
+        noSeLee("¿Quitar a Luz Paz de la clase?")
+        coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+
+        compose.runOnUiThread { bote(); editar(); agregar() }
+        conCalma()
+        seLee("¿Quitar a Luz Paz de la clase?")
+        assertEquals(1, ediciones)
+        noSeLee("Buscar cliente")
+    }
+
+    @Test fun `P1 si cambian a Detalles o la clase se cancela mientras espera, no se abre nada`() {
+        abrirClase()
+        compose.onNodeWithText("Agregar asistente").tocar()
+        compose.onNodeWithText("Detalles").tocar()
+        conCalma()
+        noSeLee("Buscar cliente")
+
+        compose.onNodeWithText("Asistentes (0/10)").tocar()
+        compose.onNodeWithText("Agregar asistente").tocar()
+        clase = clase.copy(status = ClassSessionStatus.CANCELLED)
+        compose.runOnUiThread { modelo.refresh() }
+        conCalma()
+        noSeLee("Buscar cliente")
+    }
+
+    /** Con la navegación de verdad: al salir, la pantalla se sigue pintando ~700 ms mientras se desvanece, y ahí se cumplía la espera. */
+    @Test fun `P1 salir antes no abre nada`() {
+        clase = clase.copy(acceptsPackages = true)
+        contesta = { awaitCancellation() }
+        lateinit var nav: NavHostController
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        modelo = modelo()
+        compose.setContent {
+            nav = rememberNavController()
+            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            AvoqadoTheme {
+                NavHost(nav, "calendario") {
+                    composable("calendario") { Text("Calendario") }
+                    composable("clase") { ClassSessionDetailScreen({ nav.popBackStack() }, { ediciones++ }, null, modelo, buscador) }
+                }
+            }
+        }
+        for (boton in listOf("Editar", "Agregar asistente")) for (sale in listOf("equis", "atras", "pestana")) {
+            compose.runOnUiThread { nav.navigate("clase") }
+            conCalma()
+            compose.onNodeWithText("Asistentes (0/10)").tocar()
+            compose.onNodeWithText(boton).tocar()
+            if (sale == "equis") compose.onNodeWithContentDescription("Cerrar").tocar()
+            else compose.runOnUiThread { if (sale == "atras") atras.onBackPressed() else nav.navigate("calendario") { popUpTo("calendario") { inclusive = true; saveState = true } } }
+            repeat(3) {
+                compose.mainClock.advanceTimeBy(300)
+                noSeLee("Buscar cliente")
+            }
+            conCalma()
+            seLee("Calendario")
+            noSeLee("Buscar cliente")
+            assertEquals("$boton, $sale", 0, ediciones)
+        }
     }
 
     private fun SemanticsNodeInteraction.alTocar(): () -> Boolean = fetchSemanticsNode().config[SemanticsActions.OnClick].action!!

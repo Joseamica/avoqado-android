@@ -73,6 +73,7 @@ import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
 import com.avoqado.pos.customers.presentation.sePuedeElegir
+import com.avoqado.pos.designsystem.components.AperturaSinToques
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.CalmaDeLaVentana
@@ -135,6 +136,9 @@ fun ClassSessionDetailScreen(
     var showAdd by remember { mutableStateOf(false) }
     var showCancelConfirm by remember { mutableStateOf(false) }
     var attendeeToRemove by remember { mutableStateOf<ClassSessionAttendee?>(null) }
+    val apertura = remember { AperturaSinToques() } // «Agregar asistente» y «Editar» salían debajo del dedo que seguía picando (hz:01434b10:D2)
+    apertura.Vigila()
+    LaunchedEffect(selectedTab) { apertura.olvida() }
 
     LaunchedEffect(message) {
         message?.fold(
@@ -154,6 +158,7 @@ fun ClassSessionDetailScreen(
     // La clase se canceló con la pantalla abierta: lo que estaba abierto para cambiarla se cierra (hz:3306cf47:D1).
     LaunchedEffect(session?.status) {
         if (session?.status == ClassSessionStatus.CANCELLED) {
+            apertura.olvida()
             showAdd = false
             showCancelConfirm = false
             attendeeToRemove = null
@@ -184,12 +189,12 @@ fun ClassSessionDetailScreen(
 
     // Una pregunta a la vez (hz:0e9fdf20:D22): si no, la de «Sí llegó» que tardó en revisarse sale sobre la inscripción de otra, y la que queda atrás
     // cumple su segundo sin que nadie la lea. Se mira al tocar, no lo que ya se pintó.
-    fun sinOtraPregunta() = !showAdd && !showCancelConfirm && attendeeToRemove == null && !viewModel.undo.ui.value.enCurso &&
+    fun sinOtraPregunta() = !apertura.enCamino && !showAdd && !showCancelConfirm && attendeeToRemove == null && !viewModel.undo.ui.value.enCurso &&
         viewModel.alInscribir.value !is AlInscribir.Pregunta
-    val ocupada = isSubmitting || undoUi.busyId != null
+    val ocupada = isSubmitting || undoUi.busyId != null || apertura.enCamino
     val hayDedo = remember { mutableStateOf(false) }
     Scaffold(
-        modifier = Modifier.avisaSiHayDedo(hayDedo),
+        modifier = Modifier.avisaSiHayDedo(hayDedo).then(apertura.modifier),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
@@ -197,8 +202,8 @@ fun ClassSessionDetailScreen(
                 onNav = onClose,
                 navEnabled = !isSubmitting,
                 primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
-                onPrimaryAction = onEdit,
-                primaryActionEnabled = session != null && !isSubmitting,
+                onPrimaryAction = { if (sinOtraPregunta()) apertura.pide(onEdit) },
+                primaryActionEnabled = session != null && !ocupada,
                 showDivider = true,
             )
         },
@@ -235,7 +240,7 @@ fun ClassSessionDetailScreen(
                         s,
                         zone = viewModel.zone,
                         listaVieja = listaVieja,
-                        onAdd = { if (sinOtraPregunta()) showAdd = true },
+                        onAdd = { if (sinOtraPregunta()) apertura.pide { showAdd = true } },
                         onRemove = {
                             // El aviso de inscribir ya llegó y su ventana va saliendo: ese toque no era para el bote (hz:0e9fdf20:D22).
                             if (viewModel.alInscribir.value == null && sinOtraPregunta()) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,8 +16,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -92,4 +96,55 @@ internal fun rememberCalmaDeLaVentana(loQueDice: Any?, dedoDeAntes: State<Boolea
 /** Para la pantalla de abajo: sólo mira, no se queda con ningún toque. */
 internal fun Modifier.avisaSiHayDedo(hayDedo: MutableState<Boolean>) = pointerInput(hayDedo) {
     awaitPointerEventScope { while (true) hayDedo.value = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
+}
+
+private const val SIN_TOQUES_MS = 400L
+
+/**
+ * hz:01434b10:D2: lo que alguien abre para ELEGIR (una hoja, un formulario) no puede descartar toques: el descartado podía ser su elección. Aquí espera
+ * la apertura: sale cuando pasan [SIN_TOQUES_MS] sin toques, así que los de más caen en el botón que la pidió, y ya abierta acepta todo.
+ *
+ * [modifier] va en la pantalla de abajo. Cuenta toques, no horas: en WINDOWS el ratón y la pantalla táctil traen cada uno la suya.
+ */
+internal class AperturaSinToques {
+    private var abre by mutableStateOf<(() -> Unit)?>(null)
+    private var toques by mutableIntStateOf(0)
+    private var dedos = emptySet<PointerId>()
+    private var deAntes = emptySet<PointerId>()
+
+    val enCamino get() = abre != null
+
+    val modifier = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val cambios = awaitPointerEvent(PointerEventPass.Initial).changes
+                if (cambios.any { it.pressed != it.previousPressed }) toques++
+                dedos = cambios.filter { it.pressed }.map { it.id }.toSet()
+            }
+        }
+    }
+
+    /** El dedo que ya estaba puesto (el pulgar que detiene la tableta, la mano que desliza la lista) no la hace esperar. */
+    fun pide(que: () -> Unit) {
+        deAntes = dedos
+        abre = que
+    }
+
+    fun olvida() {
+        abre = null
+    }
+
+    @Composable
+    fun Vigila() {
+        val pantalla = LocalLifecycleOwner.current.lifecycle
+        val vistos = toques
+        LaunchedEffect(abre, vistos) {
+            val que = abre ?: return@LaunchedEffect
+            delay(SIN_TOQUES_MS)
+            if (toques != vistos || (dedos - deAntes).isNotEmpty()) return@LaunchedEffect // el siguiente cambio la empieza otra vez
+            olvida()
+            // Al salir, la pantalla se sigue pintando mientras se desvanece: ahí ya no se abre nada.
+            if (pantalla.currentState.isAtLeast(Lifecycle.State.STARTED)) que()
+        }
+    }
 }

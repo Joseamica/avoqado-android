@@ -106,7 +106,9 @@ class InscribirSinCobrarTest {
 
     private fun abrirHoja() {
         compose.onNodeWithText("Agregar asistente").tocar()
-        compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.mainClock.advanceTimeBy(500) // la hoja sale cuando dejan de tocar (hz:01434b10:D2)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600) // y el primer medio segundo no elige a nadie (hz:99e19f75:D12)
         compose.waitForIdle()
     }
 
