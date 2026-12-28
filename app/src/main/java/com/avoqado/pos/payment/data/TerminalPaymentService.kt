@@ -700,6 +700,8 @@ class TerminalPaymentService @Inject constructor(
                 .apply {
                     if (background) {
                         header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                        // hz:9934d7f6:D2: nadie la pidió; su 500 suelto no deja a la caja «Sin conexión» ni le cierra el selector a la cajera.
+                        tag(com.avoqado.pos.core.data.network.ColaConReloj::class.java, com.avoqado.pos.core.data.network.ColaConReloj)
                     }
                 }
                 .get()

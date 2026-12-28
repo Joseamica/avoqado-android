@@ -121,6 +121,20 @@ class TerminalPaymentServiceHttpTest {
         assertTrue("esperó a que venciera", System.nanoTime() - empezo < 3_000_000_000)
     }
 
+    @Test
+    fun `D2 un 500 suelto de la lista que nadie pidio no deja a la caja sin conexion, y el de Reintentar si cuenta`() = runBlocking {
+        val monitor = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>(relaxed = true)
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) } returns true
+        val cliente = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.ConnectivityInterceptor(monitor)).build()
+        val servicio = TerminalPaymentService(secureStorage, cliente).apply { baseUrl = service.baseUrl }
+        enqueue(500)
+        servicio.fetchOnlineTerminals(background = true)
+        io.mockk.verify(exactly = 0) { monitor.reportServerError() }
+        enqueue(500)
+        servicio.fetchOnlineTerminals()
+        io.mockk.verify(exactly = 1) { monitor.reportServerError() }
+    }
+
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test
