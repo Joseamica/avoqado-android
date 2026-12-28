@@ -71,6 +71,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
 import com.avoqado.pos.pos.presentation.checkout.CheckoutLayoutPrefs
 import com.avoqado.pos.pos.presentation.product.CuadriculaDeProductos
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
@@ -292,7 +293,8 @@ private fun PanelDeLaCuenta(estado: AgregarProductosViewModel.Estado, enLinea: B
             item { Text("Por agregar", style = MaterialTheme.typography.labelLarge, color = gris) }
             if (estado.lineas.isEmpty()) item { Text("Toca o escanea un producto.", style = MaterialTheme.typography.bodyMedium, color = gris) }
             items(estado.lineas, key = { it.id }) { linea ->
-                RenglonPorAgregar(linea, activo = !estado.congelado, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) })
+                RenglonPorAgregar(linea, activo = !estado.congelado, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) },
+                    onAutomatico = { quitar -> if (quitar) viewModel.quitarAutomatico(linea.id) else viewModel.volverAPonerAutomatico(linea.id) })
             }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             item { Text("Ya en la cuenta", style = MaterialTheme.typography.labelLarge, color = gris) }
@@ -321,7 +323,7 @@ private fun Importe(que: String, cuanto: String, color: Color) = Row(Modifier.fi
 }
 
 @Composable
-private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int) -> Unit, onNota: () -> Unit) {
+private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int) -> Unit, onNota: () -> Unit, onAutomatico: (quitar: Boolean) -> Unit) = Column {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(enabled = activo, onClick = onNota)) {
             Text(linea.name, style = MaterialTheme.typography.bodyLarge)
@@ -336,4 +338,5 @@ private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int
         IconButton(onClick = { onCantidad(linea.quantity + 1) }, enabled = activo) { Icon(Icons.Filled.Add, contentDescription = "Más ${linea.name}") }
         Text(formatMoneyFromCents(linea.totalPrice), style = MaterialTheme.typography.bodyLarge)
     }
+    AutomaticoEnElDetalle(linea, onAutomatico.takeIf { activo }, enElRenglon = true)
 }

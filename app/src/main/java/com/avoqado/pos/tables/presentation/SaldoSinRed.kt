@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.tables.domain.soloDescuentosDeRenglon
 
 /** 9b (`hz:e5ee98bc:D13`): la mesa se cobró sin internet en esta tablet y su efectivo espera en la cola. */
 internal const val CUENTA_COBRADA_AQUI =
@@ -199,9 +200,12 @@ internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérr
 
 private fun sinInternet(que: String) = "Esta cuenta tiene $que: sin internet no se cobra aquí. Cóbrala cuando vuelva la conexión."
 
-/** (c) La cuenta es simple: sin abonos, sin descuento de cuenta, sin cargo por servicio, sin IVA aparte y abierta. Null = simple. */
+/**
+ * (c) La cuenta es simple: sin abonos, sin descuento de cuenta, sin cargo por servicio, sin IVA aparte y abierta. Null = simple. Un descuento
+ * de un solo renglón no le quita lo simple: su importe no depende de lo que se agregue después (hz:3d4be3d8:D3).
+ */
 internal fun motivoCuentaNoSimple(d: com.avoqado.pos.tables.data.OrderDetail): String? = motivoCerradaOConAbonos(d) ?: when {
-    d.discounts.isNotEmpty() || d.discountAmount != 0.0 -> sinInternet("descuento de cuenta")
+    !d.soloDescuentosDeRenglon() -> sinInternet("descuento de cuenta")
     d.serviceCharges.isNotEmpty() || d.serviceChargeAmount != 0.0 -> sinInternet("cargo por servicio")
     d.addedTaxAmount != 0.0 -> sinInternet("IVA aparte")
     else -> null

@@ -98,17 +98,20 @@ private const val LINEAS_DEL_NOMBRE = 3
 /**
  * El automático en el detalle del producto: su rebaja con «Quitar» o, si se quitó, su nombre en gris con «Volver a poner». Con algo puesto a
  * mano, o si no rebaja nada, no sale. [onCambiar] null = el precio ya no se puede mover: se lee, sin botón, y quitado ya no se nombra.
+ * [enElRenglon]: va debajo de su producto en la lista (una mesa, «Agregar productos»), sin el margen ni la raya del detalle.
  */
 @Composable
-internal fun AutomaticoEnElDetalle(item: CartItem, onCambiar: ((quitar: Boolean) -> Unit)?) {
+internal fun AutomaticoEnElDetalle(item: CartItem, onCambiar: ((quitar: Boolean) -> Unit)?, enElRenglon: Boolean = false) {
     val automatico = item.copy(automaticoQuitado = false).automaticoALaVista ?: return
     val puesto = !item.automaticoQuitado
     if (!puesto && onCambiar == null) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = AvoqadoTheme.spacing.xl, vertical = AvoqadoTheme.spacing.xxs),
+            .then(
+                if (enElRenglon) Modifier
+                else Modifier.heightIn(min = 56.dp).padding(horizontal = AvoqadoTheme.spacing.xl, vertical = AvoqadoTheme.spacing.xxs),
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
     ) {
@@ -134,5 +137,5 @@ internal fun AutomaticoEnElDetalle(item: CartItem, onCambiar: ((quitar: Boolean)
             }
         }
     }
-    HorizontalDivider()
+    if (!enElRenglon) HorizontalDivider()
 }

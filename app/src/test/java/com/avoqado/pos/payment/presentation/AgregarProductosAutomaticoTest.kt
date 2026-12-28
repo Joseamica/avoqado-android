@@ -1,0 +1,123 @@
+package com.avoqado.pos.payment.presentation
+
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.payment.data.model.AutoDiscountRequest
+import com.avoqado.pos.pos.data.LectorHidBus
+import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.tables.data.AddOrderItemRequest
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.tables.data.TableServiceRepository
+import com.avoqado.pos.tables.data.UpdatedOrder
+import com.avoqado.pos.tables.presentation.HoraFelizDePrueba
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:3d4be3d8:D3 · «Agregar productos» en la cuenta de una cita: el producto entra con su descuento automático y el servicio no cambia. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h800dp")
+class AgregarProductosAutomaticoTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val hora = HoraFelizDePrueba("v1")
+    private val corte = OrderDetailItem(id = "i-corte", productId = "p-corte", productName = "Corte", unitPrice = 350.0, total = 350.0)
+    private val cuenta = OrderDetail(id = "o1", orderNumber = "RES-00000001", version = 3, aceptaProductos = true, items = listOf(corte),
+        preBillBalance = PreBillBalance(35_000, 0, 35_000))
+    private val shampoo = Product(id = "p-shampoo", name = "Shampoo", priceValue = 100.0)
+    private val enviados = mutableListOf<List<AddOrderItemRequest>>()
+    private val respuesta = CompletableDeferred<Result<UpdatedOrder>>()
+    private val repo = mockk<TableServiceRepository> {
+        coEvery { addRound("v1", "o1", any(), any()) } coAnswers { enviados += thirdArg<List<AddOrderItemRequest>>(); respuesta.await() }
+    }
+    private val vm = AgregarProductosViewModel(
+        repo,
+        mockk<ProductsRepository>(relaxed = true) {
+            every { products } returns MutableStateFlow(emptyList())
+            every { categories } returns MutableStateFlow(emptyList())
+            every { isLoading } returns MutableStateFlow(false)
+            every { error } returns MutableStateFlow(null)
+        },
+        mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "v1"
+            every { generacionDeSesion } returns MutableStateFlow(1L)
+            every { generacion } returns 1L
+        },
+        mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), LectorHidBus(), hora.pon,
+    ).apply { abrir(cuenta) }
+
+    private fun lineas() = vm.estado.value.lineas.map { it.quantity to it.totalPrice }
+
+    @Test fun `el producto entra rebajado y el servicio de la cita se queda igual`() {
+        vm.tocar(shampoo)
+        assertEquals(8_000, vm.estado.value.totalCents)
+        assertEquals("lo que ya traía la cuenta no se toca", listOf(corte), vm.estado.value.cuenta?.items)
+        vm.agregar()
+        rule.waitForIdle()
+        assertEquals(listOf(AutoDiscountRequest("firma-hora", HoraFelizDePrueba.AGREGADO)), enviados.single().map { it.autoDiscount })
+    }
+
+    @Test fun `con opciones tambien, sobre el precio con sus extras`() {
+        vm.agregarConOpciones(shampoo, 2, listOf(SelectedModifier("g", "Tamaño", "m", "Grande", 5_000)), null)
+        assertEquals(listOf(2 to 24_000), lineas())
+    }
+
+    @Test fun `junta y sube como en Cobrar - despues de la hora, lo de mas va aparte y lo dice`() {
+        vm.tocar(shampoo); vm.tocar(shampoo)
+        assertEquals(listOf(2 to 16_000), lineas())
+        hora.termina()
+        val id = vm.estado.value.lineas.single().id
+        vm.cambiarCantidad(id, 3)
+        assertEquals(listOf(2 to 16_000, 1 to 10_000), lineas())
+        assertEquals("1 más va aparte, a precio completo: «Hora feliz» ya no aplica.", vm.estado.value.aviso)
+        vm.tocar(shampoo)
+        assertEquals("el toque se junta con los de precio completo", listOf(2 to 16_000, 2 to 20_000), lineas())
+        vm.cambiarCantidad(id, 1)
+        assertEquals(listOf(1 to 8_000, 2 to 20_000), lineas())
+        vm.cambiarCantidad(id, 0)
+        assertEquals(listOf(2 to 20_000), lineas())
+    }
+
+    @Test fun `se lee con su nombre, se quita y se vuelve a poner con un toque, y mientras viaja no se mueve`() {
+        rule.setContent { AgregarProductosEncima("o1", true, vm, alCerrar = {}) }
+        rule.runOnIdle { vm.tocar(shampoo) }
+        rule.onNodeWithText("Hora feliz (20 %)").assertExists()
+        rule.onNodeWithText("−$20.00").assertExists()
+
+        rule.onNodeWithContentDescription("Quitar Hora feliz").performClick()
+        rule.onNodeWithText("Agregar $100.00 a la cuenta").assertExists()
+        rule.onNodeWithContentDescription("Volver a poner Hora feliz").performClick()
+        rule.onNodeWithText("Agregar $80.00 a la cuenta").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Agregando…").assertIsNotEnabled()
+        rule.onNodeWithText("Hora feliz (20 %)").assertExists()
+        rule.onNodeWithContentDescription("Quitar Hora feliz").assertDoesNotExist()
+        vm.quitarAutomatico(vm.estado.value.lineas.single().id)
+        assertEquals("ya va en camino", 8_000, vm.estado.value.totalCents)
+    }
+
+    @Test fun `sin reglas entra a precio completo, como hoy`() {
+        hora.termina()
+        vm.tocar(shampoo)
+        assertNull(vm.estado.value.lineas.single().automatico)
+        assertEquals(10_000, vm.estado.value.totalCents)
+    }
+}

@@ -35,7 +35,10 @@ import com.avoqado.pos.pos.presentation.checkout.CapturaDePeso
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
-import com.avoqado.pos.pos.data.model.catalogAtMasNueva
+import com.avoqado.pos.pos.domain.PonAutomaticos
+import com.avoqado.pos.pos.domain.agregarOJuntar
+import com.avoqado.pos.pos.domain.conCantidad
+import com.avoqado.pos.pos.domain.seJuntaCon
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -353,6 +356,8 @@ class TableOrderViewModel @Inject constructor(
     /** Permisos 4e-5 (hz:1c2e2347:D7): el interruptor «PIN de gerente» y su teclado. Sin ellos está apagado. */
     private val ajustes: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
     private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    /** hz:3d4be3d8:D3: el descuento automático de cada producto al agregarlo, el mismo de Cobrar. Sin él, precio completo. */
+    private val ponAutomaticos: PonAutomaticos? = null,
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
@@ -1661,25 +1666,17 @@ class TableOrderViewModel @Inject constructor(
         if (product.isOutOfStock) {
             avisarAgotado(product)
         }
-        val course = _selectedCourse.value
+        val nueva = renglonDe(product)
         val existing = _pending.value.firstOrNull { line ->
             // D55: sumarle al renglón que ya va en la ronda en vuelo perdía la unidad (el desenlace lo quita por id).
-            !vaEnLaRonda(line.item.id) && line.course == course &&
-                (line.item.type as? CartItemType.ProductItem)?.productId == product.id &&
-                // Si el catálogo trajo otro precio va en su renglón: cada uno se cobra a lo que se vio (como Cobrar).
-                line.item.unitPrice == product.priceInCents &&
-                line.item.selectedModifiers.isEmpty() && line.item.promotionInstanceId == null && line.item.serviceCourse == selectedSnapshot() &&
-                line.item.weightKg == null &&
-                // Una línea anotada («sin aceite») es de UN platillo: el siguiente toque va en su propia línea.
-                line.item.itemNote.isNullOrBlank()
+            !vaEnLaRonda(line.item.id) && line.course == nueva.course && line.item.serviceCourse == nueva.item.serviceCourse &&
+                // Lo mismo que en Cobrar: otro precio, una nota («sin aceite») u otro descuento automático van en su renglón.
+                line.item.seJuntaCon(nueva.item)
         }
         pendingLines = if (existing != null) {
-            _pending.value.map { line ->
-                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1,
-                    catalogAt = catalogAtMasNueva(line.item.catalogAt, product.catalogAt))) else line
-            }
+            _pending.value.map { line -> if (line === existing) line.copy(item = listOf(line.item).agregarOJuntar(nueva.item).single()) else line }
         } else {
-            _pending.value + renglonDe(product)
+            _pending.value + nueva
         }
     }
 
@@ -1713,6 +1710,7 @@ class TableOrderViewModel @Inject constructor(
                 cortesiaReason = cortesiaReason,
                 serviceCourse = selectedSnapshot(),
                 catalogAt = product.catalogAt,
+                automatico = ponAutomaticos?.para(product),
             ),
             course = _selectedCourse.value,
         )
@@ -1782,7 +1780,9 @@ class TableOrderViewModel @Inject constructor(
         val kg = com.avoqado.pos.pos.data.model.parseWeightKg(com.avoqado.pos.pos.data.model.formatWeightKg(weightKg)) ?: return
         if (cuentaCerrada()) return
         if (product.isOutOfStock) avisarAgotado(product)
-        pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg))
+        // «Repetir» pudo quedarse en fila: el automático es el de ahora, cuando de verdad entra.
+        pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg,
+            automatico = ponAutomaticos?.para(product)))
     }
 
     private fun renglonDe(product: Product) = PendingLine(
@@ -1795,6 +1795,7 @@ class TableOrderViewModel @Inject constructor(
             categoryId = categoriaDelCatalogo(product),
             serviceCourse = selectedSnapshot(),
             catalogAt = product.catalogAt,
+            automatico = ponAutomaticos?.para(product),
         ),
         course = _selectedCourse.value,
     )
@@ -1928,11 +1929,23 @@ class TableOrderViewModel @Inject constructor(
 
     fun updatePendingQuantity(lineItemId: String, quantity: Int) {
         if (quantity < 1) return removePending(lineItemId)
-        if (_pending.value.any { it.item.id == lineItemId && (it.item.promotionInstanceId != null || it.item.weightKg != null) }) return
+        val linea = _pending.value.firstOrNull { it.item.id == lineItemId } ?: return
+        if (linea.item.promotionInstanceId != null || linea.item.weightKg != null) return
         if (renglonEnVuelo(listOf(lineItemId))) return
-        pendingLines = _pending.value.map { line ->
-            if (line.item.id == lineItemId) line.copy(item = line.item.copy(quantity = quantity)) else line
-        }
+        // Como en Cobrar ([conCantidad]): si el automático ya no es el de ahora, las piezas de más van en su renglón, del mismo tiempo y asiento.
+        val juntables = _pending.value.filter { it.course == linea.course && it.seat == linea.seat && !vaEnLaRonda(it.item.id) }.map { it.item }
+        val quedan = juntables.conCantidad(lineItemId, quantity, ponAutomaticos?.para(linea.item))
+        pendingLines = _pending.value.map { line -> quedan.find { it.id == line.item.id }?.let { line.copy(item = it) } ?: line } +
+            quedan.drop(juntables.size).map { linea.copy(item = it) }
+    }
+
+    /** hz:3d4be3d8:D3: «Quitar» el descuento automático de un renglón sin enviar; ya no vuelve solo. */
+    fun quitarAutomatico(lineItemId: String) = marcarAutomatico(lineItemId, quitado = true)
+    /** «Volver a poner»: el mismo que ya tenía, aunque su hora haya pasado. */
+    fun volverAPonerAutomatico(lineItemId: String) = marcarAutomatico(lineItemId, quitado = false)
+    private fun marcarAutomatico(lineItemId: String, quitado: Boolean) {
+        if (renglonEnVuelo(listOf(lineItemId))) return
+        pendingLines = _pending.value.map { if (it.item.id == lineItemId) it.copy(item = it.item.copy(automaticoQuitado = quitado)) else it }
     }
 
     val pendingCount: Int get() = _pending.value.sumOf { it.item.quantity }
@@ -4529,7 +4542,8 @@ class TableOrderViewModel @Inject constructor(
             item.productId?.let(productsRepository::getProduct)?.soldByWeight ?: (item.weightQuantity != null)
         }
         fun copiar(items: List<OrderDetailItem>) =
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct).map { PendingLine(it, course) }
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct)
+                .map { PendingLine(it.copy(automatico = ponAutomaticos?.para(it)), course) } // el de ahora, no el de la ronda vieja
         val (copies, porPesarOtraVez) = try { copiar(porPieza) to copiar(porKilo) }
         catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         val orderId = tableSession.current()?.orderId ?: return

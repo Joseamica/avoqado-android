@@ -113,7 +113,9 @@ import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
@@ -235,6 +237,25 @@ internal fun renglonesDelPapelSinRed(viva: com.avoqado.pos.tables.data.TableSess
     enCola: List<com.avoqado.pos.pos.data.model.CartItem>, subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
     if (viva?.isProvisional == true && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents - viva.serviceChargeCents) enCola
     else emptyList()
+
+/** Lo rebajado que enseña el cobro de una mesa: [cents] como línea aparte (0 = un solo importe) y sus [nombres] para el papel. */
+internal data class RebajaDeLaMesa(val cents: Int, val nombres: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>)
+
+/**
+ * hz:3d4be3d8:D3: los descuentos de la cuenta y los automáticos de sus rondas por subir. Éstos sólo cuentan si se cobra la cuenta ENTERA: los
+ * productos suman lo cobrado más lo rebajado. Con un abono, una ronda rechazada o una que el SERVIDOR ya tiene no suman, y queda lo de la
+ * cuenta, que se enseña aparte sólo si cabe en lo que se va a cobrar. PURA.
+ */
+internal fun rebajaDeLaMesa(viva: com.avoqado.pos.tables.data.TableSession.Active?, cuenta: OrderDetail?,
+    enCola: List<com.avoqado.pos.pos.data.model.CartItem>, cobrableCents: Int): RebajaDeLaMesa {
+    val deLaCuenta = cuenta?.discountAmount?.aCentavos() ?: 0
+    val conLaCola = deLaCuenta + enCola.sumOf { it.itemDiscountCents }
+    val entera = renglonesDeLaMesaParaVer(cuenta?.items.orEmpty(), enCola, cobrableCents + conLaCola - (viva?.serviceChargeCents ?: 0)).isNotEmpty()
+    val nombres = cuenta?.discounts.orEmpty().map { it.nombreParaElCliente to it.amount.aCentavos() } +
+        if (entera) enCola.map { (it.nombreDelDescuento ?: "Descuento") to it.itemDiscountCents } else emptyList()
+    return RebajaDeLaMesa(if (entera) conLaCola else deLaCuenta.takeIf { it < cobrableCents } ?: 0,
+        com.avoqado.pos.printing.data.model.juntarPorNombre(nombres))
+}
 
 /**
  * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
@@ -612,6 +633,9 @@ fun TableOrderScreen(
     val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
     val elegirTipo: () -> Unit = { if (!blockIfReadOnly() && viewModel.puedeCambiarElTipo()) showFulfillmentDialog = true }
     val cambiarNota: (String, String?) -> Unit = { id, nota -> if (!isSending && !blockIfReadOnly()) viewModel.updatePendingNote(id, nota) }
+    val cambiarAutomatico: (String, Boolean) -> Unit = { id, quitar ->
+        if (!blockIfReadOnly()) if (quitar) viewModel.quitarAutomatico(id) else viewModel.volverAPonerAutomatico(id)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
@@ -714,6 +738,7 @@ fun TableOrderScreen(
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
+                                onCambiarAutomatico = cambiarAutomatico,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -912,6 +937,7 @@ fun TableOrderScreen(
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
+                                onCambiarAutomatico = cambiarAutomatico,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -1388,16 +1414,13 @@ fun TableOrderScreen(
         // Se siembra el subtotal REAL y el descuento como línea aparte. El
         // total no cambia (subtotal - descuento = lo mismo que antes), así que
         // no toca lo que se cobra: sólo lo que se ve.
-        val descuentoCents = remember(check?.discountAmount) {
-            check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
-        }
-        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) { nombre ->
-            val cobrable = paymentSeedCents
+        val enCola = queuedLines.map { it.item }
+        val rebaja = rebajaDeLaMesa(viewModel.tableSession.current(), check?.takeIf { it.id in idsDeLaCuenta }, enCola, paymentSeedCents)
+        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, rebaja.cents, nombreDeLaCuenta) { nombre ->
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
             // cheque completo y desglosarlo daría un total equivocado.
-            val desglosable = descuentoCents > 0 && descuentoCents < cobrable
-            val subtotal = if (desglosable) cobrable + descuentoCents else cobrable
+            val subtotal = paymentSeedCents + rebaja.cents
             com.avoqado.pos.pos.presentation.cart.CartState(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
@@ -1407,15 +1430,15 @@ fun TableOrderScreen(
                     ),
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
-                    queuedLines.map { it.item }, subtotal),
-                renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), queuedLines.map { it.item }, subtotal),
-                descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
-                orderDiscount = if (desglosable) {
+                    enCola, subtotal),
+                renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), enCola, subtotal),
+                descuentosDelPapel = rebaja.nombres,
+                orderDiscount = if (rebaja.cents > 0) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
                         // Este nombre también lo lee el CLIENTE en su pantalla: nunca la razón interna de un descuento viejo.
-                        name = check?.discounts?.firstOrNull()?.nombreParaElCliente ?: "Descuento",
-                        value = descuentoCents / 100.0,
+                        name = rebaja.nombres.firstOrNull()?.name ?: "Descuento",
+                        value = rebaja.cents / 100.0,
                         type = "FIXED",
                     )
                 } else {
@@ -1889,6 +1912,8 @@ internal fun TableCheckPanel(
     /** hz:0dc01bdd:D3: cómo se entrega la cuenta (null = no se sabe) y la nota nueva de un renglón tras tocar su «Para llevar». */
     tipo: String? = null,
     onNota: (String, String?) -> Unit = { _, _ -> },
+    /** hz:3d4be3d8:D3: «Quitar» (true) o «Volver a poner» el descuento automático de un renglón sin enviar. */
+    onCambiarAutomatico: (String, Boolean) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
@@ -1997,6 +2022,7 @@ internal fun TableCheckPanel(
                 onEditNote = onEditNote,
                 tipo = tipo.takeUnless { isSending }, // lo que ya se está mandando no se cambia
                 onNota = onNota,
+                onCambiarAutomatico = onCambiarAutomatico.takeUnless { isSending },
                 onCycleSeat = onCycleSeat,
             )
 
@@ -2306,6 +2332,8 @@ private fun PendingCard(
     onEditNote: (String) -> Unit = {},
     tipo: String? = null,
     onNota: (String, String?) -> Unit = { _, _ -> },
+    /** null = la ronda se está mandando: el descuento se lee, sin botón. */
+    onCambiarAutomatico: ((String, Boolean) -> Unit)?,
     onCycleSeat: (String) -> Unit = {},
 ) {
     // hz:0dc01bdd:D3: junto al nombre sólo donde sobra ancho (el panel es media pantalla); en un teléfono o una tableta chica, debajo.
@@ -2416,6 +2444,7 @@ private fun PendingCard(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        AutomaticoEnElDetalle(line.item, onCambiarAutomatico?.let { cambiar -> { quitar -> cambiar(line.item.id, quitar) } }, enElRenglon = true)
                     }
                 }
             }
@@ -2727,6 +2756,7 @@ private fun QueuedLineRow(line: TableOrderViewModel.PendingLine, conTiempo: Bool
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            LineaDelAutomatico(line.item)
         }
         Text(
             text = centsDisplay(line.item.totalPrice),

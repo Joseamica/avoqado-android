@@ -4,6 +4,7 @@ import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
+import com.avoqado.pos.pos.data.model.automaticoQueViaja
 import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import com.avoqado.pos.pos.data.model.promotionRefDe
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
@@ -46,6 +47,7 @@ fun buildTableRoundRequests(
             displayedUnitPrice = item.unitPrice.takeIf { esProducto },
             displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { delCatalogo && it.isNotEmpty() },
             catalogAt = item.catalogAt.takeIf { delCatalogo },
+            autoDiscount = item.automaticoQueViaja(),
         )
     }
 }

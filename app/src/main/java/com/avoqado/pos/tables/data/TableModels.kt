@@ -316,6 +316,9 @@ data class AddOrderItemRequest(
     val displayedModifierPrices: Map<String, Int>? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val catalogAt: String? = null,
+    /** hz:3d4be3d8:D3: el descuento automático que vio el cliente, firmado por el SERVIDOR. Null = no viaja, como [displayedUnitPrice]. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autoDiscount: com.avoqado.pos.payment.data.model.AutoDiscountRequest? = null,
 )
 
 @Serializable
@@ -664,6 +667,10 @@ data class AppliedOrderDiscount(
     val congeladoPorVales: Boolean = false,
     /** hz:39c8d06e:D2: el del catálogo (null en el manual, o con un SERVIDOR viejo). Con él «Disponibles» quita lo ya puesto. */
     val discountId: String? = null,
+    /** hz:3d4be3d8:D3: el único renglón que rebaja. Null = no se sabe (cortesía de un producto, SERVIDOR viejo) o es de toda la cuenta. */
+    val itemId: String? = null,
+    /** Lo puso la caja sola al agregar el producto, no una persona. */
+    val isAutomatic: Boolean = false,
 ) {
     /** Lo que lee el CLIENTE (papel y su pantalla): nunca la razón interna que un descuento viejo guardó como nombre. */
     val nombreParaElCliente: String get() = ticketName ?: name
