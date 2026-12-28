@@ -669,6 +669,23 @@ class CreateReservationViewModelTest {
         )
     }
 
+    /** hz:01434b10:D5: el cliente no se cambia: ni si algo lo mueve en el formulario viaja, y lo demás sí se guarda. */
+    @Test
+    fun `D5 - al editar la de un cliente, su cliente nunca viaja`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.updateReservation(any(), any(), any()) } answers {
+            cuerpos += Json.encodeToString(com.avoqado.pos.reservations.data.model.UpdateReservationRequest.serializer(), secondArg())
+            Result.failure(ReservationApiException(400, "no"))
+        }
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(customerId = "c1", guestName = null))
+        val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"))
+        assertEquals(false, vm.draft.value.isGuest)
+        vm.update { it.copy(customerId = "c9", internalNotes = "x") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf("""{"internalNotes":"x"}"""), cuerpos)
+    }
+
     @Test
     fun `D6 - si otra tablet ya marcó la llegada, «Editar» lo dice al abrir y no al guardar`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
