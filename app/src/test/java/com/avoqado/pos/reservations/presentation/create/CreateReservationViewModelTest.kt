@@ -1157,6 +1157,18 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `c4dc D3 - la hora se vuelve a pedir aunque la tableta todavía crea que el servicio es de otro tipo`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val vm = alQueRechazan(90, repo, sinDuracion.copy(type = "SERVICE", duration = 60))
+        vm.submit(); advanceUntilIdle()
+        val guardado = repo.anotaLoQueSeGuarda()
+        vm.submit(); advanceUntilIdle()
+        assertEquals("el aviso la acaba de pedir", emptyList<Int>(), guardado)
+        vm.selectTime(java.time.LocalTime.of(13, 0)); vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(90), guardado)
+    }
+
+    @Test
     fun `c4dc D3 - un rechazo no hace que se descarten los Ajustes que venían en camino`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val llegan = CompletableDeferred<Unit>()

@@ -13,13 +13,21 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -90,6 +98,30 @@ class ProductsRepositoryRefrescoDeFondoTest {
         assertNull("sin red no hay error de pantalla", repo.error.value)
         assertEquals(listOf("pa"), repo.products.value.map { it.id })
         assertEquals("y conserva la hora con que se mostraron sus precios", listOf(cat), repo.products.value.map { it.catalogAt })
+    }
+
+    @Test
+    fun `un catálogo que se queda a media descarga no congela a quien lo pidió`() = runBlocking {
+        val aMedias = object : Source {
+            val soltar = CountDownLatch(1)
+            override fun read(sink: Buffer, byteCount: Long): Long { soltar.await(8, TimeUnit.SECONDS); return -1 }
+            override fun timeout() = Timeout.NONE
+            override fun close() = Unit
+        }
+        val llamada = mockk<Call> {
+            every { execute() } returns Response.Builder().request(Request.Builder().url("http://x/").build())
+                .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(aMedias.buffer().asResponseBody()).build()
+        }
+        val repo = ProductsRepository(almacen(), mockk { every { newCall(any()) } returns llamada }, conCatalogo)
+
+        val inicio = System.nanoTime()
+        val trabajo = launch { repo.fetchProducts() } // en el mismo hilo que sigue, como la pantalla
+        delay(500)
+        val espero = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - inicio)
+        aMedias.soltar.countDown()
+        trabajo.join()
+        assertTrue("la pantalla esperó $espero s", espero < 4)
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
     }
 
     @Test

@@ -146,7 +146,7 @@ fun CreateReservationScreen(
     val staffAwareAppointment = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
     val falta = draft.loQueFalta(servicioOpcional, viewModel.cosa)
     val canSubmit = falta == null && (
-        isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
+        isEditing || (!requiresSlotReselection && (!staffAwareAppointment || eligibleStaffAvailable))
     )
 
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El

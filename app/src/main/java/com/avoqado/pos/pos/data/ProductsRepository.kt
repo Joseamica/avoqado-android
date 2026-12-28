@@ -212,11 +212,11 @@ class ProductsRepository @Inject constructor(
                 .apply { if (enSegundoPlano) conSello(sesion) }
                 .build()
 
-            val response = withContext(Dispatchers.IO) {
-                client.newCall(request).execute()
+            // El cuerpo también se baja aquí: leído después, la pantalla se congelaba mientras llegaba (hz:c4dc4b15:D3, Codex r5).
+            val (response, body) = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { it to it.body?.string().orEmpty() }
             }
             if (response.isSuccessful) {
-                val body = response.body?.string() ?: return
                 val result = json.decodeFromString<ProductsResponse>(body)
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
@@ -248,7 +248,7 @@ class ProductsRepository @Inject constructor(
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {
                 marcarMenuNegado(
-                    response.code == 403 && RespuestaProhibida.esFaltaDePermiso(response.body?.string().orEmpty(), "menu:read"),
+                    response.code == 403 && RespuestaProhibida.esFaltaDePermiso(body, "menu:read"),
                     venue,
                     sesion,
                 )

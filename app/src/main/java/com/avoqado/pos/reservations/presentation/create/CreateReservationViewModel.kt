@@ -630,7 +630,7 @@ class CreateReservationViewModel @Inject constructor(
         // definición (y con gracia de 5 min para que los segundos que corren
         // entre abrir el form y picar Crear no conviertan "ahora" en "pasado").
         val d = _draft.value
-        if (!_isEditing.value && usesStaffAwareAppointment(d) && _requiresSlotReselection.value) {
+        if (!_isEditing.value && _requiresSlotReselection.value) {
             _result.value = Result.failure(Exception("Selecciona nuevamente un horario disponible."))
             return
         }
