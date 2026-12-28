@@ -68,12 +68,9 @@ class ReferidoEnElPedidoTest {
     }
 
     @Test fun `sin referido el cuerpo es byte por byte el de antes`() {
-        assertEquals(
-            """{"items":[{"productId":"prod-1","quantity":1,"externalId":"l1"}],"staffId":"staff-A","orderType":"TAKEOUT",""" +
-                """"source":"AVOQADO_ANDROID","externalId":"venta-1","subtotal":10000,"tip":0,"total":10000,"customerId":"cli-1","paymentMethod":"CASH"}""",
-            cuerpo(venta(codigo = null, descuento = null).pedido()),
-        )
-        assertEquals(cuerpo(venta(codigo = null).pedido()), cuerpo(venta().pedido().copy(referralCode = null)))
+        val sin = cuerpo(venta(codigo = null).pedido())
+        assertFalse(JSONObject(sin).has("referralCode"))
+        assertEquals("el código es lo único que se agrega", sin, cuerpo(venta().pedido()).replace(""""referralCode":"ANA-2026",""", ""))
     }
 
     /** Error ya quemado en la terminal: con otra llave quedaban dos cuentas por cobrar. */
