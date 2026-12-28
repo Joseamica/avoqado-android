@@ -14,6 +14,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -42,11 +44,15 @@ class CajonSinVentaTest {
     private class Disco : AperturasSinVentaDao {
         val filas = linkedMapOf<String, AperturaSinVentaEntity>()
         var falla = false
+        var fallaAlAnotar = false
         override suspend fun guardar(fila: AperturaSinVentaEntity) {
             if (falla) throw IOException("disco lleno")
             filas[fila.localId] = fila
         }
-        override suspend fun anotar(localId: String, resultado: String) { filas[localId]?.let { filas[localId] = it.copy(resultado = resultado) } }
+        override suspend fun anotar(localId: String, resultado: String) {
+            if (fallaAlAnotar) throw IOException("disco lleno")
+            filas[localId]?.let { filas[localId] = it.copy(resultado = resultado) }
+        }
         override suspend fun porSubir(venueId: String, proceso: String) =
             filas.values.filter { it.venueId == venueId && (it.resultado != null || it.proceso != proceso) }.sortedBy { it.ocurrioAt }
         override suspend fun borrar(localId: String) { filas.remove(localId) }
@@ -170,6 +176,36 @@ class CajonSinVentaTest {
         assertFalse(primera.await()!!.error)
         ordenes(1)
         assertFalse("El botón vuelve a servir", caja.abriendo.value)
+    }
+
+    @Test fun `salir de la mesa con la impresora lenta no deja mandar otra orden (Codex r1 #2)`() = runBlocking {
+        sesion("CASHIER")
+        val suelta = CompletableDeferred<Unit>()
+        coEvery { impresoras.openCashDrawer(any()) } coAnswers { suelta.await() }
+        val caja = caja()
+        val pantalla = launch { caja.abrir(impresora) }
+        while (disco.filas.isEmpty()) yield()
+        pantalla.cancelAndJoin()
+        assertTrue("La orden sigue en camino", caja.abriendo.value)
+        assertNull(caja.abrir(impresora))
+        suelta.complete(Unit)
+        while (caja.abriendo.value) yield()
+        ordenes(1)
+        assertEquals(listOf("SENT"), disco.filas.values.map { it.resultado })
+    }
+
+    @Test fun `si el disco no acepto el resultado, sube en cuanto lo acepta y sin reiniciar la app (Codex r1 #3)`() = runBlocking {
+        sesion("CASHIER")
+        disco.fallaAlAnotar = true
+        val caja = caja()
+        assertFalse(caja.abrir(impresora)!!.error)
+        internet.value = true
+        caja.subir()
+        assertTrue("Sigue guardada", mandadas.isEmpty() && disco.filas.size == 1)
+        disco.fallaAlAnotar = false
+        caja.subir()
+        assertEquals("SENT", mandadas.single()["result"])
+        assertTrue(disco.filas.isEmpty())
     }
 
     @Test fun `la app se cerro a media orden - otro proceso la sube sin confirmar y no repite la orden`() = runBlocking {

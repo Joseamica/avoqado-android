@@ -43,6 +43,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,6 +81,9 @@ class CajonSinVenta @Inject constructor(
     private val arrancada = AtomicBoolean()
     private val subiendo = Mutex()
 
+    /** Resultados que el disco no aceptó (lleno): se vuelven a anotar antes de cada subida. */
+    private val sinAnotar = ConcurrentHashMap<String, ResultadoDelCajon>()
+
     private val _abriendo = MutableStateFlow(false)
 
     /** El botón se apaga mientras tanto: una impresora apagada tarda segundos en contestar. */
@@ -105,6 +109,7 @@ class CajonSinVenta @Inject constructor(
         if (!_abriendo.compareAndSet(expect = false, update = true)) return null
         val localId = UUID.randomUUID().toString()
         val llave = "cajon:$localId"
+        var mandada = false
         try {
             when (pin.autorizar(llave, ABRIR_CAJON_SIN_VENTA, permisos.canOpenDrawerWithoutSale, "Para abrir el cajón sin una venta")) {
                 is PinAtado.Envio.SinPin, is PinAtado.Envio.ConPin -> Unit
@@ -113,10 +118,13 @@ class CajonSinVenta @Inject constructor(
             }
             val venueId = almacen.venueId ?: return null
             val staffId = almacen.userId ?: return null
-            return alcance.async { mandar(impresora, AperturaSinVentaEntity(localId, venueId, staffId, System.currentTimeMillis(), proceso)) }.await()
+            val fila = AperturaSinVentaEntity(localId, venueId, staffId, System.currentTimeMillis(), proceso)
+            // Desde aquí lo suelta la orden, no la pantalla: salir de la mesa con la impresora lenta no deja mandar otra (Codex r1 #2).
+            mandada = true
+            return alcance.async { try { mandar(impresora, fila) } finally { _abriendo.value = false } }.await()
         } finally {
             pin.olvidar(llave)
-            _abriendo.value = false
+            if (!mandada) _abriendo.value = false
         }
     }
 
@@ -134,8 +142,11 @@ class CajonSinVenta @Inject constructor(
             AvisoDelCajon("No se pudo abrir el cajón: ${e.message}", error = true)
         }
         val resultado = if (aviso.error) ResultadoDelCajon.FAILED else ResultadoDelCajon.SENT
-        // Si el disco falla justo aquí, la fila ya existe: sube como «sin confirmar» la próxima vez que abra la app.
-        runCatching { dao.anotar(fila.localId, resultado.name) }.onFailure { Log.e(TAG, "No se anotó el resultado: ${it.javaClass.simpleName}") }
+        // Si el disco falla justo aquí, la fila ya existe: [subir] lo vuelve a anotar; y si la app muere antes, sube «sin confirmar».
+        runCatching { dao.anotar(fila.localId, resultado.name) }.onFailure {
+            Log.e(TAG, "No se anotó el resultado: ${it.javaClass.simpleName}")
+            sinAnotar[fila.localId] = resultado
+        }
         alcance.launch { subir() }
         return aviso
     }
@@ -148,6 +159,7 @@ class CajonSinVenta @Inject constructor(
         val venueId = almacen.venueId ?: return@withLock
         if (almacen.userId == null || !red.isConnected.value || !red.isServerReachable.value) return@withLock
         try {
+            for ((localId, resultado) in sinAnotar) { dao.anotar(localId, resultado.name); sinAnotar.remove(localId) }
             for (fila in dao.porSubir(venueId, proceso)) if (enviar(fila)) dao.borrar(fila.localId)
         } catch (e: CancellationException) {
             throw e
