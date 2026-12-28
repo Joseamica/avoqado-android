@@ -41,6 +41,9 @@ class CreadoresDeCuentaDeMostradorTest {
             "com/avoqado/pos/inventory/presentation/PriceLabelViewModel.kt:imprimirLista:mandar" to "NO_CREA",
             // Y el «Guardar» de un formulario con candado (ajuste de sellos o alta de cliente): no crea cuentas.
             "com/avoqado/pos/core/data/network/AperturaConPin.kt:guardarConCandado:mandar" to "NO_CREA",
+            // Y guardar los datos de una cuenta que ya existe (su tipo, hz:0dc01bdd:D1): no crea cuentas.
+            "com/avoqado/pos/tables/data/TableServiceRepository.kt:updateOrderDetails:mandar" to "NO_CREA",
+            "com/avoqado/pos/tables/data/TableServiceRepository.kt:elegirElTipo:mandar" to "NO_CREA",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:openTable:openTable" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:mergeOrders:mergeOrders" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrderBySeat:splitOrderBySeat" to "T8",
