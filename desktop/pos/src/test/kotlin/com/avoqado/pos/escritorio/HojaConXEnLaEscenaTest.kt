@@ -671,30 +671,48 @@ class HojaConXEnLaEscenaTest {
     @Test fun `el segundo clic al entrar a contar no cambia nada en Abrir caja`() = segundoClicAlEntrar(abrir = true)
     @Test fun `el segundo clic al entrar a contar no cambia nada en Cerrar caja`() = segundoClicAlEntrar(abrir = false)
 
-    /** Codex r6 #2: al entrar, el clic en otro campo se perdía y lo tecleado caía en el de $1,000. Aquí el medio segundo no se acaba nunca. */
+    /**
+     * Codex r6 #2 y r8 #1: recién entrando, un clic que no es el segundo del que abrió la cuenta sí cuenta. Se perdía, y lo tecleado caía en
+     * $1,000: al elegir otro lugar, al entrar con Enter (no hubo clic antes) y al volver a entrar (recordaba el de la vez pasada).
+     */
     @Test
-    fun `recien entrando a contar el clic en otro lugar si cuenta y ahi mismo no`() = runDesktopComposeUiTest(1280, 800) {
+    fun `recien entrando a contar solo se ignora el segundo clic del que abrio la cuenta`() = runDesktopComposeUiTest(1280, 800) {
         val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        val contando = mutableStateOf(false)
         setContent {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                    // `ya = false`: el medio segundo no se acaba, y todo lo que sigue pasa «recién entrando».
+                    val filtro = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = contando.value)
                     Column {
-                        ContarEfectivo(
-                            conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {},
-                            modifier = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = true),
+                        if (contando.value) ContarEfectivo(
+                            conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {}, modifier = filtro,
                         )
+                        else Box(filtro.fillMaxWidth().height(400.dp))
                     }
                 }
             }
         }
-        val mas = onNodeWithContentDescription("Agregar uno: Billetes de $1,000")
-        repeat(2) { mas.performClick(); waitForIdle() }
-        assertEquals(0, conteo.value.totalCents, "ahí mismo no cuenta")
-        onNodeWithContentDescription("Billetes de $100").performClick()
+        fun entrarConElTeclado() {
+            contando.value = false
+            waitForIdle()
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            mainClock.advanceTimeBy(1_000)
+            contando.value = true
+            waitForIdle()
+        }
+        repeat(2) { vez ->
+            entrarConElTeclado()
+            onNodeWithContentDescription("Billetes de $100").performClick()
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
+            waitForIdle()
+            assertEquals(40_000, conteo.value.totalCents, "entrada ${vez + 1}")
+        }
+        entrarConElTeclado()
+        repeat(3) { onNodeWithContentDescription("Agregar uno: Billetes de $500").performClick() }
         waitForIdle()
-        onNodeWithContentDescription("Billetes de $100").assertIsFocused().performTextInput("4")
-        waitForIdle()
-        assertEquals(40_000, conteo.value.totalCents)
+        assertEquals(150_000, conteo.value.totalCents, "tres «+» seguidos son tres")
     }
 
     /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */

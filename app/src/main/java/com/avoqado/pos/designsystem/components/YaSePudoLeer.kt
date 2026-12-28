@@ -15,6 +15,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -51,32 +52,41 @@ internal fun yaSePudoLeerTrasCambiar(pantalla: Any): Boolean {
     return yaSePudoLeer(pantalla) || cambios[0] == 0
 }
 
+private class Toque(val donde: Offset?, val soltado: Long)
+
 /**
- * El filtro del doble toque para una hoja que cambia por dentro: va en CADA pantalla suya, el mismo, porque recuerda dónde fue el último toque.
- * Mientras no [ya] (ver [yaSePudoLeerTrasCambiar]) se traga el toque que empieza, entero: contesta al soltar, y soltarlo tarde no lo salva.
- * Con [soloAhiMismo] nada más el que cae donde el anterior, que es el segundo de un doble toque; en otro lugar es de alguien que ya eligió.
+ * El filtro del doble toque para una hoja que cambia por dentro: va en CADA pantalla suya, el mismo, porque recuerda el último toque.
+ * Se traga un toque desde que empieza, entero: contesta al soltar, y soltarlo tarde no lo salva.
+ * - Con [soloAhiMismo], sólo el segundo del doble toque que ABRIÓ esta pantalla: donde aquél y recién soltado. Quien entró con el teclado, o ya
+ *   eligió otro lugar, no espera (Codex r6 #2, r8 #1).
+ * - Sin él, cualquiera mientras no [ya] (ver [yaSePudoLeerTrasCambiar]).
  */
 @Composable
 internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
+    val ultimo = remember { arrayOf(Toque(null, 0)) }
     val yaAhora by rememberUpdatedState(ya)
     val soloAhi by rememberUpdatedState(soloAhiMismo)
+    val elQueAbrio by rememberUpdatedState(remember(soloAhiMismo) { ultimo[0] })
     var aqui by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var ultimo by remember { mutableStateOf<Offset?>(null) }
     return Modifier
         .onGloballyPositioned { aqui = it }
         .onPreviewKeyEvent { !yaAhora && (it.key == Key.Enter || it.key == Key.NumPadEnter) } // el segundo Enter tampoco
         .pointerInput(Unit) {
+            fun esElSegundo(donde: Offset?, cuando: Long): Boolean {
+                val primero = elQueAbrio.donde
+                return donde != null && primero != null && cuando - elQueAbrio.soltado < DOBLE_TOQUE_MS && (donde - primero).getDistance() < AHI_MISMO.toPx()
+            }
             awaitPointerEventScope {
                 var tragar = false
+                var donde: Offset? = null
                 while (true) {
                     val evento = awaitPointerEvent(PointerEventPass.Initial)
                     if (evento.type == PointerEventType.Press) {
-                        val toque = aqui?.takeIf { it.isAttached }?.localToRoot(evento.changes.first().position)
-                        val antes = ultimo
-                        val ahiMismo = toque == null || antes == null || (toque - antes).getDistance() < AHI_MISMO.toPx()
-                        tragar = !yaAhora && (!soloAhi || ahiMismo)
-                        ultimo = toque
+                        val dedo = evento.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: evento.changes.first()
+                        donde = aqui?.takeIf { it.isAttached }?.localToRoot(dedo.position)
+                        tragar = if (soloAhi) esElSegundo(donde, dedo.uptimeMillis) else !yaAhora
                     }
+                    if (evento.type == PointerEventType.Release) ultimo[0] = Toque(donde, evento.changes.first().uptimeMillis)
                     if (tragar) evento.changes.forEach { it.consume() }
                     if (evento.changes.none { it.pressed }) tragar = false
                 }
