@@ -910,13 +910,15 @@ fun CheckoutScreen(
     // Teclas del POS de Windows (founder, 19-oct): F12 = el botón Cobrar (como Eleventa) y F3 = Buscar (la tecla de
     // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
     // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
+    // Sólo con «Cobrar» al frente (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
             cuentaDelAtajo == null,
     ) {
-        runPrimaryAction(closePhoneCart = true)
+        if (ciclo.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) runPrimaryAction(closePhoneCart = true)
     }
     AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
         // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).

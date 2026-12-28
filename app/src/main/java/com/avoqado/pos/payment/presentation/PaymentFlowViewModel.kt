@@ -3980,6 +3980,12 @@ class PaymentFlowViewModel @Inject constructor(
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
+            // hz:f240839f:D18: si la mesa se cerró mientras se leía, se dice; antes se quedaba en «Leyendo la cuenta…» hasta tocar la X.
+            fun sigue(): Boolean {
+                if (sigueLaAperturaMixta(apertura, generacion, contexto)) return true
+                if (tableSession.current() == null && _state.value === leyendo) _state.value = LeyendoLaCuenta(Paso.CERRADA)
+                return false
+            }
             suspend fun ofrecerReintentar() {
                 val espera = leyendo.paraReintentar()
                 _state.value = espera
@@ -3993,7 +3999,7 @@ class PaymentFlowViewModel @Inject constructor(
                 }
             }
             var cuenta = leerCuentaACobrar(apertura)
-            if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+            if (!sigue()) return@launch
             val aprobada = (aprobadaAntesDelGet ?: solicitudAprobadaDeLaCuenta(apertura))
                 ?.takeUnless { recuperarPreparacionDeMesa && it == preparacionDeMesa.value.intento?.llave }
             if (aprobada != null) {
@@ -4007,7 +4013,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                 val estadoDeLaSolicitud = if (contextoIncompatible) null
                 else terminalPaymentService.consultarEstado(aprobada, apertura.venueId).probe as? ChargeStatusProbe.Known
-                if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+                if (!sigue()) return@launch
                 val idDelPago = pagoVerificadoDeSolicitud(estadoDeLaSolicitud)
                 val ordenDelPago = estadoDeLaSolicitud?.orderId?.takeIf { it.isNotBlank() }
                 if (idDelPago == null || ordenDelPago != apertura.orderId) {
@@ -4019,7 +4025,7 @@ class PaymentFlowViewModel @Inject constructor(
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true) {
                     cuenta = leerCuentaACobrar(apertura)
-                    if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+                    if (!sigue()) return@launch
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
                     solicitudAprobadaDeLaCuenta(apertura)?.let { it != aprobada } == true
@@ -4035,7 +4041,7 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
-            if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+            if (!sigue()) return@launch
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch

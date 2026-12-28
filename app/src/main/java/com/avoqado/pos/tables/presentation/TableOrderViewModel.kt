@@ -4958,7 +4958,7 @@ class TableOrderViewModel @Inject constructor(
         val aviso = if (enLinea) avisoDeColasDeLaMesa(vId, session, trabajo, cobrosEnCola?.first) else null
         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId || tableSession.current() != session ||
             generacion != epoch || checkLoadGeneration != read || hayConexionParaPagar != enLinea) {
-            showBlockedReason(CUENTA_SE_ACTUALIZA)
+            showBlockedReason(if (tableSession.current() == null) CUENTA_CERRADA else CUENTA_SE_ACTUALIZA)
             return false
         }
         if (enLinea) {
@@ -4997,7 +4997,7 @@ class TableOrderViewModel @Inject constructor(
         if (motivo != null) {
             val leido = if (!session.isProvisional && trabajo != null && !hayMutacionEnVuelo && vId != null) leerSaldoSinRed(vId, session) else null
             val saldo = leido?.saldo
-            // La decisión pegada a la acción: de aquí a `tableSession.start(PAYING)` ya no hay suspensión.
+            // La decisión pegada a la acción: de aquí a `ponerACobrar` ya no hay suspensión.
             val vigente = tableSession.contextoActual() == contextoDeSesion && venueId == vId && tableSession.current() == session &&
                 generacion == epoch && checkLoadGeneration == read && !hayMutacionEnVuelo
             if (leido != null && vigente) saldoSinRedDelServidor = leido
@@ -5042,7 +5042,7 @@ class TableOrderViewModel @Inject constructor(
             return false
         }
         // Codex b2a-r3 #1: la decisión pegada a la acción. Si el acuse de la apertura la promovió en disco durante `leerTrabajo`, ya
-        // es B2b. De aquí a `tableSession.start(PAYING)` no hay suspensión.
+        // es B2b. De aquí a `ponerACobrar` no hay suspensión.
         if (deDisco != null && (vId == null || !sinPromoverEnDisco(vId, session))) {
             showBlockedReason(SALDO_NO_RECUPERADO)
             return false
@@ -5069,6 +5069,14 @@ class TableOrderViewModel @Inject constructor(
         // H71: de dónde salió [sinRed] (se guardó arriba, sin suspensión en medio).
         val porSeparacion = sinRed != null && saldoSinRedDelServidor?.porSeparacion == true
 
+        // 🔴 DINERO (hz:f240839f:D18): su efectivo puede subir y cerrarla en otro hilo desde que se revisó arriba. Se compara al escribir:
+        // `start` a secas revivía la cuenta cerrada y el cobro abría.
+        fun ponerACobrar(cobrando: TableSession.Active): Boolean {
+            if (vId != null && tableSession.startIfCurrent(cobrando, session, vId, contextoDeSesion, tableSession.entradasActuales())) return true
+            showBlockedReason(if (tableSession.current() == null) CUENTA_CERRADA else CUENTA_SE_ACTUALIZA)
+            return false
+        }
+
         if (totalCents <= 0) {
             val articulos = (checkDeLaSesion?.items?.sumOf { it.quantity } ?: 0) +
                 _queued.value.sumOf { it.item.quantity }
@@ -5089,18 +5097,16 @@ class TableOrderViewModel @Inject constructor(
                     // cobra, y cobrar $0 es justo lo que la cierra. Anularla no
                     // es equivalente: el producto salió del almacén y la
                     // cortesía tiene que quedar registrada como venta en $0.
-                    tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = 0, serviceChargeCents = 0,
+                    return ponerACobrar(session.copy(mode = TableSession.Mode.PAYING, totalCents = 0, serviceChargeCents = 0,
                         meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
-                    return true
                 }
             }
             return false
         }
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
-        tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
+        return ponerACobrar(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
             meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista, cobroPorSeparacion = porSeparacion))
-        return true
     }
 
     /** Leaves the screen back to the floor plan. Pending lines die with it —
