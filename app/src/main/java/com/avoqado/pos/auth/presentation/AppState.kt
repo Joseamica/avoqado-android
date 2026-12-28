@@ -864,10 +864,14 @@ class AppState @Inject constructor(
             }
             val loQueQueda = textoDeLoQueQuedaDeOtrasSucursales(deOtras, secureStorage.venuesList.associate { it.id to it.name })
 
-            // Spec §5: lo PROPIO se intenta subir antes de soltar el token (que el servidor usa como
-            // autor), con un plazo corto. Sin red no retiene el cierre: se queda, con su dueño.
+            // Spec §5: la merma se intenta subir antes de soltar las sesiones (el servidor toma de ahí a su autor), con un plazo corto. Sin
+            // red no retiene el cierre: se queda, con su dueño.
+            // hz:45c542ef:D4: también la de quienes salieron. A quien todavía le falte la suya no se le cierra su sesión guardada: su merma
+            // sale sola en cuanto alguien vuelva a entrar en esta caja. Lo demás ya no puede faltarles: frena el cierre arriba.
+            var sinNadaPorSubir = secureStorage.sesionesGuardadas.map { it.staffId }
             if (::wasteSyncCoordinator.isInitialized) {
-                wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
+                kotlinx.coroutines.withTimeoutOrNull(com.avoqado.pos.inventory.waste.data.PLAZO_AL_CERRAR_SESION) { wasteSyncCoordinator.drenarAhora() }
+                sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
@@ -888,12 +892,12 @@ class AppState @Inject constructor(
             // espera, y el borrado igual sólo sale si la sesión sigue siendo la que se cerraba.
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
             // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
-            // hz:45c542ef:D4: y las de quienes salieron y la caja todavía guardaba: aquí ya no les falta nada por subir.
-            val llaves = listOf(secureStorage.refreshToken) + secureStorage.sesionesGuardadas.map { it.refresh }
+            val suya = secureStorage.refreshToken
             carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
             PaymentOverlayState.avisoSiSeCierraLaSesion = null
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
+                val llaves = listOf(suya) + sinNadaPorSubir.map { secureStorage.soltarGuardada(it) }
                 launch { llaves.forEach { authRepository.avisarCierreAlServidor(it) } }
             }
             _isLoggedIn.value = false

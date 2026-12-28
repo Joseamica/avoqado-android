@@ -519,11 +519,14 @@ class AuthRepository @Inject constructor(
         if (!response.success || response.accessToken == null || user == null || venue == null) {
             return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
         }
+        val esLaMisma = user.id == secureStorage.userId
+        // hz:45c542ef:D4: el SERVIDOR que sabe conservar siempre manda la credencial. Si regresaron el anterior, cerraría la sesión de quien sale
+        // en cuanto se use la nueva: no se usa (avisarle que se cierre ya sería usarla) y espera a que suba lo suyo, como antes de D4.
+        if (conservar && !esLaMisma && response.credencialDeRelevo == null) return SwitchUserResult.Error(HAY_SIN_ENVIAR)
         val verificador = verificadorDeQuienEntra(derivado, user.id, venue.id, response.accessToken, response.pinVersion)
 
         // hz:45c542ef:D4: la sesión que esta persona ya tenía en la caja (guardada, o la de la pantalla si puso su propio PIN) la reemplaza la
         // nueva: se cierra también en el SERVIDOR, que no lo sabe.
-        val esLaMisma = user.id == secureStorage.userId
         val anterior = if (esLaMisma) secureStorage.refreshToken.takeIf { conservar } else secureStorage.sesionesGuardadas.firstOrNull { it.staffId == user.id }?.refresh
         fun cerrarLaAnterior() { anterior?.let { alcanceDeLaRed.launch { avisarCierreAlServidor(it) } } }
         if (conservar && !esLaMisma) {
@@ -961,6 +964,7 @@ class AuthRepository @Inject constructor(
         const val ESPERA_CON_LA_VENTANA_MS = 5_000L
 
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
+        const val HAY_SIN_ENVIAR = "Hay operaciones sin enviar. Espera a que se sincronicen antes de cambiar de usuario."
         /** hz:45c542ef:D4: el aparato no pudo guardar a quien entra; sigue quien estaba. */
         const val NO_SE_PUDO_CAMBIAR = "No se pudo cambiar de usuario en este aparato. Inténtalo de nuevo."
 

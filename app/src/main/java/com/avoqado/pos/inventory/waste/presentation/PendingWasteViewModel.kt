@@ -46,8 +46,11 @@ fun mermasVisibles(filas: List<PendingWasteEntity>, yo: String?, todas: Boolean)
 fun porSubir(filas: List<PendingWasteEntity>): Int =
     filas.count { it.estado != EstadoMerma.VOIDED && it.estado != EstadoMerma.APPLIED }
 
-/** Por qué una fila sigue en la cola. 🔴 Una fila en revisión dice QUÉ hacer: nunca un código crudo. */
-fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_SIEMPRE): String = when (fila.estado) {
+/**
+ * Por qué una fila sigue en la cola. 🔴 Una fila en revisión dice QUÉ hacer: nunca un código crudo. [conSesion]: quien la capturó tiene su
+ * sesión en esta caja (en la pantalla o guardada); sin ella la fila no sale sola.
+ */
+fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_SIEMPRE, conSesion: Boolean = true): String = when (fila.estado) {
     EstadoMerma.SENDING -> TextosMerma.SUBIENDO
     EstadoMerma.PLAN_BLOCKED -> TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, plan)
     EstadoMerma.VOIDED -> TextosMerma.ESTADO_DESCARTADA
@@ -62,7 +65,11 @@ fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_
         "AUTORIZACION_NO_SIRVE" -> TextosMerma.REVISION_AUTORIZACION
         else -> TextosMerma.REVISION_OTRA
     }
-    else -> if (fila.intentos > 0) TextosMerma.SE_REINTENTARA else TextosMerma.EN_ESPERA
+    else -> when {
+        !conSesion -> TextosMerma.ESPERA_A_QUIEN_LA_CAPTURO
+        fila.intentos > 0 -> TextosMerma.SE_REINTENTARA
+        else -> TextosMerma.EN_ESPERA
+    }
 }
 
 /** Lo que se le dice al cajero después de intentar descartar. */
@@ -127,7 +134,7 @@ class PendingWasteViewModel @Inject constructor(
                 articulo = fila.itemName,
                 cantidad = "${fila.quantity} ${etiquetaDeUnidad(fila.unit)}",
                 motivo = WasteReason.porCodigo(fila.reasonCode)?.etiqueta ?: fila.reasonCode,
-                explicacion = explicacionDeFila(fila, planQueTraeLaMerma(PlanManager(secureStorage))),
+                explicacion = explicacionDeFila(fila, planQueTraeLaMerma(PlanManager(secureStorage)), secureStorage.tieneSesion(fila.staffId)),
                 propia = fila.staffId == yo,
                 // La que va en camino no se toca; lo cerrado ya no tiene nada que descartar.
                 sePuedeDescartar = fila.estado != EstadoMerma.SENDING && porSubir(listOf(fila)) == 1,

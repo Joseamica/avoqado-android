@@ -1264,14 +1264,18 @@ class SecureStorage @Inject constructor(
         return true
     }
 
-    /** El SERVIDOR abrió la sesión de [credencial]: se guarda donde esté quien entró con ella. `false` = ya no está en esta caja. */
+    /**
+     * El SERVIDOR abrió la sesión de [credencial]: se guarda donde esté quien entró con ella. `false` = ya no está en esta caja, o el disco no
+     * la aceptó: sigue por abrir y la próxima petición lo vuelve a intentar.
+     */
     @Synchronized
     fun abrirSiSigue(credencial: String, accessToken: String, refreshToken: String): Boolean {
         if (porAbrir()?.credencial != credencial) {
-            return cambiarGuardada({ it.porAbrir?.credencial == credencial }) { it.copy(access = accessToken, refresh = refreshToken, porAbrir = null) }
+            return cambiarGuardada({ it.porAbrir?.credencial == credencial }, ::escribirOTodoIgual) {
+                it.copy(access = accessToken, refresh = refreshToken, porAbrir = null)
+            }
         }
-        prefs.edit().putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).remove(KEY_POR_ABRIR).apply()
-        return true
+        return escribirOTodoIgual { it.putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).remove(KEY_POR_ABRIR) }
     }
 
     /** El SERVIDOR ya no acepta [credencial] (cambió su PIN o ya no trabaja aquí): se cierra la de la pantalla o se quita la guardada. */
@@ -1281,23 +1285,30 @@ class SecureStorage @Inject constructor(
 
     /**
      * Suelta la guardada de [staffId], que ya no tiene nada por subir. Devuelve su llave de renovación, para cerrarla también en el SERVIDOR;
-     * `null` si nunca se abrió, si no había o si es la única con que se puede abrir la de alguien más (se suelta después).
+     * `null` si nunca se abrió, si no había, si es la única con que se puede abrir la de alguien más o si el disco no lo aceptó (se suelta
+     * después).
      */
     @Synchronized
     fun soltarGuardada(staffId: String): String? {
         val suya = sesionesGuardadas.firstOrNull { it.staffId == staffId } ?: return null
         val otras = sesionesGuardadas - suya + listOfNotNull(deLaPantalla())
         if (suya.refresh != null && otras.any { it.porAbrir != null } && otras.none { it.refresh != null }) return null
-        cambiarGuardada({ it.staffId == staffId }) { null }
+        if (!cambiarGuardada({ it.staffId == staffId }, ::escribirOTodoIgual) { null }) return null
         return suya.refresh
     }
 
-    /** Cambia la guardada que cumple [cual], o la quita si [cambio] da `null`. `false` = no hay ninguna. */
-    private fun cambiarGuardada(cual: (SesionGuardada) -> Boolean, cambio: (SesionGuardada) -> SesionGuardada?): Boolean {
+    /**
+     * Cambia la guardada que cumple [cual], o la quita si [cambio] da `null`. `false` = no hay ninguna, o [escribir] no pudo. Sin [escribir] la
+     * memoria manda aunque el disco falle: una llave que el SERVIDOR ya renovó no se regresa a la anterior, que ya no sirve.
+     */
+    private fun cambiarGuardada(
+        cual: (SesionGuardada) -> Boolean,
+        escribir: ((SharedPreferences.Editor) -> Unit) -> Boolean = { cambios -> prefs.edit().also(cambios).apply(); true },
+        cambio: (SesionGuardada) -> SesionGuardada?,
+    ): Boolean {
         val guardadas = sesionesGuardadas
         if (guardadas.none(cual)) return false
-        prefs.edit().conLasGuardadas(guardadas.mapNotNull { if (cual(it)) cambio(it) else it }).apply()
-        return true
+        return escribir { it.conLasGuardadas(guardadas.mapNotNull { g -> if (cual(g)) cambio(g) else g }) }
     }
 
     /** Un `commit` de [cambios]; si el disco no lo acepta, la memoria vuelve a como estaba (en ANDROID ya había cambiado). */

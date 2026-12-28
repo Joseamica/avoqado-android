@@ -227,8 +227,9 @@ class PendingGrantQueue @Inject constructor(
      */
     fun bloqueantes(venueId: String?): Int = filas.value.count { it.venueId == venueId && it.esperaASuSucursal }
 
-    /** hz:45c542ef:D4: ¿todavía va a entregarse solo algún paquete que vendió [staffId]? */
-    fun faltaSubirDe(staffId: String): Boolean = filas.value.any { it.vendedorId == staffId && it.estado == PendingGrant.Estado.POR_ENTREGAR }
+    /** hz:45c542ef:D4: ¿todavía puede entregarse solo algún paquete que vendió [staffId]? También uno cuyo cobro aún no se confirma. */
+    fun faltaSubirDe(staffId: String): Boolean =
+        filas.value.any { it.vendedorId == staffId && it.esperaASuSucursal && it.estado != PendingGrant.Estado.RECHAZADA }
 
     // MARK: - El almacén
 

@@ -3,6 +3,7 @@ package com.avoqado.pos.auth.data
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.bloqueo.ParaElRelevo
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
@@ -12,7 +13,10 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.customers.data.IntentoDeCobro
+import com.avoqado.pos.customers.data.LineaDePaquete
 import com.avoqado.pos.customers.data.PendingGrantQueue
+import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.inventory.waste.ColaDeMermaSobreSqlite
 import com.avoqado.pos.inventory.waste.data.WasteCatalogItem
 import com.avoqado.pos.inventory.waste.data.WasteRepository
@@ -26,6 +30,8 @@ import com.avoqado.pos.payment.data.TerminalPaymentResult
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
+import com.avoqado.pos.settings.paraElRelevo
+import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -149,6 +155,28 @@ class LoDeCadaQuienSubeConSuSesionTest : CajaConVariasSesiones() {
         assertFalse(paquetes.faltaSubirDe("staff-ana"))
         assertEquals(listOf("sell ana"), servidor.atendidas.map { it.substringAfterLast("/") })
         assertTrue(paquetes.filas.value.isEmpty())
+    }
+
+    /** La app murió entre cobrar y confirmar: el cobro de Ana ya subió, pero su paquete todavía espera saberlo para entregarse solo. */
+    @Test fun `P1 los paquetes - uno cuyo cobro aun no se confirma tambien le falta a Ana, y conserva su sesion`() = runTest {
+        val prefs = PrefsEnMemoria()
+        fun cola() = PendingGrantQueue(
+            prefs.context, ArticlesRepository(almacen, cliente, mockk(relaxed = true)), almacen, mockk(relaxed = true), mockk(relaxed = true), conRed,
+        )
+        val paquetes = cola()
+        val sinNada = mockk<PaymentSyncService> { coEvery { sinEnviarParaElRelevo() } returns 0; coEvery { enCaminoParaElRelevo() } returns 0 }
+        val mesas = mockk<SyncOutbox> { coEvery { sinEnviarCount(any()) } returns 0; coEvery { enCaminoCount(any()) } returns 0 }
+        val merma = mockk<WasteSyncCoordinator> { coEvery { faltaSubirDe(any()) } returns false }
+        val memoria = MemoriaDelChecador(AlmacenEnMemoria()).apply { recordarAcceso("v1", "2468", persona("beto"), "sv-beto:1", "credencial-beto", epoca()) }
+        suspend fun relevo() = paraElRelevo(sinNada, mesas, almacen, null, merma, memoria, paquetes)
+        assertEquals("No dejó nada", ParaElRelevo(), relevo())
+
+        val linea = LineaDePaquete("linea-1", "pack-1", "10 clases", 50_000, "firma-1")
+        assertTrue(paquetes.armar("venta-1", listOf(linea), "cli-1", "Lupita"))
+        assertFalse("Todavía no se intenta cobrar", paquetes.faltaSubirDe("staff-ana"))
+        assertTrue(paquetes.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.EFECTIVO, "cobro-1")))
+        assertTrue("Al reabrir la app también", cola().faltaSubirDe("staff-ana"))
+        assertEquals("Es lo único que dejó y conserva su sesión", ParaElRelevo(conservar = true), relevo())
     }
 
     @Test fun `los cobros en efectivo - cada uno con la sesion de quien lo cobro, aunque la venta sea de otra mesera`() = runTest {

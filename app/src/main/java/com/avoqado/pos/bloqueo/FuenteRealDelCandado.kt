@@ -48,6 +48,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val cobrosEnMaquinaDao: CobroEnMaquinaDao,
     private val conexion: ConnectivityMonitor,
     private val memoria: MemoriaDelChecador? = null,
+    private val paquetes: com.avoqado.pos.customers.data.PendingGrantQueue? = null,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -86,7 +87,8 @@ class FuenteRealDelCandado @Inject constructor(
      */
     private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
-    override suspend fun paraElRelevo(): ParaElRelevo = paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria)
+    override suspend fun paraElRelevo(): ParaElRelevo =
+        paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, paquetes)
 
     override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 

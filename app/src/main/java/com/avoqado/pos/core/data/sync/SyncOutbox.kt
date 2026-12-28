@@ -748,7 +748,8 @@ class SyncOutbox @Inject constructor(
                     // hz:45c542ef:D4: cada lote es de una sola persona y sale con SU sesión, si la conserva en esta caja; el tramo de la que
                     // sigue sale en la próxima vuelta, en su mismo orden.
                     val suSello = secureStorage.selloDe(enOrden.first().staffId, sello)
-                    val leidos = enOrden.takeWhile { secureStorage.selloDe(it.staffId, sello) == suSello }
+                    // La primera va siempre: si su sesión se cierra entre una pregunta y otra, el envío se detiene solo y se reintenta.
+                    val leidos = enOrden.take(1) + enOrden.drop(1).takeWhile { secureStorage.selloDe(it.staffId, sello) == suSello }
                     if (leidos.first().q15Reason != null) {
                         // Soltada (19-oct): vuelve a pasar por la admisión de precio UNA vez por ciclo; nunca un bucle caliente.
                         if (recuperarRetenidoQ16(leidos.first(), venueId, contextoDeSesion, suSello) && soltadasEnEsteCiclo.add(leidos.first().id)) continue

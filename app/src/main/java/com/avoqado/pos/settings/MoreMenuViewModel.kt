@@ -425,7 +425,8 @@ class MoreMenuViewModel @Inject constructor(
      * «Primera vez», lo tecleado va sin ella y se guarda si quien entró es la persona del dedo. El freno de arriba es el mismo.
      */
     suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
-        val relevo = paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria)
+        val relevo =
+            paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, pendingGrantQueue)
         val blocking = relevo.frenan
         if (blocking > 0) {
             return SwitchUserResult.Error(
@@ -476,11 +477,12 @@ internal suspend fun paraElRelevo(
     cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
     merma: com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator,
     memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador?,
+    paquetes: com.avoqado.pos.customers.data.PendingGrantQueue?,
 ): ParaElRelevo {
     val venueId = almacen.venueId
     val vales = almacen.areaTicketRecoveryCount(venueId)
     val porSubir = pagos.sinEnviarParaElRelevo() + (venueId?.let { cola.sinEnviarCount(it) } ?: 0) + (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
-    val algoSuyo = porSubir > 0 || almacen.userId?.let { merma.faltaSubirDe(it) } == true
+    val algoSuyo = porSubir > 0 || almacen.userId?.let { merma.faltaSubirDe(it) || paquetes?.faltaSubirDe(it) == true } == true
     val puedeConservar = algoSuyo && venueId != null && !almacen.sucursalPorLigar() &&
         withContext(Dispatchers.IO) { memoria?.accesos(venueId)?.isNotEmpty() } == true
     if (!puedeConservar) return ParaElRelevo(frenan = vales + porSubir)

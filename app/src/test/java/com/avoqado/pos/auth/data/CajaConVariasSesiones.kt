@@ -44,6 +44,8 @@ abstract class CajaConVariasSesiones {
     protected lateinit var valores: MutableMap<String, String?>
     protected lateinit var cliente: OkHttpClient
     protected var fallaElDisco = false
+    /** El disco de una PC con WINDOWS: si falla, la memoria no cambia. En ANDROID sí. */
+    protected var enWindows = false
     protected var hora = 0L
     protected var hayRed = true
 
@@ -69,6 +71,17 @@ abstract class CajaConVariasSesiones {
         val pines = Collections.synchronizedMap(mutableMapOf("1234" to "ana", "2468" to "beto", "1357" to "carla"))
         /** De quién eran las sesiones que la caja mandó cerrar. */
         val cierres: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        /** El de antes de D4: acepta el PIN sin dar credencial ni conservar, y cierra a quien sale en cuanto se usa la sesión nueva. */
+        var deAntes = false
+        private val salenAlUsarse = mutableMapOf<String, String>()
+
+        /** La llave de [quien] llegó, también para cerrarse: es su primer uso. */
+        private fun seUso(quien: String?) { if (quien != null) salenAlUsarse.remove(quien)?.let { cerrarLaDe(it) } }
+
+        private fun cerrarLaDe(quien: String) {
+            deQuienEsElAccess.values.removeAll { it == quien }
+            deQuienEsElRefresh.values.removeAll { it == quien }
+        }
 
         @Synchronized fun abrir(quien: String): Pair<String, String> {
             val n = ++vueltas
@@ -84,6 +97,7 @@ abstract class CajaConVariasSesiones {
         @Synchronized fun contestar(ruta: String, llave: String?, cuerpo: String): MockResponse {
             if (caido && "/auth/" in ruta) return MockResponse().setResponseCode(503)
             val quien = llave?.let(deQuienEsElAccess::get)?.takeIf { it !in cerradas }
+            seUso(quien)
             return when {
                 ruta.endsWith("/auth/refresh") -> {
                     val refresh = Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1]
@@ -94,7 +108,7 @@ abstract class CajaConVariasSesiones {
                     else abrir(de).let { (a, r) -> MockResponse().setBody("""{"accessToken":"$a","refreshToken":"$r"}""") }
                 }
                 ruta.endsWith("/auth/logout") -> {
-                    deQuienEsElRefresh.remove(Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1])?.let { cierres += it }
+                    deQuienEsElRefresh.remove(Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1])?.let { seUso(it); cierres += it }
                     MockResponse().setBody("{}")
                 }
                 quien == null -> no(401, """{"error":"Unauthorized","message":"Token has expired"}""")
@@ -114,12 +128,9 @@ abstract class CajaConVariasSesiones {
             val candado = ruta.endsWith("/auth/screen-unlock")
             val entra = pines[Regex(""""pin":"([^"]+)"""").find(cuerpo)!!.groupValues[1]]
                 ?: return if (candado) no(422, """{"message":"PIN incorrecto"}""") else no(401, """{"message":"PIN incorrecto"}""")
-            val comun = """"pinVersion":"sv-$entra:1","credencialDeRelevo":"credencial-$entra""""
+            val comun = """"pinVersion":"sv-$entra:1"""" + if (deAntes) "" else ""","credencialDeRelevo":"credencial-$entra""""
             if (candado && entra == sale) return MockResponse().setBody("""{"result":"UNLOCKED",$comun}""")
-            if ("\"conservar\":true" !in cuerpo) {
-                deQuienEsElAccess.values.removeAll { it == sale }
-                deQuienEsElRefresh.values.removeAll { it == sale }
-            }
+            if (deAntes) salenAlUsarse[entra] = sale else if ("\"conservar\":true" !in cuerpo) cerrarLaDe(sale)
             val (a, r) = abrir(entra)
             val user = NetworkModule.provideJson().encodeToString(UserData.serializer(), persona(entra))
             return MockResponse().setBody("""{"result":"SWITCHED","success":true,"accessToken":"$a","refreshToken":"$r","user":$user,$comun}""")
@@ -145,7 +156,7 @@ abstract class CajaConVariasSesiones {
             }
         }
         server.start()
-        val (s, v) = VerificadorDePinTest.AlmacenDePrueba.nuevo(fallaElCommit = { fallaElDisco }, comoAndroid = true)
+        val (s, v) = VerificadorDePinTest.AlmacenDePrueba.nuevo(fallaElCommit = { fallaElDisco }, comoAndroid = true, applyTambienFalla = { enWindows })
         almacen = s
         valores = v
         val (access, refresh) = servidor.abrir("ana")

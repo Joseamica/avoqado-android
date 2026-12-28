@@ -238,6 +238,24 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(200, pedir("/ana-1"))
     }
 
+    @Test fun `P1 el disco no acepta la sesion que abrio el SERVIDOR - Beto sigue adentro y se vuelve a abrir`() {
+        for (pc in listOf(false, true)) {
+            enWindows = pc
+            val quien = if (pc) "carla" else "beto"
+            val sello = entraSinRed(quien)
+            val abriendo = retener(abrirOtra)
+            val peticion = pedirAparte("/$quien-1")
+            esperar(abriendo)
+            fallaElDisco = true
+            soltar(abrirOtra)
+            assertEquals(401, peticion.codigo())
+            assertEquals("Nadie salió (WINDOWS: $pc)", sello, almacen.generacion)
+            assertEquals("staff-$quien", almacen.userId)
+            fallaElDisco = false
+            assertEquals(200, pedir("/$quien-1"))
+        }
+    }
+
     @Test fun `Ana Beto Ana - Ana vuelve a SU sesion sin abrir otra`() {
         val deAna = almacen.accessToken
         val beto = entraSinRed("beto")
@@ -310,6 +328,18 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals("La llave con que se avisa al SERVIDOR", refreshDeAna, almacen.soltarGuardada("staff-ana"))
         assertTrue(almacen.sesionesGuardadas.isEmpty())
         assertThrows(SesionCambiada::class.java) { pedir("/ana-cobro", ana) }
+    }
+
+    @Test fun `P1 soltar - si el disco no lo acepta no se cierra en el SERVIDOR y se suelta despues`() {
+        val refreshDeAna = almacen.refreshToken
+        entraSinRed("beto")
+        almacen.abrirSiSigue("credencial-beto", "access-beto", "refresh-beto")
+        fallaElDisco = true
+        assertNull(almacen.soltarGuardada("staff-ana"))
+        assertEquals(listOf("staff-ana"), almacen.sesionesGuardadas.map { it.staffId })
+        fallaElDisco = false
+        assertEquals(refreshDeAna, almacen.soltarGuardada("staff-ana"))
+        assertTrue(almacen.sesionesGuardadas.isEmpty())
     }
 
     @Test fun `soltar - la que nunca abrio sesion solo se quita`() {

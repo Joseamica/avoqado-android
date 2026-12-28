@@ -410,6 +410,24 @@ class SyncOutboxCajonPrimeroTest {
         outbox.stop()
     }
 
+    /** Otra cola recibe el rechazo de la sesión de Beto justo mientras se arma el lote: antes el lote quedaba vacío y tronaba la corrida. */
+    @Test
+    fun `D4 la sesion de su autor se cierra mientras se arma el lote - lo suyo sale igual y nada truena`() = runTest {
+        coEvery { cajon.sincronizarCajonPrimero() } returns true
+        every { cajon.cajasQueEsperanSuApertura() } returns emptySet()
+        every { secureStorage.selloDe("staff-beto", any()) } returnsMany listOf(9L, 8L)
+        every { secureStorage.generacion } returns 8L
+        val outbox = outbox(emptyList())
+        outbox.start(VENUE)
+        coVerify(timeout = 5_000) { dao.pendingFifo(VENUE, any()) }
+        pendientes += listOf(1, 2).map { intent("i$it", it.toLong(), "ADD_ITEMS", "mesa").copy(staffId = "staff-beto") }
+
+        assertEquals(2, outbox.replayNow(VENUE))
+
+        assertEquals(listOf(listOf("i1"), listOf("i2")), pedidos.map { p -> p.intents.map { it.id } })
+        outbox.stop()
+    }
+
     /** D80: el replay propio del outbox (reloj, reconexión) sella con la sesión con que EMPEZÓ, aunque entre otra a media corrida. */
     @Test
     fun `D80 fuera de una pasada el outbox sella con la sesion con que empezo`() = runTest {

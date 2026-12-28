@@ -238,11 +238,13 @@ class VerificadorDePinTest {
         /**
          * [escrituras]: cada escritura que llegaría al disco, en orden (un corte de corriente deja cualquiera de ellas). [fallaElCommit]: el
          * disco no aceptó un `commit` (devuelve false). [comoAndroid]: ahí la memoria ya cambió aunque el disco falle; en WINDOWS no cambia nada.
+         * [applyTambienFalla]: con el disco lleno tampoco un `apply` cambia la memoria (`PreferenciasEnArchivo`, en WINDOWS).
          */
         fun nuevo(
             escrituras: MutableList<Map<String, String?>>? = null,
             fallaElCommit: () -> Boolean = { false },
             comoAndroid: Boolean = false,
+            applyTambienFalla: () -> Boolean = { false },
         ): Pair<SecureStorage, MutableMap<String, String?>> {
             val values = mutableMapOf<String, String?>()
             fun preferencias(): SharedPreferences {
@@ -258,12 +260,14 @@ class VerificadorDePinTest {
                     every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
                     every { editor.commit() } answers {
                         val guardo = !fallaElCommit()
-                        if (guardo || comoAndroid) { values.putAll(cambios); values.entries.removeIf { it.value == null } }
+                        if (guardo || (comoAndroid && !applyTambienFalla())) { values.putAll(cambios); values.entries.removeIf { it.value == null } }
                         if (guardo) escrituras?.add(values.toMap())
                         guardo
                     }
                     every { editor.apply() } answers {
-                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
+                        if (!(applyTambienFalla() && fallaElCommit())) {
+                            values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
+                        }
                     }
                     editor
                 }

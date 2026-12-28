@@ -166,6 +166,18 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(200, pedir("/ana-cobro"))
     }
 
+    @Test fun `P1 regresaron el SERVIDOR al de antes - nadie entra encima de lo que Ana tiene por subir, y su sesion sigue viva`() = runBlocking {
+        yaEntraronBetoYAna()
+        hayRed = true
+        servidor.deAntes = true
+        assertEquals(AuthRepository.HAY_SIN_ENVIAR, error(repo.switchUser("2468", conservar = true)))
+        assertEquals(RespuestaDelServidor.Mensaje(AuthRepository.HAY_SIN_ENVIAR), repo.destaparPantalla("2468", puedeRelevo = true, conservar = true))
+        assertEquals("staff-ana", almacen.userId)
+        assertEquals("Lo de Ana todavía puede subir", 200, pedir("/ana-cobro"))
+        assertTrue("Sin nada por subir, entra como siempre", repo.switchUser("2468") is SwitchUserResult.Success)
+        assertEquals(200, pedir("/beto-cobro"))
+    }
+
     // MARK: - El candado de la pantalla
 
     @Test fun `sin internet destapa quien esta y entra quien la caja conoce`() = runBlocking {
