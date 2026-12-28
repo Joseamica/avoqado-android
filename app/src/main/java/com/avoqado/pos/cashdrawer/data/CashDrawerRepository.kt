@@ -1715,6 +1715,7 @@ class CashDrawerRepository @Inject constructor(
             val candidatas = cajasQuePudoCerrarOtroAparato(cajaPedida)
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
+            _respuestasDeLaCaja.update { it + 1 }
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
@@ -1729,9 +1730,17 @@ class CashDrawerRepository @Inject constructor(
             Log.e(TAG, "❌ Sync from API error: ${e.message}")
             false
         } finally {
+            _respuestasDeLaCaja.update { it + 1 }
             avisarCambio()
         }
     }
+
+    /**
+     * hz:ddb06eb6:D3: cambia cuando ya se supo de la caja abierta (o no se pudo), antes de pedir el historial, y también al terminar.
+     * Con ella Más › Caja deja de decir «Cargando la caja…» sin esperar al historial.
+     */
+    private val _respuestasDeLaCaja = MutableStateFlow(0)
+    val respuestasDeLaCaja: StateFlow<Int> = _respuestasDeLaCaja.asStateFlow()
 
     /** `internal` para que una prueba meta la consulta de `/current` justo entre encolar el cierre y cerrarlo aquí (Codex llave r4 #1). */
     internal suspend fun syncCurrentSession(caja: String? = cajaActual()): CajaDelServidor = pedirCajaAbiertaAlServidor(caja = caja)

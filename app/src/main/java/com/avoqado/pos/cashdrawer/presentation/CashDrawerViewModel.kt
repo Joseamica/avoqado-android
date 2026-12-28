@@ -39,9 +39,11 @@ import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
@@ -98,6 +100,9 @@ enum class CashDrawerSection(val label: String) {
 
 private const val CADA_CUANTO_SE_PONE_AL_DIA_MS = 30_000L
 
+/** Lo más que «Cargando la caja…» espera al SERVIDOR cuando el aparato no tiene ninguna caja guardada (hz:ddb06eb6:D3). */
+internal const val TOPE_PREGUNTANDO_POR_LA_CAJA_MS = 5_000L
+
 @HiltViewModel
 class CashDrawerViewModel @Inject constructor(
     private val repository: CashDrawerRepository,
@@ -140,6 +145,13 @@ class CashDrawerViewModel @Inject constructor(
     /** Ya se leyó lo guardado en el aparato: antes no se sabe si hay caja ni cuánto debe haber, y la pantalla no lo afirma. */
     private val _cajaLeida = MutableStateFlow(false)
     val cajaLeida: StateFlow<Boolean> = _cajaLeida.asStateFlow()
+
+    /**
+     * hz:ddb06eb6:D3: se le está preguntando al SERVIDOR al entrar. Sin caja guardada, la pantalla dice «Cargando la caja…» y no «No hay
+     * caja abierta»: pudo abrirla otro aparato. Con tope: nadie se queda sin poder abrir porque el SERVIDOR no conteste.
+     */
+    private val _preguntandoPorLaCaja = MutableStateFlow(false)
+    val preguntandoPorLaCaja: StateFlow<Boolean> = _preguntandoPorLaCaja.asStateFlow()
 
     /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
     private val _abriendoCaja = MutableStateFlow(false)
@@ -491,6 +503,7 @@ class CashDrawerViewModel @Inject constructor(
         // El aviso de un retiro es de la visita en que se hizo: este ViewModel vive días, y volver a Caja horas después con el
         // mismo «El retiro quedó registrado…» hacía creer que se había registrado otro (hz:45c542ef:D5).
         _avisoDelRetiro.value = null
+        if (conectividad.isOnline() && !aparatoEnNinguna) viewModelScope.launch { esperarLaRespuestaDeLaCaja() }
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
@@ -499,6 +512,21 @@ class CashDrawerViewModel @Inject constructor(
             // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
             mostrarElSiguienteAvisoDeCajaYaCerrada()
             loadCurrentSession()
+        }
+    }
+
+    private suspend fun esperarLaRespuestaDeLaCaja() {
+        val antes = repository.respuestasDeLaCaja.value
+        _preguntandoPorLaCaja.value = true
+        try {
+            // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
+            withContext(Dispatchers.Default) {
+                withTimeoutOrNull(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) { repository.respuestasDeLaCaja.first { it != antes } }
+            }
+            // Se pinta antes de quitar «Cargando…», o saldría «No hay caja abierta» entre las dos.
+            if (_currentSession.value == null) releerSinTronar()
+        } finally {
+            _preguntandoPorLaCaja.value = false
         }
     }
 

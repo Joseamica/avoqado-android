@@ -112,8 +112,12 @@ class CashDrawerRetiroFlujoTest {
 
     private var resultado: ResultadoDelRetiro = ResultadoDelRetiro.Hecho(mockk(relaxed = true), "Daniel", confirmado = true)
     private val comprobanteEnviado = slot<ComprobanteDeRetiro>()
+    /** Al entrar con red, la pantalla espera a que cambie (hz:ddb06eb6:D3): el SERVIDOR de mentira contesta al momento. */
+    private val respuestasDeLaCaja = MutableStateFlow(0)
     private val repo = mockk<CashDrawerRepository>(relaxed = true).also {
         every { it.venueName } returns "Testarudo Cafe"
+        every { it.respuestasDeLaCaja } returns respuestasDeLaCaja
+        coEvery { it.syncFromApi() } coAnswers { respuestasDeLaCaja.value++; false }
         every { it.retirosRechazados(any()) } returns emptySet()
         coEvery { it.addPayOut(any(), any(), any(), any(), capture(comprobanteEnviado)) } coAnswers { resultado }
     }

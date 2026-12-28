@@ -756,6 +756,7 @@ private fun CurrentDrawerContent(
 ) {
     val session by viewModel.currentSession.collectAsState()
     val cajaLeida by viewModel.cajaLeida.collectAsState()
+    val preguntandoPorLaCaja by viewModel.preguntandoPorLaCaja.collectAsState()
     val events by viewModel.events.collectAsState()
     val expectedCents by viewModel.expectedAmountCents.collectAsState()
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
@@ -841,7 +842,7 @@ private fun CurrentDrawerContent(
         AvisoDeCajaSinConexion()
     }
 
-    if (session == null && !cajaLeida) {
+    if (session == null && (!cajaLeida || preguntandoPorLaCaja)) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = "Cargando la caja…",
