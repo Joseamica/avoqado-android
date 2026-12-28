@@ -191,7 +191,7 @@ fun MoreMenuScreen(
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
     var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
     var showCashDrawer by rememberSaveable { mutableStateOf(false) }
-    var showEndOfDay by remember { mutableStateOf(false) }
+    var showEndOfDay by viewModel::cierreDelDiaAbierto
     var showEstimates by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }
     var showChangeMode by remember { mutableStateOf(false) }
@@ -1111,7 +1111,8 @@ fun MoreMenuScreen(
             )
         }
     }
-    // End of Day ("Cierre del día") Fullscreen Overlay
+    // End of Day ("Cierre del día") Fullscreen Overlay. El mismo candado que «Caja»: al girar o volver no hay toque que lo revise.
+    if (showEndOfDay && !viewModel.puedeOperarCajon) showEndOfDay = false
     if (showEndOfDay) {
         val eodInteraction = remember { MutableInteractionSource() }
         Box(
