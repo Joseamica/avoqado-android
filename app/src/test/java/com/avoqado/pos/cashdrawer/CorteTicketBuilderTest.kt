@@ -612,15 +612,12 @@ class CorteTicketBuilderTest {
         assertTrue(t.contains("\$50.00"))
     }
 
-    /** La lista de Movimientos de la caja abierta: cada venta con su monto es el esperado en partes. */
+    /** Movimientos de la caja abierta: el importe de cada venta es el esperado en partes; entradas y retiros ya están en sus tarjetas. */
     @Test
-    fun `en conteo ciego la caja abierta no lista las ventas en efectivo`() {
-        val ciego = CorteTicketBuilder.movimientosALaVista(eventos, puedeVerEsperado = false)
-        assertTrue(ciego.none { it.type == CashDrawerEventType.CASH_SALE.name })
-        assertEquals("ingresos y egresos sí: ya están en sus tarjetas", 2, ciego.size)
-
-        val conPermiso = CorteTicketBuilder.movimientosALaVista(eventos, puedeVerEsperado = true)
-        assertEquals(eventos.size, conPermiso.size)
+    fun `en conteo ciego sólo las ventas en efectivo salen sin importe`() {
+        val ocultos = eventos.filter { CorteTicketBuilder.importeOculto(it, puedeVerEsperado = false) }
+        assertEquals(listOf(CashDrawerEventType.CASH_SALE.name, CashDrawerEventType.CASH_SALE.name), ocultos.map { it.type })
+        assertTrue(eventos.none { CorteTicketBuilder.importeOculto(it, puedeVerEsperado = true) })
     }
 
     // MARK: - Vales sin cobrar (hz:ddfcd1d0:D2)

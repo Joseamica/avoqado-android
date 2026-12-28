@@ -135,6 +135,14 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         coVerify(exactly = 0) { api.splitOrder(any(), any(), any()) } // por HTTP sólo caben ids del SERVIDOR
     }
 
+    /** hz:0dc01bdd:D1: el SERVIDOR aplica primero el cambio y la separada nace con él; aquí tiene que decir lo mismo antes de que suba. */
+    @Test fun `la cuenta separada sin internet se lleva el tipo que sigue por subir`() = runTest {
+        abrirMesa4()
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","orderType":"TAKEOUT"}""")
+        tablet.repo.splitOrder(SUCURSAL, "o1", listOf(REFRESCO), "k1").getOrThrow()
+        assertEquals("TAKEOUT", tablet.borradores.load(SUCURSAL, "k1").cachedCheck?.orderType)
+    }
+
     @Test fun `una mesa abierta sin internet se separa con su id local`() = runTest {
         abrirSinRed()
         tablet.encolar("ADD_ITEMS", """{"localOrderId":"local-1","items":[]}""", id = "r1")
@@ -187,6 +195,16 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         assertTrue(tablet.repo.applyServiceCharge(SUCURSAL, "o1", "sc1").isFailure)
         assertEquals(listOf("MOVE_ORDER PENDING"), tablet.enLaCola())
         nadaSalioEnDirecto()
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r4 #7): el SERVIDOR copia el tipo a cada cuenta al dividirla. Directa, las nuevas nacían con el de antes. */
+    @Test fun `dividir por puesto va detrás del tipo de pedido que sigue por subir`() = runTest {
+        elServidorAceptaTodo()
+        abrirMesa4()
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","orderType":"PICKUP"}""")
+        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.splitOrderBySeat(SUCURSAL, "o1", listOf(1, 2)).getOrNull())
+        assertEquals(listOf("UPDATE_DETAILS PENDING", "SPLIT_BY_SEAT PENDING"), tablet.enLaCola())
+        coVerify(exactly = 0) { api.splitOrderBySeat(any(), any()) }
     }
 
     @Test fun `una separación de otra cuenta, una rechazada o una unión normal no detienen a nadie`() = runTest {

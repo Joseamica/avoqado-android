@@ -167,6 +167,8 @@ fun DateTimeSection(viewModel: CreateReservationViewModel) {
                     modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.lg),
                 )
             }
+        } else {
+            item("time-notice") { AvisoDeHora(viewModel) }
         }
 
         items(slotRows.size) { index ->
@@ -291,6 +293,21 @@ private fun TimeSlotPill(
                     color = contentColor,
                 )
             }
+        }
+    }
+}
+
+/** hz:c4dc4b15:D1: la hora no está libre, o todavía no se sabe. Sólo avisa; «Reintentar», si la lista no llegó. */
+@Composable
+internal fun AvisoDeHora(viewModel: CreateReservationViewModel) {
+    val aviso by viewModel.avisoDeHora.collectAsStateWithLifecycle()
+    val sinComprobar by viewModel.horasSinComprobar.collectAsStateWithLifecycle()
+    val falla by viewModel.slotLoadError.collectAsStateWithLifecycle()
+    val texto = sinComprobar ?: aviso ?: return
+    Column(modifier = Modifier.padding(start = 4.dp, bottom = AvoqadoTheme.spacing.sm)) {
+        Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (sinComprobar != null && falla != null) {
+            TextButton(onClick = viewModel::loadSlots) { Text("Reintentar") }
         }
     }
 }

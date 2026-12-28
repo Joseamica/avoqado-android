@@ -153,9 +153,10 @@ class CuponDeMesaTest {
         assertEquals(3, Regex("pasaConCupon = true").findAll(vm).count())
         assertEquals(2, Regex("""mutarCuenta\(vId, session, revisarSaldo = false, pasaConCupon = true\) \{ mutar \{ repository\.addRound\(""").findAll(vm).count())
         // Los cambios de la cuenta de esta pantalla (cortesía de renglón, separar, descuentos…) entran por mutarCuenta: un `mutar {` suelto
-        // sólo existe dentro de un mutarCuenta.
-        val mutaciones = Regex("""mutar \{""").findAll(vm).count()
-        val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?mutar \{""").findAll(vm).count()
+        // sólo existe dentro de un mutarCuenta. Los comentarios de en medio no cuentan, y cambiar SÓLO el tipo no es un `mutar` (hz:0dc01bdd:D1).
+        val codigo = vm.lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        val mutaciones = Regex("""mutar \{""").findAll(codigo).count()
+        val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?(?:if \(soloElTipo\) guardar\(\) else )?mutar \{""").findAll(codigo).count()
         assertEquals(mutaciones, dentroDePuerta)
     }
 

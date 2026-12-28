@@ -213,15 +213,12 @@ object CorteTicketBuilder {
     }
 
     /**
-     * Movimientos de la caja ABIERTA que se listan. Conteo ciego: cada venta en efectivo con su
-     * monto es el esperado en partes (fondo + ventas + ingresos − egresos), igual que la tarjeta
-     * «Ventas» que ya se escondía. Ingresos y egresos se quedan: ya están en sus tarjetas.
+     * Con la caja ABIERTA y conteo ciego, el importe de cada venta en efectivo no se enseña: con él se arma el esperado (fondo +
+     * ventas + ingresos − egresos), igual que con la tarjeta «Ventas». El renglón sí sale (hz:99e19f75:D28): escondido entero, tras
+     * cobrar, reembolsar y volver a cobrar sólo se veía «-$450.00» y parecía que el cobro nuevo se había perdido.
      */
-    fun movimientosALaVista(
-        events: List<CashDrawerEventEntity>,
-        puedeVerEsperado: Boolean,
-    ): List<CashDrawerEventEntity> =
-        if (puedeVerEsperado) events else events.filter { it.type != CashDrawerEventType.CASH_SALE.name }
+    fun importeOculto(event: CashDrawerEventEntity, puedeVerEsperado: Boolean): Boolean =
+        !puedeVerEsperado && event.type == CashDrawerEventType.CASH_SALE.name
 
     /**
      * Las cifras del corte, LAS MISMAS en pantalla ([com.avoqado.pos.cashdrawer.presentation.DailyReportView]) y en el papel ([build]),
