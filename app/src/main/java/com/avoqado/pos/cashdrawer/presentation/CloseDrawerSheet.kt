@@ -341,34 +341,44 @@ fun CloseDrawerSheet(
         val leido = yaSePudoLeer(sospecha)
         AvoqadoDialog(
             title = ConteoSospechoso.TITULO,
-            description = ConteoSospechoso.mensaje(sospecha),
             onDismiss = { sospechaPendiente = null },
+            // 🔴 Las dos salidas van abajo, donde siempre caben: en el contenido, con letra grande o una ventana baja, «Cerrar con este conteo»
+            // quedaba escondido y no había forma de cerrar con un conteo correcto (Codex r14 #4). Si falta lugar, se desliza el texto.
             actionButton = {
-                PrimaryButton(
-                    text = ConteoSospechoso.VOLVER_A_CONTAR,
-                    onClick = {
-                        sospechaPendiente = null
-                        amountText = ""
-                        conteo = ConteoDeEfectivo()
-                    },
-                    enabled = leido,
-                    fullWidth = true,
-                )
-            },
-            content = {
-                TextButton(
-                    onClick = {
-                        sospechaPendiente = null
-                        confirmar()
-                    },
-                    enabled = leido,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = ConteoSospechoso.CERRAR_ASI,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column {
+                    TextButton(
+                        onClick = {
+                            sospechaPendiente = null
+                            confirmar()
+                        },
+                        enabled = leido,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = ConteoSospechoso.CERRAR_ASI,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    PrimaryButton(
+                        text = ConteoSospechoso.VOLVER_A_CONTAR,
+                        onClick = {
+                            sospechaPendiente = null
+                            amountText = ""
+                            conteo = ConteoDeEfectivo()
+                        },
+                        enabled = leido,
+                        fullWidth = true,
                     )
                 }
+            },
+            content = {
+                Text(
+                    text = ConteoSospechoso.mensaje(sospecha),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
             },
         )
     }

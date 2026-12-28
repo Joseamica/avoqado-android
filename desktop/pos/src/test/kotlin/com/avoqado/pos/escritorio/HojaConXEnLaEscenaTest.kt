@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -698,7 +700,7 @@ class HojaConXEnLaEscenaTest {
         val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
         contador(conteo) { usos++ }
         waitForIdle()
-        for ((paso, total) in listOf(Key.Tab to 100_080, Key.Enter to 100_080)) {
+        for (paso in listOf(Key.Tab, Key.Enter)) {
             conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
             onNodeWithContentDescription("Billetes de $1,000").performClick()
             teclas(Key.One)
@@ -706,12 +708,89 @@ class HojaConXEnLaEscenaTest {
             teclas(Key.Tab)
             onNodeWithText("Usar este total").assertIsFocused()
             teclas(Key.DirectionUp, Key.DirectionUp, Key.Three, paso, Key.Two)
-            assertEquals(total, conteo.value.totalCents, "$paso")
+            assertEquals(100_080, conteo.value.totalCents, "$paso")
+        }
+        // Las flechas de lado también regresan (Codex r14 #2): con «←» o «→», Tab brincaba a $1,000 y quedaban 12.
+        for (lado in listOf(Key.DirectionLeft, Key.DirectionRight)) {
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            onNodeWithContentDescription("Billetes de $1,000").performClick()
+            teclas(Key.One)
+            onNodeWithContentDescription("Otro importe").performClick()
+            teclas(Key.Tab, lado, Key.Two)
+            assertEquals(1, conteo.value.de(1_000), "$lado")
         }
         // Una cifra sin elegir nada también: después de escribirla, Enter avanza y no usa el total.
         onNodeWithContentDescription("Otro importe").performClick()
         teclas(Key.Tab, Key.Five, Key.Enter)
         assertEquals(0, usos, "Enter usó el total")
+    }
+
+    /** Codex r14 #1: tocar el título «Otro importe» no lo elegía y el 2 caía en los billetes de $1,000: $12,000 en vez de $1,002. */
+    @Test
+    fun `el titulo de Otro importe tambien lo elige`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        contador(conteo)
+        waitForIdle()
+        for (conMouse in listOf(true, false)) {
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            onNodeWithContentDescription("Billetes de $1,000").performClick()
+            enPantalla("1")
+            val titulo = onNodeWithText("Otro importe")
+            if (conMouse) titulo.performMouseInput { click() } else titulo.performTouchInput { click() }
+            waitForIdle()
+            enPantalla("2")
+            waitForIdle()
+            assertEquals(100_200, conteo.value.totalCents, "con mouse: $conMouse")
+        }
+    }
+
+    /** Codex r14 #3: con letra grande el letrero cortaba «$20» y 200 monedas de $10 se leían igual que 200 de $20. */
+    @Test
+    fun `el letrero nunca corta el valor de la moneda`() = runDesktopComposeUiTest(300, 570) {
+        hojaContando(enWindows = false, letra = 2f)
+        val fotos = listOf("$10", "$20").map { moneda ->
+            onNodeWithContentDescription("Monedas de $moneda").performScrollTo().performTouchInput { click() }
+            for (cifra in "9999") onNodeWithContentDescription("Tecla $cifra").performScrollTo().performTouchInput { click() }
+            waitForIdle()
+            onNodeWithText("Monedas de $moneda: 9999").captureToImage().toPixelMap().buffer.toList()
+        }
+        assertTrue(fotos[0] != fotos[1], "se ven iguales")
+    }
+
+    /** Codex r14 #4: con letra grande o una ventana baja no se veía «Cerrar con este conteo» y un conteo correcto no se podía cerrar. */
+    @Test
+    fun `el aviso siempre deja ver sus dos salidas`() {
+        for ((ancho, alto, letra) in listOf(Triple(1280, 800, 1f), Triple(1280, 360, 1f), Triple(1280, 240, 1f), Triple(1280, 180, 1f), Triple(360, 640, 1f), Triple(320, 570, 1.5f), Triple(360, 730, 2f), Triple(640, 360, 1.3f)))
+            for (enWindows in listOf(false, true)) runDesktopComposeUiTest(ancho, alto) {
+                var cerro: Int? = null
+                setContent {
+                    CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides enWindows,
+                        // El aviso topa su alto con el de la pantalla, que en estas pruebas vale 0.
+                        androidx.compose.ui.platform.LocalConfiguration provides com.avoqado.escritorio.configuracionDeAndroid(androidx.compose.ui.unit.Dp(ancho.toFloat()), androidx.compose.ui.unit.Dp(alto.toFloat()), 1f),
+                    ) {
+                        com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                            com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                                expectedAmountCents = 0, onConfirm = { contado, _, _ -> cerro = contado }, onDismiss = {}, efectivoCobradoCents = 50_000,
+                            )
+                        }
+                    }
+                }
+                waitForIdle()
+                onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performScrollTo().performTextInput("500")
+                onNode(androidx.compose.ui.test.hasText("Cerrar caja") and androidx.compose.ui.test.hasClickAction()).performScrollTo().performClick()
+                waitForIdle()
+                mainClock.advanceTimeBy(700)
+                waitForIdle()
+                val aqui = "en $ancho x $alto, letra $letra, WINDOWS $enWindows"
+                for (salida in listOf("Cerrar con este conteo", "Volver a contar")) {
+                    val alta = onNodeWithText(salida).fetchSemanticsNode().boundsInRoot.height
+                    assertTrue(alta >= 36f, "«$salida» se ve $alta dp $aqui")
+                }
+                onNodeWithText("Cerrar con este conteo").performClick()
+                waitForIdle()
+                assertEquals(50_000, cerro, aqui)
+            }
     }
 
     private fun ComposeUiTest.hojaContando(enWindows: Boolean, letra: Float, abrir: Boolean = false) {

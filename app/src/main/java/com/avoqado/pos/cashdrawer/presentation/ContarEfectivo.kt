@@ -215,8 +215,8 @@ internal fun ColumnScope.ContarEfectivo(
             e.key == Key.Tab && e.isShiftPressed -> ({ if (enElBoton) raiz.requestFocus() else pasar(elegido.intValue - 1) })
             e.key == Key.Tab && enElBoton -> ({ pasar(0) })
             e.key == Key.Tab && pieza() == null -> ({ boton.requestFocus() })
-            e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Tab || e.key == Key.DirectionDown -> ({ pasar(elegido.intValue + 1) })
-            e.key == Key.DirectionUp -> ({ pasar(elegido.intValue - 1) })
+            e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Tab || e.key == Key.DirectionDown || e.key == Key.DirectionRight -> ({ pasar(elegido.intValue + 1) })
+            e.key == Key.DirectionUp || e.key == Key.DirectionLeft -> ({ pasar(elegido.intValue - 1) })
             else -> return false
         }
         if (e.type == KeyEventType.KeyDown) accion()
@@ -353,16 +353,16 @@ private fun Encabezado(texto: String) {
     )
 }
 
-/** 🔴 Siempre un renglón: si creciera con la cifra, el teclado se movería bajo el dedo (Codex r13 #2). Si no cabe, se corta el nombre y no la cifra. */
+/** 🔴 Siempre un renglón: si creciera con la cifra, el teclado se movería bajo el dedo (Codex r13 #2). Si no cabe, se corta «Monedas de» y nunca el valor ni la cifra (r14 #3). */
 @Composable
 private fun DondeSeEscribe(pieza: PiezaDeEfectivo?, conteo: ConteoDeEfectivo) {
-    val nombre = if (pieza == null) OTRO_IMPORTE else "${if (pieza.esBillete) "Billetes" else "Monedas"} de ${pieza.etiqueta}"
-    val lleva = if (pieza == null) "$ ${conteo.otro.ifEmpty { "0" }}" else "${conteo.cantidad(pieza)}"
+    val nombre = if (pieza == null) "$OTRO_IMPORTE:" else if (pieza.esBillete) "Billetes de" else "Monedas de"
+    val lleva = if (pieza == null) "$ ${conteo.otro.ifEmpty { "0" }}" else "${pieza.etiqueta}: ${conteo.cantidad(pieza)}"
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AvoqadoTheme.spacing.xxl, vertical = AvoqadoTheme.spacing.xxs)
-            .clearAndSetSemantics { text = AnnotatedString("$nombre: $lleva") },
+            .clearAndSetSemantics { text = AnnotatedString("$nombre $lleva") },
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
         Text(nombre, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -467,25 +467,29 @@ private fun BotonDePieza(icono: ImageVector, descripcion: String, visible: Boole
 
 @Composable
 private fun OtroImporte(texto: String, elegido: Boolean, modifier: Modifier, onElegir: () -> Unit) {
-    Encabezado(OTRO_IMPORTE)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .renglonElegible(elegido)
-            .sinElegirseConTab()
-            .clickable(onClick = onElegir)
-            .semantics { contentDescription = OTRO_IMPORTE; selected = elegido }
-            .heightIn(min = 44.dp)
-            .padding(horizontal = AvoqadoTheme.spacing.lg),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = if (texto.isEmpty()) "$ Bolsas o moneda de $100" else "$ $texto",
-            style = if (texto.isEmpty()) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-            fontWeight = if (texto.isEmpty()) null else FontWeight.SemiBold,
-            color = if (texto.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
+    val alElegir by rememberUpdatedState(onElegir)
+    // El título también elige, como en las piezas: tocarlo no contestaba y lo tecleado caía en el billete anterior (Codex r14 #1).
+    Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures { alElegir() } }) {
+        Encabezado(OTRO_IMPORTE)
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .renglonElegible(elegido)
+                .sinElegirseConTab()
+                .clickable(onClick = onElegir)
+                .semantics { contentDescription = OTRO_IMPORTE; selected = elegido }
+                .heightIn(min = 44.dp)
+                .padding(horizontal = AvoqadoTheme.spacing.lg),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                text = if (texto.isEmpty()) "$ Bolsas o moneda de $100" else "$ $texto",
+                style = if (texto.isEmpty()) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (texto.isEmpty()) null else FontWeight.SemiBold,
+                color = if (texto.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
     }
 }
 
