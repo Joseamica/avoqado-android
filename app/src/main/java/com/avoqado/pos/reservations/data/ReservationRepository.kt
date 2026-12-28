@@ -139,6 +139,8 @@ class ReservationRepository @Inject constructor(
         val plazo = when (action) {
             ReservationAction.UNDO_CHECK_IN -> PLAZO_CON_GERENTE_MS
             ReservationAction.DEPOSIT_REQUEST, ReservationAction.DEPOSIT_SEND, ReservationAction.DEPOSIT_REMOVE -> PLAZO_DEL_ANTICIPO_MS
+            // hz:0e9fdf20:D24: quien no puede cobrar o reembolsar lo hace con el PIN de un gerente.
+            ReservationAction.DEPOSIT_RECEIVE, ReservationAction.DEPOSIT_PAY_BACK -> PLAZO_CON_GERENTE_MS + PLAZO_DEL_ANTICIPO_MS
             else -> PLAZO_DE_ESCRITURA_MS
         }
         // hz:0e9fdf20:D4: lo que contesta por su dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó
@@ -181,6 +183,12 @@ class ReservationRepository @Inject constructor(
                 }
                 ReservationAction.DEPOSIT_REMOVE ->
                     api.removeDepositRequest(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).map { it as Reservation? }
+                ReservationAction.DEPOSIT_RECEIVE -> (payload as ActionPayload.RecibirAnticipo).let {
+                    api.receiveDeposit(reservationId, it.amount, it.enLaCaja, it.pedidoEl, llave).map { r -> r as Reservation? }
+                }
+                ReservationAction.DEPOSIT_PAY_BACK -> (payload as ActionPayload.DevolverEnLaCaja).let {
+                    api.payBackDeposit(reservationId, it.enLaCaja, it.contesta, it.paraElGerente, llave).map { r -> r as Reservation? }
+                }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
@@ -466,6 +474,15 @@ class ReservationRepository @Inject constructor(
          */
         data class DeEseAnticipo(val pedidoEl: String?) : ActionPayload
 
+        /**
+         * hz:0e9fdf20:D24. El mismo toque lleva la misma llave: sin respuesta, «Revisar» lo repite y el SERVIDOR contesta lo de la primera vez.
+         * Así nadie cobra ni entrega dos veces por no saber si quedó.
+         */
+        data class RecibirAnticipo(val amount: String, val enLaCaja: ReservationApi.EnLaCaja, val pedidoEl: String?) : ActionPayload
+
+        /** [contesta]: es «Le cobramos todo», de «¿Qué pasó en la caja?». [paraElGerente]: lo que lee al poner su PIN. */
+        data class DevolverEnLaCaja(val enLaCaja: ReservationApi.EnLaCaja, val contesta: Boolean, val paraElGerente: String) : ActionPayload
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
@@ -553,6 +570,8 @@ class ReservationRepository @Inject constructor(
         fun sinSaberSiSeGuardo(action: ReservationAction): String = when (action) {
             ReservationAction.CHECK_IN -> "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO"
             ReservationAction.DEPOSIT_SEND -> "Sin conexión: no sabemos si se mandó. Revisa a qué hora dice «Enviada por WhatsApp»."
+            ReservationAction.DEPOSIT_RECEIVE -> "No sabemos si se registró. No le cobres otra vez: toca «Revisar»."
+            ReservationAction.DEPOSIT_PAY_BACK -> "No sabemos si se registró. No entregues nada todavía: toca «Revisar»."
             else -> SIN_SABER_SI_SE_GUARDO
         }
         const val SIN_SABER_SI_SE_CREO =
@@ -579,6 +598,8 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.DEPOSIT_REQUEST -> "pedir el anticipo"
                 ReservationAction.DEPOSIT_SEND -> "mandar la liga"
                 ReservationAction.DEPOSIT_REMOVE -> "quitar el anticipo"
+                ReservationAction.DEPOSIT_RECEIVE -> "recibir el anticipo"
+                ReservationAction.DEPOSIT_PAY_BACK -> "registrar la devolución del $palabra"
             }
             return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
         }

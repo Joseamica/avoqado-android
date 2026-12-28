@@ -46,7 +46,18 @@ enum class DestinoDelDeposito { REFUND, KEEP, SETTLED }
 /** Las que esta caja conoce: una nueva del SERVIDOR se ignora. */
 internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDeposito.entries.filter { it.name in this }
 
-/** Pagó en línea y nadie ha dicho qué se hace con eso. */
+internal const val EFECTIVO = "CASH"
+internal fun comoLoDejo(paidWith: String?) = if (paidWith == EFECTIVO) "en efectivo" else "por transferencia"
+
+/** hz:0e9fdf20:D24 · lo que se le dice a quien lo entrega, ya registrado. */
+internal fun queSeLeEntrega(r: Reservation): String = montoDelAnticipo(r.depositAmount).let {
+    if (r.depositPaidWith == EFECTIVO) "Entrégale $it en efectivo" else "Ahora transfiérele $it"
+}
+
+/** Lo dejó en la caja y desde aquí se le puede devolver. */
+internal val Reservation.seDevuelveAqui: Boolean get() = depositAtRegister?.canPayBack == true
+
+/** Ya pagó y nadie ha dicho qué se hace con eso. */
 internal val Reservation.dineroSinDecidir: Boolean
     get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
 
@@ -83,7 +94,10 @@ internal fun destinosPosibles(r: Reservation, c: ReservationsCapability): List<D
     if (r.loQueDiceSuBanco != null || (r.status != ReservationStatus.NO_SHOW && r.status != ReservationStatus.CANCELLED)) {
         emptyList()
     } else {
-        r.depositDecision?.options.orEmpty().destinos().filter { it != DestinoDelDeposito.SETTLED || c.canUpdate }
+        val deja = r.depositDecision?.options.orEmpty()
+        // hz:0e9fdf20:D24: lo de la caja no lo devuelve esa ruta, así que el SERVIDOR no lo pone ahí: se devuelve desde esta ficha.
+        (if (r.seDevuelveAqui && deja.isNotEmpty()) deja + DestinoDelDeposito.REFUND.name else deja)
+            .destinos().filter { it != DestinoDelDeposito.SETTLED || c.canUpdate }
     }
 
 /** En «No se presentó», devolverle o decir que sí vino piden además editar: sin eso sólo quedaría quedarse con el dinero. */
@@ -102,7 +116,8 @@ internal fun DestinoDelDepositoOpciones(
     Column(Modifier.selectableGroup()) {
         opciones.forEach { cual ->
             val (texto, detalle) = when (cual) {
-                DestinoDelDeposito.REFUND -> "Se le devuelven" to "A su tarjeta. No se puede deshacer"
+                DestinoDelDeposito.REFUND -> "Se le devuelven" to
+                    "${if (r.depositPaidWith == null) "A su tarjeta" else comoLoDejo(r.depositPaidWith).replaceFirstChar(Char::uppercase)}. No se puede deshacer"
                 DestinoDelDeposito.KEEP -> "El negocio se los queda" to
                     if (r.customer?.email.isNullOrBlank() && r.guestEmail.isNullOrBlank()) "No tiene correo: avísale tú" else "Se le avisa por correo"
                 DestinoDelDeposito.SETTLED ->
@@ -164,6 +179,13 @@ private fun QueHacemosConSuDinero(
 /** Nada, «Se le devuelven $300.00 a su tarjeta.» o la pregunta. También la usa la clase. */
 @Composable
 internal fun DepositoAlCancelar(r: Reservation, elegido: DestinoDelDeposito?, onElegir: (DestinoDelDeposito) -> Unit, enabled: Boolean) {
+    if (r.depositPaidWith != null && r.dineroSinDecidir) {
+        Text(
+            "Dejó ${montoDelAnticipo(r.depositAmount)} ${comoLoDejo(r.depositPaidWith)}. Después eliges si se le devuelven.",
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.md),
+        )
+        return
+    }
     val dinero = depositoAlCancelar(r.depositDecision, elegido)
     if (dinero == QueSeManda()) return
     Column(Modifier.padding(bottom = AvoqadoTheme.spacing.md)) {

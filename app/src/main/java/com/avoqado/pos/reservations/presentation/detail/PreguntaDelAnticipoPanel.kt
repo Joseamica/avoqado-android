@@ -44,6 +44,10 @@ private const val UN_GERENTE = "Pide a un gerente que conteste"
 /** Con más que esto por delante, «Todavía no le cobramos» puede ser cierto sin que el cliente haya llegado. */
 private const val UNA_HORA_MS = 60 * 60_000L
 
+/** Sale [PreguntaDelAnticipoPanel]. */
+internal val Reservation.sePreguntaPorSuDinero: Boolean
+    get() = loQueDiceSuBanco == null && (depositQuestion != null || !depositDecision?.options.isNullOrEmpty())
+
 internal val Reservation.porLlegar: Boolean get() = status == ReservationStatus.PENDING || status == ReservationStatus.CONFIRMED
 
 /**
@@ -57,7 +61,8 @@ internal fun respuestasPosibles(r: Reservation, c: ReservationsCapability): List
             when (it) {
                 RespuestaDelAnticipo.TODAVIA_NO -> "NOT_CHARGED" in deja
                 RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> "CHARGED_REMAINDER" in deja
-                RespuestaDelAnticipo.TODO -> "CHARGED_ALL" in deja && c.canCancel
+                // hz:0e9fdf20:D24: lo que se dejó en la caja se devuelve aquí mismo, con el permiso de reembolsar.
+                RespuestaDelAnticipo.TODO -> ("CHARGED_ALL" in deja && c.canCancel) || (r.seDevuelveAqui && "CHARGED_REMAINDER" in deja)
                 RespuestaDelAnticipo.NO_VINO -> "NO_SHOW" in deja && r.porLlegar
             }
         }
@@ -97,6 +102,8 @@ internal fun PreguntaDelAnticipoPanel(
     conMesas: Boolean = false,
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
+    /** hz:0e9fdf20:D24: se le devuelve de la caja, con su propia ventana. True: es «Le cobramos todo». */
+    onDevolver: (contesta: Boolean) -> Unit = {},
     /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
     onNoVino: (DestinoDelDeposito?) -> Unit = {},
     onContestar: (RespuestaDelAnticipo) -> Unit,
@@ -104,11 +111,12 @@ internal fun PreguntaDelAnticipoPanel(
     val r = state.reservation ?: return
     val pregunta = r.depositQuestion
     val deja = r.depositDecision?.options
-    if (r.loQueDiceSuBanco != null || (pregunta == null && deja.isNullOrEmpty())) return
+    if (!r.sePreguntaPorSuDinero) return
     val posibles = state.respuestasDelAnticipo
     val destinos = destinosPosibles(r, state.capability)
     val monto = r.montoQueSePregunta
-    val seLeRegresa = if (monto == null) "Se le regresa a su tarjeta" else "Se le regresan $monto a su tarjeta"
+    val porDonde = if (r.depositPaidWith == null) "a su tarjeta" else comoLoDejo(r.depositPaidWith)
+    val seLeRegresa = if (monto == null) "Se le regresa $porDonde" else "Se le regresan $monto $porDonde"
     // Si ya llegó, el SERVIDOR no marca la llegada otra vez.
     val yaLlego = r.status == ReservationStatus.CHECKED_IN || r.status == ReservationStatus.COMPLETED
     val sinRegreso = when {
@@ -153,7 +161,10 @@ internal fun PreguntaDelAnticipoPanel(
                 DestinoDelDepositoOpciones(r, destinos, elegido, onElegir = { elegido = it }, enabled = libre)
                 PrimaryButton(
                     text = if (state.pendingAction == null) "Guardar respuesta" else GUARDANDO,
-                    onClick = { elegido?.let(onDecidir) },
+                    onClick = {
+                        val cual = elegido
+                        if (cual == DestinoDelDeposito.REFUND && r.depositPaidWith != null) { if (puedeAbrir()) onDevolver(false) } else cual?.let(onDecidir)
+                    },
                     enabled = libre && elegido != null,
                     fullWidth = true,
                 )
@@ -194,7 +205,11 @@ internal fun PreguntaDelAnticipoPanel(
             OutlinedButton(
                 onClick = {
                     val antes = confirmacion(cual)
-                    if (puedeAbrir()) if (antes == null) onContestar(cual) else porConfirmar.value = cual to antes
+                    if (puedeAbrir()) when {
+                        cual == RespuestaDelAnticipo.TODO && r.depositPaidWith != null -> onDevolver(true)
+                        antes == null -> onContestar(cual)
+                        else -> porConfirmar.value = cual to antes
+                    }
                 },
                 enabled = libre,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),

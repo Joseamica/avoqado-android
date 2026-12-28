@@ -68,6 +68,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         cierre = cierre,
         version = version,
         pagadoEnLineaCents = pagadoEnLineaCents ?: 0,
+        pagadoEnLineaEtiqueta = pagadoEnLineaEtiqueta,
         otrasLlaves = otrasLlaves,
         renglones = renglonesDePreCuenta(items).map { renglon ->
             PaymentItem(

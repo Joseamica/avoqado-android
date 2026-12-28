@@ -72,6 +72,9 @@ class ReservationApi @Inject constructor(
     /** El de las escrituras, sin tope total: el PIN de un gerente se pide DENTRO de la llamada y puede tardar 2 min. 10 s sin un byte sí la cortan. */
     private val clienteQueEsperaAlGerente by lazy { clienteDeEscritura.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build() }
 
+    /** hz:0e9fdf20:D24: el del anticipo, si además hace falta el PIN de un gerente. */
+    private val clienteDelAnticipoConGerente by lazy { clienteDelAnticipo.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build() }
+
     private fun conPlazo(totalSeg: Long): OkHttpClient = client.newBuilder()
         .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
@@ -296,6 +299,41 @@ class ReservationApi @Inject constructor(
     suspend fun removeDepositRequest(id: String, llave: String? = null, pedidoEl: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {
         Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").delete(elQueSeVio(pedidoEl))
     }.mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** hz:0e9fdf20:D24 · Lo dejó en la caja. [pedidoEl]: el que enseñaba la ficha, o null si no había ninguno. Puede vencer su liga: espera a Stripe. */
+    suspend fun receiveDeposit(id: String, amount: String, enLaCaja: EnLaCaja, pedidoEl: String?, llave: String? = null): Result<Reservation> =
+        enCaja(id, "received", llave, enLaCaja) {
+            put("amount", JsonPrimitive(amount.toBigDecimal()))
+            put("expectedRequestedAt", JsonPrimitive(pedidoEl))
+        }
+
+    /** Se le devuelve de la caja. Un 200 es «entrégalo ahora»: quien llega segundo recibe un 409 que dice quién lo devolvió. */
+    suspend fun payBackDeposit(id: String, enLaCaja: EnLaCaja, contestaElAnticipo: Boolean, contexto: String, llave: String? = null): Result<Reservation> =
+        enCaja(id, "pay-back", llave, enLaCaja, contexto) { if (contestaElAnticipo) put("answersDepositQuestion", JsonPrimitive(true)) }
+
+    private suspend fun enCaja(
+        id: String, que: String, llave: String?, enLaCaja: EnLaCaja,
+        /** Lo que lee el gerente al poner su PIN. */
+        contexto: String? = null,
+        mas: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+    ): Result<Reservation> = escribir(llave, clienteDelAnticipoConGerente) {
+        val cuerpo = buildJsonObject {
+            put("paidWith", JsonPrimitive(enLaCaja.paidWith))
+            enLaCaja.cashSessionId?.let { put("cashSessionId", JsonPrimitive(it)) }
+            mas()
+        }.toString()
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/$que").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+            .apply { contexto?.let { tag(ContextoDelGerente::class.java, ContextoDelGerente(it)) } }
+    }.mapCatching {
+        val leida = json.decodeFromString(DineroEnLaCaja.serializer(), it)
+        leida.reservation.copy(movimientoDeCaja = leida.cashEvent)
+    }
+
+    /** [paidWith]: CASH o TRANSFER. [cashSessionId]: la caja abierta que se vio, como la conoce el SERVIDOR; sólo con efectivo. */
+    data class EnLaCaja(val paidWith: String, val cashSessionId: String? = null)
+
+    @Serializable
+    private data class DineroEnLaCaja(val reservation: Reservation, val cashEvent: JsonObject? = null)
 
     /** Cuándo se pidió el anticipo que enseñaba la ficha: si ya es otro, el SERVIDOR contesta 409 y no lo toca. */
     private fun elQueSeVio(pedidoEl: String?) = buildJsonObject {

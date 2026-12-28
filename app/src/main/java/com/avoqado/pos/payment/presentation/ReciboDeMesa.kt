@@ -8,10 +8,10 @@ import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.presentation.renglonesDelPapel
-import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
+import com.avoqado.pos.transactions.data.model.nombreDelAnticipo
 
 /** El anticipo de una reserva pagado en línea viaja aparte de los pagos; en el papel es una parte más de lo pagado. */
-internal fun EstadoDeLaCuenta.anticipoEnElTicket() = pagadoEnLineaCents.takeIf { it > 0 }?.let { PagoDelTicket(PAGADO_EN_LINEA, it) }
+internal fun EstadoDeLaCuenta.anticipoEnElTicket() = pagadoEnLineaCents.takeIf { it > 0 }?.let { PagoDelTicket(nombreDelAnticipo(pagadoEnLineaEtiqueta), it) }
 
 internal fun ReceiptData.conDatosDeLaMesa(
     detalle: OrderDetail,

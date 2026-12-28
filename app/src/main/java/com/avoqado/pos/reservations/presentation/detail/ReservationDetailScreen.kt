@@ -146,14 +146,17 @@ fun ReservationDetailScreen(
     val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     val ventanaDelAnticipo = remember { mutableStateOf<VentanaDelAnticipo?>(null) }
     /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
-    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null
+    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null && state.entregar == null
     fun sinVentanas() = sinPreguntas() && !vaACobrar() && estaEncima()
 
     // hz:0e9fdf20:D23: se creó con «Pedir anticipo» prendido. Si no se le puede pedir, la ficha dice por qué junto a su botón.
     LaunchedEffect(state.abrePedirAnticipo, state.reservation?.id) {
         if (!state.abrePedirAnticipo || state.reservation == null) return@LaunchedEffect
         viewModel.yaSePidioAlAbrir()
-        if (viewModel.ofreceAnticipo(state) && state.reservation?.depositRequestable?.ok == true && sinVentanas()) ventanaDelAnticipo.value = VentanaDelAnticipo.PEDIR
+        if (viewModel.ofreceAnticipo(state) && (state.porLaLiga ?: state.dejandoloAqui) != null && sinVentanas()) {
+            ventanaDelAnticipo.value = VentanaDelAnticipo.PEDIR
+            viewModel.alAbrirSuVentana()
+        }
     }
 
     val hayDedo = remember { mutableStateOf(false) }
@@ -246,6 +249,10 @@ fun ReservationDetailScreen(
                             state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), formatter, hayDedo, porConfirmar, ::sinVentanas, cosa = viewModel.cosa,
                             conMesas = viewModel.conMesas,
                             onDecidir = viewModel::decidirDeposito,
+                            onDevolver = {
+                                ventanaDelAnticipo.value = if (it) VentanaDelAnticipo.LE_COBRAMOS_TODO else VentanaDelAnticipo.DEVOLVER
+                                viewModel.alAbrirSuVentana()
+                            },
                             onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
                             onContestar = { viewModel.contestarAnticipo(it) },
                         )
@@ -308,8 +315,11 @@ fun ReservationDetailScreen(
                         AnticipoDeLaCita(
                             state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), seOfrece = viewModel.ofreceAnticipo(state), formatter, hayDedo,
                             ventanaDelAnticipo, ::sinVentanas, cosa = viewModel.cosa,
-                            onAbrir = viewModel::refrescar,
+                            onAbrir = viewModel::alAbrirSuVentana,
                             onPedir = viewModel::pedirAnticipo,
+                            onRecibir = viewModel::recibirAnticipo,
+                            onDevolver = viewModel::devolverEnLaCaja,
+                            onRevisar = viewModel::revisarSiSeRegistro,
                             onMandar = viewModel::mandarLiga,
                             onQuitar = viewModel::quitarAnticipo,
                             onCopiada = viewModel::ligaCopiada,
@@ -326,7 +336,7 @@ fun ReservationDetailScreen(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "Regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva." else "",
+                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} ${if (vista.depositPaidWith == null) "pagado en línea" else "que dejó"} se conserva." else "",
             onDismiss = { porDeshacer = null },
             enLaVentana = calma.modifier,
             actionButton = {
@@ -357,6 +367,16 @@ fun ReservationDetailScreen(
             onDismiss = { successLabel = null },
         )
     }
+    state.entregar?.let { que ->
+        val calma = rememberCalmaDeLaVentana(que, hayDedo, hastaConfirmar = true)
+        AvoqadoDialog(
+            title = que,
+            description = "La devolución ya quedó registrada.",
+            onDismiss = viewModel::yaSeEntrego,
+            enLaVentana = calma.modifier,
+            actionButton = { PrimaryButton("Listo", onClick = viewModel::yaSeEntrego, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true) },
+        ) {}
+    }
     state.notice?.let { AvoqadoSuccessToast(message = it, onDismiss = viewModel::consumeNotice) }
     state.resolveNotice?.let { NoticeToast(it, viewModel::consumeResolveNotice) }
     UndoNoShowOverlays(viewModel.undo, hayDedo)
@@ -378,6 +398,8 @@ internal fun successCopy(action: ReservationAction, r: Reservation?, cosa: Strin
     ReservationAction.DEPOSIT_REQUEST -> "Anticipo pedido y enviado por WhatsApp"
     ReservationAction.DEPOSIT_SEND -> "Liga enviada por WhatsApp"
     ReservationAction.DEPOSIT_REMOVE -> "Anticipo quitado"
+    ReservationAction.DEPOSIT_RECEIVE -> "Anticipo recibido"
+    ReservationAction.DEPOSIT_PAY_BACK -> "Devolución registrada" // no sale: la ventana que dice cuánto entregar ocupa su lugar
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"
@@ -387,6 +409,8 @@ internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avo
 
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
 internal fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
+    r.depositPaidWith != null && r.refundStatus == "SUCCEEDED" -> "Devolución registrada"
+    r.depositPaidWith != null && r.dineroSinDecidir -> "Lo dejó ${comoLoDejo(r.depositPaidWith)}"
     r.refundStatus == "PENDING" -> "Devolución en proceso"
     r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre
     r.refundStatus == "SUCCEEDED" -> "Devuelto"

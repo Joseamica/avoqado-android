@@ -4,16 +4,19 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
+import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
@@ -59,6 +62,7 @@ class ReservationDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     connectivity: ConnectivityMonitor,
     private val modo: PosModeManager,
+    private val caja: CashDrawerRepository,
 ) : ViewModel() {
 
     /** ¿Este aparato tiene la pestaña «Mesas»? */
@@ -309,10 +313,42 @@ class ReservationDetailViewModel @Inject constructor(
         !reservaMesas(secureStorage.venueType) || it.productId != null || !it.services.isNullOrEmpty() || !it.noEsDeClase
     } == true
 
+    /** hz:0e9fdf20:D24: al abrir una de sus ventanas se relee la cita y se ve si hay caja abierta donde entre o de donde salga el efectivo. */
+    fun alAbrirSuVentana() {
+        refrescar()
+        viewModelScope.launch { caja.cajaParaElServidor().let { leida -> _state.update { it.copy(caja = leida) } } }
+    }
+
+    /** Con qué viaja; null si es en efectivo y no hay caja abierta. */
+    private fun enLaCaja(paidWith: String): ReservationApi.EnLaCaja? =
+        if (paidWith != EFECTIVO) ReservationApi.EnLaCaja(paidWith)
+        else (_state.value.caja as? CashDrawerRepository.CajaParaElServidor.Abierta)?.let { ReservationApi.EnLaCaja(paidWith, it.id) }
+
+    /** hz:0e9fdf20:D24. [pedidoEl]: el anticipo que estaba pintado al tocar, o null. */
+    fun recibirAnticipo(amount: String, paidWith: String, pedidoEl: String?) {
+        if (_state.value.dejandoloAqui == null) return
+        ejecutar(ReservationAction.DEPOSIT_RECEIVE, ReservationRepository.ActionPayload.RecibirAnticipo(amount, enLaCaja(paidWith) ?: return, pedidoEl))
+    }
+
+    /** [contesta]: «Le cobramos todo». */
+    fun devolverEnLaCaja(contesta: Boolean) {
+        val r = _state.value.reservation ?: return
+        val como = r.depositAtRegister?.takeIf { it.canPayBack }?.paidWith ?: return
+        val paraElGerente = "Para devolverle ${montoDelAnticipo(r.depositAmount)} ${comoLoDejo(como)} a ${r.displayName} (${r.confirmationCode})"
+        ejecutar(ReservationAction.DEPOSIT_PAY_BACK, ReservationRepository.ActionPayload.DevolverEnLaCaja(enLaCaja(como) ?: return, contesta, paraElGerente))
+    }
+
+    /** El mismo toque, con su misma llave: el SERVIDOR dice cómo quedó y, si no le llegó, lo registra ahora. */
+    fun revisarSiSeRegistro() {
+        _state.value.porRevisar?.let { (accion, payload) -> ejecutar(accion, payload) }
+    }
+
+    fun yaSeEntrego() = _state.update { it.copy(entregar = null) }
+
     /** [amount]: lo que ya revisó [importeDelAnticipo]. */
     fun pedirAnticipo(amount: String, porWhatsApp: Boolean) {
         val s = _state.value
-        if (ofreceAnticipo(s) && s.reservation?.depositRequestable?.ok == true) {
+        if (ofreceAnticipo(s) && s.porLaLiga != null && s.reservation != null) {
             ejecutar(ReservationAction.DEPOSIT_REQUEST, ReservationRepository.ActionPayload.PedirAnticipo(amount, porWhatsApp, s.reservation.updatedAt))
         }
     }
@@ -341,6 +377,9 @@ class ReservationDetailViewModel @Inject constructor(
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val r = repository.runAction(reservationId, action, payload)
+            r.getOrNull()?.movimientoDeCaja?.let { movimiento ->
+                runCatching { caja.guardarMovimientoDelServidor(movimiento) }.onFailure { Log.w(TAG, "El movimiento entra con la siguiente lectura de la caja: ${it.message}") }
+            }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             // hz:0e9fdf20:D4: «cambió de hora» se dice ya con la hora nueva a la vista: la lectura general puede tardar 30 s con la de antes.
             val movida = apiError?.code == "APPOINTMENT_TIME_CHANGED"
@@ -402,10 +441,14 @@ class ReservationDetailViewModel @Inject constructor(
                     ).copy(pendingAction = null, error = quedoMal)
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
-                        justCompletedAction = action,
+                        justCompletedAction = action.takeUnless { it == ReservationAction.DEPOSIT_PAY_BACK },
+                        entregar = r.getOrNull()?.takeIf { action == ReservationAction.DEPOSIT_PAY_BACK }?.let(::queSeLeEntrega) ?: current.entregar,
+                        porRevisar = current.porRevisar.takeUnless { action in MUEVEN_LA_CAJA },
                         sinRespuesta = false,
                         cuentaCancelada = r.getOrNull()?.cuentaCancelada,
                     )
+                    aviso is ReservationRepository.UnknownOutcomeException && action in MUEVEN_LA_CAJA && payload != null ->
+                        current.conLaMasNueva(aviso.current).copy(pendingAction = null, porRevisar = action to payload, sinRespuesta = true)
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
                     aviso != null -> current.conLaMasNueva(
@@ -427,6 +470,7 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     else -> current.conLaMasNueva(alDia).copy(
                         pendingAction = null,
+                        porRevisar = current.porRevisar.takeUnless { action in MUEVEN_LA_CAJA },
                         cambioDeHora = current.cambioDeHora || movida,
                         noSeDeshace = if (apiError?.code != "CHECK_IN_UNDO_HAS_PAYMENT") current.noSeDeshace
                             else current.reservation?.depositQuestion?.orderWithoutDeposit?.id,
@@ -600,6 +644,7 @@ class ReservationDetailViewModel @Inject constructor(
             ReservationAction.DEPOSIT_REFUND to DestinoDelDeposito.REFUND,
             ReservationAction.DEPOSIT_SETTLED to DestinoDelDeposito.SETTLED,
         )
+        private val MUEVEN_LA_CAJA = setOf(ReservationAction.DEPOSIT_RECEIVE, ReservationAction.DEPOSIT_PAY_BACK)
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
             "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."

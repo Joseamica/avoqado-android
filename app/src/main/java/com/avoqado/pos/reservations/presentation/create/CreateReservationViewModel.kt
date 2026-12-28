@@ -247,7 +247,7 @@ class CreateReservationViewModel @Inject constructor(
     /** hz:0e9fdf20:D23: el interruptor «Pedir anticipo», donde hay de dónde descontarlo. Cuánto se le puede pedir lo dice su ficha, ya creada. */
     val ofreceAnticipo: StateFlow<Boolean> = combine(_seOfreceAnticipo, _isEditing, _draft, productsRepository.products) { seOfrece, editando, d, productos ->
         seOfrece && !editando && (productos.find { it.id == d.productId }?.priceInCents ?: 0) > 0 &&
-            ReservationsCapability.fromPermissions(secureStorage.venuePermissions).canUpdate
+            ReservationsCapability.fromPermissions(secureStorage.venuePermissions).let { it.canUpdate || it.canCharge }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _pedirAnticipo = MutableStateFlow(false)

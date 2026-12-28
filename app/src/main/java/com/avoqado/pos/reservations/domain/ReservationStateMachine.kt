@@ -14,6 +14,9 @@ enum class ReservationAction {
 
     /** hz:0e9fdf20:D23: «Pedir anticipo», «Volver a mandar» y «Quitar anticipo», desde su sección de la ficha. */
     DEPOSIT_REQUEST, DEPOSIT_SEND, DEPOSIT_REMOVE,
+
+    /** hz:0e9fdf20:D24: el anticipo entra a la caja, o sale de ella. */
+    DEPOSIT_RECEIVE, DEPOSIT_PAY_BACK,
 }
 
 object ReservationStateMachine {

@@ -282,7 +282,7 @@ fun CreateReservationScreen(
                         Column(Modifier.weight(1f)) {
                             Text(PEDIR_ANTICIPO, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Al crear la ${viewModel.cosa} escribes cuánto. El cliente lo paga en línea.",
+                                "Al crear la ${viewModel.cosa} escribes cuánto y cómo lo deja.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

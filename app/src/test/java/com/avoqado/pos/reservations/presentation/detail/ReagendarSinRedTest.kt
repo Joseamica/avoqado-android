@@ -59,6 +59,7 @@ class ReagendarSinRedTest {
             every { it.isFullyConnected } returns false
         },
         modo = mockk(),
+        caja = mockk(),
     ) }
 
     @Test

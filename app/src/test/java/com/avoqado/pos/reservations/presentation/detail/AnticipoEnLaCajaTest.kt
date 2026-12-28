@@ -1,0 +1,259 @@
+package com.avoqado.pos.reservations.presentation.detail
+
+import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository.CajaParaElServidor
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.reservations.data.PendingReservationActionDao
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationApi.EnLaCaja
+import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.AnticipoEnLaCaja
+import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
+import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
+import com.avoqado.pos.reservations.data.model.ProductLite
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.runs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.net.SocketTimeoutException
+
+/** hz:0e9fdf20:D24 · la CAJERA recibe el anticipo y lo devuelve: qué se manda, qué se le dice y cuándo se entrega. Con el repositorio de verdad. */
+class AnticipoEnLaCajaTest {
+    @get:Rule val mainRule = MainDispatcherRule()
+
+    private val api = mockk<ReservationApi>()
+    private val dao = mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }
+    private var conRed = true
+    private val red = mockk<ConnectivityMonitor>(relaxed = true) {
+        every { isConnected } returns MutableStateFlow(true)
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { isOnline() } answers { conRed }
+    }
+    private val almacen = mockk<SecureStorage>(relaxed = true) {
+        every { venueId } returns "v"
+        every { venueType } returns "SALON"
+    }
+    private val caja = mockk<CashDrawerRepository> {
+        coEvery { cajaParaElServidor() } returns CajaParaElServidor.Abierta("srv-1")
+        coEvery { guardarMovimientoDelServidor(any()) } just runs
+    }
+    private val todo = ReservationsCapability(true, true, true, true, canCharge = true)
+
+    private val cita = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s", guestName = "Ana",
+        status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
+        duration = 60, createdAt = "...", updatedAt = "2026-04-28T16:00:00.000Z",
+        productId = "p1", product = ProductLite(id = "p1", name = "Corte"),
+        depositRequestable = AnticipoPorPedir(offered = true, ok = true, min = "10", max = "350.5"),
+        depositCollectable = AnticipoPorPedir(offered = true, ok = true, max = "350.5"),
+    )
+    private val pedida = cita.copy(
+        depositAmount = "300", depositStatus = DepositStatus.PENDING, depositRequestedAt = "2026-04-28T16:01:00.000Z",
+        updatedAt = "2026-04-28T16:01:00.000Z", depositPayable = AnticipoPorPagar(ok = true),
+    )
+    private val dejada = pedida.copy(
+        depositStatus = DepositStatus.PAID, depositPaidWith = "CASH", updatedAt = "2026-04-28T16:02:00.000Z", depositPayable = null,
+        depositRequestable = null, depositCollectable = null, depositAtRegister = AnticipoEnLaCaja("CASH", "Lupita Gómez", "2026-04-28T16:02:00.000Z", canPayBack = true),
+    )
+    private val devuelta = dejada.copy(
+        depositStatus = DepositStatus.REFUNDED, refundStatus = "SUCCEEDED", updatedAt = "2026-04-28T16:03:00.000Z",
+        depositAtRegister = dejada.depositAtRegister!!.copy(canPayBack = false, returnedBy = "Lupita Gómez", returnedAt = "2026-04-28T16:03:00.000Z"),
+    )
+    private val movimiento = buildJsonObject { put("id", "e1"); put("sessionId", "srv-1") }
+
+    /** La ficha con la ventana ya abierta. */
+    private fun abrir(r: Reservation = cita, c: ReservationsCapability = todo, conVentana: Boolean = true): ReservationDetailViewModel {
+        coEvery { api.get("r1", any(), any()) } returns Result.success(r)
+        return ReservationDetailViewModel(
+            ReservationRepository(api, dao, red), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), caja,
+        ).also { if (conVentana) it.alAbrirSuVentana() }
+    }
+
+    private fun yaQuedo(r: Reservation): Result<Reservation> {
+        coEvery { api.get("r1", any(), any()) } returns Result.success(r)
+        return Result.success(r.copy(movimientoDeCaja = movimiento))
+    }
+
+    @Test fun `al abrir la ventana se releen la cita y la caja`() {
+        val vm = abrir(conVentana = false)
+        clearMocks(api, caja, answers = false, childMocks = false)
+        vm.alAbrirSuVentana()
+        coVerify(atLeast = 1) { api.get("r1", any(), any()) }
+        coVerify(exactly = 1) { caja.cajaParaElServidor() }
+        assertEquals(CajaParaElServidor.Abierta("srv-1"), vm.state.value.caja)
+    }
+
+    @Test fun `recibir en efectivo entra a la caja que se veia y a su corte`() {
+        val vm = abrir()
+        coEvery { api.receiveDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(dejada) }
+        vm.recibirAnticipo("300", "CASH", null)
+
+        coVerify(exactly = 1) { api.receiveDeposit("r1", "300", EnLaCaja("CASH", "srv-1"), null, any()) }
+        coVerify(exactly = 1) { caja.guardarMovimientoDelServidor(movimiento) }
+        assertEquals(ReservationAction.DEPOSIT_RECEIVE, vm.state.value.justCompletedAction)
+        assertEquals("Lo dejó en efectivo", estadoDelAnticipo(vm.state.value.reservation!!))
+        assertFalse(vm.ofreceAnticipo(vm.state.value))
+    }
+
+    @Test fun `el que se le pidio por la liga se recibe sobre ese mismo, y una transferencia no necesita caja`() {
+        coEvery { caja.cajaParaElServidor() } returns CajaParaElServidor.Cerrada
+        val vm = abrir(pedida)
+        assertFalse("ya está pedido: no se pide otro", vm.ofreceAnticipo(vm.state.value))
+        assertNotNull(vm.state.value.dejandoloAqui)
+        coEvery { api.receiveDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(dejada.copy(depositPaidWith = "TRANSFER")) }
+        vm.recibirAnticipo("300", "TRANSFER", pedida.depositRequestedAt)
+        coVerify(exactly = 1) { api.receiveDeposit("r1", "300", EnLaCaja("TRANSFER", null), pedida.depositRequestedAt, any()) }
+    }
+
+    @Test fun `P1 sin una caja abierta que conozca el SERVIDOR el efectivo no se mueve, y dice por que`() {
+        for ((cual, dice) in listOf(
+            CajaParaElServidor.Cerrada to "Abre la caja para recibirlo en efectivo",
+            CajaParaElServidor.PorSubir to "La caja se abrió sin internet y todavía no termina de subir. Espera un momento",
+            CajaParaElServidor.Ninguna to "Este aparato no lleva caja",
+        )) {
+            coEvery { caja.cajaParaElServidor() } returns cual
+            abrir().run { recibirAnticipo("300", "CASH", null); assertEquals(dice, sinCaja(state.value.caja, "recibirlo")) }
+            abrir(dejada).devolverEnLaCaja(contesta = false)
+        }
+        abrir(conVentana = false).recibirAnticipo("300", "CASH", null)
+        assertNull(sinCaja(CajaParaElServidor.Abierta("srv-1"), "recibirlo"))
+        coVerify(exactly = 0) { api.receiveDeposit(any(), any(), any(), any(), any()); api.payBackDeposit(any(), any(), any(), any(), any()) }
+    }
+
+    /** Lo que evita entregar dos veces: sólo un «sí» del SERVIDOR saca «Entrégale». */
+    @Test fun `P1 devolver - se entrega hasta que quedo registrado, y sale de esta caja`() {
+        val vm = abrir(dejada)
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(devuelta) }
+        vm.devolverEnLaCaja(contesta = false)
+
+        coVerify(exactly = 1) {
+            api.payBackDeposit("r1", EnLaCaja("CASH", "srv-1"), false, "Para devolverle \$300.00 en efectivo a Ana (RES-ANA)", any())
+        }
+        coVerify(exactly = 1) { caja.guardarMovimientoDelServidor(movimiento) }
+        assertEquals("Entrégale \$300.00 en efectivo", vm.state.value.entregar)
+        assertNull("la ventana lo dice; sin palomita encima", vm.state.value.justCompletedAction)
+        assertEquals("Devolución registrada", estadoDelAnticipo(vm.state.value.reservation!!))
+        vm.yaSeEntrego()
+        assertNull(vm.state.value.entregar)
+    }
+
+    @Test fun `P1 otra persona ya lo devolvio - no se entrega y dice quien`() {
+        val vm = abrir(dejada)
+        val dice = "Ya se devolvió: \$300 en efectivo, Beto Ruiz, 28/12 11:03. No entregues otra vez."
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers {
+            coEvery { api.get("r1", any(), any()) } returns Result.success(devuelta)
+            Result.failure(ReservationApiException(409, dice, "DEPOSIT_ALREADY_REFUNDED"))
+        }
+        vm.devolverEnLaCaja(contesta = false)
+        assertEquals(dice, vm.state.value.error)
+        assertNull(vm.state.value.entregar)
+        assertNull(vm.state.value.porRevisar)
+        coVerify(exactly = 0) { caja.guardarMovimientoDelServidor(any()) }
+    }
+
+    /** La red se cae justo ahí: ni «Entrégale» ni «listo». «Revisar» repite el mismo toque, y el SERVIDOR contesta lo de la primera vez. */
+    @Test fun `P1 devolver sin respuesta - no se entrega, y Revisar repite el mismo toque con su llave`() {
+        val vm = abrir(dejada)
+        val llaves = mutableListOf<String?>()
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.releer("r1") } returns Result.success(devuelta)
+        vm.devolverEnLaCaja(contesta = false)
+        assertNull("la relectura ya dice «devuelto», pero pudo ser otra persona", vm.state.value.entregar)
+        assertEquals(ReservationAction.DEPOSIT_PAY_BACK, vm.state.value.porRevisar?.first)
+        assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_PAY_BACK).contains("No entregues nada todavía"))
+
+        vm.revisarSiSeRegistro()
+        assertNotNull("sigue sin saberse", vm.state.value.porRevisar)
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), captureNullable(llaves)) } coAnswers { yaQuedo(devuelta) }
+        vm.revisarSiSeRegistro()
+        assertEquals("Entrégale \$300.00 en efectivo", vm.state.value.entregar)
+        assertNull(vm.state.value.porRevisar)
+        assertEquals(3, llaves.size)
+        assertEquals("los tres son el mismo toque", 1, llaves.toSet().size)
+        assertNotNull(llaves.first())
+    }
+
+    @Test fun `P1 recibir sin respuesta - no se le cobra otra vez, y Revisar dice como quedo`() {
+        val vm = abrir()
+        val llaves = mutableListOf<String?>()
+        coEvery { api.receiveDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.releer("r1") } returns Result.success(cita)
+        vm.recibirAnticipo("300", "CASH", null)
+        assertEquals(ReservationAction.DEPOSIT_RECEIVE, vm.state.value.porRevisar?.first)
+        assertTrue(ReservationRepository.sinSaberSiSeGuardo(ReservationAction.DEPOSIT_RECEIVE).contains("No le cobres otra vez"))
+
+        val dice = "Ya dejó su anticipo: \$300 en efectivo, Beto Ruiz, 28/12 11:03. No le cobres otro."
+        coEvery { api.receiveDeposit("r1", any(), any(), any(), captureNullable(llaves)) } returns Result.failure(ReservationApiException(409, dice, "DEPOSIT_ALREADY_PAID"))
+        vm.revisarSiSeRegistro()
+        assertEquals(dice, vm.state.value.error)
+        assertNull(vm.state.value.porRevisar)
+        assertEquals(1, llaves.toSet().size)
+    }
+
+    @Test fun `sin internet no se manda ni queda en duda`() {
+        val vm = abrir(dejada)
+        conRed = false
+        vm.devolverEnLaCaja(contesta = false)
+        assertEquals("Sin conexión: para devolver el anticipo necesitas internet. Inténtalo cuando regrese.", vm.state.value.error)
+        assertNull(vm.state.value.porRevisar)
+        coVerify(exactly = 0) { api.payBackDeposit(any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `lo recibe quien cobra y manda la liga quien edita`() {
+        fun vista(r: Reservation = cita, c: ReservationsCapability) = abrir(r, c).run { Triple(ofreceAnticipo(state.value), state.value.porLaLiga != null, state.value.dejandoloAqui != null) }
+        assertEquals("cajera", Triple(true, false, true), vista(c = todo.copy(canUpdate = false)))
+        assertEquals("recepción", Triple(true, true, false), vista(c = todo.copy(canCharge = false)))
+        assertEquals("ninguna", Triple(false, false, false), vista(c = todo.copy(canCharge = false, canUpdate = false)))
+        val sinCobrosEnLinea = cita.copy(depositRequestable = AnticipoPorPedir(offered = true, motivo = "No tiene cobros en línea", code = "DEPOSIT_ONLINE_CHARGES_REQUIRED"))
+        assertEquals("sin cobros en línea sí se deja aquí", Triple(true, false, true), vista(sinCobrosEnLinea, todo))
+        assertEquals("un SERVIDOR anterior", Triple(true, true, false), vista(cita.copy(depositCollectable = null), todo))
+        assertEquals("ya llegó", Triple(false, false, false), vista(cita.copy(status = ReservationStatus.CHECKED_IN), todo))
+        assertTrue(ReservationsCapability.fromPermissions(listOf("reservations:read", "payments:create")).canCharge)
+        assertFalse(ReservationsCapability.fromPermissions(listOf("reservations:*")).canCharge)
+    }
+
+    /** El SERVIDOR no lo pone en sus opciones porque esa ruta le devuelve a su tarjeta: aquí se le agrega lo que sí se puede. */
+    @Test fun `las preguntas de siempre ofrecen devolverlo de la caja`() {
+        val noVino = dejada.copy(status = ReservationStatus.NO_SHOW, depositDecision = DecisionDelDeposito(amount = "300", options = listOf("KEEP")))
+        assertEquals(listOf(DestinoDelDeposito.REFUND, DestinoDelDeposito.KEEP), destinosPosibles(noVino, todo))
+        assertEquals("ya se devolvió", listOf(DestinoDelDeposito.KEEP), destinosPosibles(noVino.copy(depositAtRegister = null), todo))
+
+        val llego = dejada.copy(
+            status = ReservationStatus.CHECKED_IN, depositQuestion = PreguntaDelAnticipo("300"),
+            depositDecision = DecisionDelDeposito(amount = "300", options = listOf("CHARGED_REMAINDER")),
+        )
+        assertEquals(listOf(RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA, RespuestaDelAnticipo.TODO), respuestasPosibles(llego, todo.copy(canCancel = false)))
+        val vm = abrir(llego)
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(devuelta) }
+        vm.devolverEnLaCaja(contesta = true)
+        coVerify(exactly = 1) { api.payBackDeposit("r1", EnLaCaja("CASH", "srv-1"), true, any(), any()) }
+    }
+}

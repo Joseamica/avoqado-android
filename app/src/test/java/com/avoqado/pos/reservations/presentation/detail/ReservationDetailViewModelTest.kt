@@ -128,6 +128,7 @@ class ReservationDetailViewModelTest {
         savedStateHandle = SavedStateHandle(mapOf("reservationId" to "r1")),
         connectivity = connectivity,
         modo = mockk { every { currentMode } returns modo },
+        caja = mockk(),
     ) }
 
     /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */

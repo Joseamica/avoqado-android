@@ -102,7 +102,7 @@ class AnticipoDeLaCitaPantallaTest {
         pintar()
         clearMocks(vm, answers = false, childMocks = false) // la ficha también se relee al mostrarse
         boton("Pedir anticipo").performClick()
-        verify(exactly = 1) { vm.refrescar() } // el teléfono o el precio pudieron cambiar desde que se abrió la ficha
+        verify(exactly = 1) { vm.alAbrirSuVentana() } // relee la cita (su teléfono o su precio pudieron cambiar) y la caja abierta
         importe().performTextInput("100")
         enLaVentana("Pedir anticipo de \$100.00").assertIsNotEnabled()
         rule.ventanaQuieta()

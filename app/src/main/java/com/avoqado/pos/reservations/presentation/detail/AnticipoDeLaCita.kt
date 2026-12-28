@@ -6,12 +6,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository.CajaParaElServidor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -41,8 +51,22 @@ import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.presentation.undo.PendingPanel
 
-internal enum class VentanaDelAnticipo { PEDIR, QUITAR }
+/** hz:0e9fdf20:D24: [YA_LO_PAGO], el que se le pidió por la liga y lo dejó aquí. [LE_COBRAMOS_TODO], la devolución que contesta «¿Qué pasó en la caja?». */
+internal enum class VentanaDelAnticipo { PEDIR, YA_LO_PAGO, QUITAR, DEVOLVER, LE_COBRAMOS_TODO }
+
+/** Las dos últimas se llaman como las espera el SERVIDOR. */
+internal enum class ComoLoDeja(val texto: String) { LIGA("Mandar la liga"), CASH("En efectivo"), TRANSFER("Por transferencia") }
+
+/** Por qué no se puede mover efectivo desde este aparato; null si hay caja abierta. */
+internal fun sinCaja(caja: CajaParaElServidor?, para: String): String? = when (caja) {
+    is CajaParaElServidor.Abierta -> null
+    null -> "Revisando la caja…"
+    CajaParaElServidor.Cerrada -> "Abre la caja para $para en efectivo"
+    CajaParaElServidor.PorSubir -> "La caja se abrió sin internet y todavía no termina de subir. Espera un momento"
+    CajaParaElServidor.Ninguna -> "Este aparato no lleva caja"
+}
 
 private val IMPORTE = Regex("""\d{1,7}(\.\d{1,2})?""")
 
@@ -55,8 +79,8 @@ internal fun importeDelAnticipo(tecleado: String, pide: AnticipoPorPedir): Strin
 }
 
 /**
- * Lo que pagó o le falta pagar en línea. hz:0e9fdf20:D23: desde aquí el personal pide el anticipo, manda o copia su liga y lo quita, con los
- * mismos textos que el panel. Todo necesita internet, menos copiar una liga que ya se ve. [seOfrece]: ver [ReservationDetailViewModel.ofreceAnticipo].
+ * Lo que pagó o le falta pagar. hz:0e9fdf20:D23: desde aquí el personal pide el anticipo, manda o copia su liga y lo quita, con los
+ * mismos textos que el panel. hz:0e9fdf20:D24: y aquí mismo lo recibe o lo devuelve, en efectivo o por transferencia. Todo necesita internet, menos copiar una liga que ya se ve. [seOfrece]: ver [ReservationDetailViewModel.ofreceAnticipo].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +99,11 @@ internal fun AnticipoDeLaCita(
     /** Al abrir una ventana se relee la cita: el teléfono, el precio o el anticipo pudieron cambiar desde que se abrió la ficha. */
     onAbrir: () -> Unit,
     onPedir: (amount: String, porWhatsApp: Boolean) -> Unit,
+    /** Con el `depositRequestedAt` del que está pintado. */
+    onRecibir: (amount: String, paidWith: String, pedidoEl: String?) -> Unit,
+    onDevolver: (contesta: Boolean) -> Unit,
+    /** Repite el toque que se quedó sin respuesta. */
+    onRevisar: () -> Unit,
     /** Los dos, con el `depositRequestedAt` del que está pintado. */
     onMandar: (pedidoEl: String?) -> Unit,
     onQuitar: (pedidoEl: String?) -> Unit,
@@ -82,18 +111,18 @@ internal fun AnticipoDeLaCita(
 ) {
     val r = state.reservation ?: return
     if (r.depositAmount == null && !seOfrece) return
-    val pide = r.depositRequestable?.takeIf { seOfrece }
     val conTelefono = !r.displayPhone.isNullOrBlank()
-    val sePuedePedir = pide?.ok == true
+    val sePuedePedir = seOfrece && (state.porLaLiga ?: state.dejandoloAqui) != null
+    val yaLoPago = r.depositAmount != null && state.dejandoloAqui != null
     val sePuedeMandar = state.esperaQueLoPague && state.capability.canUpdate && conTelefono
     val liga = r.depositPayUrl
     val toques = remember { mutableIntStateOf(0) }
     // Al pedirlo, «Volver a mandar» sale donde estaba «Pedir anticipo»: quien sigue picando mandaría otro mensaje. Y si alguien pidió otro,
     // los botones son los mismos y el importe no.
     val quieto = yaSeAsentaron(
-        listOf(sePuedePedir, sePuedeMandar, liga != null, state.puedeQuitarAnticipo, r.depositRequestedAt), state.pendingAction != null, toques.intValue, alSalir = false,
+        listOf(sePuedePedir, yaLoPago, sePuedeMandar, liga != null, state.puedeQuitarAnticipo, r.seDevuelveAqui, r.depositRequestedAt), state.pendingAction != null, toques.intValue, alSalir = false,
     )
-    val libre = quieto && isOnline && !ocupada
+    val libre = quieto && isOnline && !ocupada && state.porRevisar == null
     val portapapeles = LocalClipboardManager.current
     fun abrir(v: VentanaDelAnticipo) {
         if (!puedeAbrir()) return
@@ -103,20 +132,40 @@ internal fun AnticipoDeLaCita(
 
     Column(Modifier.cuenta(toques)) {
         InfoSection(if (r.depositAmount == null) "Anticipo" else r.palabraConMayuscula) {
-            if (pide != null) {
+            // Un toque sin respuesta va aquí, junto a sus botones en gris, y no en un aviso que se quita solo.
+            state.porRevisar?.let { (accion, _) ->
+                PendingPanel(ReservationRepository.sinSaberSiSeGuardo(accion), lines = emptyList()) {
+                    OutlinedButton(onClick = onRevisar, enabled = quieto && isOnline && !ocupada, shape = RoundedCornerShape(50)) {
+                        Text(if (state.pendingAction == accion) "Revisando…" else "Revisar")
+                    }
+                }
+            }
+            if (seOfrece) {
                 OutlinedButton(
                     onClick = { abrir(VentanaDelAnticipo.PEDIR) },
-                    enabled = libre && pide.ok,
+                    enabled = libre && sePuedePedir,
                     shape = RoundedCornerShape(50),
-                ) { Text(if (state.pendingAction == ReservationAction.DEPOSIT_REQUEST) "Pidiendo…" else PEDIR_ANTICIPO) }
+                ) {
+                    Text(
+                        when (state.pendingAction) {
+                            ReservationAction.DEPOSIT_REQUEST -> "Pidiendo…"
+                            ReservationAction.DEPOSIT_RECEIVE -> GUARDANDO
+                            else -> PEDIR_ANTICIPO
+                        },
+                    )
+                }
                 when {
-                    !pide.ok -> Renglon(pide.motivo.orEmpty() + if (pide.code == "DEPOSIT_ONLINE_CHARGES_REQUIRED") " Se conectan en el panel, en Integraciones." else "")
+                    !sePuedePedir -> Renglon((r.depositRequestable?.takeIf { state.ofreceLaLiga } ?: r.depositCollectable)?.porQueNo.orEmpty())
                     !isOnline -> Renglon(ReservationRepository.mensajeSinRed(ReservationAction.DEPOSIT_REQUEST))
                 }
                 return@InfoSection
             }
             InfoRow("Monto", montoDelAnticipo(r.depositAmount) ?: r.depositAmount)
             InfoRow("Estado", estadoDelAnticipo(r))
+            r.depositAtRegister?.let {
+                InfoRow("Lo recibió", formatter.quienYCuando(it.receivedBy, it.receivedAt))
+                InfoRow("Lo devolvió", formatter.quienYCuando(it.returnedBy, it.returnedAt))
+            }
             if (r.depositRefundable) Renglon("Para devolverlo: en el panel, desde su $cosa, con «Devolver ${r.palabra}».")
             if (state.esperaQueLoPague) {
                 Renglon("No se cancela sola si no paga")
@@ -126,6 +175,17 @@ internal fun AnticipoDeLaCita(
                 )
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                if (yaLoPago) {
+                    OutlinedButton(onClick = { abrir(VentanaDelAnticipo.YA_LO_PAGO) }, enabled = libre, shape = RoundedCornerShape(50)) {
+                        Text(if (state.pendingAction == ReservationAction.DEPOSIT_RECEIVE) GUARDANDO else YA_LO_PAGO_AQUI)
+                    }
+                }
+                // Con una pregunta sobre ese dinero, se contesta en su recuadro.
+                if (r.seDevuelveAqui && !r.sePreguntaPorSuDinero) {
+                    OutlinedButton(onClick = { abrir(VentanaDelAnticipo.DEVOLVER) }, enabled = libre, shape = RoundedCornerShape(50)) {
+                        Text(if (state.pendingAction == ReservationAction.DEPOSIT_PAY_BACK) GUARDANDO else "Devolver ${montoDelAnticipo(r.depositAmount)}")
+                    }
+                }
                 if (sePuedeMandar) {
                     OutlinedButton(onClick = { if (puedeAbrir()) onMandar(r.depositRequestedAt) }, enabled = libre, shape = RoundedCornerShape(50)) {
                         Text(
@@ -149,26 +209,54 @@ internal fun AnticipoDeLaCita(
                 }
             }
             if (!isOnline && state.puedeQuitarAnticipo) Renglon(ReservationRepository.mensajeSinRed(ReservationAction.DEPOSIT_REMOVE))
+            if (!isOnline && r.seDevuelveAqui) Renglon(ReservationRepository.mensajeSinRed(ReservationAction.DEPOSIT_PAY_BACK, r.palabra))
         }
     }
 
     // Con la ventana abierta, lo pagó o alguien más lo pidió o lo quitó: ya no aplica. Y si la sección se va, su ventana se olvida.
-    LaunchedEffect(sePuedePedir, state.puedeQuitarAnticipo) {
-        if (ventana.value == VentanaDelAnticipo.PEDIR && !sePuedePedir) ventana.value = null
-        if (ventana.value == VentanaDelAnticipo.QUITAR && !state.puedeQuitarAnticipo) ventana.value = null
+    val aplican = VentanaDelAnticipo.entries.filter {
+        when (it) {
+            VentanaDelAnticipo.PEDIR -> sePuedePedir
+            VentanaDelAnticipo.YA_LO_PAGO -> yaLoPago
+            VentanaDelAnticipo.QUITAR -> state.puedeQuitarAnticipo
+            VentanaDelAnticipo.DEVOLVER -> r.seDevuelveAqui
+            VentanaDelAnticipo.LE_COBRAMOS_TODO -> r.seDevuelveAqui && r.sePreguntaPorSuDinero
+        }
     }
+    LaunchedEffect(aplican) { if (ventana.value !in aplican) ventana.value = null }
     DisposableEffect(Unit) { onDispose { ventana.value = null } }
     // Aquí, no en la ventana: si no salió, al volver a abrirla está lo que se había escrito.
-    var tecleado by rememberSaveable(r.id, r.depositRequestedAt) { mutableStateOf("") }
+    var tecleado by rememberSaveable(r.id, r.depositRequestedAt) { mutableStateOf(r.depositAmount.orEmpty()) }
     var porWhatsApp by rememberSaveable(r.id) { mutableStateOf(true) }
-    when (ventana.value) {
-        VentanaDelAnticipo.PEDIR -> if (pide != null) {
-            PedirAnticipoDialog(
-                r, pide, isOnline, hayDedo, tecleado, { tecleado = it }, porWhatsApp && conTelefono, { porWhatsApp = it }, conTelefono,
+    when (val abierta = ventana.value) {
+        VentanaDelAnticipo.PEDIR, VentanaDelAnticipo.YA_LO_PAGO -> PedirAnticipoDialog(
+            state, r, yaPedido = abierta == VentanaDelAnticipo.YA_LO_PAGO, isOnline, hayDedo, tecleado, { tecleado = it }, porWhatsApp && conTelefono,
+            { porWhatsApp = it }, conTelefono, onDismiss = { ventana.value = null },
+        ) { amount, como ->
+            ventana.value = null
+            if (como == ComoLoDeja.LIGA) onPedir(amount, porWhatsApp && conTelefono) else onRecibir(amount, como.name, r.depositRequestedAt)
+        }
+        VentanaDelAnticipo.DEVOLVER, VentanaDelAnticipo.LE_COBRAMOS_TODO -> {
+            val contesta = abierta == VentanaDelAnticipo.LE_COBRAMOS_TODO
+            val como = comoLoDejo(r.depositPaidWith)
+            val falta = if (r.depositPaidWith == EFECTIVO) sinCaja(state.caja, "devolverlo") else null
+            val calma = rememberCalmaDeLaVentana(listOf(r.depositAmount, r.depositPaidWith, falta, isOnline), hayDedo, hastaConfirmar = true)
+            AvoqadoDialog(
+                title = if (contesta) RespuestaDelAnticipo.TODO.texto else "Devolver ${montoDelAnticipo(r.depositAmount)}",
+                description = (if (contesta) "Sólo si ya pagó completo. " else "") +
+                    if (r.depositPaidWith == EFECTIVO) "Sale de esta caja. Primero se registra y luego se los entregas."
+                    else "Primero se registra y luego se los transfieres tú: Avoqado no mueve ese dinero.",
                 onDismiss = { ventana.value = null },
-            ) { amount ->
-                ventana.value = null
-                onPedir(amount, porWhatsApp && conTelefono)
+                enLaVentana = calma.modifier,
+                actionButton = {
+                    PrimaryButton(
+                        "Devolver ${montoDelAnticipo(r.depositAmount)} $como", onClick = { ventana.value = null; onDevolver(contesta) }, modifier = calma.delBoton,
+                        enabled = calma.quieta && isOnline && falta == null, fullWidth = true,
+                    )
+                },
+            ) {
+                falta?.let { Renglon(it) }
+                if (!isOnline) Renglon(ReservationRepository.mensajeSinRed(ReservationAction.DEPOSIT_PAY_BACK, r.palabra))
             }
         }
         VentanaDelAnticipo.QUITAR -> {
@@ -190,11 +278,16 @@ internal fun AnticipoDeLaCita(
     }
 }
 
-/** Le manda un mensaje de verdad al cliente: el botón dice cuánto, y espera un segundo sin toques. */
+/**
+ * Le manda un mensaje de verdad al cliente o mueve la caja: el botón dice cuánto y cómo, y espera un segundo sin toques. Ninguna manera de
+ * dejarlo aquí viene marcada: la elige quien ya tiene el dinero enfrente.
+ */
 @Composable
 private fun PedirAnticipoDialog(
+    state: ReservationDetailUiState,
     r: Reservation,
-    pide: AnticipoPorPedir,
+    /** Se le pidió por la liga y lo dejó aquí: sólo falta decir cómo. */
+    yaPedido: Boolean,
     isOnline: Boolean,
     hayDedo: State<Boolean>,
     tecleado: String,
@@ -203,24 +296,42 @@ private fun PedirAnticipoDialog(
     onPorWhatsApp: (Boolean) -> Unit,
     conTelefono: Boolean,
     onDismiss: () -> Unit,
-    onPedir: (amount: String) -> Unit,
+    onListo: (amount: String, como: ComoLoDeja) -> Unit,
 ) {
-    val amount = importeDelAnticipo(tecleado, pide)
-    val calma = rememberCalmaDeLaVentana(listOf(pide.min, pide.max, r.displayPhone, isOnline), hayDedo, hastaConfirmar = true)
+    val maneras = ComoLoDeja.entries.filter { if (it == ComoLoDeja.LIGA) !yaPedido && state.ofreceLaLiga else state.ofreceDejarloAqui }
+    fun falta(como: ComoLoDeja): String? = when {
+        como == ComoLoDeja.LIGA -> if (state.porLaLiga == null) r.depositRequestable?.porQueNo.orEmpty() else null
+        state.dejandoloAqui == null -> r.depositCollectable?.porQueNo.orEmpty()
+        else -> if (como == ComoLoDeja.CASH) sinCaja(state.caja, "recibirlo") else null
+    }
+    var elegida by rememberSaveable { mutableStateOf<ComoLoDeja?>(null) }
+    val como = (elegida ?: ComoLoDeja.LIGA).takeIf { it in maneras && falta(it) == null }
+    val pide = if (como == ComoLoDeja.LIGA) state.porLaLiga else state.dejandoloAqui ?: state.porLaLiga
+    val amount = pide?.let { importeDelAnticipo(tecleado, it) }
+    val calma = rememberCalmaDeLaVentana(listOf(pide?.min, pide?.max, r.displayPhone, isOnline, como), hayDedo, hastaConfirmar = true)
     AvoqadoDialog(
-        title = PEDIR_ANTICIPO,
-        description = "El cliente lo paga en línea y se descuenta de su cuenta al marcar la llegada.",
+        title = if (yaPedido) YA_LO_PAGO_AQUI else PEDIR_ANTICIPO,
+        description = when {
+            yaPedido -> "Su liga deja de servir y se descuenta de su cuenta al marcar la llegada."
+            maneras == listOf(ComoLoDeja.LIGA) -> "El cliente lo paga en línea y se descuenta de su cuenta al marcar la llegada."
+            else -> "Se descuenta de su cuenta al marcar la llegada."
+        },
         onDismiss = onDismiss,
         enLaVentana = calma.modifier,
         actionButton = {
             PrimaryButton(
-                amount?.let { "$PEDIR_ANTICIPO de ${montoDelAnticipo(it)}" } ?: PEDIR_ANTICIPO,
-                onClick = { amount?.let(onPedir) }, modifier = calma.delBoton,
-                enabled = calma.quieta && isOnline && amount != null, fullWidth = true,
+                when (como) {
+                    null -> "Elige cómo lo deja"
+                    ComoLoDeja.LIGA -> amount?.let { "$PEDIR_ANTICIPO de ${montoDelAnticipo(it)}" } ?: PEDIR_ANTICIPO
+                    else -> "Recibir ${amount?.let { "${montoDelAnticipo(it)} " }.orEmpty()}${comoLoDejo(como.name)}"
+                },
+                onClick = { if (amount != null && como != null) onListo(amount, como) }, modifier = calma.delBoton,
+                enabled = calma.quieta && isOnline && amount != null && como != null, fullWidth = true,
             )
         },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+        // Con las tres maneras no cabe en una terminal acostada: sin teclado, AvoqadoDialog no se desliza solo.
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
             OutlinedTextField(
                 value = tecleado,
                 onValueChange = { nuevo -> onTeclear(nuevo.replace(',', '.').filter { it.isDigit() || it == '.' }) },
@@ -229,12 +340,41 @@ private fun PedirAnticipoDialog(
                 singleLine = true,
                 // Rojo sólo si ya no hay cómo arreglarlo siguiendo de teclear: con «1» de «100» todavía no está mal.
                 isError = amount == null && tecleado.isNotEmpty() &&
-                    (!IMPORTE.matches(tecleado.removeSuffix(".")) || tecleado.toBigDecimalOrNull().let { it != null && it > (pide.max?.toBigDecimalOrNull() ?: it) }),
-                supportingText = { Text("De ${montoDelAnticipo(pide.min)} a ${montoDelAnticipo(pide.max)}") },
+                    (!IMPORTE.matches(tecleado.removeSuffix(".")) || tecleado.toBigDecimalOrNull().let { it != null && it > (pide?.max?.toBigDecimalOrNull() ?: it) }),
+                supportingText = {
+                    Text(if (como == ComoLoDeja.LIGA) "De ${montoDelAnticipo(pide?.min)} a ${montoDelAnticipo(pide?.max)}" else "Hasta ${montoDelAnticipo(pide?.max)}")
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
+            if (maneras != listOf(ComoLoDeja.LIGA)) {
+                Column(Modifier.selectableGroup()) {
+                    Text("¿Cómo lo deja?", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    maneras.forEach { cual ->
+                        val porQueNo = falta(cual)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(cual == como, enabled = porQueNo == null, role = Role.RadioButton, onClick = { elegida = cual }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = cual == como, onClick = null, enabled = porQueNo == null)
+                            Column(Modifier.weight(1f).padding(start = AvoqadoTheme.spacing.sm)) {
+                                Text(cual.texto, style = MaterialTheme.typography.bodyLarge)
+                                Renglon(
+                                    porQueNo ?: when (cual) {
+                                        ComoLoDeja.LIGA -> "Lo paga en línea, con su tarjeta"
+                                        ComoLoDeja.CASH -> "Entra a esta caja"
+                                        ComoLoDeja.TRANSFER -> "Revisa que ya te haya llegado"
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (como == ComoLoDeja.LIGA) Row(
                 Modifier.fillMaxWidth().toggleable(porWhatsApp, enabled = conTelefono, role = Role.Switch, onValueChange = onPorWhatsApp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
@@ -250,9 +390,18 @@ private fun PedirAnticipoDialog(
     }
 }
 
+/** Por qué no, en llano; null si sí se puede. */
+private val AnticipoPorPedir.porQueNo: String?
+    get() = if (ok) null else motivo.orEmpty() + if (code == "DEPOSIT_ONLINE_CHARGES_REQUIRED") " Se conectan en el panel, en Integraciones." else ""
+
+/** «Lupita Gómez · 28 de dic, 2026, 11:03». */
+private fun VenueDateTimeFormatter.quienYCuando(quien: String?, cuando: String?): String =
+    listOfNotNull(quien, cuando?.let { "${formatDate(it)}, ${formatTime(it)}" }).joinToString(" · ")
+
 @Composable
 private fun Renglon(texto: String) = Text(texto, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 internal const val PEDIR_ANTICIPO = "Pedir anticipo"
 internal const val QUITAR_ANTICIPO = "Quitar anticipo"
+internal const val YA_LO_PAGO_AQUI = "Ya me lo pagó aquí"
 private const val SIN_TELEFONO = "Sin teléfono: copia la liga y mándasela tú"

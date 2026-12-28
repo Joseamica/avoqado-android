@@ -11,6 +11,7 @@ import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -617,6 +618,34 @@ class ReservationApiTest {
             salieron.map { Triple(it.method, it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1"), it.body.readUtf8()) },
         )
         assertTrue(salieron.all { it.getHeader("Idempotency-Key") == "k" })
+    }
+
+    @Test
+    fun `D24 recibir y devolver en la caja van a su ruta, y traen lo que entro o salio de la caja`() = runTest {
+        val dejada = una.trimEnd().removeSuffix("}") + """, "depositAmount": "300", "depositPaidWith": "CASH",
+            "depositCollectable": {"offered": true, "ok": false, "motivo": "Ya dejó su anticipo", "code": "X", "max": null},
+            "depositAtRegister": {"paidWith": "CASH", "receivedBy": "Lupita Gómez", "receivedAt": "2026-04-28T16:01:00.000Z", "canPayBack": true, "returnedBy": null, "returnedAt": null}}"""
+        server.enqueue(MockResponse().setBody("""{"reservation":$dejada,"cashEvent":{"id":"e1","sessionId":"srv-1","type":"PAY_IN","amount":300}}"""))
+        server.enqueue(MockResponse().setBody("""{"reservation":$una,"cashEvent":null}"""))
+        val visto = "2026-04-28T16:01:00.000Z"
+
+        val recibio = api.receiveDeposit("r1", "300.5", ReservationApi.EnLaCaja("CASH", "srv-1"), pedidoEl = null, "k").getOrThrow()
+        assertEquals("Lupita Gómez", recibio.depositAtRegister?.receivedBy)
+        assertEquals("e1", recibio.movimientoDeCaja?.get("id")?.jsonPrimitive?.content)
+        assertNull(api.payBackDeposit("r1", ReservationApi.EnLaCaja("TRANSFER"), contestaElAnticipo = true, contexto = "Para devolverle", "k").getOrThrow().movimientoDeCaja)
+        server.enqueue(MockResponse().setBody("""{"reservation":$dejada,"cashEvent":null}"""))
+        assertTrue(api.receiveDeposit("r1", "300", ReservationApi.EnLaCaja("TRANSFER"), visto, "k").isSuccess)
+
+        val salieron = List(3) { server.takeRequest() }
+        assertEquals(
+            listOf(
+                "/received" to """{"paidWith":"CASH","cashSessionId":"srv-1","amount":300.5,"expectedRequestedAt":null}""",
+                "/pay-back" to """{"paidWith":"TRANSFER","answersDepositQuestion":true}""",
+                "/received" to """{"paidWith":"TRANSFER","amount":300,"expectedRequestedAt":"$visto"}""",
+            ),
+            salieron.map { it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1/deposit-request") to it.body.readUtf8() },
+        )
+        assertTrue(salieron.all { it.method == "POST" && it.getHeader("Idempotency-Key") == "k" })
     }
 
     /** El SERVIDOR espera 10 s a WhatsApp y 15 s a Stripe: con el tope de las demás, la caja diría «no sabemos» de algo que sí salió. */
