@@ -7,7 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.reservations.data.ReservationRepository
@@ -83,6 +87,12 @@ internal fun PreguntaDelAnticipoPanel(
     /** Otra cosa de esta cita va en camino fuera de [ReservationDetailUiState.pendingAction] («Sí llegó»). */
     ocupada: Boolean,
     formatter: VenueDateTimeFormatter,
+    /** Ver [rememberCalmaDeLaVentana]. */
+    hayDedo: State<Boolean>,
+    /** Con lo que decía al tocar: si la ficha se repinta, la ventana abierta no cambia de texto. */
+    porConfirmar: MutableState<Pair<RespuestaDelAnticipo, String>?> = remember { mutableStateOf(null) },
+    /** No, si ya se abrió otra ventana de la ficha y todavía no sale. */
+    puedeAbrir: () -> Boolean = { true },
     cosa: String = "cita",
     conMesas: Boolean = false,
     ahora: () -> Long = System::currentTimeMillis,
@@ -127,10 +137,8 @@ internal fun PreguntaDelAnticipoPanel(
         RespuestaDelAnticipo.NO_VINO -> NO_SE_PRESENTO_PREGUNTA
     }
 
-    /** Con lo que decía al tocar: si la ficha se repinta, la ventana abierta no cambia de texto. */
-    var porConfirmar by remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     // Con la ventana abierta, otro aparato contestó o movió la cita: lo que decía ya no es cierto.
-    LaunchedEffect(posibles, sinRegreso, r.startsAt) { porConfirmar = null }
+    LaunchedEffect(posibles, sinRegreso, r.startsAt) { porConfirmar.value = null }
     var siVino by remember(r.id, r.status) { mutableStateOf(false) }
     val toques = remember { mutableIntStateOf(0) }
     val decidiendo = destinos.isNotEmpty() && !(siVino && posibles.isNotEmpty())
@@ -186,7 +194,7 @@ internal fun PreguntaDelAnticipoPanel(
             OutlinedButton(
                 onClick = {
                     val antes = confirmacion(cual)
-                    if (antes == null) onContestar(cual) else porConfirmar = cual to antes
+                    if (puedeAbrir()) if (antes == null) onContestar(cual) else porConfirmar.value = cual to antes
                 },
                 enabled = libre,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
@@ -207,17 +215,24 @@ internal fun PreguntaDelAnticipoPanel(
         if (destinos.isNotEmpty()) OutlinedButton(onClick = { siVino = false }, enabled = libre, shape = RoundedCornerShape(50)) { Text("Volver") }
     }
 
-    porConfirmar?.let { (cual, antes) ->
+    // Otro aparato contestó y el recuadro se va con su ventana: la ficha no se queda creyendo que sigue abierta.
+    DisposableEffect(Unit) { onDispose { porConfirmar.value = null } }
+    porConfirmar.value?.let { (cual, antes) ->
         if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
-            NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
+            NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { porConfirmar.value = null }, onMarcar = onNoVino)
         } else {
+            val calma = rememberCalmaDeLaVentana(listOf(cual, antes, isOnline), hayDedo, hastaConfirmar = true)
             AvoqadoDialog(
                 title = cual.texto,
                 description = antes,
-                onDismiss = { porConfirmar = null },
+                onDismiss = { porConfirmar.value = null },
+                enLaVentana = calma.modifier,
                 actionButton = {
                     // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                    BotonYaQuieto(cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, dice = cual, enabled = isOnline)
+                    PrimaryButton(
+                        cual.texto, onClick = { porConfirmar.value = null; onContestar(cual) }, modifier = calma.delBoton,
+                        enabled = calma.quieta && isOnline, fullWidth = true,
+                    )
                 },
             ) {}
         }
