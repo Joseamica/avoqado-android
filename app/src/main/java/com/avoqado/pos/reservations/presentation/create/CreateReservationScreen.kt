@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +65,7 @@ import com.avoqado.pos.reservations.presentation.create.sections.DateTimeSection
 import com.avoqado.pos.reservations.presentation.create.sections.DetailsSection
 import com.avoqado.pos.reservations.presentation.create.sections.ServiceSection
 import com.avoqado.pos.reservations.presentation.detail.LA_CLASE_SE_CAMBIA_EN_EL_PANEL
+import com.avoqado.pos.reservations.presentation.detail.PEDIR_ANTICIPO
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
@@ -107,6 +111,8 @@ fun CreateReservationScreen(
     // «Revisando…» sale sólo dentro de las hojas: aquí movería los renglones en cada cambio.
     val avisoDeHora = horaOcupada ?: sinComprobar.takeIf { falloLaLista != null }
     val editandoClase by viewModel.editandoClase.collectAsStateWithLifecycle()
+    val ofreceAnticipo by viewModel.ofreceAnticipo.collectAsStateWithLifecycle()
+    val pedirAnticipo by viewModel.pedirAnticipo.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
@@ -262,6 +268,28 @@ fun CreateReservationScreen(
                     ).joinToString(" ").ifEmpty { null },
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )
+
+                // hz:0e9fdf20:D23
+                if (ofreceAnticipo) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .toggleable(pedirAnticipo, enabled = !isSubmitting, role = Role.Switch, onValueChange = viewModel::ponerPedirAnticipo)
+                            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(PEDIR_ANTICIPO, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Al crear la ${viewModel.cosa} escribes cuánto. El cliente lo paga en línea.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = pedirAnticipo, onCheckedChange = null, enabled = !isSubmitting)
+                    }
+                }
             }
 
             Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
@@ -364,7 +392,7 @@ fun CreateReservationScreen(
             message = "¡${viewModel.cosa.replaceFirstChar { it.uppercase() }} ${if (isEditing) "actualizada" else "creada"}!",
             onDismiss = {
                 showSuccess = false
-                onClose()
+                viewModel.fichaParaPedirAnticipo()?.let(onOpenReservation) ?: onClose()
             },
         )
     }

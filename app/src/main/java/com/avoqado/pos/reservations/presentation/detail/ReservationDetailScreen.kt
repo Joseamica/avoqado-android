@@ -144,9 +144,17 @@ fun ReservationDetailScreen(
     val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
     LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
     val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
+    val ventanaDelAnticipo = remember { mutableStateOf<VentanaDelAnticipo?>(null) }
     /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
-    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null
+    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null
     fun sinVentanas() = sinPreguntas() && !vaACobrar() && estaEncima()
+
+    // hz:0e9fdf20:D23: se creó con «Pedir anticipo» prendido. Si no se le puede pedir, la ficha dice por qué junto a su botón.
+    LaunchedEffect(state.abrePedirAnticipo, state.reservation?.id) {
+        if (!state.abrePedirAnticipo || state.reservation == null) return@LaunchedEffect
+        viewModel.yaSePidioAlAbrir()
+        if (viewModel.ofreceAnticipo(state) && state.reservation?.depositRequestable?.ok == true && sinVentanas()) ventanaDelAnticipo.value = VentanaDelAnticipo.PEDIR
+    }
 
     val hayDedo = remember { mutableStateOf(false) }
 
@@ -297,18 +305,15 @@ fun ReservationDetailScreen(
                                 InfoRow("Internas", r.internalNotes)
                             }
                         }
-                        if (r.depositAmount != null) {
-                            InfoSection(r.palabraConMayuscula) {
-                                InfoRow("Monto", montoDelAnticipo(r.depositAmount) ?: r.depositAmount)
-                                InfoRow("Estado", estadoDelAnticipo(r))
-                                if (r.depositRefundable) {
-                                    Text(
-                                        "Para devolverlo: en el panel, desde su ${viewModel.cosa}, con «Devolver ${r.palabra}».",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
-                        }
+                        AnticipoDeLaCita(
+                            state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), seOfrece = viewModel.ofreceAnticipo(state), formatter, hayDedo,
+                            ventanaDelAnticipo, ::sinVentanas, cosa = viewModel.cosa,
+                            onAbrir = viewModel::refrescar,
+                            onPedir = viewModel::pedirAnticipo,
+                            onMandar = viewModel::mandarLiga,
+                            onQuitar = viewModel::quitarAnticipo,
+                            onCopiada = viewModel::ligaCopiada,
+                        )
                     }
                 }
             }
@@ -370,6 +375,9 @@ internal fun successCopy(action: ReservationAction, r: Reservation?, cosa: Strin
     // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
     ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
         r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
+    ReservationAction.DEPOSIT_REQUEST -> "Anticipo pedido y enviado por WhatsApp"
+    ReservationAction.DEPOSIT_SEND -> "Liga enviada por WhatsApp"
+    ReservationAction.DEPOSIT_REMOVE -> "Anticipo quitado"
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"
@@ -378,12 +386,20 @@ internal const val DESHACER_LLEGADA = "Deshacer llegada"
 internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
 
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
-private fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
+internal fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
     r.refundStatus == "PENDING" -> "Devolución en proceso"
     r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre
     r.refundStatus == "SUCCEEDED" -> "Devuelto"
     r.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
     r.refundStatus == null && r.depositSettledAt != null -> "Ya se descontó en la caja"
+    r.anticipoSinPagar && r.porLlegar -> when (r.depositPayable?.motivo) {
+        null -> "Falta que lo pague"
+        "ENDED" -> "Ya no se puede pagar: la reserva ya terminó"
+        "ABOVE_TOTAL" -> "No se puede pagar: es más de lo que cobra la reserva. Quítalo y pide otro"
+        "HAS_BILL" -> "No se puede pagar en línea: la reserva ya tiene su cuenta y se cobra ahí"
+        "ONLINE_CHARGES_OFF" -> "No se puede pagar: los cobros en línea del negocio están apagados"
+        else -> DepositStatus.PENDING.displayLabel
+    }
     else -> r.depositStatus?.displayLabel
 }
 

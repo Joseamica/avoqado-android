@@ -24,6 +24,8 @@ data class ReservedTablesContract(val tableIds: List<String>)
 data class ReservationSettingsContract(
     val scheduling: ReservationSchedulingContract = ReservationSchedulingContract(),
     val publicBooking: ReservationPublicBookingContract = ReservationPublicBookingContract(),
+    /** hz:0e9fdf20:D23: «Pedir anticipo» ya se encendió y este negocio cobra en línea. */
+    val depositRequestsOffered: Boolean = false,
 ) {
     val isStaffAware: Boolean
         get() = scheduling.capacityMode == "per_staff" || publicBooking.showStaffPicker == true
