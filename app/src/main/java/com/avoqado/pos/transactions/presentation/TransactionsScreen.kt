@@ -163,7 +163,7 @@ private fun RegisteredTransactionsScreen(
         Column(modifier = Modifier.padding(innerPadding)) {
             if (pendingExchangeNotices.isNotEmpty()) {
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = AvoqadoTheme.dimensions.buttonLarge * 3)) {
-                    items(pendingExchangeNotices, key = { it.paymentId }) { notice ->
+                    items(pendingExchangeNotices) { notice ->
                         Text(
                             text = notice.message,
                             style = MaterialTheme.typography.bodyMedium,

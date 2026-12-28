@@ -98,13 +98,15 @@ fun AvoqadoModalBottomSheet(
     alAtras: (() -> Unit)? = null,
     /** La X que se pone en WINDOWS se ve, pero apagada: hay un envío en camino (ver [HojaQueEnvia]). */
     xApagada: Boolean = false,
+    /** Lo más que puede medir de ancho. A pantalla completa no cuenta. */
+    anchoDeLaHoja: Dp = BottomSheetDefaults.SheetMaxWidth,
     /** La franja de arriba, con la barrita o la X. Aparte porque el [modifier] de Material no baja con la hoja: no oye sus toques. */
     enLaCabecera: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Con `alAtras`, la hoja atiende su Esc cuando la ventana se lo pasa (el foco no está en su contenido); lo demás espera.
     if (alAtras != null) HojaConAtajo(Key.Escape, activo = true, accion = alAtras) else BarreraDeAtajos()
-    val anchoMaximo = if (aPantallaCompleta) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth
+    val anchoMaximo = if (aPantallaCompleta) Dp.Unspecified else anchoDeLaHoja
     val forma = if (aPantallaCompleta) RectangleShape else BottomSheetDefaults.ExpandedShape
     val contenido: @Composable ColumnScope.() -> Unit = if (aPantallaCompleta) ({ ContenidoSinArrastre(content) }) else content
     // Material esconde la hoja con Atrás/Esc sin preguntar (ni `confirmValueChange`): con `alAtras` se le apaga eso.

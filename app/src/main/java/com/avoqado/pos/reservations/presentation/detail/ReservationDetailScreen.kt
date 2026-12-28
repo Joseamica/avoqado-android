@@ -116,7 +116,7 @@ fun ReservationDetailScreen(
     LaunchedEffect(state.justCompletedAction) {
         // Sin acción no se toca: al consumirla, este efecto corre otra vez y borraba la palomita recién puesta.
         val hecho = state.justCompletedAction ?: return@LaunchedEffect
-        successLabel = successCopy(hecho, state.reservation) to
+        successLabel = successCopy(hecho, state.reservation, com.avoqado.pos.reservations.domain.cosaDe(state.reservation, viewModel.cosa)) to
             (state.cuentaCancelada?.let(::cuentaCancelada) ?: state.cuentaSinCobrar.takeIf { hecho == ReservationAction.COMPLETE }?.let(::faltaCobrar))
         viewModel.consumeJustCompleted()
     }
@@ -183,7 +183,7 @@ fun ReservationDetailScreen(
                     modifier = Modifier.align(Alignment.Center),
                     size = 72.dp,
                 )
-                state.reservation == null -> Text("No se pudo cargar la reserva", Modifier.align(Alignment.Center))
+                state.reservation == null -> Text("No se pudo cargar la ${viewModel.cosa}", Modifier.align(Alignment.Center))
                 else -> {
                     val r = state.reservation!!
                     // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
@@ -320,8 +320,8 @@ fun ReservationDetailScreen(
         AvoqadoDialog(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
-                "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
+                "Regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
+                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva." else "",
             onDismiss = { porDeshacer = null },
             enLaVentana = calma.modifier,
             actionButton = {
@@ -357,16 +357,16 @@ fun ReservationDetailScreen(
     UndoNoShowOverlays(viewModel.undo, hayDedo)
 }
 
-internal fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
-    ReservationAction.CONFIRM -> "¡Reserva confirmada!"
+internal fun successCopy(action: ReservationAction, r: Reservation?, cosa: String = "reserva"): String = when (action) {
+    ReservationAction.CONFIRM -> "¡${cosa.replaceFirstChar(Char::uppercase)} confirmada!"
     ReservationAction.CHECK_IN -> "Llegada registrada"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
-    ReservationAction.COMPLETE -> "¡Reserva completada!"
+    ReservationAction.COMPLETE -> "¡${cosa.replaceFirstChar(Char::uppercase)} completada!"
     ReservationAction.NO_SHOW -> "Marcada como «No se presentó»"
-    ReservationAction.CANCEL -> "Reserva cancelada"
-    ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
-    ReservationAction.CREATE -> "¡Reserva creada!"
-    ReservationAction.UPDATE -> "¡Reserva actualizada!"
+    ReservationAction.CANCEL -> "${cosa.replaceFirstChar(Char::uppercase)} cancelada"
+    ReservationAction.RESCHEDULE -> "¡${cosa.replaceFirstChar(Char::uppercase)} reagendada!"
+    ReservationAction.CREATE -> "¡${cosa.replaceFirstChar(Char::uppercase)} creada!"
+    ReservationAction.UPDATE -> "¡${cosa.replaceFirstChar(Char::uppercase)} actualizada!"
     // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
     ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
         r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"

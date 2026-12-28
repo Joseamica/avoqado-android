@@ -224,7 +224,7 @@ fun TransactionDetailPanel(
     // Refund bottom sheet disabled — see TODO above for risk details.
 }
 
-/** El reembolso a saldo sin confirmar de la venta abierta y el último aviso de su envío. */
+/** El reembolso sin confirmar de la venta abierta y el último aviso de su envío. */
 @Composable
 private fun AvisoDeReembolsoPendiente(viewModel: TransactionsViewModel) {
     val reembolsoPendiente by viewModel.reembolsoPendiente.collectAsState()
@@ -359,7 +359,7 @@ private fun LoadedDetailView(
                     viewModel.resumePendingExchange(transaction)
                 }
             }
-            // Reembolso a saldo a favor sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
+            // Reembolso sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
             val reembolsoBloqueado by viewModel.reembolsoBloqueado.collectAsState()
             AvisoDeReembolsoPendiente(viewModel)
 
@@ -389,7 +389,9 @@ private fun LoadedDetailView(
                 }
                 if (exchangeEntry.visible) {
                     ActionButton(label = TextosCambio.CAMBIO, modifier = Modifier.weight(1f),
-                        locked = exchangeEntry.requiresPin, blockedReason = exchangeEntry.blockedReason,
+                        locked = exchangeEntry.requiresPin,
+                        // hz:801a9cf9:D2: el reembolso sin confirmar ya pudo devolver ese producto; el renglón de arriba dice cómo se resuelve.
+                        blockedReason = exchangeEntry.blockedReason ?: TextosCambio.REEMBOLSO_SIN_CONFIRMAR.takeIf { reembolsoBloqueado },
                         onClick = viewModel::onExchangeTapped)
                 }
                 Box {
@@ -439,6 +441,8 @@ private fun LoadedDetailView(
                 RefundHistorySection(
                     refunds = transaction.refunds,
                     remainingRefundable = transaction.remainingRefundableDisplay,
+                    sigueEnOtroCobro = transaction.hasOtherPayments == true && transaction.remainingRefundable <= 0.001 &&
+                        transaction.items.any { !it.fullyRefunded },
                 )
                 Spacer(modifier = Modifier.height(metrics.sectionTopSpacing))
             }
@@ -570,13 +574,9 @@ private fun LoadedDetailView(
             puedeDevolverEnEfectivo = viewModel.roleManager.canRefundToCash,
             codigoDeEncargadoActivo = codigoDeEncargadoActivo,
             onDismiss = { viewModel.dismissIssueRefundSheet() },
-            onRefunded = {
-                viewModel.dismissIssueRefundSheet()
-                viewModel.invalidateAndRefresh()
-                viewModel.selectTransaction(transaction.id)
-            },
-            // El envío a saldo a favor lo lleva el detalle, para que sobreviva a la hoja (I2).
-            enviarASaldo = { cuerpo, llave -> viewModel.enviarReembolsoASaldo(transaction.id, cuerpo, llave) },
+            releerVenta = viewModel::releerVenta,
+            // El envío lo lleva el detalle, para que sobreviva a la hoja (I2): la cierra él y él dice cómo acabó.
+            enviar = viewModel::enviarReembolso,
             antesDeReembolsar = { viewModel.motivoParaNoReembolsar(transaction.id) },
         )
     }
@@ -657,6 +657,8 @@ private fun ActionButton(
 private fun RefundHistorySection(
     refunds: List<TransactionRefund>,
     remainingRefundable: String,
+    /** Este cobro ya se devolvió todo y la cuenta tiene otros: lo que falte de un producto se sigue desde ellos (hz:801a9cf9:D2). */
+    sigueEnOtroCobro: Boolean,
 ) {
     val metrics = LocalDetailMetrics.current
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
@@ -674,6 +676,13 @@ private fun RefundHistorySection(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (sigueEnOtroCobro) {
+            Text(
+                text = "Si falta reembolsar un producto, sigue desde el otro cobro de esta cuenta.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

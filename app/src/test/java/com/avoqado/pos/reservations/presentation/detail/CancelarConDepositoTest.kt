@@ -111,7 +111,7 @@ class CancelarConDepositoTest {
     private val QUEDARSELOS = "El negocio se los queda"
     private val CONFIRMAR = "Confirmar cancelación"
     private val NO_SE_PRESENTO = "No se presentó"
-    private val NO_PUDIMOS = "No pudimos leer la reserva."
+    private val NO_PUDIMOS = "No pudimos leer la cita."
 
     private fun sale(texto: String) = rule.onNodeWithText(texto).assertExists()
     private fun noSale(texto: String) = rule.onNodeWithText(texto).assertDoesNotExist()
@@ -369,7 +369,7 @@ class CancelarConDepositoTest {
         coEvery { api.releer("r1") } returns Result.success(seDevuelve)
         coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
         pintarLaHoja(asentada = false)
-        val titulo = rule.onNodeWithText("Cancelar reserva").fetchSemanticsNode()
+        val titulo = rule.onNodeWithText("Cancelar cita").fetchSemanticsNode()
         val pantalla = rule.onNode(isRoot() and hasAnyDescendant(SemanticsMatcher("el título") { it.id == titulo.id }))
         rule.ventanaQuieta()
         pantalla.performTouchInput { click(Offset(titulo.boundsInRoot.center.x, titulo.boundsInRoot.top - 40f)) }
@@ -475,17 +475,17 @@ class CancelarConDepositoTest {
         hojaSobreLaFicha(pregunta)
         cambiaEnElServidor(pregunta.aLasDoce().copy(status = ReservationStatus.CHECKED_IN))
         assertEquals(true, abierta)
-        sale("El cliente ya llegó: esta reserva ya no se puede cancelar.")
+        sale("El cliente ya llegó: ya no se puede cancelar.")
         boton(CONFIRMAR).assertIsNotEnabled()
     }
 
     @Test fun `si ya no se puede cancelar la hoja dice por que`() {
         rule.setContent { AvoqadoTheme { CancelReservationSheet({}, VenueDateTimeFormatter(reloj), vm) } }
         val textos = mapOf(
-            ReservationStatus.CHECKED_IN to "El cliente ya llegó: esta reserva ya no se puede cancelar.",
-            ReservationStatus.CANCELLED to "Esta reserva ya está cancelada.",
-            ReservationStatus.COMPLETED to "Esta reserva ya está completada.",
-            ReservationStatus.NO_SHOW to "Esta reserva ya está en «No se presentó».",
+            ReservationStatus.CHECKED_IN to "El cliente ya llegó: ya no se puede cancelar.",
+            ReservationStatus.CANCELLED to "Ya está cancelada.",
+            ReservationStatus.COMPLETED to "Ya está completada.",
+            ReservationStatus.NO_SHOW to "Ya está en «No se presentó».",
             ReservationStatus.PENDING to null,
             ReservationStatus.CONFIRMED to null,
         )
@@ -499,7 +499,7 @@ class CancelarConDepositoTest {
         // La acaba de cancelar ella misma: la hoja se está cerrando.
         estado.update { it.copy(reservation = cancelada, justCompletedAction = ReservationAction.CANCEL) }
         rule.waitForIdle()
-        noSale("Esta reserva ya está cancelada.")
+        noSale("Ya está cancelada.")
     }
 
     @Test fun `P1 mientras lee no se puede confirmar, y si no se pudo leer lo dice y deja reintentar`() {
@@ -550,7 +550,7 @@ class CancelarConDepositoTest {
         boton(DEVOLVER).performClick()
         confirmar()
         assertEquals(true, abierta)
-        sale("Reserva cancelada. No se guardó qué hacer con su dinero. Revisa la reserva.")
+        sale("Reserva cancelada. No se guardó qué hacer con su dinero. Revisa cómo quedó.")
         boton(CONFIRMAR).assertIsNotEnabled()
     }
 

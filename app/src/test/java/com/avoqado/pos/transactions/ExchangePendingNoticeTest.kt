@@ -40,13 +40,13 @@ class ExchangePendingNoticeTest {
     @After fun cleanup() { scope.cancel() }
     private fun pending(payment:String="payment",venue:String="venue",actor:String="actor",folio:String="ORD-1")=
         PendingExchange(venue,payment,folio,"Ana","""{"staffId":"$actor"}""")
-    private fun vm(pendingStore:ExchangePendingStore=store):TransactionsViewModel {
+    private fun vm(pendingStore:ExchangePendingStore=store,reembolsos:RefundPendingStore?=null):TransactionsViewModel {
         val factory=mockk<RefreshGateFactory> {
             every { create(any(),any()) } returns RefreshGate(clock={Duration.ZERO})
         }
         return TransactionsViewModel(repository,mockk(relaxed=true),mockk(relaxed=true),terminal,
             mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),
-            mockk(relaxed=true),secure,factory,mockk(relaxed=true),pendingStore)
+            mockk(relaxed=true),secure,factory,mockk(relaxed=true),pendingStore,reembolsos)
     }
 
     @Test fun `sales entry lists only the current venue and actor pending notices without sending`()=runTest {
@@ -114,5 +114,27 @@ class ExchangePendingNoticeTest {
         deferred.complete(listOf(pending()))
         advanceUntilIdle()
         assertTrue(vm.pendingExchangeNotices.value.isEmpty())
+    }
+
+    @Test fun `D2 - si una lectura falla se sigue viendo lo de la otra, y lo que ya se sabía de la que falló`()=runTest {
+        val cambios=mockk<ExchangePendingStore>()
+        val reembolsos=mockk<RefundPendingStore>()
+        for (fallaCambios in listOf(true,false)) {
+            fun contesta(falla:Boolean) {
+                coEvery { cambios.forActor("venue","actor") } answers { if (falla&&fallaCambios) throw java.io.IOException("disco") else listOf(pending()) }
+                coEvery { reembolsos.deLaSucursal("venue") } answers {
+                    if (falla&&!fallaCambios) throw java.io.IOException("disco") else listOf(PendingRefund("venue","devuelto","{}","llave","Ana",importeCents=30000))
+                }
+            }
+            contesta(falla=true)
+            val vm=vm(cambios,reembolsos)
+            vm.refreshPendingExchanges().join()
+            assertEquals(listOf(if (fallaCambios) "devuelto" else "payment"),vm.pendingExchangeNotices.value.map { it.paymentId })
+            contesta(falla=false)
+            vm.refreshPendingExchanges().join()
+            contesta(falla=true)
+            vm.refreshPendingExchanges().join()
+            assertEquals(listOf("payment","devuelto"),vm.pendingExchangeNotices.value.map { it.paymentId })
+        }
     }
 }

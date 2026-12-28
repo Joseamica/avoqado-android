@@ -30,8 +30,11 @@ import com.avoqado.pos.giftcards.presentation.CuentaDeTarjetasViewModel
 import com.avoqado.pos.giftcards.presentation.GestionDeCuentaDeTarjetas
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPaymentInfo
+import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
 import io.mockk.coEvery
 import io.mockk.every
@@ -57,6 +60,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val orden = "c323456789012345678901234"
     private val enCurso = Cancelacion(false, "IN_PROGRESS", desde = "2026-12-21T10:00:00.000Z")
     private val pin = MutableStateFlow(true)
+    private val yaCancelada = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló.")
     private var cancelacion = Cancelacion(true)
     private var alLeer: suspend () -> Respuesta<CuentaDeTarjetas>? = { null }
     /** Lo que contesta el SERVIDOR al cancelar o liberar. null = lo de siempre: cancela, y al liberar otra caja ya la había resuelto. */
@@ -65,6 +69,8 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val fechas = mutableListOf<String?>()
     private var actualizadas = 0
     private var puedeReembolsar = false
+    private var porDevolver = 500.0
+    private var guardado: PendingRefund? = null
     private var sesion = 1L
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
     private val vm = CuentaDeTarjetasViewModel(
@@ -85,7 +91,7 @@ class CuentaDeTarjetasConPinPantallaTest {
             coEvery { fetchOrderDetail(any()) } returns OrderDetail(orden, payments = listOf(OrderPaymentInfo("p1", status = "COMPLETED")))
         },
         transacciones = mockk {
-            coEvery { fetchTransactionDetail(any()) } returns Transaction("p1", method = "CASH", remainingRefundable = 500.0)
+            coEvery { fetchTransactionDetail(any()) } answers { Transaction("p1", method = "CASH", remainingRefundable = porDevolver) }
         },
         almacen = mockk(relaxed = true) { every { venueId } returns "v"; every { userId } returns "u"; every { generacion } answers { sesion } },
         roles = mockk<RoleManager>(relaxed = true) {
@@ -96,6 +102,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         refundRepository = mockk(),
         terminalPaymentService = mockk(),
         ajustes = mockk { every { managerPinOverrideEnabled } returns pin },
+        reembolsos = mockk { coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) } },
         coordinador = mockk {
             coEvery { preauthorize(any(), any(), any()) } returns true
             every { tomarPreautorizado(any(), any()) } returns "tok"
@@ -146,6 +153,42 @@ class CuentaDeTarjetasConPinPantallaTest {
         rule.waitForIdle()
     }
     private fun hojaDeReembolso() = rule.onNode(hasText("Emitir reembolso"))
+
+    /** hz:801a9cf9:D2 (Codex r7 #7): la página que se rehace a medio envío leyó la venta de antes, y ofrecía reembolsar otra vez lo mismo. */
+    @Test fun `si la tableta gira con un reembolso en camino, la página se relee cuando se sabe cómo quedó`() {
+        var lecturas = 0
+        alLeer = { lecturas++; null }
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.EnCamino(1, "Reembolsando $500.00…")
+        try {
+            pintar()
+            assertEquals(1 to 0, lecturas to actualizadas)
+            ReembolsoEnPantalla.estado.value = EstadoDelReembolso.Termino(1, "Reembolso completado", null, hecho = true)
+            rule.waitForIdle()
+            assertEquals("la cuenta y la venta", 2 to 1, lecturas to actualizadas)
+        } finally { ReembolsoEnPantalla.estado.value = null }
+    }
+
+    @Test fun `con un reembolso sin confirmar sólo se ofrece confirmarlo - ni otro, ni liberar`() {
+        cancelacion = enCurso
+        puedeReembolsar = true
+        guardado = PendingRefund("v", "p1", "{}", "llave", staffName = "Ana", orderId = orden, importeCents = 50000)
+        pintar()
+        rule.onNode(hasText("Reembolso de $500.00 sin confirmar (lo pidió Ana)")).assertExists()
+        enPantalla("Confirmar estado").assertIsEnabled()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsNotEnabled()
+        guardado = guardado!!.copy(orderId = "otra-venta")
+        rule.runOnIdle { vm.refrescar() }
+        rule.waitForIdle()
+        rule.onNode(hasText("Confirmar estado")).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsEnabled()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
+    @Test fun `si contestó mientras la tableta giraba, la venta de abajo también se entera`() {
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.Termino(1, "Reembolso completado", null, hecho = true)
+        try { pintar(); assertEquals(1, actualizadas) } finally { ReembolsoEnPantalla.estado.value = null }
+    }
 
     @Test fun `cancelar con PIN - la ventana se cierra, «Liberar» queda listo y el reembolso sigue pidiendo su permiso`() {
         pintar()
@@ -205,7 +248,61 @@ class CuentaDeTarjetasConPinPantallaTest {
         cancelaYNoSeAbreElReembolso { Respuesta.Rechazo(FalloDeTarjeta(500, null, null, null, null)) }
 
     @Test fun `puede reembolsar y otra caja ya devolvió - la hoja de reembolso no se abre`() =
-        cancelaYNoSeAbreElReembolso { cancelacion = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló."); null }
+        cancelaYNoSeAbreElReembolso { cancelacion = yaCancelada; porDevolver = 0.0; null }
+
+    /** Codex r15: al «no» le caía encima la hoja del cobro que falta. Se lee primero, y el botón queda en la página. */
+    @Test fun `otra caja ya la canceló y falta un cobro - la hoja no se abre sola, la página lo ofrece`() {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        alMandar = { cancelacion = yaCancelada; Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_SALE_ALREADY_CANCELLED", yaCancelada.message, null, null)) }
+        tocarEnVentana(CANCELAR_VENTA)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        hojaDeReembolso().assertDoesNotExist()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
+    /** Codex r16: la relectura dice «en curso», pero la empezó otra caja: a ésta le contestaron que no. */
+    @Test fun `a esta ventana le dicen que no y otra caja la empezó a cancelar - la hoja no se abre sola, la página lo ofrece`() {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        val bloqueada = "Una de las tarjetas de esta venta está bloqueada por otro motivo."
+        alMandar = { cancelacion = enCurso; Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_BLOCKED", bloqueada, null, null)) }
+        tocarEnVentana(CANCELAR_VENTA)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        hojaDeReembolso().assertDoesNotExist()
+        rule.onNode(hasText(bloqueada)).assertExists()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
+    @Test fun `otra caja lo devolvió con esta pantalla abierta - al tocarlo se vuelve a leer y ya no se ofrece`() {
+        puedeReembolsar = true
+        for (estado in listOf(enCurso, yaCancelada)) {
+            cancelacion = estado; porDevolver = 500.0
+            if (estado == enCurso) pintar() else { rule.runOnIdle { vm.refrescar() }; rule.waitForIdle() }
+            val antes = actualizadas
+            cancelacion = yaCancelada; porDevolver = 0.0
+            rule.onNode(hasText("Reembolsar completo", substring = true)).performClick()
+            rule.waitForIdle()
+            hojaDeReembolso().assertDoesNotExist()
+            rule.onNode(hasText("Reembolsar completo", substring = true)).assertDoesNotExist()
+            assertEquals("La pantalla de la venta se vuelve a leer", antes + 1, actualizadas)
+        }
+    }
+
+    /** hz:801a9cf9:D2: pagada en dos cobros, tras devolver el primero la venta ya está cancelada y falta el otro. */
+    @Test fun `ya cancelada y con un cobro sin devolver - lo dice y lo ofrece, sin «Liberar»`() {
+        puedeReembolsar = true
+        cancelacion = yaCancelada
+        pintar()
+        rule.onNode(hasText("Esta venta de tarjetas ya se canceló.")).assertExists()
+        rule.onNode(hasText("Todavía falta reembolsar esto:")).assertExists()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled().performClick()
+        hojaDeReembolso().assertExists()
+        enPantalla(LIBERAR).assertDoesNotExist()
+        enPantalla(CANCELAR_VENTA).assertDoesNotExist()
+    }
 
     @Test fun `puede reembolsar y se cancela con la ventana abierta - la hoja de reembolso se abre sola`() {
         puedeReembolsar = true

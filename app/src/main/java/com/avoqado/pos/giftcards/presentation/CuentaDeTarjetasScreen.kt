@@ -9,8 +9,13 @@ import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
+import com.avoqado.pos.transactions.data.avisoDelPendiente
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
+import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,6 +30,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
 ) {
     val cuenta by viewModel.cuenta.collectAsState()
     val pagos by viewModel.pagosPorDevolver.collectAsState()
+    val sinConfirmar by viewModel.sinConfirmar.collectAsState()
     val aviso by viewModel.aviso.collectAsState()
     val avisoDeVentana by viewModel.avisoDeVentana.collectAsState()
     val ocupado by viewModel.ocupado.collectAsState()
@@ -38,17 +44,27 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     var dialogo by remember(orderId) { mutableStateOf<Boolean?>(null) }
     var comprobado by remember(orderId) { mutableStateOf(false) }
     var devolucion by remember(orderId) { mutableStateOf<Transaction?>(null) }
-    var devuelto by remember(orderId) { mutableStateOf(false) }
     fun vigente()=montada.get() && viewModel.vigente()
-    LaunchedEffect(viewModel,orderId) { viewModel.abrir(orderId).join() }
     DisposableEffect(viewModel,orderId) { onDispose {montada.set(false);viewModel.cerrar()} }
     fun releer(siguiente: Boolean) {
         devolucion=null
         scope.launch {
+            // La hoja del siguiente cobro se abriría encima de cómo quedó éste.
+            if (siguiente) ReembolsoEnPantalla.estado.first { it == null }
             viewModel.refrescar().join()
             if (!vigente()) return@launch
             onActualizada()
             if (siguiente) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
+        }
+    }
+    LaunchedEffect(viewModel,orderId) {
+        // Si la tableta giró con un reembolso en camino, lo que se lea ahora puede ser de antes de que se hiciera; y si contestó mientras
+        // giraba, nadie le avisó a la venta de abajo (hz:801a9cf9:D2).
+        val girandoConUnReembolso=ReembolsoEnPantalla.estado.value!=null
+        viewModel.abrir(orderId).join()
+        if (girandoConUnReembolso) {
+            ReembolsoEnPantalla.estado.first { it !is EstadoDelReembolso.EnCamino }
+            releer(false)
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -60,18 +76,30 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED)
         else if (aviso != cuenta?.cancel?.message) aviso?.let { Text(it) }
         if (ocupado) AvoqadoBrandLoader()
+        sinConfirmar?.let { guardado ->
+            Text(avisoDelPendiente(guardado),color=MaterialTheme.colorScheme.error)
+            TextButton(enabled=!ocupado && conectado && servidor,onClick={
+                scope.launch { viewModel.confirmarReembolso()?.join() ?: return@launch;if (vigente()) onActualizada() }
+            }) { Text(TextosCambio.CONFIRMAR_ESTADO) }
+        }
         if (viewModel.muestraCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
             viewModel.abrirDialogo();dialogo=false;comprobado=false
         }) { Text(TextosDeTarjetas.CANCELAR_VENTA) }
-        if (viewModel.muestraLiberar) {
+        if (viewModel.muestraLiberar || pagos.isNotEmpty()) {
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
-                    if (vigente()) devolucion=pago
+                    // Otra caja pudo devolverlo con esta pantalla abierta: la hoja sólo se abre con lo recién leído (hz:801a9cf9:D2, Codex r15).
+                    scope.launch {
+                        viewModel.refrescar().join()
+                        if (!vigente()) return@launch
+                        devolucion=viewModel.pagosPorDevolver.value.firstOrNull { it.id == pago.id }
+                        if (devolucion == null) onActualizada()
+                    }
                 }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
             // Permisos 4e-3 (hz:1c2e2347:D7): sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
-            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null,onClick={
+            if (viewModel.muestraLiberar) TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null && sinConfirmar == null,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }
@@ -93,8 +121,8 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                     // Permisos 4e-3 (hz:1c2e2347:D7): la ventana es de UNA cancelación: se cierra cuando ésa terminó, se hiciera o cambiara.
                     if (viewModel.ventanaTerminada) {
                         // Sólo si la de cancelar sigue abierta (`false`): quien la cerró pudo abrir otra («Cambiar destino») y la hoja le
-                        // caería encima. La página trae su botón.
-                        if (dialogo == false && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
+                        // caería encima. La página trae su botón. Y si otra caja ya la había cancelado, primero se lee eso.
+                        if (dialogo == false && viewModel.laCancelo && viewModel.muestraLiberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                         dialogo=null;comprobado=false;viewModel.cerrarDialogo();onActualizada()
                     }
                 }
@@ -114,8 +142,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (vigente()) IssueRefundSheet(transaction=pago,maxRefundable=pago.remainingRefundable,
             refundRepository=viewModel.refundRepository,terminalPaymentService=viewModel.terminalPaymentService,
             puedeDevolverEnEfectivo=viewModel.roles.canRefundToCash,codigoDeEncargadoActivo=pinActivo,soloCompleto=true,
-            onDismiss={releer(false)},onRefunded={if (vigente()) {devuelto=true;releer(true)}})
+            onDismiss={releer(false)},onRefunded={if (vigente()) releer(true)},enviar=viewModel::enviarReembolso)
     }
     exito?.let { AvoqadoSuccessToast(message=it,onDismiss=viewModel::consumirExito) }
-    if (devuelto) AvoqadoSuccessToast(message="¡Reembolso registrado!",onDismiss={devuelto=false})
 }

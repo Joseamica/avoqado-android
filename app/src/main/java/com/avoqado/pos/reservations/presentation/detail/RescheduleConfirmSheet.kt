@@ -86,7 +86,7 @@ fun RescheduleConfirmSheet(
     val selected = opciones.firstOrNull { it.valor == elegido } ?: opciones.last()
     var message by remember { mutableStateOf("") }
     val customerName = reservation.displayName
-    val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: "Reserva"
+    val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: cosa.replaceFirstChar(Char::uppercase)
 
     Dialog(
         onDismissRequest = onDismiss,

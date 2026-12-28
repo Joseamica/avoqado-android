@@ -46,7 +46,7 @@ import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.TerminalPaymentService
-import com.avoqado.pos.transactions.data.DesenlaceDeSaldo
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.model.StoreCreditOption
 import com.avoqado.pos.transactions.data.model.Transaction
@@ -136,6 +136,7 @@ class EmitirReembolsoEnLaEscenaTest {
         val inyector = Escritorio.inyector
         val almacen = inyector.getInstance(SecureStorage::class.java)
         almacenDeLaPrueba = almacen
+        almacen.venueId = "venue-a" // el reembolso se guarda con su sucursal antes de salir
         if (saldoDisponible) almacen.storeCreditAvailable = true
         if (soloSaldo) almacen.storeCreditOnly = true
         val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
@@ -160,7 +161,7 @@ class EmitirReembolsoEnLaEscenaTest {
                         onDismiss = {},
                         onRefunded = {},
                         soloCompleto = soloCompleto,
-                        enviarASaldo = { _, _ -> CompletableDeferred<DesenlaceDeSaldo>() },
+                        enviar = { CompletableDeferred<DesenlaceDeReembolso>() },
                         antesDeReembolsar = antesDeReembolsar,
                         conexion = conexion,
                         saldo = saldo,
@@ -255,8 +256,8 @@ class EmitirReembolsoEnLaEscenaTest {
         waitForIdle()
         val mitad = 1007.dp / 2
         aLaIzquierda(mitad, "Selecciona el importe a reembolsar", "Incluir propina en el reembolso")
-        aLaDerecha(mitad, "Motivo del reembolso", "Importe a reembolsar", "Incluye la propina del mesero", "Reembolsar")
-        aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Incluye la propina del mesero", "Reembolsar")
+        aLaDerecha(mitad, "Motivo del reembolso", "Importe a reembolsar", "Incluye la propina", "Reembolsar")
+        aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Incluye la propina", "Reembolsar")
 
         onNode(hasSetTextAction()).performTextInput("12.50")
         waitForIdle()
@@ -478,7 +479,7 @@ class EmitirReembolsoEnLaEscenaTest {
         assertTrue(!seVeEntero("Reembolsar"), "montaje: sin deslizar, el botón no cabe: ${bordes("Reembolsar")}")
 
         repeat(3) { deslizar(750.dp, 250.dp, 80.dp) }
-        aLaVista("Selecciona un motivo", "Incluye la propina del mesero", "Reembolsar", "12.50")
+        aLaVista("Selecciona un motivo", "Incluye la propina", "Reembolsar", "12.50")
         onNode(hasSetTextAction()).assertIsFocused()
     }
 
