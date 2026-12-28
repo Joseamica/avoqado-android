@@ -820,14 +820,15 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `c4dc D1 - si el catálogo llega con otra duración, la lista se vuelve a pedir`() = runTest(dispatcher) {
-        fun corte(minutos: Int) = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = minutos)
+    fun `c4dc D1 - si el catálogo trae la duración que faltaba, la lista se vuelve a pedir con ella`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val llega = CompletableDeferred<Unit>()
-        val vm = vmDelGiro("SALON", repo, estado = enero15, catalogo = listOf(corte(30)), llegaElCatalogo = llega)
-        vm.selectProduct(corte(60)); advanceUntilIdle()
-        coVerify { repo.availableSlots(any(), 60, any(), "p1", null, false, null) }
-        llega.complete(Unit); advanceUntilIdle()
+        val catalogo = MutableStateFlow(listOf(sinDuracion))
+        val sinAjustes = Result.failure<ReservationSettingsContract>(ReservationApiException(500, ""))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = sinAjustes, catalogoVivo = catalogo, llegaElCatalogo = llega)
+        vm.selectProduct(sinDuracion); advanceUntilIdle()
+        assertNull(vm.draft.value.durationMinutes)
+        catalogo.value = listOf(sinDuracion.copy(duration = 30)); llega.complete(Unit); advanceUntilIdle()
         assertEquals(30, vm.draft.value.durationMinutes)
         coVerify { repo.availableSlots(any(), 30, any(), "p1", null, false, null) }
     }
@@ -1180,6 +1181,7 @@ class CreateReservationViewModelTest {
         assertEquals(60, vm.draft.value.durationMinutes)
         llegaLaVieja.complete(Unit); advanceUntilIdle()
         assertEquals(60, vm.draft.value.durationMinutes)
+        assertEquals("tampoco para el siguiente servicio", 60, vm.minutosDeLosAjustes.value)
         val guardado = repo.anotaLoQueSeGuarda()
         vm.submit(); advanceUntilIdle()
         assertEquals(listOf(60), guardado)
