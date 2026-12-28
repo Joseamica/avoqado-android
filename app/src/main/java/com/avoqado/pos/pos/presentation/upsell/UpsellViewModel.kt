@@ -14,7 +14,9 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.domain.UpsellHoldout
 import com.avoqado.pos.pos.domain.resolveUpsellSuggestions
-import com.avoqado.pos.pos.domain.sinDescuentosDeCupon
+import com.avoqado.pos.pos.domain.VigenciaDelDescuento
+import com.avoqado.pos.pos.domain.sinDescuentos
+import com.avoqado.pos.pos.domain.vigencia
 import com.avoqado.pos.pos.presentation.cart.CartState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import java.util.UUID
 import javax.inject.Inject
 
@@ -127,7 +130,7 @@ class UpsellViewModel @Inject constructor(
      * pero SÍ se registra. Sin ese registro no hay con qué comparar y el "aumento"
      * del reporte sería sólo el total de lo aceptado, que siempre se ve bien.
      */
-    fun offer(cart: CartState, context: UpsellContext): Moment? = runCatching {
+    fun offer(cart: CartState, context: UpsellContext, ahora: () -> ZonedDateTime = { VenueTimeZone.now() }): Moment? = runCatching {
         // D13: una tira viva de otra venta se suelta antes de decidir nada de ésta (el grupo de control de B la pisaba).
         soltarMomentoSiEsOtraVenta(cart.identidadDeVenta)
         if (cart.items.isEmpty()) return null
@@ -136,9 +139,11 @@ class UpsellViewModel @Inject constructor(
 
         val impressionId = UUID.randomUUID().toString()
         val cartProductIds = cart.items.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }.toSet()
+        val momento = ahora()
         val cards = resolveUpsellSuggestions(
-            rules = repository.rules.sinDescuentosDeCupon(
-                discountsRepository.discounts.value.filter { it.soloConCupon }.mapTo(HashSet()) { it.id },
+            rules = repository.rules.sinDescuentos(
+                discountsRepository.discounts.value.filter { it.soloConCupon || it.vigencia(momento) != VigenciaDelDescuento.Disponible }
+                    .mapTo(HashSet()) { it.id },
             ),
             cartProductIds = cartProductIds,
             cartCategoryIds = cartProductIds.mapNotNull { catalog[it]?.categoryId }.toSet(),

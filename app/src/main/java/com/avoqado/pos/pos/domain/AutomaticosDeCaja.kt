@@ -28,18 +28,16 @@ object AutomaticosDeCaja {
         if (regla.validFrom != null && VenueDateTimeFormatter.parseIso(regla.validFrom)?.let { it <= instante } != true) return false
         if (regla.validUntil != null && VenueDateTimeFormatter.parseIso(regla.validUntil)?.let { instante <= it } != true) return false
         // `VenueTimeZone.at` y no `atZone`: en un aparato con ICU viejo usa las zonas del sistema.
-        return enSuVentana(regla, VenueTimeZone.at(instante, zona.id))
+        return enSuVentana(regla.daysOfWeek, regla.timeFrom, regla.timeUntil, VenueTimeZone.at(instante, zona.id))
     }
 
     /**
      * Igual que `isWithinVenueSchedule` del SERVIDOR (tabla `ventanaDeDescuento.json`): días 0 = domingo, el minuto final cuenta completo,
      * la que cruza la medianoche es del día que la abrió y con una sola hora manda sólo el día. `UpsellRule.isWithinWindow` excluye el final.
      */
-    private fun enSuVentana(regla: ReglaAutomatica, local: ZonedDateTime): Boolean {
+    internal fun enSuVentana(dias: List<Int>, desde: String?, hasta: String?, local: ZonedDateTime): Boolean {
         val hoy = local.dayOfWeek.value % 7
-        fun marcado(dia: Int) = regla.daysOfWeek.isEmpty() || dia in regla.daysOfWeek
-        val desde = regla.timeFrom
-        val hasta = regla.timeUntil
+        fun marcado(dia: Int) = dias.isEmpty() || dia in dias
         if (desde.isNullOrEmpty() || hasta.isNullOrEmpty()) return marcado(hoy)
         val hora = "${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"
         return when {
