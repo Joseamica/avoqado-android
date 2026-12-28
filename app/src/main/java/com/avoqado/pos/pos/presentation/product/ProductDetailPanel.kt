@@ -1,6 +1,9 @@
 package com.avoqado.pos.pos.presentation.product
 
+import androidx.compose.ui.draw.alpha
+import com.avoqado.pos.pos.domain.VigenciaDelDescuento
 import com.avoqado.pos.pos.domain.notaDelExtra
+import com.avoqado.pos.pos.domain.paraOfrecer
 import com.avoqado.pos.pos.domain.ponerNotaAlExtra
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -100,6 +103,7 @@ import com.avoqado.pos.pos.domain.ajusteAGuardar
 import com.avoqado.pos.pos.domain.AccesoAlAjuste
 import com.avoqado.pos.pos.domain.ajusteDePrecioPermitido
 import com.avoqado.pos.pos.domain.avisoDeLaFilaDeAjuste
+import com.avoqado.pos.pos.domain.vigencia
 import com.avoqado.pos.tables.presentation.ChipElegible
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.PARA_LLEVAR
@@ -119,6 +123,8 @@ fun ProductDetailPanel(
     /** En qué orden se pinta contra los demás paneles de su pantalla ([panelEncima]). */
     lugar: Int = 1,
     discounts: List<Discount> = emptyList(),
+    /** hz:2eb4740a:D2: el momento del negocio, para los descuentos con días u horas ([com.avoqado.pos.pos.presentation.cart.CartViewModel.ahoraDelNegocio]). */
+    ahora: () -> java.time.ZonedDateTime = { com.avoqado.pos.core.util.VenueTimeZone.now() },
     /** f998c8: «Pedir motivo en los descuentos» del negocio. Apagado (Mesas, pruebas) ⇒ el panel se porta como siempre. */
     motivos: com.avoqado.pos.pos.domain.MotivosDeDescuento = com.avoqado.pos.pos.domain.MotivosDeDescuento.APAGADO,
     onAddToCart: (
@@ -188,6 +194,7 @@ fun ProductDetailPanel(
                 ProductDetailContent(
                     product = product,
                     discounts = discounts,
+                    ahora = ahora,
                     motivos = motivos,
                     onAddToCart = onAddToCart,
                     onDismiss = onDismiss,
@@ -216,6 +223,7 @@ fun ProductDetailPanel(
             ProductDetailContent(
                 product = product,
                 discounts = discounts,
+                ahora = ahora,
                 motivos = motivos,
                 onAddToCart = onAddToCart,
                 onDismiss = onDismiss,
@@ -247,6 +255,7 @@ private enum class DetailSubView {
 private fun ProductDetailContent(
     product: Product,
     discounts: List<Discount>,
+    ahora: () -> java.time.ZonedDateTime,
     motivos: com.avoqado.pos.pos.domain.MotivosDeDescuento,
     onAddToCart: (Int, List<SelectedModifier>, String?, Boolean, String?, Int?, String?, com.avoqado.pos.pos.domain.MotivoElegido?) -> Unit,
     onDismiss: () -> Unit,
@@ -496,6 +505,7 @@ private fun ProductDetailContent(
                                 categoryId = product.categoryId,
                             )
                         },
+                        ahora = ahora,
                         selectedDiscountId = selectedDiscountId,
                         onSelect = { discountId ->
                             selectedDiscountId = if (selectedDiscountId == discountId) null else discountId
@@ -1389,17 +1399,21 @@ private fun PriceAdjustSubView(
 @Composable
 private fun DiscountsSubView(
     discounts: List<Discount>,
+    ahora: () -> java.time.ZonedDateTime,
     selectedDiscountId: String?,
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    // hz:2eb4740a:D2: el momento con que se ofrecen; se vuelve a mirar en cada toque.
+    var momento by remember(discounts) { mutableStateOf(ahora()) }
+    val ofrecidos = discounts.paraOfrecer(momento, setOfNotNull(selectedDiscountId))
     Column(modifier = Modifier.fillMaxSize()) {
         SubViewHeader(
             title = "Descuentos",
             onBack = onBack,
         )
 
-        if (discounts.isEmpty()) {
+        if (ofrecidos.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1436,12 +1450,19 @@ private fun DiscountsSubView(
                     .padding(horizontal = AvoqadoTheme.spacing.xl),
             ) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                discounts.forEach { discount ->
+                ofrecidos.forEach { discount ->
                     val isSelected = selectedDiscountId == discount.id
+                    // Fuera de su hora sale en gris y el SERVIDOR no lo rechaza (28-dic): docs/decisiones-de-producto/precedentes.md
+                    val fueraDeHora = if (isSelected) null else discount.vigencia(momento).razon
+                    val gris = Modifier.alpha(if (fueraDeHora != null) 0.5f else 1f) // la razón no: se tiene que leer
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(discount.id) }
+                            .clickable(enabled = fueraDeHora == null) {
+                                momento = ahora()
+                                // Su hora terminó con la ficha abierta: la fila ya lo dice. El elegido siempre se puede quitar.
+                                if (isSelected || discount.vigencia(momento) == VigenciaDelDescuento.Disponible) onSelect(discount.id)
+                            }
                             .padding(vertical = AvoqadoTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1485,18 +1506,23 @@ private fun DiscountsSubView(
                         }
 
                         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-                        Text(text = "🏷️", style = MaterialTheme.typography.titleMedium)
+                        Text(text = "🏷️", style = MaterialTheme.typography.titleMedium, modifier = gris)
                         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = discount.name,
                                 style = MaterialTheme.typography.bodyMedium,
+                                modifier = gris,
                             )
+                            fueraDeHora?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         Text(
                             text = discount.displayValue,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
+                            modifier = gris,
                         )
                     }
                     HorizontalDivider()

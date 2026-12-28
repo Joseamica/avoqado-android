@@ -157,6 +157,20 @@ class ProductsRepositoryAutomaticosTest {
         assertEquals(antes, repo.automaticos.value to enDisco)
     }
 
+    /** hz:2eb4740a:D2: con esa hora se decide si un descuento puesto a mano está en su horario. */
+    @Test
+    fun `un negocio sin ningun descuento automatico tambien guarda la hora del SERVIDOR`() = runBlocking {
+        contesta("[]")
+        val repo = reiniciar()
+        repo.fetchProducts()
+        assertEquals(hora, repo.automaticos.value?.catalogAt)
+
+        sinRed = true
+        val reiniciada = reiniciar()
+        reiniciada.fetchProducts()
+        assertEquals(repo.automaticos.value, reiniciada.automaticos.value)
+    }
+
     @Test
     fun `una lista vacia las borra, tambien del disco`() = runBlocking {
         val repo = conDosReglas()

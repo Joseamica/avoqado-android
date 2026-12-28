@@ -1,7 +1,11 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.compose.ui.draw.alpha
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.pos.domain.VigenciaDelDescuento
+import com.avoqado.pos.pos.domain.paraOfrecer
+import com.avoqado.pos.pos.domain.vigencia
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
@@ -3541,7 +3545,7 @@ private fun CoversDialog(
 
 /** hz:9520ac8a:D2: la ventana «Descuentos» de la cuenta y los motivos que pide; sus estados viven aquí. */
 @Composable
-private fun DescuentosDeLaCuenta(
+internal fun DescuentosDeLaCuenta(
     viewModel: TableOrderViewModel,
     catalogViewModel: CartViewModel,
     aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
@@ -3560,17 +3564,25 @@ private fun DescuentosDeLaCuenta(
         val botonEnCurso by viewModel.botonEnCurso.collectAsState()
         val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
+        // hz:2eb4740a:D2: el momento con que se ofrecen; se vuelve a mirar en cada toque. Los que van en camino no dicen su horario.
+        var ahora by remember(allDiscounts) { mutableStateOf(catalogViewModel.ahoraDelNegocio()) }
+        val enCamino = descuentosEnLaCola?.values.orEmpty().toSet() + setOfNotNull(botonEnCurso)
         OrderDiscountsDialog(
             enCurso = botonEnCurso,
             enLaCola = descuentosEnLaCola?.values?.toSet(),
             quitados = botonesQuitados,
             // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
-            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
+            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja }.paraOfrecer(ahora, enCamino),
+            fueraDeHora = { if (it.id in enCamino) null else it.vigencia(ahora).razon },
             applied = aplicados,
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
             onApply = { id ->
-                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
+                val elegido = allDiscounts.firstOrNull { it.id == id }
+                ahora = catalogViewModel.ahoraDelNegocio()
+                // Su hora terminó con la ventana abierta: la fila ya lo dice.
+                if (elegido != null && elegido.vigencia(ahora) != VigenciaDelDescuento.Disponible) return@OrderDiscountsDialog
+                val pide = elegido?.pideAprobacion == true
                 if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = Triple(id, pide, viewModel.renglonesALaVista())
                 else viewModel.applyDiscount(id, pideAprobacion = pide)
             },
@@ -3623,6 +3635,8 @@ private data class DescuentoManualPendiente(val type: String, val value: Double,
 @Composable
 private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
+    /** hz:2eb4740a:D2: por qué no toca ahora, o null. */
+    fueraDeHora: (com.avoqado.pos.pos.data.model.Discount) -> String?,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
     enCurso: String?,
     /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar (null = sin leerla todavía). */
@@ -3761,7 +3775,11 @@ private fun OrderDiscountsDialog(
                     )
                 }
                 disponibles.forEach { d ->
-                    val (texto, libre) = com.avoqado.pos.tables.domain.botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)
+                    val (texto, suelto) = com.avoqado.pos.tables.domain.botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)
+                    // Fuera de su hora sale en gris y el SERVIDOR no lo rechaza (28-dic): docs/decisiones-de-producto/precedentes.md
+                    val razon = fueraDeHora(d)
+                    val libre = suelto && razon == null
+                    val gris = Modifier.alpha(if (razon != null) 0.5f else 1f) // la razón no: se tiene que leer
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3770,19 +3788,21 @@ private fun OrderDiscountsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(d.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(d.name, style = MaterialTheme.typography.bodyMedium, modifier = gris)
                             Text(
                                 // D14 (hz:a3cf9914:D14): una cortesía dice «toda la cuenta», no su `value` guardado como pesos.
                                 d.valorEnDisponibles,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = gris,
                             )
                             // D4: se dice antes de tocarlo, no hasta que salga el teclado.
-                            if (d.pideAprobacion) {
+                            if (razon != null || d.pideAprobacion) {
                                 Text(
-                                    "Pide la aprobación de un gerente",
+                                    razon ?: "Pide la aprobación de un gerente",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    // Sobre el gris de esta ventana, `onSurfaceVariant` no llega a 4.5:1.
+                                    color = if (razon != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }

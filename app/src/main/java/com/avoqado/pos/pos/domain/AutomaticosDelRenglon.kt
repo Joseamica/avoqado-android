@@ -7,11 +7,14 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import java.time.Instant
+import java.time.ZonedDateTime
 import java.util.UUID
 import javax.inject.Inject
 
@@ -29,6 +32,19 @@ class PonAutomaticos @Inject constructor(
     internal var instante: () -> InstanteMonotonico = ::instanteMonotonicoAhora
     internal var reloj: () -> Long = System::currentTimeMillis
 
+    /**
+     * El momento en la zona del negocio, para ofrecer un descuento puesto a mano (hz:2eb4740a:D2). La hora del SERVIDOR baja con cada
+     * catálogo aunque no haya ninguna regla; sin ella (un SERVIDOR anterior, otra sucursal), la del aparato.
+     */
+    fun ahora(): ZonedDateTime = hora(productos.automaticos.value?.takeIf { it.venueId == secureStorage.venueId }).atZone(zona)
+
+    private val zona get() = VenueTimeZone.zoneIdFor(secureStorage.venueTimezone)
+
+    private fun hora(bajados: AutomaticosGuardados?): Instant {
+        val ahora = instante()
+        return bajados?.let { horaDelServidor(it, ahora.arranque, ahora.ms, reloj()) } ?: Instant.ofEpochMilli(reloj())
+    }
+
     fun para(producto: Product): AutomaticoDelRenglon? = para(producto.id, producto.categoryId ?: producto.category?.id)
 
     /** Lo que le toca a otra pieza de [renglon], aunque su producto ya no esté en el catálogo. */
@@ -39,9 +55,8 @@ class PonAutomaticos @Inject constructor(
         val sucursal = secureStorage.venueId ?: return null
         val bajados = productos.automaticos.value?.takeIf { it.venueId == sucursal && it.reglas.isNotEmpty() } ?: return null
         if (emiteVales(sucursal)) return null
-        val ahora = instante()
-        val hora = horaDelServidor(bajados, ahora.arranque, ahora.ms, reloj())
-        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, hora, VenueTimeZone.zoneIdFor(secureStorage.venueTimezone))
+        val hora = hora(bajados)
+        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, hora, zona)
             ?.let { AutomaticoDelRenglon(it.id, it.name, it.value, it.firma, hora.toString()) }
     }
 

@@ -2976,6 +2976,10 @@ class CartViewModel @Inject constructor(
     private fun automaticoDeOtraPieza(itemId: String): AutomaticoDelRenglon? =
         _cartState.value.items.find { it.id == itemId }?.let { ponAutomaticos?.para(it) }
 
+    /** hz:2eb4740a:D2: el momento con que se ofrece un descuento con días u horas, en la zona del negocio. */
+    fun ahoraDelNegocio(): java.time.ZonedDateTime =
+        ponAutomaticos?.ahora() ?: java.time.Instant.now().atZone(com.avoqado.pos.core.util.VenueTimeZone.zoneIdFor(secureStorage.venueTimezone))
+
     fun incrementQuantity(itemId: String) {
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return

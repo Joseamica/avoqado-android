@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Un descuento con días u horas ya no se da fuera de su horario (ANDROID y WINDOWS, hz:2eb4740a:D2).** «Hora feliz» se podía poner a mano a cualquier
+  hora. Ahora sale al final de «Descuentos» (toda la venta, un producto y la cuenta de una mesa), en gris, con «Fuera de horario · lun a vie, de 5:00 pm a
+  7:00 pm» o «Empieza el vie 2 de enero», con y sin internet; el que ya terminó no sale. El que ya estaba puesto se queda, se cobra igual y se puede
+  quitar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
