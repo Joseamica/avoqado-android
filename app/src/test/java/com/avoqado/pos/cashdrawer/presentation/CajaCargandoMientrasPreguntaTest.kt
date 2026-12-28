@@ -23,6 +23,7 @@ import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
@@ -77,8 +78,8 @@ class CajaCargandoMientrasPreguntaTest {
         }
     }
 
-    private val vm by lazy {
-        val almacen = cashDrawerSecureStorageConCola()
+    private val almacen by lazy { cashDrawerSecureStorageConCola() }
+    private val repo by lazy {
         val cliente = mockk<OkHttpClient> {
             every { newCall(any()) } answers {
                 val peticion = firstArg<Request>()
@@ -93,8 +94,15 @@ class CajaCargandoMientrasPreguntaTest {
                 }
             }
         }
+        cashDrawerRepo(dao = dao, client = cliente, secureStorage = almacen)
+    }
+
+    private val vm by lazy { ventana() }
+
+    /** Un ViewModel por ventana de la app; lo guardado y las preguntas al SERVIDOR son de las dos. */
+    private fun ventana() =
         CashDrawerViewModel(
-            repository = cashDrawerRepo(dao = dao, client = cliente, secureStorage = almacen),
+            repository = repo,
             printerService = mockk(relaxed = true),
             roleManager = mockk<RoleManager>(relaxed = true) { every { puedeOperarCajon } returns true },
             tpvSettingsRepository = mockk(relaxed = true),
@@ -107,7 +115,6 @@ class CajaCargandoMientrasPreguntaTest {
             comprobantes = mockk(relaxed = true),
             secureStorage = almacen,
         )
-    }
 
     @After
     fun soltar() {
@@ -117,7 +124,7 @@ class CajaCargandoMientrasPreguntaTest {
         // Lo que quedó en camino termina aquí, no en la prueba que sigue. Su hilo principal es éste: hay que hacerlo avanzar.
         hasta("termine lo que quedó en camino") {
             pedidos.forEach { it.respuesta.complete(null) }
-            vm.viewModelScope.coroutineContext.job.children.none { it.isActive }
+            vm.viewModelScope.coroutineContext.job.children.none()
         }
     }
 
@@ -134,6 +141,7 @@ class CajaCargandoMientrasPreguntaTest {
     // MARK: - Entrar y salir de verdad: la pantalla se desmonta y nace otra
 
     private var enCaja by mutableStateOf(false)
+    private var enCierreDelDia by mutableStateOf(false)
 
     /** [pestana]: como la barra de la app, que guarda lo de la pestaña que se deja; sin ella, como «Regresar» y volver a tocar «Caja». */
     private fun app(pestana: Boolean = false) {
@@ -141,7 +149,9 @@ class CajaCargandoMientrasPreguntaTest {
         rule.setContent {
             val pestanas = rememberSaveableStateHolder()
             AvoqadoTheme {
-                if (enCaja && pestana) {
+                if (enCierreDelDia) {
+                    EndOfDayScreen(onDismiss = {}, viewModel = vm)
+                } else if (enCaja && pestana) {
                     pestanas.SaveableStateProvider("mas") { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) }
                 } else if (enCaja) {
                     CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm)
@@ -264,16 +274,62 @@ class CajaCargandoMientrasPreguntaTest {
         assertEquals(0, cuantos("Cargando la caja…"))
     }
 
+    /** Codex r2 #4: la petición sigue en camino, pero el aparato ya sabe que no hay red. */
+    @Test
+    fun `si se va la red a media espera se ofrece abrirla sin esperar al tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        diceCargando("con red")
+        red.value = false
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+        assertTrue("la petición seguía en camino", cajas.none { it.respuesta.isDone })
+    }
+
+    // MARK: - Dos ventanas de la app (Codex r2 #3): la segunda espera la pregunta de la primera
+
+    @Test
+    fun `la caja que le contestaron a otra ventana sale sin esperar al historial`() {
+        val otra = ventana()
+        hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        app()
+        entra()
+        diceCargando("mientras la otra pregunta")
+        conCaja(cajas[0])
+        hasta("salga la caja", tope = 2_000) { cuantos("Caja abierta") > 0 }
+        assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
+        otra.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `lo que le contestaron a otra ventana antes de entrar no dice que no hay caja`() {
+        val otra = ventana()
+        hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        app()
+        entra()
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        historiales[0].respuesta.complete(null)
+        hasta("esta ventana pregunte por su cuenta") { cajas.size > 1 }
+        diceCargando("con la respuesta de la otra")
+        conCaja(cajas[1])
+        hasta("salga la caja que otro abrió", tope = 2_000) { cuantos("Caja abierta") > 0 }
+        otra.viewModelScope.cancel()
+    }
+
     // MARK: - Otra visita
 
-    /** Codex r2 #2: «Cierre del día» usa este mismo ViewModel y no avisa al salir: lo que preguntó no es de la visita a «Caja». */
+    /** Codex r2 #2, y visto en la SUNMI D3: el primer cuadro de «Caja» decía «No hay caja abierta» (67 ms). Las dos pantallas usan el mismo ViewModel. */
     @Test
     fun `lo que pregunto Cierre del dia no termina la espera de Caja`() {
         app()
+        rule.runOnIdle { enCierreDelDia = true }
         hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
         sinCaja(cajas[0])
         hasta("pida el historial") { historiales.isNotEmpty() && !vm.preguntandoPorLaCaja.value }
-        entra()
+        rule.runOnIdle { enCierreDelDia = false }
+        rule.waitForIdle()
+        primerCuadro { assertEquals("No hay caja abierta", 0, cuantos("No hay caja abierta")) }
         diceCargando("al entrar a Caja")
         historiales[0].respuesta.complete(null)
         hasta("pregunte otra vez por la caja") { cajas.size > 1 }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
@@ -156,6 +157,9 @@ class CashDrawerViewModel @Inject constructor(
 
     /** Cambia al volver a entrar: sólo lo que se preguntó en ESTA visita termina su «Cargando…». */
     private var visita = 0
+
+    /** La última visita que preguntó ella misma y tuvo respuesta; la de otra ventana no cuenta. */
+    @Volatile private var visitaContestada = 0
 
     /** El tope de esta visita; `null` = se salió y todavía no se vuelve. Girar no lo toca. */
     private var topeDeLaVisita: Job? = null
@@ -456,6 +460,8 @@ class CashDrawerViewModel @Inject constructor(
 
     fun alCambiarLasMarcas() {
         mostrarElSiguienteAvisoDeCajaYaCerrada()
+        // Otra ventana de la app preguntó y ya hay caja: se enseña sin esperar a que baje también el historial (hz:ddb06eb6:D3).
+        if (_preguntandoPorLaCaja.value && _currentSession.value == null) viewModelScope.launch { releerSinTronar() }
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
         // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
@@ -483,7 +489,10 @@ class CashDrawerViewModel @Inject constructor(
     private suspend fun sincronizar(): Boolean =
         candadoDelSync.withLock {
             val visitaQuePregunta = visita
-            repository.syncFromApi { yaSeSupoDeLaCaja(visitaQuePregunta) }.also { _confirmadoConServidor.value = it }
+            repository.syncFromApi {
+                visitaContestada = visitaQuePregunta
+                yaSeSupoDeLaCaja(visitaQuePregunta)
+            }.also { _confirmadoConServidor.value = it }
         }
 
     /**
@@ -520,8 +529,11 @@ class CashDrawerViewModel @Inject constructor(
             _preguntandoPorLaCaja.value = hayAQuienPreguntar
             topeDeLaVisita = viewModelScope.launch {
                 if (!hayAQuienPreguntar) return@launch
-                // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
-                withContext(Dispatchers.Default) { delay(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) }
+                // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir. Si se va la red
+                // a media espera, ahí mismo: la petición puede tardar en enterarse (Codex r2 #4).
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(TOPE_PREGUNTANDO_POR_LA_CAJA_MS) { conectividad.isConnected.first { !it } }
+                }
                 _preguntandoPorLaCaja.value = false
             }
         }
@@ -529,7 +541,9 @@ class CashDrawerViewModel @Inject constructor(
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
-            sincronizarOUsarLaQueVa()
+            val contesto = sincronizarOUsarLaQueVa()
+            // Lo contestaron a otra ventana de la app, que pudo preguntar antes de esta visita: se pregunta una vez más.
+            if (contesto && _preguntandoPorLaCaja.value && visitaContestada != estaVisita) sincronizar()
             // Se cortó la conexión o no se llegó a preguntar: ya no hay qué esperar.
             if (_preguntandoPorLaCaja.value) yaSeSupoDeLaCaja(estaVisita)
             // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
@@ -1155,8 +1169,6 @@ class CashDrawerViewModel @Inject constructor(
      * después, la restaura: para entonces el corte ya no se enseña (Opus r4 #1).
      */
     fun cajaALaVista(restaurada: Boolean) {
-        // «Cierre del día» usa este ViewModel y no avisa al salir: si lo suyo ya se contestó, «Caja» es otra visita (hz:ddb06eb6:D3).
-        if (!restaurada && !_preguntandoPorLaCaja.value) topeDeLaVisita = null
         if (!restaurada) olvidarElCierre() else if (SystemClock.elapsedRealtime() - seGiroA > LO_QUE_TARDA_UN_GIRO_MS) _corteALaVista.value = null
     }
 

@@ -87,7 +87,10 @@ class CashDrawerRetiroFlujoTest {
         every { it.managerPinOverrideEnabled } answers { MutableStateFlow(pinActivo) }
         every { it.terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings(terminalName = "Caja 1"))
     }
-    private val red = mockk<ConnectivityMonitor>(relaxed = true).also { every { it.isOnline() } answers { hayRed } }
+    private val red = mockk<ConnectivityMonitor>(relaxed = true).also {
+        every { it.isOnline() } answers { hayRed }
+        every { it.isConnected } returns MutableStateFlow(true)
+    }
     private val override = mockk<PermissionOverrideRepository>()
     private val store = mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true).also {
         coEvery { it.pendientes(any()) } returns emptyList()

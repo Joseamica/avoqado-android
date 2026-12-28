@@ -1718,6 +1718,8 @@ class CashDrawerRepository @Inject constructor(
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
             alSaberDeLaCaja()
+            // La otra ventana de la app que espera esta misma consulta no tiene ese aviso: relee con éste (hz:ddb06eb6:D3, Codex r2 #3).
+            _cambiosDelCajon.update { it + 1 }
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
