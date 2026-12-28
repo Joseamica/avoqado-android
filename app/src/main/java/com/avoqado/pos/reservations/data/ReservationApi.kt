@@ -273,6 +273,10 @@ class ReservationApi @Inject constructor(
     @Serializable
     data class AnticipoPedido(val reservation: Reservation, val whatsapp: String? = null)
 
+    /** Cómo quedó la cita, con la hora en que salió. Null si el SERVIDOR no la pudo releer: el mensaje ya se mandó. */
+    @Serializable
+    data class LigaMandada(val whatsapp: String? = null, val reservation: Reservation? = null)
+
     /** hz:0e9fdf20:D23 · «Pedir anticipo». [amount] en pesos. */
     suspend fun requestDeposit(id: String, amount: String, porWhatsApp: Boolean, llave: String? = null): Result<AnticipoPedido> =
         escribir(llave, clienteDelAnticipo) {
@@ -284,9 +288,9 @@ class ReservationApi @Inject constructor(
         }.mapCatching { json.decodeFromString(AnticipoPedido.serializer(), it) }
 
     /** «Volver a mandar»: la misma liga, por WhatsApp. Contesta lo mismo que [AnticipoPedido.whatsapp]. */
-    suspend fun sendDepositLink(id: String, llave: String? = null, pedidoEl: String? = null): Result<String?> = escribir(llave, clienteDelAnticipo) {
+    suspend fun sendDepositLink(id: String, llave: String? = null, pedidoEl: String? = null): Result<LigaMandada> = escribir(llave, clienteDelAnticipo) {
         Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/send").post(elQueSeVio(pedidoEl))
-    }.mapCatching { json.parseToJsonElement(it).jsonObject["whatsapp"]?.jsonPrimitive?.contentOrNull }
+    }.mapCatching { json.decodeFromString(LigaMandada.serializer(), it) }
 
     /** «Quitar anticipo»: la liga deja de servir. */
     suspend fun removeDepositRequest(id: String, llave: String? = null, pedidoEl: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {

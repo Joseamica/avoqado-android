@@ -176,8 +176,8 @@ class ReservationRepository @Inject constructor(
                     }
                 }
                 ReservationAction.DEPOSIT_SEND -> api.sendDepositLink(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).mapCatching {
-                    if (it != "SENT") throw AvisoConReserva(NO_SE_PUDO_MANDAR, null)
-                    null
+                    if (it.whatsapp != "SENT") throw AvisoConReserva(NO_SE_PUDO_MANDAR, it.reservation)
+                    it.reservation
                 }
                 ReservationAction.DEPOSIT_REMOVE ->
                     api.removeDepositRequest(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).map { it as Reservation? }

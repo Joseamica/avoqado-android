@@ -126,17 +126,10 @@ class ReservationDetailViewModel @Inject constructor(
      */
     private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
         if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) {
-            copy(reservation = nueva.copy(depositLinkSentAt = laLigaQueYaSalio(nueva)), cambioDeHora = cambioDeHora || nueva.startsAt != (reservation?.startsAt ?: horaDeLaFicha ?: nueva.startsAt))
+            copy(reservation = nueva, cambioDeHora = cambioDeHora || nueva.startsAt != (reservation?.startsAt ?: horaDeLaFicha ?: nueva.startsAt))
         } else {
             this
         }
-
-    /**
-     * hz:0e9fdf20:D23: mandar la liga no regresa la cita, y su hora se pone aquí. Una lectura con la misma fecha salió antes y no la trae. Si es
-     * otro teléfono sí manda la lectura: a ése no se le ha mandado, y corregirlo en la ficha del cliente no mueve la fecha de la cita.
-     */
-    private fun ReservationDetailUiState.laLigaQueYaSalio(nueva: Reservation) =
-        reservation?.takeIf { it.updatedAt == nueva.updatedAt && it.displayPhone == nueva.displayPhone }?.depositLinkSentAt ?: nueva.depositLinkSentAt
 
     /**
      * Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. Su copia sólo entra si es posterior: con la
@@ -407,11 +400,7 @@ class ReservationDetailViewModel @Inject constructor(
                             else it.copy(depositQuestion = current.reservation?.depositQuestion, depositDecision = current.reservation?.depositDecision)
                         },
                     ).copy(pendingAction = null, error = quedoMal)
-                    r.isSuccess -> current.conLaMasNueva(
-                        // Salió, y esa respuesta no trae la hora. Si la relectura falla, seguía «Sin enviar» y le mandaban otro mensaje.
-                        r.getOrNull() ?: current.reservation?.takeIf { action == ReservationAction.DEPOSIT_SEND }
-                            ?.copy(depositLinkSentAt = java.time.Instant.now().toString()),
-                    ).copy(
+                    r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
                         justCompletedAction = action,
                         sinRespuesta = false,

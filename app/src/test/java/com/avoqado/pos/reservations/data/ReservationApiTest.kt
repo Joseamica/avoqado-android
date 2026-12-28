@@ -596,7 +596,7 @@ class ReservationApiTest {
         val pedida = una.trimEnd().removeSuffix("}") + """, "depositAmount": "100.5", "depositPayUrl": "https://x/liga", "depositLinkSentAt": null,
             "depositPayable": {"ok": false, "motivo": "UNO_NUEVO"}, "depositRequestable": {"offered": true, "ok": false, "motivo": "Ya se pidió", "code": "X", "min": null, "max": null}}"""
         server.enqueue(MockResponse().setBody("""{"reservation":$pedida,"payUrl":"https://x/liga","whatsapp":"FAILED"}"""))
-        server.enqueue(MockResponse().setBody("""{"whatsapp":"SENT"}"""))
+        server.enqueue(MockResponse().setBody("""{"whatsapp":"SENT","reservation":null}"""))
         server.enqueue(MockResponse().setBody("""{"reservation":$una}"""))
 
         val pidio = api.requestDeposit("r1", "100.5", true, "k").getOrThrow()
@@ -605,7 +605,7 @@ class ReservationApiTest {
         assertEquals("Ya se pidió", pidio.reservation.depositRequestable?.motivo)
         assertEquals("UNO_NUEVO", pidio.reservation.depositPayable?.motivo)
         val visto = "2026-04-28T16:01:00.000Z"
-        assertEquals("SENT", api.sendDepositLink("r1", "k", visto).getOrThrow())
+        assertEquals("si no se pudo releer, el mensaje ya salió", ReservationApi.LigaMandada("SENT"), api.sendDepositLink("r1", "k", visto).getOrThrow())
         assertTrue(api.removeDepositRequest("r1", "k", visto).isSuccess)
 
         val salieron = List(3) { server.takeRequest() }

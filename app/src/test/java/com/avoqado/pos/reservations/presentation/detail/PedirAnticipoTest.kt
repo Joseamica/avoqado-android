@@ -7,6 +7,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.reservations.data.PendingReservationActionDao
 import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationApi.AnticipoPedido
+import com.avoqado.pos.reservations.data.ReservationApi.LigaMandada
 import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
@@ -29,7 +30,6 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -69,6 +69,9 @@ class PedirAnticipoTest {
         updatedAt = "2026-04-28T16:01:00.000Z", depositPayUrl = "https://x/liga", depositPayable = AnticipoPorPagar(ok = true),
         depositRequestable = AnticipoPorPedir(offered = true, motivo = "Ya se pidió un anticipo de \$100 para esta cita."),
     )
+
+    /** Anotar la hora mueve la fecha de la cita: una lectura de antes ya no le gana. */
+    private val enviada = pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z", updatedAt = "2026-04-28T16:02:00.000Z")
 
     private fun abrir(r: Reservation = cita, c: ReservationsCapability = ReservationsCapability(true, true, true, true)): ReservationDetailViewModel {
         coEvery { api.get("r1", any(), any()) } returns Result.success(r)
@@ -197,17 +200,14 @@ class PedirAnticipoTest {
 
     @Test fun `volver a mandar - si salio lo dice, y si no, hay que copiar la liga`() {
         val vm = abrir(pedida)
-        coEvery { api.sendDepositLink("r1", any(), any()) } coAnswers {
-            coEvery { api.get("r1", any(), any()) } returns Result.success(pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z"))
-            Result.success("SENT")
-        }
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success(LigaMandada("SENT", enviada))
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException()) // con la respuesta basta, aunque releer falle
         vm.mandarLiga(pedida.depositRequestedAt)
         assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
-        assertEquals("ya dice a qué hora salió", "2026-04-28T16:02:00.000Z", vm.state.value.reservation?.depositLinkSentAt)
-        assertEquals("la ficha no se borra", "100", vm.state.value.reservation?.depositAmount)
+        assertEquals("ya dice a qué hora salió", enviada.depositLinkSentAt, vm.state.value.reservation?.depositLinkSentAt)
 
         val otra = abrir(pedida)
-        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("FAILED")
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success(LigaMandada("FAILED", pedida))
         otra.mandarLiga(pedida.depositRequestedAt)
         assertEquals(ReservationRepository.NO_SE_PUDO_MANDAR, otra.state.value.error)
         assertNull(otra.state.value.justCompletedAction)
@@ -219,7 +219,7 @@ class PedirAnticipoTest {
         val llaves = mutableListOf<String?>()
         coEvery { api.releer("r1") } returns Result.success(pedida)
         coEvery { api.sendDepositLink("r1", captureNullable(llaves), any()) } returnsMany
-            listOf(Result.failure(SocketTimeoutException()), Result.success("SENT"), Result.success("SENT"))
+            listOf(Result.failure(SocketTimeoutException()), Result.success(LigaMandada("SENT")), Result.success(LigaMandada("SENT")))
         vm.mandarLiga(pedida.depositRequestedAt)
         assertTrue(vm.state.value.error!!.startsWith("Sin conexión: no sabemos si se mandó"))
         vm.mandarLiga(pedida.depositRequestedAt)
@@ -293,25 +293,16 @@ class PedirAnticipoTest {
         assertEquals(listOf(pedida.depositRequestedAt, otro.depositRequestedAt), quitadas.takeLast(2).map { it.second })
     }
 
-    @Test fun `P1 la liga salio y la relectura falla - ya no dice Sin enviar`() {
-        val vm = abrir(pedida)
-        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
-        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
-        vm.mandarLiga(pedida.depositRequestedAt)
-        assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
-        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
-    }
-
     @Test fun `P1 una lectura que salio antes de mandar no regresa la ficha a Sin enviar`() {
         val vm = abrir(pedida)
         val tarda = CompletableDeferred<Result<Reservation>>()
         coEvery { api.get("r1", any(), any()) } coAnswers { tarda.await() }
         vm.refrescar()
         coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
-        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success(LigaMandada("SENT", enviada))
         vm.mandarLiga(pedida.depositRequestedAt)
         tarda.complete(Result.success(pedida))
-        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
+        assertEquals(enviada.depositLinkSentAt, vm.state.value.reservation?.depositLinkSentAt)
     }
 
     /** Codex r3 #3: la cajera de junto ya cobró la cuenta (eso no mueve la fecha de la cita) y aquí un toque ni salió, por falta de internet. */
@@ -328,15 +319,18 @@ class PedirAnticipoTest {
         assertNull(vm.state.value.reservation?.unpaidOrder)
     }
 
-    /** Corregir el teléfono en la ficha del cliente tampoco mueve la fecha de la cita: «Enviada» hablaba del número de antes. */
-    @Test fun `con otro telefono, la lectura manda - a ese no se le ha mandado`() {
+    /** Codex r4 #1: la hora la dice el SERVIDOR. Cuando la ponía la caja, quedaba «Enviada» junto a un teléfono que no recibió nada. */
+    @Test fun `le corrigen el telefono mientras sale - la ficha dice Sin enviar, como el SERVIDOR`() {
+        val corregida = pedida.copy(guestPhone = "5512340002")
         val vm = abrir(pedida.copy(guestPhone = "5512340001"))
-        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
-        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.get("r1", any(), any()) } returns Result.success(corregida)
+        coEvery { api.sendDepositLink("r1", any(), any()) } coAnswers {
+            vm.refrescar()
+            Result.success(LigaMandada("SENT", corregida))
+        }
         vm.mandarLiga(pedida.depositRequestedAt)
-        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
-        coEvery { api.get("r1", any(), any()) } returns Result.success(pedida.copy(guestPhone = "5512340002"))
         vm.refrescar()
+        assertEquals("5512340002", vm.state.value.reservation?.displayPhone)
         assertNull(vm.state.value.reservation?.depositLinkSentAt)
     }
 
