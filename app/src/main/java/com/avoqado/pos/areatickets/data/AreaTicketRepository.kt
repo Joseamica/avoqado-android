@@ -64,6 +64,8 @@ private fun sesionReemplazada() = AreaTicketException(
 
 /** El SERVIDOR no armó la venta: sus vales ya no son los que la caja tiene en pantalla. */
 internal const val VALES_CAMBIARON = "CHECKOUT_TICKETS_CHANGED"
+/** hz:3d4be3d8:D3: el SERVIDOR no reconoció la firma de un descuento automático; lo revisa antes de armar la venta. */
+internal const val DESCUENTO_SIN_COMPROBAR = "AUTO_DISCOUNT_INVALIDO"
 internal const val SESION_VENCIDA = "CHECKOUT_SESSION_STALE"
 internal const val COBRO_YA_EMPEZO = "CHECKOUT_SESSION_FROZEN"
 internal const val VALE_FUERA_DE_LA_VENTA = "AREA_TICKET_NOT_IN_CHECKOUT"
@@ -677,7 +679,7 @@ class AreaTicketRepository @Inject constructor(
                 )
             }.checkout
         } catch (error: AreaTicketException) {
-            if (error.code == VALES_CAMBIARON) session.noSeArmo(checkout.id)
+            if (error.code == VALES_CAMBIARON || error.code == DESCUENTO_SIN_COMPROBAR) session.noSeArmo(checkout.id)
             throw error
         }
         session.updateIf(checkout.id, venueId, updated)

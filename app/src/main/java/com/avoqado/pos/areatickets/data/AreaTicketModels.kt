@@ -246,6 +246,9 @@ data class NormalCheckoutItem(
     /** D4 (18-nov): el motivo del descuento de la línea y su comentario, como en Mostrador ([motivoQueViaja]). */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /** hz:3d4be3d8:D3: el descuento automático del producto suelto, como en Mostrador. El vale nunca lo lleva. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autoDiscount: com.avoqado.pos.payment.data.model.AutoDiscountRequest? = null,
 )
 
 /** hz:310453f8:D2: cuántas piezas QUEDAN en el renglón (0 = quitarlo). Es la cantidad final: repetirla deja lo mismo. */

@@ -8,12 +8,14 @@ import com.avoqado.pos.loyalty.data.RespuestaDeCotizacion
 import com.avoqado.pos.loyalty.data.ResultadoDeCotizacion
 import com.avoqado.pos.loyalty.data.huellaDelCombo
 import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.presentation.cart.CartState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,5 +106,20 @@ class CotizacionDelComboTest {
         assertNotEquals(h, huellaDelCombo(venta.copy(orderDiscount = Discount(id = "d", name = "10", value = 10.0, type = "PERCENTAGE", scope = "ORDER"))))
         assertNotEquals(h, huellaDelCombo(venta.copy(selectedStaffId = "otra")))
         assertNotEquals(h, huellaDelCombo(venta.copy(pendingStampReward = combo.copy(version = "v2"))))
+    }
+
+    /** hz:3d4be3d8:D3: también con una rebaja de $0.00, que no mueve el total pero sí lo que el SERVIDOR valora. */
+    @Test
+    fun `P1 quitar o poner el descuento automatico vence la cotizacion`() {
+        val auto = AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
+        for (item in listOf(gel, gel.copy(unitPrice = 1))) {
+            val con = venta.copy(items = listOf(item.copy(automatico = auto)))
+            val sin = con.copy(items = listOf(item.copy(automatico = auto, automaticoQuitado = true)))
+
+            assertNotEquals(huellaDelCombo(con), huellaDelCombo(sin))
+            assertEquals("sin él, la huella es la de siempre", huellaDelCombo(venta.copy(items = listOf(item))), huellaDelCombo(sin))
+            assertNull("la cotización de antes ya no vale", con.cotizado(8000).copy(items = sin.items).desgloseDelCombo)
+            assertNull(sin.cotizado(8000).copy(items = con.items).desgloseDelCombo)
+        }
     }
 }

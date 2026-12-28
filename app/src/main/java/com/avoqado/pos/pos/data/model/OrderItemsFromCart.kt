@@ -4,6 +4,7 @@ import com.avoqado.pos.pos.domain.notasPorExtra
 import com.avoqado.pos.pos.presentation.cart.comentarioDeCuentaQueViaja
 import com.avoqado.pos.pos.presentation.cart.descuentoPideMotivo
 import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
+import com.avoqado.pos.payment.data.model.AutoDiscountRequest
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.OrderItemRequest
 import com.avoqado.pos.payment.data.model.OrderModifierRequest
@@ -174,6 +175,7 @@ private fun CartItem.toOrderItemRequest(): OrderItemRequest {
         displayedUnitPrice = unitPrice.takeIf { delCatalogo },
         catalogAt = catalogAt.takeIf { delCatalogo },
         adjustedUnitPrice = ajusteQueViaja(),
+        autoDiscount = automaticoQueViaja(),
         lineaQueVioElCliente = totalPrice.takeUnless { isCortesia },
     )
 }
@@ -185,3 +187,6 @@ private fun CartItem.toOrderItemRequest(): OrderItemRequest {
  */
 internal fun CartItem.ajusteQueViaja(): Int? =
     priceAdjustment.takeIf { type is CartItemType.ProductItem && !isCortesia && it != null && it < unitPrice }
+
+/** hz:3d4be3d8:D3: el descuento automático que se está cobrando en el renglón. La firma y la hora son las guardadas: un reintento manda lo mismo. */
+internal fun CartItem.automaticoQueViaja(): AutoDiscountRequest? = automaticoVigente?.let { AutoDiscountRequest(it.firma, it.agregadoEn) }

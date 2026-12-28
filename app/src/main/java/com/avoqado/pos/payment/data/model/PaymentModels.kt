@@ -386,6 +386,10 @@ data class PromotionRefRequest(
     val selections: List<PromotionSelectionRequest> = emptyList(),
 )
 
+/** El descuento automático que vio el cliente en su renglón (hz:3d4be3d8:D3): la firma del SERVIDOR y su hora al agregarlo (ISO-8601). */
+@Serializable
+data class AutoDiscountRequest(val firma: String, val addedAt: String)
+
 @Serializable
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class OrderItemRequest(
@@ -445,6 +449,9 @@ data class OrderItemRequest(
      */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /** hz:3d4be3d8:D3: el automático vigente del renglón. Null = no viaja y el cuerpo queda como antes; nunca junto a otro descuento. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autoDiscount: AutoDiscountRequest? = null,
     /**
      * 🔴 D7 v16 (hz:ca384958:D7): lo que el cliente vio que cuesta este renglón ya con su descuento (centavos; null en cortesía). Sólo
      * viaja como `displayedLineTotal` junto con el total que se revisa ([OrderRepository.buildCreateOrderPayload]); nunca se serializa.

@@ -978,6 +978,10 @@ class OrderRepository @Inject constructor(
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
+                                        // hz:3d4be3d8:D3: el descuento automático que vio el cliente; nunca junto a otra rebaja del renglón.
+                                        item.autoDiscount
+                                            ?.takeIf { !item.isCortesia && item.discountId.isNullOrBlank() && item.adjustedUnitPrice == null }
+                                            ?.let { put("autoDiscount", buildJsonObject { put("firma", it.firma); put("addedAt", it.addedAt) }) }
                                     } else {
                                         // Custom amount line item (e.g. "Otro importe")
                                         put("name", item.name)

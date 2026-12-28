@@ -149,6 +149,7 @@ import kotlinx.coroutines.withContext
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.MENSAJE_RESERVA_SIN_RETIRAR
 import com.avoqado.pos.pos.data.model.acumularCambiosDePrecio
+import com.avoqado.pos.pos.data.model.automaticoQueViaja
 import com.avoqado.pos.pos.data.model.avisoDePrecioDeLaCreacion
 import javax.inject.Inject
 
@@ -5828,6 +5829,20 @@ class PaymentFlowViewModel @Inject constructor(
             restaurada = cart.vinoDeCarritoGuardado || !cart.nacioEnEstaCaja,
             // Decisión B (Codex código POS r6): una reserva o una clase se cobra en caja o con tarjeta, con o sin red.
             conReserva = !cart.reservationId.isNullOrBlank(),
+            conDescuento = com.avoqado.pos.maquina.pedidoConDescuento(org.json.JSONObject(pedidoParaLaMaquina(cart))),
+        )
+    }
+
+    /** El MISMO cuerpo de `POST /orders` que la cola. */
+    private fun pedidoParaLaMaquina(cart: CartState): String = buildOrderRequest(cart).let { r ->
+        OrderRepository.buildCreateOrderPayload(
+            request = r,
+            staffId = selectedStaffId(),
+            customerId = attachedCustomerId,
+            orderType = r.orderType ?: "TAKEOUT",
+            // R5#4: el premio pendiente viaja para que la máquina (y el SERVIDOR) lo vean y no cobren.
+            stampRewardId = cart.pendingStampRewardId,
+            rating = currentRating,
         )
     }
 
@@ -5847,17 +5862,7 @@ class PaymentFlowViewModel @Inject constructor(
         val enVivo = ventaParaLaMaquina(cart) ?: return
         if (enVivo.motivoSinMaquina != null) return caja.abrir(enVivo)
         val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return
-        val pedido = buildOrderRequest(cart).let { r ->
-            OrderRepository.buildCreateOrderPayload(
-                request = r,
-                staffId = selectedStaffId(),
-                customerId = attachedCustomerId,
-                orderType = r.orderType ?: "TAKEOUT",
-                // R5#4: el premio pendiente viaja para que la máquina (y el SERVIDOR) lo vean y no cobren.
-                stampRewardId = cart.pendingStampRewardId,
-                rating = currentRating,
-            )
-        }
+        val pedido = pedidoParaLaMaquina(cart)
         // Codex código r1 #14: los renglones del ticket de la caja, por si no hay red para cotizar (con red mandan los del SERVIDOR). Codex
         // código POS r4 #11: con el IVA aparte y quién atendió del MISMO papel, para que el ticket armado de la fila salga igual.
         val papel = papelDelCobro(currentBaseAmount(), cobrado = currentBaseAmount())
@@ -11345,6 +11350,7 @@ class PaymentFlowViewModel @Inject constructor(
                         weightQuantity = item.weightKg,
                         discountReason = item.motivoDelSuelto(),
                         discountReasonComment = item.comentarioDelSuelto(),
+                        autoDiscount = item.automaticoQueViaja(),
                     )
                 }
             val checkout = areaTicketRepository.materialize(
