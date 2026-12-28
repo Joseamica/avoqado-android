@@ -30,6 +30,7 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -94,7 +95,8 @@ class LaFichaSePoneAlDiaTest {
         val dao = mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }
         vm = ReservationDetailViewModel(
             ReservationRepository(api, dao, red), { ReservationsCapability(true, true, true, true) }, almacen, mockk(relaxed = true),
-            mockk(relaxed = true), mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+            mockk(relaxed = true), mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red,
+            mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) },
         )
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides vida) {
@@ -131,6 +133,7 @@ class LaFichaSePoneAlDiaTest {
 
     @Test fun `P1 otro aparato contesta - un repaso igual no cierra la ventana, y con la respuesta se cierran sola ella y la pregunta`() {
         abrir(pregunta)
+        rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
         toca("Le cobramos todo")
         rule.onNode(isDialog()).assertExists()
         pasan(30)

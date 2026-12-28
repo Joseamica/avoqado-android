@@ -3,6 +3,26 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Editar clase» ya guarda cuando quitas al personal o borras las notas (ANDROID y WINDOWS, hz:01434b10:D1).** Al elegir «Cualquiera» o vaciar «Notas
+  internas» decía «¡Clase actualizada!», pero al volver a abrir seguían los de antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
+  las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
+  el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo
+  esperado y los totales siguen ocultos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
+  si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
+  tableta se cerraba sin leerse. Ahora no hace caso a ningún toque hasta que pasa un segundo quieta, y ya no se cierra tocando afuera. Tampoco
+  quita a otra persona: «Inscribir y cobrar» queda encima del bote de basura de la lista, y «¿Quitar a…?» se confirmaba sola. Ni marca
+  que otra persona sí llegó: «Sí, llegó» también espera un segundo. Ni
+  cancela la clase; y sólo hay una pregunta abierta a la vez. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
+  salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
+  salía con la primera. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Ajustes del calendario» ya enseña las citas canceladas, terminadas y «No se presentó» al prenderlas (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Esos
+  interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. De fábrica
+  el calendario se ve igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: lo que ya tocaste no se pierde al salir de la mesa (ANDROID y WINDOWS, hz:dcc82294:D6).** Con el internet lento, si el mesero movía,
   asignaba, juntaba, dividía por puesto o cancelaba una cuenta, le daba cortesía o un descuento, o cambiaba su nombre, comensales, tipo o cliente, y
   tocaba «Mesas» antes de que terminara, el cambio se perdía sin decir nada. Ahora termina de enviarse y, si falla la conexión, queda guardado y sube
@@ -508,6 +528,20 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Cancelar una cita o marcar que no vino pregunta qué se hace con lo que ya pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** «¿Qué hacemos con sus
+  $300.00?»: «Se le devuelven» o «El negocio se los queda», sin nada marcado de antes. Si toca devolverle, no pregunta: dice «Se le devuelven $300.00 a
+  su tarjeta.». Antes se cancelaba sin decir nada de ese dinero. Quien no puede cancelar marca «No se presentó» igual, y el dinero queda para que un
+  gerente conteste en la ficha: una cita cancelada o «No se presentó» sigue preguntando ahí hasta que alguien lo decida, también «Sí vino: ya se los
+  descontamos». Si otra persona ya había contestado otra cosa, o el banco rechazó la devolución, lo dice en vez de «listo». La ventana dice la fecha y
+  la hora de la cita: si se las cambian mientras se decide, se vuelve a elegir, y con la hora de antes no se guarda nada. Vale para el depósito que se
+  paga al reservar en línea, no sólo para el anticipo que pide el personal. Sólo con internet. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quitar a alguien de una clase o cancelarla dice qué pasa con lo que pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Al quitar a alguien sale la
+  misma pregunta. «Cancelar sesión» avisa «Se devuelven $900.00 en total de 3 reservas pagadas en línea.» y, al terminar, «Se pidió devolver …» con
+  lo que de verdad se mandó devolver, o que esa cancelación no pidió ninguna devolución; mientras tanto, el botón dice «Cancelando…». Si el SERVIDOR no
+  contesta o falla, dice que no sabemos si se guardó y vuelve a leer la clase. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **«Cobrar» le dice depósito a lo que se pagó al reservar en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** «Anticipo» queda para lo que pidió el
+  personal. Con un SERVIDOR viejo sigue diciendo «anticipo». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo sale «Ana trae $300.00 de
   anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.», con «Abrir su cita». Quien no puede ver
   reservaciones lee «No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo
@@ -524,7 +558,8 @@
   toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y
   no mueve dinero; «Le cobramos todo» le regresa el anticipo a su tarjeta, y «No vino» marca «No se presentó». Las dos últimas preguntan antes, y
   también lo que ya no tiene regreso y marcar la llegada a más de una hora de su cita («Su cita es a las 16:00»). Quien no puede devolver lee «Si ya
-  le cobraron todo, pide a un gerente que conteste.».
+  le cobraron todo, pide a un gerente que conteste.». Si su cuenta se abrió sin descontar el anticipo, la ficha no ofrece «Cobrar» esa cuenta completa
+  mientras todavía se pueda «Deshacer llegada» (hz:0e9fdf20:D4).
   Mientras una va en camino se apagan las demás y los botones de la cita; si el SERVIDOR no contesta, dice que no sabemos si se guardó y no la manda
   otra vez. Sólo con internet. Devolver pide el permiso de cancelar reservaciones, y quien no puede editarlas lee «Pide a un gerente que conteste».
   Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

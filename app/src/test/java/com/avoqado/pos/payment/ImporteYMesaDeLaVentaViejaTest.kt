@@ -12,6 +12,7 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.filaAlReemplazar
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.tables.presentation.esperarHasta
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.OnlineTerminal
@@ -358,8 +359,8 @@ class ImporteYMesaDeLaVentaViejaTest {
             vm.selectPaymentMethod(PaymentMethod.CASH)
             val antesDeCobrar = trabajos()
             if (porConfirmar) vm.confirmPayment() else vm.processCashPayment(20_000)
-            advanceUntilIdle()
-            assertTrue("el cobro de la mesa salió", salio)
+            // Antes de cobrar se revisa en disco si a la cuenta le rechazaron algo (hz:0dc01bdd:D1): fuera del reloj de la prueba.
+            esperarHasta("que el cobro de la mesa salga") { salio }
             val cobro = trabajos() - antesDeCobrar
             vm.startPaymentFlow(otroImporte(5_000)) // otra venta en pantalla
             val conLaOtra = trabajos()

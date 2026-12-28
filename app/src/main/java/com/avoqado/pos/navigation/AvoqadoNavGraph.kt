@@ -969,7 +969,7 @@ private fun MainScaffold(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel") },
+                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
                         formatter = formatter,
                     )
                 }
@@ -986,11 +986,15 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    "reservations/{reservationId}/cancel",
-                    arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
+                    "reservations/{reservationId}/cancel?startsAt={startsAt}",
+                    arguments = listOf(
+                        navArgument("reservationId") { type = NavType.StringType },
+                        navArgument("startsAt") { type = NavType.StringType; nullable = true },
+                    ),
                 ) {
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
                         onDismiss = { navController.popBackStack() },
+                        formatter = formatter,
                     )
                 }
                 composable(
@@ -1323,7 +1327,7 @@ private fun MainScaffold(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel") },
+                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
                         formatter = formatter,
                     )
                 }
@@ -1340,11 +1344,15 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    "reservations/{reservationId}/cancel",
-                    arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
+                    "reservations/{reservationId}/cancel?startsAt={startsAt}",
+                    arguments = listOf(
+                        navArgument("reservationId") { type = NavType.StringType },
+                        navArgument("startsAt") { type = NavType.StringType; nullable = true },
+                    ),
                 ) {
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
                         onDismiss = { navController.popBackStack() },
+                        formatter = formatter,
                     )
                 }
                 composable(

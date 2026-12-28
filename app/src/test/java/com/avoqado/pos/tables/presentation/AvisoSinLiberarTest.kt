@@ -79,6 +79,7 @@ class AvisoSinLiberarTest {
     private val payEnLaCuenta = listOf(OrderDetailItem(id = "r2", productName = "Pay", quantity = 1, course = "Postres", serviceCourse = postres,
         externalId = "sync:ronda:0"))
     private var sinTiempo = false
+    private var tipo: String? = null
     private var borrador: TableRoundDraftStore? = null
     private var guardado = listOf(flan)
     private val cocina = mockk<KitchenPreparationRepository>(relaxed = true).also { c ->
@@ -103,10 +104,11 @@ class AvisoSinLiberarTest {
             every { it.isLockedForMe(any()) } returns ajena
         })
         coEvery { repository.getOrderDetail("sucursal", "cuenta") } answers { Result.success(OrderDetail(
-            id = "cuenta", total = 1000.0, preBillBalance = PreBillBalance(100_000, 0, 100_000),
+            id = "cuenta", total = 1000.0, orderType = tipo, preBillBalance = PreBillBalance(100_000, 0, 100_000),
             items = enLaCuenta.map { it.copy(serviceCourse = tiempo.takeUnless { sinTiempo }) })) }
         every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)
+        coEvery { outbox.tiposElegidos(any(), any()) } returns emptyList()
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
         session.start(TableSession.Active(tableId = "mesa", tableNumber = "5", areaName = null, orderId = "cuenta", orderNumber = "1",
             version = 1, totalCents = 100_000, mode = TableSession.Mode.ORDERING), "sucursal")
@@ -209,6 +211,29 @@ class AvisoSinLiberarTest {
         repeat(3) { vm.releerLoRetenido(); advanceUntilIdle() }
         coVerify(exactly = 1) { cocina.guardarParaSinRed("sucursal", "cuenta") }
         assertFalse(vm.avisarSinLiberar())
+    }
+
+    /** hz:0dc01bdd:D1: lo retenido sale en papel hasta aquí: es la hoja con la que se cocina. */
+    @Test fun `D1 la hoja de lo que se libera dice Para llevar`() {
+        tipo = "TAKEOUT"
+        conMesa { vm ->
+            assertTrue(vm.avisarSinLiberar())
+            assertNotNull(vm.liberarYCobrar())
+            coVerify { cocina.act("sucursal", any(), PreparationAction.RELEASE, any(), any(), any(), any(), any(), "Mesa 5 · Para llevar") }
+        }
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r6 #3): la CAJERA gira la tablet mientras la hoja espera su letrero. */
+    @Test fun `D1 girar el aparato mientras se lee el tipo no pierde la liberacion`() = conMesa { vm ->
+        assertTrue(vm.avisarSinLiberar())
+        val disco = CompletableDeferred<Unit>()
+        coEvery { outbox.tiposElegidos(any(), any()) } coAnswers { disco.await(); emptyList() }
+        val pantalla = launch { vm.liberarYCobrar() }
+        runCurrent()
+        pantalla.cancelAndJoin()
+        disco.complete(Unit)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
     }
 
     @Test fun `Liberar y cobrar guarda todo lo retenido y luego sigue el cobro`() = conMesa { vm ->

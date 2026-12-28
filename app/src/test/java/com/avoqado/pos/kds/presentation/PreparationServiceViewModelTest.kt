@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
@@ -8,6 +9,7 @@ import com.avoqado.pos.kds.data.KitchenPreparationRepository
 import com.avoqado.pos.kds.domain.*
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -74,11 +76,34 @@ class PreparationServiceViewModelTest {
         val model = PreparationServiceViewModel(repository, storage, outbox)
         try {
             model.open("o1", "ORD-1"); runCurrent()
-            model.act(fila, PreparationAction.RELEASE, 1, null, null, "Mesa M4"); runCurrent()
-            model.sendUrgent(setOf(fila.urgencyProductKey), "Mesa M4") {}; runCurrent()
+            model.act(fila, PreparationAction.RELEASE, 1, null, null, { "Mesa M4" }); runCurrent()
+            model.sendUrgent(setOf(fila.urgencyProductKey), { "Mesa M4" }) {}; runCurrent()
             for (accion in listOf(PreparationAction.RELEASE, PreparationAction.URGENT))
                 coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), "Mesa M4") }
         } finally { model.close() }
+    }
+    /** hz:0dc01bdd:D1: la hoja espera a que el disco diga el tipo de la cuenta; irse de la mesa en ese momento no la pierde. */
+    @Test fun `salirse de la mesa mientras se lee su letrero no pierde lo que se libero`() = runTest {
+        for (urgente in listOf(false, true)) {
+            val repository = mockk<KitchenPreparationRepository>(relaxed = true)
+            every { repository.notice } returns MutableStateFlow(null)
+            every { repository.negotiated("v") } returns true
+            val fila = PreparationLine("line", orderId = "o1", productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1))
+            coEvery { repository.localPage(any(), any(), any(), any(), any()) } returns null
+            coEvery { repository.savedPage(any(), any(), any(), any()) } returns null
+            coEvery { repository.page(any(), any(), any(), any()) } returns PreparationPage(1, listOf(fila), 1, false)
+            val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+            val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
+            val model = PreparationServiceViewModel(repository, storage, outbox)
+            val disco = CompletableDeferred<String>()
+            model.open("o1", "ORD-1"); runCurrent()
+            if (urgente) model.sendUrgent(setOf(fila.urgencyProductKey), { disco.await() }) {}
+            else model.act(fila, PreparationAction.RELEASE, 1, null, null, { disco.await() })
+            runCurrent()
+            model.viewModelScope.cancel()
+            disco.complete("Mesa M4 · Para llevar"); runCurrent()
+            coVerify(exactly = 1) { repository.act("v", listOf(fila), any(), 1, null, null, any(), any(), "Mesa M4 · Para llevar") }
+        }
     }
     @Test fun `D68 sin internet la hoja dice Sin conexion en espanol y nunca Connection reset`() = runTest {
         val repository = mockk<KitchenPreparationRepository>(relaxed = true)

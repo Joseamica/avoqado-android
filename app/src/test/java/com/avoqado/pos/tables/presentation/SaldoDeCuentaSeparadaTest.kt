@@ -866,6 +866,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertFalse(abreElCobro(pantalla))
         assertEquals("Esperando que suba el pago anterior", pantalla.blockedNotice.value)
         tablet.conRed.value = false // la red regresó sólo un momento
+        esperarHasta("terminar la relectura que pidió «Pagar»") { !pantalla.isLoadingCheck.value } // mientras dura dice «se está actualizando»
         assertFalse(abreElCobro(pantalla))
         assertEquals(hayCambios, pantalla.blockedNotice.value)
     }
@@ -1145,6 +1146,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val pedidos = slot<List<ComandaDispatcher.Pedido>>()
         every { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
         pantalla.marcharCourse(null)
+        esperarHasta("mandar la hoja") { pedidos.isCaptured } // lee el tipo de la cuenta antes de salir
         assertEquals(listOf("Tacos"), pedidos.captured.flatMap { it.lines }.map { it.productName })
         pantalla.repeatCourse(null)
         assertEquals(listOf("Tacos"), pantalla.pending.value.map { it.item.name })

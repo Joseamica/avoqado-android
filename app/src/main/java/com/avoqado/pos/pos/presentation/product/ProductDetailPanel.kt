@@ -100,6 +100,10 @@ import com.avoqado.pos.pos.domain.ajusteAGuardar
 import com.avoqado.pos.pos.domain.AccesoAlAjuste
 import com.avoqado.pos.pos.domain.ajusteDePrecioPermitido
 import com.avoqado.pos.pos.domain.avisoDeLaFilaDeAjuste
+import com.avoqado.pos.tables.presentation.ChipElegible
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
+import com.avoqado.pos.tables.presentation.PARA_LLEVAR
+import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 import kotlinx.coroutines.flow.update
 
 /**
@@ -145,6 +149,8 @@ fun ProductDetailPanel(
     aMedias: (Boolean) -> Unit = {},
     /** Sólo opciones, cantidad y nota: sin descuento, ajuste de precio ni cortesía («Agregar productos» a la cuenta de una cita, hz:nube0000:na59c6c6). */
     soloOpciones: Boolean = false,
+    /** hz:0dc01bdd:D5: ver [NoteSubView]. */
+    conNotasRapidas: Boolean = true,
 ) {
     if (isTablet) {
         // En tablet es un panel, no una hoja modal: sin esto, «Atrás» con la ficha abierta mandaba el POS al fondo, y en Mesas
@@ -189,6 +195,7 @@ fun ProductDetailPanel(
                     conNotaPorParte = conNotaPorParte,
                     aMedias = aMedias,
                     soloOpciones = soloOpciones,
+                    conNotasRapidas = conNotasRapidas,
                 )
             }
         }
@@ -216,6 +223,7 @@ fun ProductDetailPanel(
                 conNotaPorParte = conNotaPorParte,
                 aMedias = aMedias,
                 soloOpciones = soloOpciones,
+                conNotasRapidas = conNotasRapidas,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -247,6 +255,7 @@ private fun ProductDetailContent(
     conNotaPorParte: Boolean = true,
     aMedias: (Boolean) -> Unit = {},
     soloOpciones: Boolean = false,
+    conNotasRapidas: Boolean = true,
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -419,6 +428,7 @@ private fun ProductDetailContent(
                             currentSubView = DetailSubView.MAIN
                         },
                         onBack = { currentSubView = DetailSubView.MAIN },
+                        conNotasRapidas = conNotasRapidas,
                     )
                 }
                 DetailSubView.NOTA_DE_PARTE -> {
@@ -436,7 +446,8 @@ private fun ProductDetailContent(
                         NoteSubView(
                             currentNote = notaDelExtra(selectedModifiers, grupo.id, opcion.id) ?: "",
                             title = "Nota de ${opcion.name}",
-                            ayuda = "Se mostrará en la cocina debajo de «${opcion.name}».",
+                            conNotasRapidas = conNotasRapidas,
+                            ayuda = "Se mostrará ${if (conNotasRapidas) "en la cocina " else ""}debajo de «${opcion.name}».",
                             onSave = { guardar(it) },
                             onClear = { guardar(null) },
                             onBack = {
@@ -891,6 +902,32 @@ internal fun notaConNotaRapida(actual: String, chip: String, max: Int): String {
     return if (nota.isNotEmpty() && nota.last().isHighSurrogate()) nota.dropLast(1) else nota
 }
 
+/** El tope de la nota de un producto, el mismo del campo. */
+internal const val MAX_DE_LA_NOTA = 200
+
+/**
+ * hz:0dc01bdd:D3: qué ofrece el renglón de un producto: la nota de entrega que ya trae (para quitarla) o «Para llevar» si la cuenta se queda
+ * ahí. null = nada: en una cuenta «Recoger», «En el local» en cada renglón se leía como que la contradecía.
+ */
+internal fun notaDeEntrega(nota: String?, orderType: String): String? =
+    NOTAS_DE_ENTREGA.firstOrNull { tieneNotaRapida(nota.orEmpty(), it) }
+        ?: PARA_LLEVAR.takeIf { etiquetaDelTipoDeOrden(null, orderType) == EN_EL_LOCAL }
+
+private val NOTAS_DE_ENTREGA = listOf(PARA_LLEVAR, EN_EL_LOCAL)
+
+/**
+ * hz:0dc01bdd:D3: la nota tras tocar [chip] («Para llevar» o «En el local»), nunca las dos. null = no cabe completa: a medias, la cocina no
+ * la entendería. Aparte de [notaConNotaRapida], que corta en [max] y rehace las comas («1,5 kg» quedaba «1, 5 kg»): lo que escribió el
+ * MESERO vuelve igual (Codex r1 #9).
+ */
+internal fun notaConEntrega(actual: String, chip: String, max: Int): String? {
+    val partes = actual.split(",")
+    val otras = partes.filterNot { parte -> NOTAS_DE_ENTREGA.any { it.equals(parte.trim(), ignoreCase = true) } }
+    val sinEntrega = if (otras.size == partes.size) actual else otras.joinToString(",").trimStart()
+    if (tieneNotaRapida(actual, chip)) return sinEntrega
+    return (if (sinEntrega.isBlank()) chip else "$sinEntrega, $chip").takeIf { it.length <= max }
+}
+
 private fun partesDeLaNota(nota: String) = nota.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
 internal fun tieneNotaRapida(nota: String, chip: String) = partesDeLaNota(nota).any { it.equals(chip, ignoreCase = true) }
@@ -918,12 +955,13 @@ internal fun NoteSubView(
     onBack: () -> Unit,
     /** D40: la misma pantalla sirve para la nota de una parte («Nota de Consomé»). */
     title: String = "Nota del producto",
-    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina.",
+    /** hz:0dc01bdd:D5: las «Notas rápidas» y la cocina son de comida; false en los giros de `giroSinComida`. */
+    conNotasRapidas: Boolean = true,
+    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket${if (conNotasRapidas) " y en la cocina" else ""}.",
 ) {
     // D20: el cursor empieza al final de la nota que ya tenía (con el foco solo, quedaba al principio).
     var campo by remember { mutableStateOf(TextFieldValue(currentNote, TextRange(currentNote.length))) }
     val text = campo.text
-    val maxChars = 200
     // D20 (WINDOWS): se escribe sin darle clic al campo. En Android no: el teclado en pantalla saldría encima de las notas rápidas.
     val foco = remember { FocusRequester() }
     if (LocalEsEscritorio.current) LaunchedEffect(Unit) { foco.requestFocus() }
@@ -934,7 +972,7 @@ internal fun NoteSubView(
     BackHandler(enabled = text != currentNote) {}
     val quickNotes = listOf(
         "Sin hielo", "Extra caliente", "Sin azúcar",
-        "Para llevar", "Sin cebolla", "Extra picante",
+        PARA_LLEVAR, "Sin cebolla", "Extra picante",
     )
 
     // El teclado NO tapa el boton "Guardar nota" (defecto medido en la Sunmi D3)
@@ -967,7 +1005,7 @@ internal fun NoteSubView(
 
             OutlinedTextField(
                 value = campo,
-                onValueChange = { nuevo -> sinSaltos(nuevo).let { if (it.text.length <= maxChars) campo = it } },
+                onValueChange = { nuevo -> sinSaltos(nuevo).let { if (it.text.length <= MAX_DE_LA_NOTA) campo = it } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(120.dp)
@@ -976,7 +1014,7 @@ internal fun NoteSubView(
             )
 
             Text(
-                text = "${text.length}/$maxChars",
+                text = "${text.length}/$MAX_DE_LA_NOTA",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -984,41 +1022,28 @@ internal fun NoteSubView(
                     .padding(top = AvoqadoTheme.spacing.xxs),
             )
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+            if (conNotasRapidas) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
 
-            // Quick note chips
-            Text(
-                text = "Notas rápidas",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                // Quick note chips
+                Text(
+                    text = "Notas rápidas",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-            ) {
-                quickNotes.forEach { chip ->
-                    // D20: prendida (ya está en la nota) se ve invertida, y otro toque la quita.
-                    val puesta = tieneNotaRapida(text, chip)
-                    Text(
-                        text = chip,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (puesta) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .background(
-                                if (puesta) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant,
-                                RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
-                            )
-                            .clickable {
-                                val nueva = notaConNotaRapida(text, chip, maxChars)
-                                campo = TextFieldValue(nueva, TextRange(nueva.length))
-                            }
-                            .padding(
-                                horizontal = AvoqadoTheme.spacing.md,
-                                vertical = AvoqadoTheme.spacing.sm,
-                            ),
-                    )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                ) {
+                    quickNotes.forEach { chip ->
+                        // D20: prendida (ya está en la nota) se ve invertida, y otro toque la quita.
+                        val nueva = if (chip == PARA_LLEVAR) notaConEntrega(text, chip, MAX_DE_LA_NOTA) else notaConNotaRapida(text, chip, MAX_DE_LA_NOTA)
+                        ChipElegible(chip, puesta = tieneNotaRapida(text, chip), habilitada = nueva != null) {
+                            if (nueva != null) campo = TextFieldValue(nueva, TextRange(nueva.length))
+                        }
+                    }
                 }
             }
         }

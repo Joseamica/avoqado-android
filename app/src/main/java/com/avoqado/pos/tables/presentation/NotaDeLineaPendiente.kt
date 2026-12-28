@@ -37,9 +37,11 @@ internal fun NotaDeLineaPendiente(
     nota: String,
     onGuardar: (String?) -> Unit,
     onCerrar: () -> Unit,
+    /** hz:0dc01bdd:D5: ver [NoteSubView]. */
+    conNotasRapidas: Boolean = true,
 ) {
     val contenido = @Composable {
-        NoteSubView(currentNote = nota, onSave = { onGuardar(it) }, onClear = { onGuardar(null) }, onBack = onCerrar)
+        NoteSubView(currentNote = nota, onSave = { onGuardar(it) }, onClear = { onGuardar(null) }, onBack = onCerrar, conNotasRapidas = conNotasRapidas)
     }
     if (isTablet) {
         // En tablet es un panel, no una hoja modal: sin esto, Atrás llegaba a la cuenta y ofrecía «Descartar y salir».

@@ -3,6 +3,7 @@ package com.avoqado.pos.reservations.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ContextoDelGerente
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
@@ -586,5 +587,99 @@ class ReservationApiTest {
     fun `una respuesta del anticipo sin la reserva cuenta como ilegible, no como listo`() = runTest {
         server.enqueue(MockResponse().setBody("{}"))
         assertTrue(api.depositRefund("r1", "k").exceptionOrNull() is kotlinx.serialization.SerializationException)
+    }
+
+    // MARK: - hz:0e9fdf20:D4 · «¿Qué hacemos con sus $300.00?»
+
+    @Test
+    fun `P1 cada respuesta sobre el deposito va a su ruta, con su cuerpo y su llave`() = runTest {
+        val envuelta = """{"reservation":$una}"""
+        listOf(una, una, una, envuelta, envuelta, envuelta).forEach { server.enqueue(MockResponse().setBody(it)) }
+
+        val leidas = listOf(
+            api.noShow("r1", "k", deposit = "KEEP"), api.noShow("r1", "k", contestaElAnticipo = true, deposit = "REFUND"),
+            api.noShow("r1", "k", deposit = "REFUND"),
+            api.depositRefund("r1", "k", contestaElAnticipo = false), api.depositKeep("r1", "k"), api.depositSettled("r1", "k"),
+        )
+
+        assertTrue("$leidas", leidas.all { it.isSuccess })
+        val salieron = List(6) { server.takeRequest() }
+        assertEquals(
+            listOf(
+                "/no-show" to """{"deposit":"KEEP"}""", "/no-show" to """{"answersDepositQuestion":true,"deposit":"REFUND"}""",
+                "/no-show" to """{"deposit":"REFUND"}""",
+                "/deposit-request/refund" to "", "/deposit-request/keep" to "", "/deposit-request/settled" to "",
+            ),
+            salieron.map { it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1") to it.body.readUtf8() },
+        )
+        assertTrue(salieron.all { it.method == "POST" && it.getHeader("Idempotency-Key") == "k" })
+    }
+
+    @Test
+    fun `P1 cancelar manda la respuesta solo si la hay, y trae la reserva como quedo`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setBody(una.replace("\"CONFIRMED\"", "\"CANCELLED\""))) }
+
+        api.cancel("r1", CancelReservationRequest(), "k")
+        api.cancel("r1", CancelReservationRequest(reason = "x"), "k")
+        val r = api.cancel("r1", CancelReservationRequest(reason = "x", deposit = "KEEP"), "k").getOrThrow()
+
+        assertEquals(listOf("{}", """{"reason":"x"}""", """{"reason":"x","deposit":"KEEP"}"""), List(3) { server.takeRequest().body.readUtf8() })
+        assertEquals(ReservationStatus.CANCELLED, r?.status)
+    }
+
+    /** El SERVIDOR la compara con la de ahora antes de tocar su dinero: pudieron reagendarla. */
+    @Test
+    fun `P1 la hora que se vio viaja con la decision, al cancelar y al marcar No se presento`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setBody(una)) }
+        val hora = "2026-04-29T16:00:00.000Z"
+        api.cancel("r1", CancelReservationRequest(deposit = "KEEP", expectedStartsAt = hora), "k")
+        api.noShow("r1", "k", deposit = "KEEP", expectedStartsAt = hora)
+        repeat(2) { assertEquals("""{"deposit":"KEEP","expectedStartsAt":"$hora"}""", server.takeRequest().body.readUtf8()) }
+
+        // Quien no puede decidir su dinero manda sólo la hora que vio.
+        server.enqueue(MockResponse().setBody(una))
+        api.noShow("r1", "k", expectedStartsAt = hora)
+        assertEquals("""{"expectedStartsAt":"$hora"}""", server.takeRequest().body.readUtf8())
+    }
+
+    /** La cancelación quedó: que no se pueda leer cómo no la vuelve «no sabemos si se guardó». */
+    @Test
+    fun `P1 cancelar con 204 o con un cuerpo que no se lee es un exito`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("<html>"))
+        repeat(3) {
+            val r = api.cancel("r1", CancelReservationRequest(deposit = "REFUND"), "k")
+            assertTrue("$r", r.isSuccess)
+            assertNull(r.getOrThrow())
+        }
+    }
+
+    /** Sin esto, la cita cancelada o que no vino no llega al Calendario aunque la persona la prenda; siempre, pesa el doble. */
+    @Test
+    fun `el Calendario pide todos los estados solo cuando se van a ver`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setBody("[]")) }
+        api.calendar("2026-04-29", "2026-04-29")
+        assertNull(server.takeRequest().requestUrl?.queryParameter("allStatuses"))
+        api.calendar("2026-04-29", "2026-04-29", todosLosEstados = true)
+        assertEquals("1", server.takeRequest().requestUrl?.queryParameter("allStatuses"))
+    }
+
+    @Test
+    fun `depositDecision y depositRefundable se leen, con valores nuevos y sin ellos`() = runTest {
+        val extra = """"depositRefundable":true,"depositDecision":{"amount":"300","options":["REFUND","UNO_NUEVO"],"onCancel":"ASK",
+            "cancelOptions":["KEEP"],"noShowOptions":[],"otroCampo":1}"""
+        server.enqueue(MockResponse().setBody(una.trimEnd().removeSuffix("}") + ",$extra}"))
+        server.enqueue(MockResponse().setBody(una.trimEnd().removeSuffix("}") + ""","depositDecision":null}"""))
+        server.enqueue(MockResponse().setBody(una))
+
+        val nueva = api.get("r1").getOrThrow()
+        assertEquals(DecisionDelDeposito("300", listOf("REFUND", "UNO_NUEVO"), "ASK", listOf("KEEP")), nueva.depositDecision)
+        assertTrue(nueva.depositRefundable)
+        repeat(2) {
+            val r = api.get("r1").getOrThrow()
+            assertNull(r.depositDecision)
+            assertFalse(r.depositRefundable)
+        }
     }
 }
