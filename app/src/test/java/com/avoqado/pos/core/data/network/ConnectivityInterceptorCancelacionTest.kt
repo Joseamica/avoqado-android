@@ -76,6 +76,15 @@ class ConnectivityInterceptorCancelacionTest {
         verify(exactly = 0) { monitor.reportServerError() }
     }
 
+    /** hz:9934d7f6:D2 (Codex r4): CAJERA tocó «Reintentar» y ya tiene la lista; la búsqueda vieja, que esperaba a la salud, le cerraba el selector. */
+    @Test fun `D2 el 500 de una peticion que la app cancelo mientras esperaba a la salud no dice nada del servidor`() {
+        server.enqueue(MockResponse().setResponseCode(500))
+        val llamada = cliente().newCall(peticion().newBuilder().tag(ColaConReloj::class.java, ColaConReloj).build())
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) } answers { llamada.cancel(); false }
+        runCatching { llamada.execute().close() }
+        verify(exactly = 0) { monitor.reportServerError() }
+    }
+
     /** Codex r1 #2: con la base del SERVIDOR caída ese 500 sí es de todos; ignorarlo gastaba intentos del efectivo en cola. */
     @Test fun `D4 el 500 de esa cola con el servidor enfermo si apaga la bandera`() {
         io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), any()) } returns false
