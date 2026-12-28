@@ -1,5 +1,6 @@
 package com.avoqado.pos.orders.presentation
 
+import com.avoqado.pos.core.util.rememberAlGirar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -168,7 +169,7 @@ fun OrdersScreen(
     // en applyInitialStatusFilter (que lee el filtro ACTUAL del ViewModel),
     // no en esta llave.
     // Girar rehace la pantalla: sin esta marca, el filtro de entrada pisaba el que la cajera eligió.
-    var filtroDeEntradaPuesto by rememberSaveable { mutableStateOf(false) }
+    var filtroDeEntradaPuesto by rememberAlGirar { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!filtroDeEntradaPuesto) applyInitialStatusFilter(viewModel, initialStatusFilter)
         filtroDeEntradaPuesto = true

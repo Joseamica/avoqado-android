@@ -66,10 +66,13 @@ class GirarConElCobroAbiertoTest {
         fun fuente(ruta: String) = java.io.File("src/main/java/com/avoqado/pos/$ruta").readText()
         fun tiene(ruta: String, texto: String) = assertTrue("$ruta: $texto", fuente(ruta).contains(texto))
         tiene("payment/presentation/PaymentFlowScreen.kt", "var hojaDelSaldo by viewModel.hojaDeSaldoAbierta")
-        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var showCustomCashSheet by rememberSaveable(")
-        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var inputCents by rememberSaveable(")
-        tiene("giftcards/presentation/MontoConSaldoSheet.kt", "rememberSaveable(oferta.montoCents)")
+        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var showCustomCashSheet by rememberAlGirar(")
+        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var inputCents by rememberAlGirar(")
+        tiene("giftcards/presentation/MontoConSaldoSheet.kt", "rememberAlGirar(tarjeta, oferta.montoCents)")
         tiene("orders/presentation/OrdersScreen.kt", "if (!filtroDeEntradaPuesto) applyInitialStatusFilter(")
         tiene("payment/presentation/CobroDeCuentaScreen.kt", "isChangingConfigurations != true) viewModel.soltarCobroSinRed()")
+        tiene("tables/presentation/TableOrderScreen.kt", "rememberAlGirar(semillaCents, orderId, descuentoCents)")
+        tiene("onlineorders/presentation/OnlineOrdersScreen.kt", "rememberAlGirar(cobro)")
+        tiene("pos/presentation/checkout/CheckoutScreen.kt", "var tarjetaPreseleccionada by rememberAlGirar")
     }
 }
