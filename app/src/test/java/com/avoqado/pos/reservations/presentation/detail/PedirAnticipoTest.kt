@@ -175,8 +175,7 @@ class PedirAnticipoTest {
         fun ofrece(r: Reservation = cita, c: ReservationsCapability = ReservationsCapability(true, true, true, true), g: String = "SALON"): Boolean {
             giro = g
             val vm = abrir(r, c)
-            vm.pedirAnticipo("100", true)
-            return vm.ofreceAnticipo(vm.state.value)
+            return vm.ofreceAnticipo(vm.state.value).also { vm.pedirAnticipo("100", true) }
         }
         contestaAlPedir("SENT")
         assertFalse(ofrece(cita.copy(depositRequestable = cita.depositRequestable!!.copy(offered = false))))

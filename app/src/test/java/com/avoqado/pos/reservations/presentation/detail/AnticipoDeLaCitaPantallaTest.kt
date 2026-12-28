@@ -15,8 +15,10 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -190,7 +192,10 @@ class AnticipoDeLaCitaPantallaTest {
         boton("Pidiendo…").assertIsNotEnabled()
         estado.update { it.copy(pendingAction = null, reservation = pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z")) }
         rule.waitForIdle()
-        repeat(4) { rule.rafagaQueAcabaEn(boton("Volver a mandar")) }
+        repeat(12) { // el dedo sigue donde estaba «Pidiendo…», más de tres segundos
+            boton("Volver a mandar").performTouchInput { click() }
+            rule.mainClock.advanceTimeBy(300)
+        }
         verify(exactly = 0) { vm.mandarLiga() }
         rule.ventanaQuieta()
         boton("Volver a mandar").performClick()

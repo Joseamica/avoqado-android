@@ -291,7 +291,7 @@ class ReservationRepository @Inject constructor(
             else -> {
                 // Una respuesta real del SERVIDOR (un «no», 401, 403 o 429): se dice tal cual; el siguiente toque es otro.
                 toque?.let { llaves.remove(it, llave) }
-                if (e is ReservationApiException) _changes.tryEmit(Unit)
+                if (e is ReservationApiException || e is AvisoConReserva) _changes.tryEmit(Unit) // el anticipo sí quedó pedido, aunque su liga no salió
                 if ((e as? ReservationApiException)?.code == "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY") {
                     Result.failure(LlaveYaUsadaException())
                 } else {

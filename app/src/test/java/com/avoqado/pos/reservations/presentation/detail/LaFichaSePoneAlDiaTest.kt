@@ -120,10 +120,10 @@ class LaFichaSePoneAlDiaTest {
 
     @Test fun `el pago del cliente aparece solo, y ya sin nada que esperar deja de preguntar`() {
         abrir(sinPagar)
-        sale("Pendiente")
+        sale("Falta que lo pague")
         enElServidor = { Result.success(sinPagar.copy(depositStatus = DepositStatus.PAID, updatedAt = "2026-04-29T16:00:20.000Z")) }
         pasan(29)
-        sale("Pendiente")
+        sale("Falta que lo pague")
         repasos(0)
         pasan(1)
         sale("Pagado")
