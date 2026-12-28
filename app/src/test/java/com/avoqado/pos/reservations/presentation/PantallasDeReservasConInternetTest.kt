@@ -29,7 +29,10 @@ class PantallasDeReservasConInternetTest {
         assertFalse(crear.contains("val cerrarAviso"))
         val dialogo = crear.substringAfter("aviso?.let { (titulo, texto) ->").substringBefore("\n    }\n")
         assertFalse("cerrar el aviso no cierra el formulario", dialogo.contains("onClose()"))
-        assertTrue(dialogo.contains("onDismiss = { aviso = null }"))
+        assertTrue(dialogo.contains("onDismiss = leido"))
+        assertFalse(crear.substringAfter("val leido = {").substringBefore("\n    }\n").contains("onClose()"))
+        // Y mientras no se lea, nada cambia de pestaña (hz:dfe25992:D27).
+        assertTrue(crear.contains("PantallaDelPos.guardandoAlta.value = noSeSale"))
     }
 
     /** A2 #4: «Reprogramar cita» se apaga cuando la reserva ya no se puede reagendar. */
@@ -51,6 +54,8 @@ class PantallasDeReservasConInternetTest {
         assertTrue("sólo el éxito cierra la confirmación", alTerminar.contains("if (success) {\n                        pendingReschedule = null"))
         assertTrue(calendario.contains("aviso = rescheduleAviso"))
         assertTrue(calendario.contains("avisoSinRed = rescheduleAvisoSinRed"))
+        // hz:4088e050:D6: salvo si ya la habían movido: se cierra, se dice y el calendario enseña la de hoy.
+        assertTrue(alTerminar.contains("error is ReservationRepository.YaLaMovieronException"))
     }
 
     /** #6 de A1: el alta vieja dice para quién y a qué hora era; Codex A3 #11: el nombre se pinta cuando llega (se LEE ahí). */
@@ -66,6 +71,8 @@ class PantallasDeReservasConInternetTest {
     fun `crear no se cierra mientras guarda`() {
         val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
         assertTrue(crear.contains("navEnabled = !isSubmitting"))
+        // Con un resultado sin leer tampoco sale otro: «Entendido» borraría el del segundo (hz:dfe25992:D27, r12).
+        assertTrue(crear.contains("primaryActionEnabled = canSubmit && !isSubmitting && result == null && editLoaded"))
         assertTrue(crear.contains("BackHandler(enabled = isSubmitting) {}"))
     }
 

@@ -46,6 +46,10 @@ data class ClassSession(
     val completedSeats: Int? = null,
     /** Se vende con paquetes: la tablet ofrece «Usar su paquete» (hz:99e19f75:D3). Un SERVIDOR anterior no lo manda. */
     val acceptsPackages: Boolean = false,
+    /** hz:0e9fdf20:D4: lo que se devolvería al cancelarla. Sólo lo trae el detalle; un SERVIDOR anterior no lo manda. */
+    val cancelRefunds: DevolucionesDeLaClase? = null,
+    /** hz:0e9fdf20:D4: lo que de verdad se devolvió. Sólo lo trae la respuesta de cancelarla; un SERVIDOR anterior no lo manda. */
+    val depositRefunds: DevolucionesDeLaClase? = null,
 ) {
     /** Las faltas que no vinieron en `noShows`: la lista dice «y N más». */
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
@@ -56,6 +60,10 @@ data class ClassSession(
     val isFull: Boolean get() = asistentes >= capacity
     val esGratis: Boolean get() = product?.price?.jsonPrimitive?.doubleOrNull == 0.0
 }
+
+/** Cuántas reservas pagadas en línea (no personas), cuánto en total, y cuántas de ésas son de quien no se presentó. */
+@Serializable
+data class DevolucionesDeLaClase(val count: Int = 0, val total: String? = null, val noShowCount: Int = 0)
 
 @Serializable
 data class ClassSessionProduct(
@@ -93,7 +101,7 @@ data class ClassSessionAttendee(
     val access: ClassAccess? = null,
 ) {
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Invitado"
-    val displayContact: String? get() = customer?.phone ?: guestPhone ?: guestEmail
+    val displayContact: String? get() = listOf(customer?.phone, guestPhone, guestEmail).firstOrNull { !it.isNullOrBlank() }
 
     /** Lo que va bajo su nombre en la lista: «Invitado» sólo si no está ligada a un cliente (hz:d4b40380:D8). */
     val renglonDeContacto: String? get() = displayContact ?: "Invitado".takeIf { customer == null }
@@ -161,11 +169,12 @@ data class CreateClassSessionBulkRequest(
     val internalNotes: String? = null,
 )
 
+/** Lo que es `null` no viaja y el SERVIDOR lo deja como está; para quitarlo va `JsonNull` (hz:01434b10:D1). */
 @Serializable
 data class UpdateClassSessionRequest(
     val capacity: Int? = null,
-    val assignedStaffId: String? = null,
-    val internalNotes: String? = null,
+    val assignedStaffId: JsonElement? = null,
+    val internalNotes: JsonElement? = null,
 )
 
 @Serializable

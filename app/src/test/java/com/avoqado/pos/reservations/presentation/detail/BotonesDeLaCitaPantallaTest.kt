@@ -1,7 +1,9 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -51,7 +53,7 @@ class BotonesDeLaCitaPantallaTest {
     private val todas = listOf("Confirmar", "Marcar llegada", "Completar", "No se presentó", "Reagendar", "Editar", "Cancelar")
     private val pendiente = listOf("Confirmar", "Marcar llegada", "No se presentó", "Reagendar", "Editar", "Cancelar")
     private val confirmada = pendiente - "Confirmar"
-    private val llego = listOf("Completar", "Editar")
+    private val llego = listOf("Completar") // «Editar» no: el SERVIDOR ya no deja (hz:b0318b41:D6)
 
     private val cita = Reservation(
         id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
@@ -72,8 +74,8 @@ class BotonesDeLaCitaPantallaTest {
     }
     private val tocados = mutableListOf<String>()
 
-    private fun pintar(status: ReservationStatus = ReservationStatus.PENDING) {
-        conEstado(status)
+    private fun pintar(status: ReservationStatus = ReservationStatus.PENDING, clase: String? = null) {
+        conEstado(status, clase)
         rule.setContent {
             AvoqadoTheme {
                 ReservationDetailScreen(
@@ -84,7 +86,8 @@ class BotonesDeLaCitaPantallaTest {
         }
     }
 
-    private fun conEstado(status: ReservationStatus) = estado.update { it.copy(reservation = cita.copy(status = status)) }
+    private fun conEstado(status: ReservationStatus, clase: String? = null) =
+        estado.update { it.copy(reservation = cita.copy(status = status, classSessionId = clase)) }
 
     private fun medida(texto: String): TextLayoutResult {
         val medidas = mutableListOf<TextLayoutResult>()
@@ -112,6 +115,36 @@ class BotonesDeLaCitaPantallaTest {
 
         conEstado(ReservationStatus.CHECKED_IN)
         assertSalenCompletos(llego)
+    }
+
+    /** hz:b0318b41:D4: en un restaurante la ficha decía «Cita» y el canal «Sin cita». */
+    @Test
+    fun `la ficha y reprogramar usan la palabra del giro`() {
+        val deMesa = cita.copy(channel = ReservationChannel.WALK_IN)
+        estado.update { it.copy(reservation = deMesa) }
+        val cosa = mutableStateOf("reserva")
+        every { vm.cosa } answers { cosa.value }
+        val reprogramando = mutableStateOf(false)
+        rule.setContent {
+            AvoqadoTheme {
+                if (reprogramando.value) {
+                    val inicio = java.time.ZonedDateTime.parse(cita.startsAt)
+                    RescheduleConfirmSheet(cita, cosa.value, inicio, inicio.plusHours(1), inicio.zone, false, { _, _ -> }, {})
+                } else {
+                    ReservationDetailScreen(
+                        onClose = {}, onEdit = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Sin reserva").assertExists()
+        cosa.value = "cita"
+        rule.onNodeWithText("Sin cita").assertExists()
+        reprogramando.value = true
+        rule.onAllNodesWithText("Reprogramar cita").assertCountEquals(2)
+        cosa.value = "reserva"
+        rule.onAllNodesWithText("Reprogramar reserva").assertCountEquals(2)
+        rule.onNodeWithText("¿Confirmas que deseas cambiar la reserva para Ana López?").assertExists()
     }
 
     @Test
@@ -144,6 +177,21 @@ class BotonesDeLaCitaPantallaTest {
             conEstado(it)
             assertSoloSalen(emptyList())
         }
+    }
+
+    /** hz:4088e050:D4: el SERVIDOR siempre lo rechaza («muévela a otra clase»); eso hoy se hace en el panel, y la ficha lo dice. */
+    @Test
+    fun `la reserva de una clase no ofrece reagendar y dice donde se cambia`() {
+        pintar(clase = "clase-1")
+        assertSoloSalen(pendiente - "Reagendar")
+        assertSalenCompletos(pendiente - "Reagendar")
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertExists()
+
+        conEstado(ReservationStatus.CHECKED_IN, clase = "clase-1")
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertDoesNotExist()
+        conEstado(ReservationStatus.PENDING)
+        assertSoloSalen(pendiente)
+        rule.onNodeWithText(LA_CLASE_SE_CAMBIA_EN_EL_PANEL).assertDoesNotExist()
     }
 
     @Test
@@ -179,6 +227,26 @@ class BotonesDeLaCitaPantallaTest {
 
         estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CHECKED_IN), justCompletedAction = ReservationAction.CHECK_IN) }
         assertEnGrisYLuegoNo(seVa = "Marcar llegada", quedan = llego)
+    }
+
+    /** Quien pica «Confirmar» con la red lenta sigue picando en gris: «Marcar llegada» abre su cuenta y descuenta lo que pagó. */
+    @Test
+    fun `los toques que siguen cayendo en gris no marcan la llegada`() {
+        rule.mainClock.autoAdvance = false
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CONFIRM) }
+        rule.mainClock.advanceTimeBy(3_000)
+        estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
+        rule.mainClock.advanceTimeBy(100)
+        repeat(6) {
+            rule.onNodeWithText("Marcar llegada").performClick()
+            rule.mainClock.advanceTimeBy(350)
+        }
+        verify(exactly = 0) { vm.runAction(ReservationAction.CHECK_IN, any()) }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.onNodeWithText("Marcar llegada").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        verify(exactly = 1) { vm.runAction(ReservationAction.CHECK_IN, any()) }
     }
 
     /** «Guardando…» mide distinto que el botón que se tocó: al fallar, los demás regresan a su lugar aunque la cita siga igual. */

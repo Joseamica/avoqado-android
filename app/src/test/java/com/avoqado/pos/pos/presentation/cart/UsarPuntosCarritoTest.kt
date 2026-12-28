@@ -391,6 +391,43 @@ class UsarPuntosCarritoTest {
         coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
 
+    /** hz:f240839f:D14: una venta con sólo «Otro importe» también abre su cuenta, así que también puede usar puntos. */
+    @Test fun `con solo Otro importe se crea la cuenta y se abre para canjear`() = runTest {
+        val vm = vm()
+        vm.cobrarSeMonto()
+        assertEquals("vacía, como siempre", USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
+        vm.addCustomAmount("Otro importe", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertNull(vm.motivoSinUsarPuntos())
+        responde(201, """{"success":true,"order":{"id":"ord-1","total":50.0}}""")
+        vm.usarPuntos()
+        advanceUntilIdle()
+        assertEquals(ResultadoPagarDespues.Creada, vm.resultadoUsarPuntos.value)
+        assertEquals("ord-1", vm.cuentaDelAtajoDeEstaSesion()?.orderId)
+    }
+
+    @Test fun `una venta de pura promocion si puede usar puntos`() = runTest {
+        val vm = vm()
+        val opcion = com.avoqado.pos.pos.data.model.PromotionOption(id = "o1", productId = "p-cafe", productName = "Café", productPriceCents = 10_000)
+        assertTrue(vm.aplicarPromocion(com.avoqado.pos.pos.data.model.Promotion(id = "promo", name = "2x1", priceCents = 10_000,
+            groups = listOf(com.avoqado.pos.pos.data.model.PromotionGroup("g1", "Café", listOf(opcion))))))
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertNull(vm.motivoSinUsarPuntos())
+    }
+
+    @Test fun `un paquete solo sigue diciendo que se cobra en el momento`() = runTest {
+        val vm = vm()
+        vm.addCreditPack(com.avoqado.pos.articles.data.model.CreditPack(id = "pack-1", name = "8 clases", price = 800.0))
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertEquals(PAQUETES_NO_PAGAR_DESPUES, vm.motivoSinUsarPuntos())
+    }
+
     /** Tarjeta de sellos fase 2 (hz:ca384958:D3, r5 #5): con un combo completo, «Usar puntos» sigue sin él (se usa al cobrar). */
     @Test fun `Usar puntos con un combo completo crea la cuenta sin el combo`() = runTest {
         val pan = Product(id = "p-pan", name = "Pan", priceValue = 20.0)

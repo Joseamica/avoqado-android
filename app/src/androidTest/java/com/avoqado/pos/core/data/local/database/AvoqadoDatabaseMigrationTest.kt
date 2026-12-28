@@ -115,6 +115,7 @@ class AvoqadoDatabaseMigrationTest {
             AvoqadoDatabaseMigrations.MIGRATION_26_27,
             AvoqadoDatabaseMigrations.MIGRATION_27_28,
             AvoqadoDatabaseMigrations.MIGRATION_28_29,
+            AvoqadoDatabaseMigrations.MIGRATION_29_30,
         ).build().also { roomDb ->
             roomDb.openHelper.writableDatabase
         }

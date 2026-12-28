@@ -61,6 +61,7 @@ object DatabaseModule {
                 AvoqadoDatabaseMigrations.MIGRATION_26_27,
                 AvoqadoDatabaseMigrations.MIGRATION_27_28,
                 AvoqadoDatabaseMigrations.MIGRATION_28_29,
+                AvoqadoDatabaseMigrations.MIGRATION_29_30,
         )
             // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y un cobro guardado sin internet se podía perder si el
             // aparato se apagaba de golpe (hz:f04f51bf:D3). Toda escritura va por esta conexión, así que basta pedirlo al abrir.

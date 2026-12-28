@@ -530,6 +530,7 @@ class CandadoDePantallaTest {
         assertEquals(1, fuente.preparaciones)
         assertEquals(1, fuente.entradas)
         assertFalse(candado.estado.value.tapada)
+        assertFalse("su PIN cuenta como toque (hz:9a208117:D1)", candado.quietaPor(3_000))
     }
 
     @Test fun `P1 con operaciones sin enviar no se puede relevar y se dice antes de escribir`() = runTest {
@@ -842,5 +843,24 @@ class CandadoDePantallaTest {
 
         assertEquals("4321", dedo.guardado())
         coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    @Test
+    fun `quieta cuenta desde el ultimo toque y con el candado apagado tambien (hz-9a208117-D1)`() = runTest {
+        fuente.ajuste = fuente.ajuste.copy(prendido = false)
+        ahora += 3_000
+        candado.tic() // apagado reinicia el reposo cada segundo, pero nadie tocó
+        assertTrue(candado.quietaPor(3_000))
+        candado.actividad()
+        ahora += 2_999
+        assertFalse(candado.quietaPor(3_000))
+        ahora += 1
+        assertTrue(candado.quietaPor(3_000))
+        candado.actividad(dedoPuesto = true)
+        ahora += 60_000
+        assertFalse("sigue con el dedo puesto", candado.quietaPor(3_000))
+        candado.actividad(dedoPuesto = false)
+        ahora += 3_000
+        assertTrue(candado.quietaPor(3_000))
     }
 }

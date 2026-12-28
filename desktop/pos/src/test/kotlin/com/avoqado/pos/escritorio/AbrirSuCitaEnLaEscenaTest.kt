@@ -41,9 +41,11 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -60,7 +62,7 @@ class AbrirSuCitaEnLaEscenaTest {
                 """{"data":[{"id":"c1","firstName":"Ana","lastName":"López","phone":"5512345678"}],"meta":{"totalCount":1}}""",
             "/customers/c1/unused-deposits" to
                 """{"deposits":[{"reservationId":"r1","guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","amount":"300"}]}""",
-            "/dashboard/venues/venue-a/reservations/r1" to
+            SU_CITA to
                 """{"id":"r1","venueId":"venue-a","confirmationCode":"RES-ANA","cancelSecret":"s","status":"CONFIRMED","channel":"DASHBOARD",
                 "startsAt":"2026-04-29T16:00:00.000Z","endsAt":"2026-04-29T17:00:00.000Z","duration":60,"guestName":"Ana López",
                 "createdAt":"2026-04-28T10:00:00.000Z","updatedAt":"2026-04-28T10:05:00.000Z","depositAmount":"300","depositStatus":"PAID",
@@ -68,9 +70,12 @@ class AbrirSuCitaEnLaEscenaTest {
                 "depositQuestion":{"amount":"300","since":"2026-04-28T10:00:00.000Z","orderWithoutDeposit":null}}""",
         ),
     )
+    /** Método, ruta y cuerpo de lo que llegó. */
+    private val peticiones = ConcurrentLinkedQueue<Triple<String, String, String>>()
     private val servidor: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/") { intercambio ->
             intercambio.use {
+                peticiones += Triple(it.requestMethod, it.requestURI.path, it.requestBody.readBytes().decodeToString())
                 val contesta = respuestas.entries.firstOrNull { (ruta) -> it.requestURI.path.endsWith(ruta) }?.value
                 val cuerpo = (contesta ?: "{}").toByteArray()
                 it.responseHeaders.add("Content-Type", "application/json")
@@ -201,6 +206,30 @@ class AbrirSuCitaEnLaEscenaTest {
         assertTrue(hay("El carrito está vacío"))
     }
 
+    /** hz:0e9fdf20:D4: la cita se cancela tarde y ya había pagado en línea. Lo que se elige con el mouse viaja en la misma petición, una vez y con la hora de esa cita. */
+    @Test fun `P1 cancelar una cita ya pagada pregunta por su dinero, y lo elegido con un clic viaja con la cancelacion`() = runDesktopComposeUiTest(1366, 768) {
+        val cita = respuestas.getValue(SU_CITA)
+        val decision = """"depositDecision":{"amount":"300","options":[],"onCancel":"ASK","cancelOptions":["REFUND","KEEP"],"noShowOptions":["REFUND","KEEP"]}"""
+        respuestas[SU_CITA] = cita.replace("\"depositQuestion\"", "$decision,\"depositQuestion\"")
+        venderleAAna()
+        toca("Abrir su cita")
+        esperar("¿Qué pasó en la caja?")
+        toca("Cancelar")
+        esperar("¿Qué hacemos con sus \$300.00?")
+        toca("Confirmar cancelación")   // sin contestar está apagado: no sale nada
+        fun unSegundo() { Thread.sleep(1_100); mainClock.advanceTimeBy(1_100) } // en gris al salir y tras cada toque, con el reloj de la computadora
+        unSegundo()
+        toca("El negocio se los queda")
+        unSegundo()
+        respuestas[SU_CITA] = cita.substringBefore(",\n                \"depositRequestedAt\"")
+            .replace("CONFIRMED", "CANCELLED").replace("PAID", "FORFEITED") + "}"
+        toca("Confirmar cancelación")
+        esperar("Confirmar cancelación", quede = false)
+        val borradas = peticiones.filter { (metodo) -> metodo == "DELETE" }
+        assertEquals(listOf("""{"deposit":"KEEP","expectedStartsAt":"2026-04-29T16:00:00.000Z"}"""), borradas.map { (_, _, cuerpo) -> cuerpo })
+        assertTrue(borradas.single().second.endsWith(SU_CITA))
+    }
+
     @Test fun `P1 lo que hay que quitar se lee sin deslizar, en el carrito de un telefono`() = runDesktopComposeUiTest(360, 640) { seLeeQueQuitar() }
 
     @Test fun `P1 lo que hay que quitar se lee sin deslizar, en el de una ventana de 1366x768`() = runDesktopComposeUiTest(480, 690) { seLeeQueQuitar() }
@@ -212,9 +241,9 @@ class AbrirSuCitaEnLaEscenaTest {
     private fun ComposeUiTest.seLeeQueQuitar() {
         val hora = "10:00 a. m."
         val nombre = "Ana López Hernández"
-        val anticipo = textoDelAnticipo(AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250", isTableOrder = true), hora, puedeAbrir = false, conMesas = false)
+        val sinUsar = AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250", isTableOrder = true)
         val conSaldo = CuentaConAnticipo("o1", "RES-10000077", guestName = nombre, startsAt = "", remaining = "1250")
-        var aviso by mutableStateOf(anticipo)
+        var aviso by mutableStateOf("")
         val contexto = Escritorio.contexto
         val venta = CartState(items = (1..30).map { CartItem(type = CartItemType.ProductItem("$it"), name = "Producto $it", unitPrice = 50000) })
         setContent {
@@ -228,21 +257,25 @@ class AbrirSuCitaEnLaEscenaTest {
                         onDeshacerVales = {}, onDiscountTap = {}, staffName = "Caja", onStaffTap = {}, sucursal = null, onSplitPayment = {},
                         onRemoveStampReward = {}, premioEditable = true, avisoDescuentoDelCliente = null, onQuitarDescuentoDelCliente = {},
                         onAccionDescuentoDelCliente = {}, anticiposDelCliente = { AvisoDelClienteRow(aviso, null) {} }, onCustomerRemove = {},
-                        clienteQuitable = true, premioPorVer = null, onDismiss = {},
+                        clienteQuitable = true, premioPorVer = null, conTipoSinProductos = false, onDismiss = {},
                     )
                 }
             }
         }
-        waitForIdle()
-        seLee(anticipo, "quítalo de esta venta")
-        for (cuenta in listOf(conSaldo, conSaldo.copy(isTableOrder = true))) {
-            aviso = textoDeLaCuenta(cuenta, hora, conMesas = false)
+        // En un restaurante dicen «reserva», y son más largos (hz:b0318b41:D9).
+        for ((cosa, queQuitar) in listOf("cita" to "su servicio", "reserva" to "algo de esa cuenta")) {
+            aviso = textoDelAnticipo(sinUsar, hora, puedeAbrir = false, conMesas = false, cosa = cosa)
             waitForIdle()
-            seLee(aviso, "Si su servicio está en esta venta, quítalo.")
+            seLee(aviso, "quítalo de esta venta")
+            for (cuenta in listOf(conSaldo, conSaldo.copy(isTableOrder = true))) {
+                aviso = textoDeLaCuenta(cuenta, hora, conMesas = false, cosa = cosa)
+                waitForIdle()
+                seLee(aviso, "Si $queQuitar está en esta venta, quítalo.")
+            }
+            aviso = textoDeLaCuenta(conSaldo.copy(remaining = "0"), hora, conMesas = false, cosa = cosa)
+            waitForIdle()
+            seLee(aviso, "Si se la reembolsaron, cobra sólo lo que le devolvieron.")
         }
-        aviso = textoDeLaCuenta(conSaldo.copy(remaining = "0"), hora, conMesas = false)
-        waitForIdle()
-        seLee(aviso, "Si se la reembolsaron, cobra sólo lo que le devolvieron.")
     }
 
     private fun ComposeUiTest.seLee(texto: String, orden: String) {
@@ -251,5 +284,9 @@ class AbrirSuCitaEnLaEscenaTest {
         nodo.config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
         val termina = medidas.single().getBoundingBox(texto.indexOf(orden) + orden.length - 1).bottom
         assertTrue(termina <= nodo.boundsInRoot.height, "«$orden» termina en $termina y se ven ${nodo.boundsInRoot.height} de ${nodo.size.height} px")
+    }
+
+    private companion object {
+        const val SU_CITA = "/dashboard/venues/venue-a/reservations/r1"
     }
 }

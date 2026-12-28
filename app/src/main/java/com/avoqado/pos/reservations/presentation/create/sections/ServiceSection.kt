@@ -38,9 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.reservations.domain.minutosAlReservar
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
 
 /**
@@ -57,6 +59,8 @@ fun ServiceSection(
 ) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
+    val minutosDeLosAjustes by viewModel.minutosDeLosAjustes.collectAsStateWithLifecycle()
 
     var query by remember { mutableStateOf("") }
     var selectedCategoryId: String? by remember { mutableStateOf(null) }
@@ -64,11 +68,12 @@ fun ServiceSection(
     val bookableTypes = remember { setOf("SERVICE", "APPOINTMENTS_SERVICE", "CLASS") }
 
     val visibleProducts = remember(products, query, selectedCategoryId, bookableTypes) {
+        val texto = sinAcentos(query.trim())
         products
             .filter { it.active != false }
             .filter { it.type in bookableTypes }
             .filter { selectedCategoryId == null || it.categoryId == selectedCategoryId }
-            .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+            .filter { texto.isEmpty() || sinAcentos(it.name).contains(texto) }
     }
 
     val categories = remember(products, bookableTypes) {
@@ -132,12 +137,32 @@ fun ServiceSection(
             }
         }
 
+        if (servicioOpcional && draft.productId != null) {
+            item("sin-servicio") {
+                Text(
+                    text = "Sin servicio",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.selectProduct(null)
+                            onServicePicked?.invoke()
+                        }
+                        .padding(AvoqadoTheme.spacing.lg),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+
         when {
             products.isEmpty() -> item("empty-products") { EmptyProductsState() }
             visibleProducts.isEmpty() -> item("no-results") { NoResultsState() }
             else -> items(visibleProducts, key = { it.id }) { product ->
                 ProductRow(
                     product = product,
+                    minutos = minutosAlReservar(product, minutosDeLosAjustes),
                     isSelected = draft.productId == product.id,
                     onClick = {
                         viewModel.selectProduct(product)
@@ -160,6 +185,7 @@ fun ServiceSection(
 @Composable
 private fun ProductRow(
     product: Product,
+    minutos: Int?,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -202,7 +228,8 @@ private fun ProductRow(
                 maxLines = 1,
             )
             Text(
-                text = "${product.duration ?: 60} min · ${product.displayPrice}",
+                // Sin los Ajustes todavía no se sabe cuánto dura uno sin duración propia: no se inventa.
+                text = listOfNotNull(minutos?.let { "$it min" }, product.displayPrice).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

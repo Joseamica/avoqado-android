@@ -316,6 +316,7 @@ fun TableOrderScreen(
     val hideSent by viewModel.hideSent.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val numeroDelMensaje by viewModel.numeroDelMensaje.collectAsState()
     val avisoDePrecio by viewModel.avisoDePrecio.collectAsState()
     val loyalty by viewModel.loyalty.collectAsState()
     val loyaltyFallo by viewModel.loyaltyFallo.collectAsState()
@@ -390,6 +391,7 @@ fun TableOrderScreen(
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
     val porPesar by viewModel.porPesar.collectAsState()
     var notaDeLinea by remember { mutableStateOf<String?>(null) }
+    val vendeComida = remember { viewModel.vendeComida }
     var showSearch by remember { mutableStateOf(false) }
     // Square's right-panel tabs: Cuenta (the check) / Acciones (the catalog).
     var panelTab by remember { mutableStateOf(PanelTab.CUENTA) }
@@ -607,6 +609,9 @@ fun TableOrderScreen(
 
     SigueElCobro(viewModel, abrirElCobro = { abrirElCobro() }, partesIguales = { firePartesIguales() })
 
+    val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
+    val elegirTipo: () -> Unit = { if (!blockIfReadOnly() && viewModel.puedeCambiarElTipo()) showFulfillmentDialog = true }
+    val cambiarNota: (String, String?) -> Unit = { id, nota -> if (!isSending && !blockIfReadOnly()) viewModel.updatePendingNote(id, nota) }
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
@@ -615,7 +620,7 @@ fun TableOrderScreen(
             Column {
                 TableContextBar(
                     label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
-                    covers = floorTable?.currentOrder?.covers,
+                    covers = floorTable?.comensalesDe(idsDeLaCuenta),
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
                     openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
@@ -625,6 +630,8 @@ fun TableOrderScreen(
                     checkCount = floorTable?.openOrders?.size ?: 0,
                     onSwitchCheck = { showCheckSwitcher = true },
                     porSincronizar = viewModel.separacionPorSincronizar,
+                    tipo = tipoDeLaCuenta,
+                    onTipo = elegirTipo,
                 )
                 if (readOnlyCheck) {
                     ReadOnlyOwnershipBanner(ownerName = lockOwnerName, puedeCobrar = !readOnlyForPayment)
@@ -705,8 +712,10 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
+                                tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
+                                onNota = cambiarNota,
                                 onCycleSeat = { id ->
-                                    val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
+                                    val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
                                 },
                                 onSentItemTap = { item -> if (!item.isCortesia && !blockIfReadOnly()) compTarget = item },
@@ -783,7 +792,8 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onCumplimiento = { showFulfillmentDialog = true },
+                                onTipoDePedido = elegirTipo,
+                                tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -900,8 +910,10 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
+                                tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
+                                onNota = cambiarNota,
                                 onCycleSeat = { id ->
-                                    val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
+                                    val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
                                 },
                                 onSentItemTap = { item -> if (!item.isCortesia && !blockIfReadOnly()) compTarget = item },
@@ -978,7 +990,8 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onCumplimiento = { showFulfillmentDialog = true },
+                                onTipoDePedido = elegirTipo,
+                                tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -1010,31 +1023,34 @@ fun TableOrderScreen(
     }
 
         if (!showPayment) actionMessage?.let { mensaje ->
+            val numero = numeroDelMensaje // hz:dcc82294:D6: dos avisos con el mismo texto son dos, cada uno con su tiempo
             if (actionIsError) {
-                androidx.compose.runtime.key(mensaje) {
+                androidx.compose.runtime.key(numero, mensaje) {
                     AvoqadoErrorToast(
                         message = mensaje,
                         subtitle = actionHint,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
                     )
                 }
             } else if (mensaje == mensajeSinRed) {
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
-                com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = 4000L,
-                    sinRed = true,
-                    pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
-                )
+                androidx.compose.runtime.key(numero, mensaje) {
+                    com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
+                        sinRed = true,
+                        pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
+                    )
+                }
             } else {
                 // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
                 // heredaba lo que le quedaba al de 1.6 s (o al revés) si llegaban dos seguidos.
                 androidx.compose.runtime.key(mensaje) {
                     AvoqadoSuccessToast(
                         message = mensaje,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
                         pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                     )
@@ -1056,9 +1072,9 @@ fun TableOrderScreen(
     val sesionViva by viewModel.tableSession.active.collectAsState()
     val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = { viewModel.etiquetaDeCocina(cuentaAlDia) }, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = { viewModel.etiquetaDeCocina(cuentaAlDia) }, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
@@ -1069,6 +1085,7 @@ fun TableOrderScreen(
             nota = linea.item.itemNote.orEmpty(),
             onGuardar = { viewModel.updatePendingNote(id, it); notaDeLinea = null },
             onCerrar = { notaDeLinea = null },
+            conNotasRapidas = vendeComida,
         )
     }
 
@@ -1089,6 +1106,7 @@ fun TableOrderScreen(
             teclasDeLaHoja = catalogViewModel::procesarTecla,
             // Encargo 1afe04: la cuenta de la mesa no guarda ajustes de precio (se tiraban en silencio): la fila no sale.
             ajusteDePrecio = com.avoqado.pos.pos.domain.AccesoAlAjuste.NO_APLICA,
+            conNotasRapidas = vendeComida,
         )
     }
 
@@ -1586,6 +1604,7 @@ fun TableOrderScreen(
             motivo = motivoRecompensas,
             aviso = avisoDelCanje,
             enLinea = recompensasEnLinea,
+            aplicados = check?.discounts.orEmpty(),
             onDismiss = { viewModel.cerrarRecompensas() },
             onRedeem = { pts, monto ->
                 viewModel.redeemPoints(pts, monto)
@@ -1621,15 +1640,9 @@ fun TableOrderScreen(
         if (separada) panelTab = PanelTab.CUENTA
     }
 
-    if (showFulfillmentDialog) {
-        FulfillmentDialog(
-            current = check?.orderType ?: "DINE_IN",
-            onDismiss = { showFulfillmentDialog = false },
-            onConfirm = { type ->
-                showFulfillmentDialog = false
-                viewModel.updateDetails(orderType = type)
-            },
-        )
+    if (showFulfillmentDialog) VentanaDeTipo(tipoDeLaCuenta, onDismiss = { showFulfillmentDialog = false }) {
+        showFulfillmentDialog = false
+        viewModel.updateDetails(orderType = it)
     }
 
     // hz:9520ac8a:D2: la ventana de Descuentos (y sus motivos) vive en su propia función: `TableOrderScreen` se pasaba del tamaño
@@ -1661,7 +1674,7 @@ fun TableOrderScreen(
 
     if (showCoversDialog) {
         CoversDialog(
-            initial = check?.covers ?: floorTable?.currentOrder?.covers ?: 2,
+            initial = check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 2,
             onDismiss = { showCoversDialog = false },
             onConfirm = { covers ->
                 showCoversDialog = false
@@ -1672,6 +1685,7 @@ fun TableOrderScreen(
 
     if (showCustomerPicker) {
         BackHandler { showCustomerPicker = false }
+        AtajoDeTeclado(Key.Escape) { showCustomerPicker = false }
         val customersViewModel: com.avoqado.pos.customers.presentation.CustomersViewModel =
             androidx.hilt.navigation.compose.hiltViewModel()
         Box(
@@ -1779,6 +1793,9 @@ internal fun TableContextBar(
     checkCount: Int = 0,
     onSwitchCheck: () -> Unit = {},
     porSincronizar: Boolean = false,
+    /** hz:0dc01bdd:D3: cómo se entrega; null = todavía no se sabe y no se dice nada. */
+    tipo: String? = null,
+    onTipo: (() -> Unit)? = null,
 ) {
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -1804,9 +1821,9 @@ internal fun TableContextBar(
         }
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val parts = buildList {
-                covers?.let { add("$it persona${if (it == 1) "" else "s"}") }
+                covers?.takeIf { it > 0 }?.let { add("$it persona${if (it == 1) "" else "s"}") }
                 elapsedSince(openedAt, nowMs)?.let { add(it) }
                 if (porSincronizar) add("Por sincronizar")
             }
@@ -1818,27 +1835,31 @@ internal fun TableContextBar(
                 )
             }
         }
-        // Solo aparece cuando la mesa TIENE varias cuentas: deja claro en cuál
-        // estás y permite cambiar sin volver al plano.
-        if (checkCount > 1 && checkIndex != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClick = onSwitchCheck)
-                    .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Cuenta ${checkIndex + 1} de $checkCount",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Icon(
-                    Icons.Default.ArrowDropDown,
-                    contentDescription = "Cambiar de cuenta",
-                    modifier = Modifier.size(20.dp),
-                )
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+            if (tipo != null && onTipo != null) PastillaDeTipo(tipo, onTipo)
+            // Solo aparece cuando la mesa TIENE varias cuentas: deja claro en cuál
+            // estás y permite cambiar sin volver al plano.
+            if (checkCount > 1 && checkIndex != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onSwitchCheck)
+                        .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Cuenta ${checkIndex + 1} de $checkCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = "Cambiar de cuenta",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -1865,6 +1886,9 @@ internal fun TableCheckPanel(
     onUrgent: (() -> Unit)? = null,
     onRemovePending: (String) -> Unit,
     onEditNote: (String) -> Unit = {},
+    /** hz:0dc01bdd:D3: cómo se entrega la cuenta (null = no se sabe) y la nota nueva de un renglón tras tocar su «Para llevar». */
+    tipo: String? = null,
+    onNota: (String, String?) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
@@ -1971,6 +1995,8 @@ internal fun TableCheckPanel(
                 onUrgent = onUrgent,
                 onRemovePending = onRemovePending,
                 onEditNote = onEditNote,
+                tipo = tipo.takeUnless { isSending }, // lo que ya se está mandando no se cambia
+                onNota = onNota,
                 onCycleSeat = onCycleSeat,
             )
 
@@ -2278,8 +2304,12 @@ private fun PendingCard(
     onUrgent: (() -> Unit)? = null,
     onRemovePending: (String) -> Unit,
     onEditNote: (String) -> Unit = {},
+    tipo: String? = null,
+    onNota: (String, String?) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
 ) {
+    // hz:0dc01bdd:D3: junto al nombre sólo donde sobra ancho (el panel es media pantalla); en un teléfono o una tableta chica, debajo.
+    val pastillaAlLado = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Expanded
     val allCourses: List<String?> = (availableCourses.map { it.legacyCourse } + pendingLines.map { it.course }).distinct()
     Column(
         modifier = Modifier
@@ -2353,7 +2383,9 @@ private fun PendingCard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                if (!pastillaAlLado) PastillaDelProducto(line.item, tipo, { onNota(line.item.id, it) }, Modifier.padding(vertical = AvoqadoTheme.spacing.xs))
                             }
+                            if (pastillaAlLado) PastillaDelProducto(line.item, tipo, { onNota(line.item.id, it) }, Modifier.padding(horizontal = AvoqadoTheme.spacing.sm))
                             // Asiento (Square seats): chip que cicla — → A1 → ... → An.
                             Box(
                                 modifier = Modifier
@@ -2858,7 +2890,9 @@ internal fun TableActionsPanel(
     onDividir: () -> Unit = {},
     onNameNotes: () -> Unit = {},
     onCovers: () -> Unit = {},
-    onCumplimiento: () -> Unit = {},
+    onTipoDePedido: () -> Unit = {},
+    /** hz:0dc01bdd:D3: false mientras la cuenta no se lee: elegir a ciegas podría cambiar un «Recoger» que ya traía. */
+    tipoConocido: Boolean = true,
     onDescuentos: () -> Unit = {},
     onSepararCuenta: () -> Unit = {},
     onOrdenarCarrito: () -> Unit = {},
@@ -3050,9 +3084,11 @@ internal fun TableActionsPanel(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
-                    label = "Cumplimiento",
-                    enabled = true,
-                    onClick = onCumplimiento,
+                    label = TIPO_DE_PEDIDO,
+                    enabled = tipoConocido,
+                    blockedReason = if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else CUENTA_SE_ACTUALIZA,
+                    onBlocked = onBlocked,
+                    onClick = onTipoDePedido,
                     modifier = Modifier.weight(1f),
                 )
                 ActionPill(
@@ -3496,45 +3532,6 @@ private fun CoversDialog(
             )
             androidx.compose.material3.IconButton(onClick = { if (covers < 200) covers++ }) {
                 Icon(Icons.Filled.Add, contentDescription = "Más")
-            }
-        }
-    }
-}
-
-
-// MARK: - Cumplimiento (Square: comer aquí / para llevar / entrega / pickup)
-
-
-@Composable
-private fun FulfillmentDialog(
-    current: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var selected by remember { mutableStateOf(current) }
-    AvoqadoDialog(
-        title = "Cumplimiento",
-        onDismiss = onDismiss,
-        actionButton = {
-            PrimaryButton(
-                text = "Guardar",
-                onClick = { onConfirm(selected) },
-                fullWidth = true,
-            )
-        },
-    ) {
-        Column {
-            FULFILLMENT_OPTIONS.forEach { (code, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selected = code }
-                        .padding(vertical = AvoqadoTheme.spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.material3.RadioButton(selected = selected == code, onClick = { selected = code })
-                    Text(label, style = MaterialTheme.typography.bodyMedium)
-                }
             }
         }
     }

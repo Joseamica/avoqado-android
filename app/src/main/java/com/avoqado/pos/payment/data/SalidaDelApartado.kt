@@ -120,6 +120,9 @@ class SalidaDelApartado @Inject constructor(
             orderId = fila.orderId,
             // La hora en que el efectivo entró al cajón: la de la captura, no la de esta vuelta de la cola.
             createdAt = fila.createdAt,
+            // hz:ddb06eb6:D2 (Codex r1 #1): la que «Movimientos» ENSEÑA. «Reintentar» reescribe `createdAt`, pero la cola manda la primera
+            // captura. Con 2xx en línea el SERVIDOR guarda la llegada de ESE intento: ahí `createdAt` ya es la buena.
+            horaDelCobro = if (conDosXx) null else PaymentSyncService.horaQueViaja(fila),
             // Redondeo de efectivo: la parte del importe que es ajuste de caja, firmada en la fila (el corte enseña la venta exacta).
             roundingCents = fila.cashRoundingCents,
             // Codex POS r3 #2: la llave de su cobro, en la fila.

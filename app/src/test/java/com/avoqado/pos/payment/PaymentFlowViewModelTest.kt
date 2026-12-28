@@ -460,6 +460,8 @@ class PaymentFlowViewModelTest {
         // devuelve desde antes del POST y hasta que el intento termina.
         every { terminalPaymentService.intentoEnVuelo() } returns
             com.avoqado.pos.payment.data.IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        // Y el envío le dice a su venta con qué solicitud salió (hz:f240839f:D15).
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers { firstArg<((String) -> Boolean)?>()?.invoke("req-1") }
     }
 
     @Test
@@ -779,6 +781,7 @@ class PaymentFlowViewModelTest {
         every { terminalPaymentService.reconocerCobro(any()) } answers { realService.reconocerCobro(firstArg()) }
         // El cobro en vuelo lo conoce el servicio REAL: es a quien apunta «Cancelar».
         every { terminalPaymentService.intentoEnVuelo() } answers { realService.intentoEnVuelo() }
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers { realService.antesDelProximoEnvio = firstArg() }
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } coAnswers {
             realService.sendPaymentToTerminal("t1", 1500)
         }
@@ -2412,6 +2415,28 @@ class PaymentFlowViewModelTest {
         // «1234»: últimos 4 del orderId. El importe libre no va a cocina.
         val renglon = planes.captured.single().lines.single()
         assertEquals(listOf("Taco", 2, listOf("Sin cebolla"), "bien dorado"), listOf(renglon.productName, renglon.quantity, renglon.modifiers, renglon.notes))
+    }
+
+    /** hz:0dc01bdd:D1: la cajera eligió «Para llevar» y la comanda decía «En el local»: la cocina no empacaba. */
+    @Test
+    fun `D1 la comanda dice el tipo que eligio la cajera`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-abcd1234")))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-tipo", receiptAccessKey = null))
+        conImpresoraDeCocina()
+        val tipos = mutableListOf<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), capture(tipos), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+
+        viewModel.startPaymentFlow(CartState(orderType = "TAKEOUT", items = listOf(
+            CartItem(id = "line-1", type = CartItemType.ProductItem("prod-1"), name = "Taco", unitPrice = 1000))))
+        viewModel.confirmCashCustom(1000)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Para llevar"), tipos)
     }
 
     @Test
@@ -4743,6 +4768,111 @@ class PaymentFlowViewModelTest {
                 expectedRemainingCents = null,
             )
         }
+    }
+
+    // MARK: - hz:1df30f99:D1 · una parte de la mesa manda lo que faltaba según la mesa
+
+    private fun verificaParteDeLaMesa(veces: Int, importe: Int, faltaba: Int?) = coVerify(exactly = veces) {
+        terminalPaymentService.sendPaymentToTerminal(
+            terminalId = "t1", amountCents = importe, tipCents = any(), rating = any(), orderId = "orden-de-la-mesa",
+            processedByStaffId = any(), customerId = any(), deLaBandeja = any(), expectedBalanceBeforeCents = null,
+            expectedRemainingCents = faltaba,
+        )
+    }
+
+    private fun TestScope.cobrarParteDeLaMesa(
+        mesa: com.avoqado.pos.tables.data.TableSession.Active,
+        respuesta: TerminalPaymentResult = TerminalPaymentResult.Error("Terminal offline"),
+    ) {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns respuesta
+        sesionDeMesa.start(mesa)
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+    }
+
+    /**
+     * Otra caja bajó la cuenta con «Partes iguales» abierto: sin lo que vio la pantalla, el SERVIDOR aceptaba la parte de antes y el
+     * cliente pagaba de más. Va la cuenta ENTERA que vio la mesa, no la parte, y «Reintentar» manda la misma.
+     */
+    @Test
+    fun `P1 D1 Partes iguales de una mesa manda la parte como importe y la cuenta entera como lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 15000, faltaba = 30000)
+
+        viewModel.retry()
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        verificaParteDeLaMesa(veces = 2, importe = 15000, faltaba = 30000)
+    }
+
+    @Test
+    fun `P1 D1 Otro importe de una mesa tambien manda lo que faltaba`() = runTest {
+        viewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 12000)
+        cobrarParteDeLaMesa(mesaCobrando())
+        verificaParteDeLaMesa(veces = 1, importe = 12000, faltaba = 30000)
+    }
+
+    private val cambioDeLaCuenta = "La cuenta M-1 cambió mientras se cobraba: ahora falta \$90.00. No se cobró la tarjeta."
+
+    private fun assertSoloQuedaCancelar() {
+        val error = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(cambioDeLaCuenta, error.message)
+        assertTrue("ese importe ya no se vuelve a mandar", error.sinReintentar)
+        viewModel.retry()
+        assertEquals("«Reintentar» no hace nada", error, viewModel.state.value)
+    }
+
+    /** Si la cuenta volvía a subir, «Reintentar» cobraba la parte que ya se había rechazado. */
+    @Test
+    fun `D1 si la cuenta de la mesa cambio solo se puede cancelar`() = runTest {
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-412", noSeCreo = true, cuentaCambio = true))
+        assertSoloQuedaCancelar()
+    }
+
+    /** La respuesta del rechazo se perdió y la consulta la trajo: antes volvía al selector de terminales sin decir nada. */
+    @Test
+    fun `D1 el aviso de que la cuenta cambio sale aunque se pierda la respuesta`() = runTest {
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns
+            TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-1", cuentaCambio = true)
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Undetermined("No pudimos confirmar el cobro.", "req-1"))
+        assertTrue(viewModel.state.value is PaymentFlowState.Undetermined)
+
+        viewModel.recheckCardCharge(automatica = true)
+        advanceUntilIdle()
+        assertSoloQuedaCancelar()
+    }
+
+    /** La consulta automática trae el [desenlace] y el toque en «Volver a consultar» llega después: la pantalla que ya se ve se queda. */
+    private fun TestScope.toqueTardioEnVolverAConsultar(desenlace: TerminalPaymentResult) {
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns desenlace
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+        cobrarParteDeLaMesa(mesaCobrando(), TerminalPaymentResult.Undetermined("No pudimos confirmar el cobro.", "req-1"))
+        viewModel.recheckCardCharge(automatica = true)
+        advanceUntilIdle()
+        val visto = viewModel.state.value
+        assertTrue("montaje: $visto", visto is PaymentFlowState.Success || visto is PaymentFlowState.Error)
+
+        viewModel.recheckCardCharge()
+        advanceUntilIdle()
+        assertEquals(visto, viewModel.state.value)
+    }
+
+    /** Volvía a «Seleccionar terminal» con el importe de la parte ya pagada: el cliente podía pagarla otra vez (Codex r3). */
+    @Test
+    fun `P1 D1 un toque tardio en Volver a consultar no quita el cobro aprobado`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Success(paymentId = "pago-1", requestId = "req-1"))
+    }
+
+    @Test
+    fun `D1 un toque tardio en Volver a consultar no quita el aviso de que la cuenta cambio`() = runTest {
+        toqueTardioEnVolverAConsultar(TerminalPaymentResult.Error(cambioDeLaCuenta, requestId = "req-1", cuentaCambio = true))
     }
 
     private fun carritoDeSaldoPendiente(cents: Int) = CartState(
@@ -7173,9 +7303,9 @@ class PaymentFlowViewModelTest {
         backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { customerDisplay.content.collect { vistos += it } }
         coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
             Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = "ticket-1"))
-        fun cobra(ajustes: TpvSettings, apertura: String): CustomerContent.Done {
+        fun cobra(ajustes: TpvSettings, apertura: String, cart: CartState = cartConImporteTecleado()): CustomerContent.Done {
             every { tpvSettingsRepository.getCurrentSettings() } returns ajustes
-            viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = apertura)
+            viewModel.startPaymentFlow(cart, apertura = apertura)
             assertTrue("nada antes de cobrar: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
             viewModel.confirmCashCustom(2000)
             advanceUntilIdle()
@@ -7183,6 +7313,38 @@ class PaymentFlowViewModelTest {
         }
         assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-1").ticketPorCalificar)
         assertNull("apagada no pregunta", cobra(TpvSettings(showReviewScreen = false, showTipScreen = false), "a-2").ticketPorCalificar)
+        // hz:736a17d8:D1: quien compra sólo un paquete de clases todavía no recibe nada.
+        assertNull("sólo un paquete", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-3", soloUnPaquete).ticketPorCalificar)
+        val conAgua = soloUnPaquete.copy(items = soloUnPaquete.items + cartConImporteTecleado().items)
+        assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-4", conAgua).ticketPorCalificar)
+        // Entrega a domicilio: enfrente está el repartidor. Con puro «Otro importe» el SERVIDOR no se entera del tipo; lo dice la caja.
+        assertNull("entrega", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-5", cartConImporteTecleado().copy(orderType = "DELIVERY")).ticketPorCalificar)
+    }
+
+    private val soloUnPaquete = CartState(items = listOf(CartItem(type = CartItemType.CreditPack("pack-1"), name = "10 clases", unitPrice = 1000)))
+
+    /** hz:736a17d8:D1: la caja que cobra dice si ella pregunta, para que la terminal no pregunte lo mismo. */
+    @Test
+    fun `la caja avisa a la terminal que ella se encarga de la calificacion solo cuando de verdad la va a preguntar`() = runTest {
+        val avisos = mutableListOf<Boolean?>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } answers { avisos += arg<Boolean?>(11); TerminalPaymentResult.Error("Terminal timeout") }
+        fun manda(prendida: Boolean, elClienteToca: Boolean, cart: CartState = cartConImporteTecleado()): Boolean? {
+            every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = prendida, showTipScreen = false)
+            customerDisplay.setPresenting(elClienteToca); customerDisplay.setCustomerCaptureEnabled(elClienteToca); customerDisplay.setTouchCapable(elClienteToca)
+            val antes = avisos.size
+            viewModel.startPaymentFlow(cart, apertura = "a-$antes")
+            viewModel.selectPaymentMethod(PaymentMethod.CARD)
+            viewModel.selectTerminalAndPay("t1")
+            advanceUntilIdle()
+            assertEquals(antes + 1, avisos.size)
+            return avisos.last()
+        }
+        assertEquals(true, manda(prendida = true, elClienteToca = true))
+        assertNull("una sola pantalla: pregunta la terminal", manda(prendida = true, elClienteToca = false))
+        assertNull("apagada en la caja: decide la terminal", manda(prendida = false, elClienteToca = true))
+        assertEquals("sólo un paquete: nadie pregunta", true, manda(prendida = true, elClienteToca = false, cart = soloUnPaquete))
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
+import com.avoqado.pos.payment.data.model.DeOtroCliente
 import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
@@ -137,12 +138,12 @@ class OrderRepository @Inject constructor(
     }
 
     /** D9: cierra la llave de una «Pagar después» rechazada al reenviarse. Ver [leerCierreDeLlave] y `PayLaterQueue.trasElRechazo`. */
-    suspend fun cerrarLlaveDePagarDespues(venueId: String, llave: String): RespuestaCruda {
+    suspend fun cerrarLlaveDePagarDespues(venueId: String, llave: String, customerId: String? = null): RespuestaCruda {
         val token = secureStorage.accessToken ?: return RespuestaCruda(401, null, null, "")
         val request = Request.Builder()
             .url("$baseUrl/mobile/venues/$venueId/orders/by-external-id/$llave/release")
             .header("Authorization", "Bearer $token")
-            .post("{}".toRequestBody("application/json".toMediaType()))
+            .post(buildJsonObject { customerId?.let { put("customerId", it) } }.toString().toRequestBody("application/json".toMediaType()))
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
@@ -424,6 +425,10 @@ class OrderRepository @Inject constructor(
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return true
             return false
         }
+
+        /** [isTransient4xx] de una respuesta de Retrofit. `peek`: quien sigue puede leer el cuerpo otra vez. */
+        fun esTransitorio(e: retrofit2.HttpException): Boolean = isTransient4xx(e.code(), e.response()?.errorBody()?.contentType()?.toString(),
+            e.response()?.headers()?.get("ngrok-error-code"), e.response()?.errorBody()?.source()?.peek()?.readUtf8())
 
         /**
          * Rumbo A (hz:ca384958:D3): cómo se lee la respuesta de la cotización. PURA. 2xx = la cotización (`quote`). 5xx, 429 o lo que
@@ -1188,7 +1193,10 @@ class OrderRepository @Inject constructor(
                 ?: return CierreDeLlave.NoSeSabe
             val total = (orden["total"] as? JsonPrimitive)?.content?.toBigDecimalOrNull()
                 ?.movePointRight(2)?.setScale(0, java.math.RoundingMode.HALF_UP)?.toInt()?.takeIf { it >= 0 }
-            return CierreDeLlave.Existe(id, total)
+            val otroCliente = (orden["otherCustomer"] as? JsonObject)?.let {
+                runCatching { errorParserJson.decodeFromJsonElement(DeOtroCliente.serializer(), it) }.getOrNull()
+            }
+            return CierreDeLlave.Existe(id, total, otroCliente)
         }
 
         private fun extractErrorMessage(responseBody: String): String? {

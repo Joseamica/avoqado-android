@@ -22,7 +22,23 @@ data class ReservationDetailUiState(
      * nunca en rojo.
      */
     val errorSinRed: Boolean = false,
+    /** hz:4088e050:D6, con [error]: otra persona la movió mientras se reagendaba. La hoja regresa al horario de hoy. */
+    val yaLaMovieron: Boolean = false,
+    /**
+     * hz:0e9fdf20:D4: la cuenta (id) cuya llegada el SERVIDOR no dejó deshacer porque ya tiene un pago. Lo dice el recuadro de la pregunta y no
+     * el aviso: así siempre habla de la reserva que se está viendo, aunque otra caja la cobre o la conteste mientras tanto.
+     */
+    val noSeDeshace: String? = null,
     val justCompletedAction: ReservationAction? = null,
+    /** hz:0e9fdf20:D23: se acaba de crear con «Pedir anticipo» prendido: en cuanto se lea, sale esa ventana. */
+    val abrePedirAnticipo: Boolean = false,
+    /**
+     * hz:0e9fdf20:D23: lo último que se mandó se quedó sin respuesta, y pudo guardarse después de releerla. En la CPAD el anticipo quedó pedido
+     * y la ficha seguía ofreciendo pedirlo al volver el internet: se relee sola ([esperaDelAnticipo]).
+     */
+    val sinRespuesta: Boolean = false,
+    /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
+    val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
     val cuentaCancelada: String? = null,
     /** hz:97e5caff:D1: la cuenta que se acabó de cobrar aquí, como se debía. Ya no se pide aunque la lectura tarde o el efectivo siga sin
@@ -36,6 +52,21 @@ data class ReservationDetailUiState(
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
 ) {
 
+    /** hz:0e9fdf20:D23: se ofrece. Si esta cita no lo admite, el botón sale en gris con su motivo ([Reservation.depositRequestable]). */
+    val ofrecePedirAnticipo: Boolean
+        get() = reservation?.let { it.depositRequestable?.offered == true && it.depositAmount == null && it.porLlegar } == true && capability.canUpdate
+
+    /** Pedido por el personal, sin pagar y todavía se puede pagar en línea. */
+    val esperaQueLoPague: Boolean
+        get() = reservation?.let { it.anticipoSinPagar && it.porLlegar && it.depositPayable?.ok != false } == true
+
+    /** También si ya llegó y no lo pagó. Terminada, el SERVIDOR ya no deja; de quien ya llegó dice que llegó, no que terminó: se mira la hora. */
+    val puedeQuitarAnticipo: Boolean
+        get() = reservation?.let {
+            it.anticipoSinPagar &&
+                (it.porLlegar && it.depositPayable?.motivo != "ENDED" || it.status == ReservationStatus.CHECKED_IN && !it.yaTermino)
+        } == true && capability.canUpdate
+
     /** hz:0e9fdf20:D1: la respuesta que va en camino. */
     val contestando: RespuestaDelAnticipo? get() = respuestaElegida.takeIf { pendingAction != null }
 
@@ -43,34 +74,53 @@ data class ReservationDetailUiState(
 
     /** hz:0e9fdf20:D1: falta que el cliente pague, que alguien conteste o que llegue la devolución: puede cambiar sin tocar esta caja. */
     val esperaDelAnticipo: Boolean
-        get() = reservation?.let {
-            it.depositQuestion != null || it.refundStatus == "PENDING" ||
-                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar)
+        get() = sinRespuesta || reservation?.let {
+            it.depositQuestion != null || !it.depositDecision?.options.isNullOrEmpty() || it.refundStatus == "PENDING" ||
+                (it.anticipoSinPagar && it.porLlegar) ||
+                // Recién cancelada o marcada: lo que contestó esa escritura no trae la pregunta, y la relectura pudo fallar.
+                ((it.status == ReservationStatus.NO_SHOW || it.status == ReservationStatus.CANCELLED) &&
+                    it.dineroSinDecidir)
         } == true
 
-    /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
-    val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate
+    /**
+     * D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. Tampoco si «Sí vino» y «Todavía no le cobramos» ya
+     * hacen lo mismo (hz:0e9fdf20:D4): dos botones casi iguales confunden.
+     */
+    val canUndoNoShow: Boolean
+        get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate &&
+            "NOT_CHARGED" !in reservation.depositDecision?.options.orEmpty()
 
-    /** Sin botón donde el SERVIDOR siempre diría que no: la llegada que corrigió un «No se presentó» y la visita de un pase. */
-    val canUndoCheckIn: Boolean
-        get() = isAllowed(ReservationAction.UNDO_CHECK_IN) && reservation?.noShowCorrection == null && reservation?.checkInMethod != "PASS"
+    /** La toque quien la toque. No donde el SERVIDOR siempre diría que no: la que corrigió un «No se presentó» y la visita de un pase. */
+    private val llegadaReversible: Boolean
+        get() = reservation?.let {
+            ReservationStateMachine.canExecute(it.status, ReservationAction.UNDO_CHECK_IN) && it.noShowCorrection == null && it.checkInMethod != "PASS"
+        } == true
+
+    val canUndoCheckIn: Boolean get() = llegadaReversible && capability.canUpdate
 
     /** hz:97e5caff:D1: desde que llega y también ya completada, hasta que se cobre. */
     val cuentaSinCobrar: CuentaSinCobrar?
         get() = reservation?.takeIf { it.status == ReservationStatus.CHECKED_IN || it.status == ReservationStatus.COMPLETED }?.unpaidOrder
             ?.takeIf { it != cobradaAqui }
+            // hz:0e9fdf20:D4: se abrió sin descontar lo que ya pagó. Mientras se pueda deshacer la llegada, eso dice la ficha.
+            // También a quien no puede deshacerla: se lo pide a un gerente, no la cobra completa.
+            ?.takeUnless { llegadaReversible && it.id == reservation.depositQuestion?.orderWithoutDeposit?.id }
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>
         get() = reservation?.noShowCorrection?.takeIf { it.isOpen }?.pending
             ?.map { UndoNoShowTexts.pending(it, cita = reservation.noEsDeClase) }.orEmpty()
 
+    /** Sin «Reagendar» en una reserva de clase, se dice dónde se cambia a quien la podría cambiar. */
+    val seCambiaEnElPanel: Boolean get() = reservation?.noEsDeClase == false && isAllowed(ReservationAction.UPDATE)
+
     fun isAllowed(action: ReservationAction): Boolean {
         val r = reservation ?: return false
         if (!ReservationStateMachine.canExecute(r.status, action)) return false
         return when (action) {
             ReservationAction.CANCEL -> capability.canCancel
-            ReservationAction.RESCHEDULE -> capability.canUpdate
+            // hz:4088e050:D4: la hora de una clase es la de su clase; el SERVIDOR pide moverla a otra, y eso hoy sólo lo hace el panel.
+            ReservationAction.RESCHEDULE -> capability.canUpdate && r.noEsDeClase
             else -> capability.canUpdate
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
@@ -72,6 +73,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.auth.presentation.LandingScreen
+import com.avoqado.pos.bloqueo.LocalCandado
+import com.avoqado.pos.bloqueo.OirElTecladoDePantalla
 import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
@@ -86,6 +89,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.presentation.InventoryScreen
 import com.avoqado.pos.notifications.presentation.NotificationsScreen
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
+import com.avoqado.pos.reservations.data.model.nombreDeQuienReserva
 import com.avoqado.pos.reservations.presentation.list.ReservationsListScreen
 import com.avoqado.pos.settings.CambiarUsuario
 import com.avoqado.pos.settings.MoreMenuScreen
@@ -98,8 +102,6 @@ import com.avoqado.pos.transactions.presentation.exchange.ExchangeScreen
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeViewModel
 import dagger.hilt.android.EntryPointAccessors
 import java.time.format.DateTimeFormatter
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.TecladoDelGerente
 
 // MARK: - Hilt entry point for singleton dependencies needed in NavGraph composables
@@ -114,6 +116,8 @@ interface FormatterEntryPoint {
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
+    fun vigilanteDeAvisos(): com.avoqado.pos.notifications.data.VigilanteDeAvisos
+    fun avisosDelPersonal(): com.avoqado.pos.notifications.data.NotificationsRepository
     fun impresionDePedidoEnLinea(): com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
     /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
     fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
@@ -188,7 +192,7 @@ fun AvoqadoNavGraph(
     ) {
         if (isLoggedIn) {
             if (noSeDuerme) PantallaPrendida()
-            CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato) {
+            CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato, LocalCandado provides candado) { OirElTecladoDePantalla(candado) {
                 // 🔴 Cambiar de sucursal o de modo RECREA todo (como Square): la
                 // llave incluye venueId + modo, así que el NavHost y cada pantalla
                 // montan de cero y recargan datos del contexto NUEVO. Antes las
@@ -220,7 +224,7 @@ fun AvoqadoNavGraph(
                         hayVentaEnCobrar = appState::hayVentaEnCobrar,
                     )
                 }
-            }
+            } }
         } else {
             LandingScreen(
                 onLoginSuccess = { appState.onLoginSuccess() },
@@ -521,42 +525,19 @@ private fun MainScaffold(
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
     val impresionDePedidos = remember { entryPoint.impresionDePedidoEnLinea() }
-    // Los rechazos por permiso (403) eran invisibles: el botón simplemente no
-    // hacía nada. Se taparon con un Toast, que en la Sunmi con pantalla de cliente
-    // vuelve a ser invisible — el mismo agujero, otra forma.
-    //
-    // Va en diálogo porque un "no tienes permiso" no es un aviso al paso: la
-    // persona acaba de intentar algo, no pasó nada, y necesita entender por qué y
-    // a quién pedírselo. Un mensaje que se desvanece en dos segundos no sirve para
-    // eso, y este puede aparecer sobre CUALQUIER pantalla de la app.
-    val errorNotifier = remember { entryPoint.errorNotifier() }
-    val forbiddenError by errorNotifier.forbiddenError.collectAsState()
-    var forbiddenDialog by remember { mutableStateOf<com.avoqado.pos.core.data.network.AvisoDeRechazo?>(null) }
-    LaunchedEffect(forbiddenError) {
-        forbiddenError?.let {
-            forbiddenDialog = it
-            errorNotifier.clear()
-        }
-    }
-    // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
-        AvoqadoDialog(
-            title = aviso.titulo,
-            description = aviso.mensaje,
-            onDismiss = { forbiddenDialog = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { forbiddenDialog = null })
-            },
-            content = {},
-        )
-    }
-
     // PIN de autorización de gerente. Va aquí, en la raíz y junto al diálogo de
     // 403, para que exista UNA sola instancia sin importar qué pantalla disparó
     // la acción bloqueada.
     val overrideCoordinator = remember { entryPoint.managerOverrideCoordinator() }
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
-    TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
+    val sesionActual by overrideSecureStorage.generacionDeSesion.collectAsState()
+    VentanaDeRechazo(remember { entryPoint.errorNotifier() }, sesionActual, tapada)
+    // Antes va el reembolso en camino y cómo quedó (hz:801a9cf9:D2): el PIN sale encima. Con [isTablet] de llave: en WINDOWS, al cruzar de
+    // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
+    key(isTablet) {
+        com.avoqado.pos.transactions.presentation.PantallaDelReembolso(sesionActual)
+        TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
+    }
 
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
@@ -598,6 +579,34 @@ private fun MainScaffold(
     fun cobrandoEn(ruta: String?) = PestanaDeLaBarra.cobrandoEnCobrar(
         cobroDeCobrarAbierto || com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
+    // hz:9a208117:D1: el número de «Alertas» y la franja de una reserva de mesa en línea.
+    val vigilanteDeAvisos = remember { entryPoint.vigilanteDeAvisos() }
+    val notificacionesSinLeer by vigilanteDeAvisos.sinLeer.collectAsState()
+    val avisoDeMesa by vigilanteDeAvisos.deMesa.collectAsState()
+    val alcanceDeAvisos = rememberCoroutineScope()
+    val franjaDeReservaDeMesa: @Composable () -> Unit = {
+        val ventanasAbiertas by com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.collectAsState()
+        val ventaAMedias = carritoVivo?.cartState?.collectAsState()?.value?.isEmpty == false
+        val importeTecleado by com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.collectAsState()
+        val tecladoAbierto = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        com.avoqado.pos.notifications.presentation.FranjaDeReservaDeMesa(
+            aviso = avisoDeMesa,
+            libre = enRaizDePestana && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto && !importeTecleado &&
+                !(ventaAMedias && pestanaDeLaRuta == MainTab.CHECKOUT),
+            cobrando = isPaying || isExchanging || cobrandoEnCobrar,
+            quieta = { candadoEnLaCaja.quietaPor(3_000) },
+            onVer = { aviso ->
+                alcanceDeAvisos.launch { entryPoint.avisosDelPersonal().markAsRead(aviso.id) }
+                val destino = com.avoqado.pos.notifications.presentation.decidirDestino(aviso, almacenDeTarjetas.venueId, almacenDeTarjetas.venuesList)
+                if (destino is com.avoqado.pos.notifications.presentation.DestinoDelAviso.Reserva) {
+                    navController.navigate("reservations/${destino.id}") { launchSingleTop = true }
+                } else {
+                    navigateToTab(MainTab.NOTIFICATIONS)
+                }
+            },
+            onEntendido = { vigilanteDeAvisos.entendido() },
+        )
+    }
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
         // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
@@ -665,6 +674,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
+                    franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
@@ -691,6 +701,7 @@ private fun MainScaffold(
                     onUserTap = { showSwitchUser = true },
                     pendingPaymentCount = pendingPaymentCount,
                     pendingSalesCount = pendingSalesCount,
+                    notificacionesSinLeer = notificacionesSinLeer,
                 )
             },
         ) { innerPadding ->
@@ -721,7 +732,7 @@ private fun MainScaffold(
                 composable("table-order") {
                     com.avoqado.pos.tables.presentation.TableOrderScreen(
                         isTablet = true,
-                        onExit = { navController.popBackStack() },
+                        onExit = { navController.cerrarLaMesa() },
                         onRevisarCobro = { showQuarantineSheet = true },
                         onPagar = {
                             navController.popBackStack()
@@ -804,12 +815,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
@@ -932,19 +941,20 @@ private fun MainScaffold(
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
-                        onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel") },
+                        onClose = { navController.cierraDesde(backStackEntry) },
+                        onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
+                        onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
+                        onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     route = "reservations/edit/{editingId}",
                     arguments = listOf(navArgument("editingId") { type = NavType.StringType }),
-                ) {
+                ) { formulario ->
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
-                        onClose = { navController.popBackStack() },
+                        onClose = { navController.cierraDesde(formulario) },
                         onOpenReservation = { id ->
                             navController.popBackStack()
                             navController.navigate("reservations/$id")
@@ -952,21 +962,25 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    "reservations/{reservationId}/cancel",
-                    arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                    "reservations/{reservationId}/cancel?startsAt={startsAt}",
+                    arguments = listOf(
+                        navArgument("reservationId") { type = NavType.StringType },
+                        navArgument("startsAt") { type = NavType.StringType; nullable = true },
+                    ),
+                ) { hoja ->
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
+                        formatter = formatter,
                     )
                 }
                 composable(
                     "reservations/{reservationId}/reschedule",
                     arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                ) { hoja ->
                     val tz = remember(formatter) { formatter.zoneId() }
                     com.avoqado.pos.reservations.presentation.detail.RescheduleSheet(
                         venueTimezone = tz,
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                     )
                 }
             }
@@ -995,6 +1009,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
+                    franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
@@ -1033,8 +1048,10 @@ private fun MainScaffold(
                                             Icon(icon, contentDescription = tab.label)
                                         }
                                     }
-                                    tab == MainTab.NOTIFICATIONS -> {
-                                        Icon(icon, contentDescription = tab.label)
+                                    tab == MainTab.NOTIFICATIONS && notificacionesSinLeer > 0 -> {
+                                        BadgedBox(badge = { Badge { Text(com.avoqado.pos.notifications.data.textoDeSinLeer(notificacionesSinLeer)) } }) {
+                                            Icon(icon, contentDescription = tab.label)
+                                        }
                                     }
                                     else -> {
                                         Icon(icon, contentDescription = tab.label)
@@ -1074,7 +1091,7 @@ private fun MainScaffold(
                 composable("table-order") {
                     com.avoqado.pos.tables.presentation.TableOrderScreen(
                         isTablet = false,
-                        onExit = { navController.popBackStack() },
+                        onExit = { navController.cerrarLaMesa() },
                         onRevisarCobro = { showQuarantineSheet = true },
                         onPagar = {
                             navController.popBackStack()
@@ -1157,12 +1174,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
@@ -1285,19 +1300,20 @@ private fun MainScaffold(
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
-                        onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel") },
+                        onClose = { navController.cierraDesde(backStackEntry) },
+                        onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
+                        onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
+                        onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }
                 composable(
                     route = "reservations/edit/{editingId}",
                     arguments = listOf(navArgument("editingId") { type = NavType.StringType }),
-                ) {
+                ) { formulario ->
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
-                        onClose = { navController.popBackStack() },
+                        onClose = { navController.cierraDesde(formulario) },
                         onOpenReservation = { id ->
                             navController.popBackStack()
                             navController.navigate("reservations/$id")
@@ -1305,21 +1321,25 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    "reservations/{reservationId}/cancel",
-                    arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                    "reservations/{reservationId}/cancel?startsAt={startsAt}",
+                    arguments = listOf(
+                        navArgument("reservationId") { type = NavType.StringType },
+                        navArgument("startsAt") { type = NavType.StringType; nullable = true },
+                    ),
+                ) { hoja ->
                     com.avoqado.pos.reservations.presentation.detail.CancelReservationSheet(
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
+                        formatter = formatter,
                     )
                 }
                 composable(
                     "reservations/{reservationId}/reschedule",
                     arguments = listOf(navArgument("reservationId") { type = NavType.StringType }),
-                ) {
+                ) { hoja ->
                     val tz = remember(formatter) { formatter.zoneId() }
                     com.avoqado.pos.reservations.presentation.detail.RescheduleSheet(
                         venueTimezone = tz,
-                        onDismiss = { navController.popBackStack() },
+                        onDismiss = { navController.cierraDesde(hoja) },
                     )
                 }
             }

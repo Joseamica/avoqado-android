@@ -14,8 +14,15 @@ import com.avoqado.pos.giftcards.presentation.CuentaDeTarjetasViewModel
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.*
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import com.avoqado.pos.transactions.data.AssociatedRefundData
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
+import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,9 +56,20 @@ class CuentaDeTarjetasViewModelTest {
         coEvery { preauthorize(any(),any(),any()) } coAnswers { teclados += Triple(firstArg(),secondArg(),thirdArg());alTeclear();autoriza }
         every { tomarPreautorizado(any(),any()) } answers { "tok-${teclados.size}" }
     }
-    private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,mockk(relaxed=true),mockk(relaxed=true),
-        mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },gerente)
+    private var guardado: PendingRefund? = null
+    private val guardados = mockk<RefundPendingStore> {
+        coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) }
+        coEvery { pendiente(any(),any(),any()) } answers { guardado }
+        coEvery { guardar(any()) } answers { (guardado == null).also { guardado=firstArg() } }
+        coEvery { borrar(any()) } answers { guardado=null }
+    }
+    private val reembolsos = mockk<RefundRepository>()
+    private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,reembolsos,mockk(relaxed=true),
+        mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },guardados,gerente)
     private var cancellation = Cancelacion(true)
+    private val cancelada = Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.")
+    /** Con la venta ya cancelada, los cobros que todavía no se devuelven: ninguno si otra caja terminó. */
+    private var faltan = emptySet<String>()
     /** Permisos 4e-3: en curso, el SERVIDOR siempre dice desde cuándo; «Liberar» sin esa fecha no se ofrece. */
     private val enCurso = Cancelacion(false,"IN_PROGRESS",desde="2026-12-21T10:00:00.000Z")
     private var cuantos = 2
@@ -73,9 +91,46 @@ class CuentaDeTarjetasViewModelTest {
         coEvery { repo.cancelarVenta(any(),any(),any(),any(),any()) } coAnswers { envios += Envio(arg(2),arg(3),arg(4));alCancelar() }
         coEvery { repo.liberarCancelacion(any(),any(),any(),any(),any(),any()) } coAnswers { envios += Envio(arg(2),arg(4),arg(5),arg(3));alLiberar() }
         coEvery { orders.fetchOrderDetail(any()) } answers { OrderDetail(firstArg(),payments=listOf(OrderPaymentInfo("p1",status="COMPLETED"),OrderPaymentInfo("p2",status="PENDING"),OrderPaymentInfo("p3",status="COMPLETED"))) }
-        coEvery { txs.fetchTransactionDetail(any()) } answers { Transaction(firstArg(),method="CASH",remainingRefundable=500.01) }
+        coEvery { txs.fetchTransactionDetail(any()) } answers {
+            Transaction(firstArg(),method="CASH",remainingRefundable=if (cancellation.reason == "ALREADY_CANCELLED" && firstArg<String>() !in faltan) 0.0 else 500.01)
+        }
     }
-    @After fun close() { vm.cerrar();vm.viewModelScope.cancel() }
+    @After fun close() { vm.cerrar();vm.viewModelScope.cancel();ReembolsoEnPantalla.estado.value=null }
+
+    /** hz:801a9cf9:D2 (Codex r8 #2, #3 y #6): iba por un camino aparte que no guardaba nada y podía decir «no se hizo» de uno en duda. */
+    @Test fun `el reembolso sin respuesta se queda guardado, no deja hacer otro y Confirmar estado manda lo mismo con la sesión de quien toca`() = runBlocking {
+        suspend fun listo() = ReembolsoEnPantalla.leido(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).join()
+        cancellation=enCurso;vm.abrir(order).join()
+        assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertNull(vm.sinConfirmar.value)
+        coEvery { reembolsos.enviarCuerpo(any(),any(),any()) } returns Result.failure(java.io.IOException("se perdió"))
+        assertTrue(vm.enviarReembolso(PendingRefund(venue,"p1","{}","llave-1",importeCents=50001)).await() is DesenlaceDeReembolso.Pendiente)
+        assertEquals("Reembolso sin confirmar",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        listo();vm.refrescar().join()
+        assertEquals("es de esta venta aunque el SERVIDOR no mande su cuenta",order,vm.sinConfirmar.value?.orderId)
+        assertTrue(vm.pagosPorDevolver.value.isEmpty())
+
+        online.value=false;assertNull("sin red no sale",vm.confirmarReembolso());online.value=true
+        sesion=2
+        coEvery { reembolsos.enviarCuerpo(any(),any(),any()) } returns Result.success(AssociatedRefundData("r",500.01,0.0,"COMPLETED"))
+        vm.confirmarReembolso()!!.join()
+        assertEquals("Se confirmó el reembolso",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        assertNull("ya se sabe cómo quedó",vm.sinConfirmar.value);assertNotNull("pero nadie lo ha leído",guardado)
+        listo();assertNull(guardado)
+        coVerifyOrder { reembolsos.enviarCuerpo("p1","{}",1L);reembolsos.enviarCuerpo("p1","{}",2L) }
+        assertNull(vm.confirmarReembolso())
+    }
+
+    /** Codex r10 #3: con esta pantalla abierta alguien supo que no se hizo; confirmarlo desde aquí lo habría hecho por primera vez. */
+    @Test fun `confirmar uno que ya se supo no manda nada y la cuenta sigue con lo que falta`() = runBlocking {
+        cancellation=enCurso
+        guardado=PendingRefund(venue,"p1","{}","llave-1",importeCents=50001,orderId=order)
+        vm.abrir(order).join();assertNotNull(vm.sinConfirmar.value)
+        guardado=null
+        vm.confirmarReembolso()!!.join()
+        assertEquals("Ya no hay nada por confirmar",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        assertNull(vm.sinConfirmar.value);assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id})
+        coVerify(exactly=0) { reembolsos.enviarCuerpo(any(),any(),any()) }
+    }
     @Test fun permisoYAllowedGobiernanCancelarYElMessageEsLiteral() = runBlocking {
         vm.abrir(order).join(); assertTrue(vm.puedeCancelar)
         every { roles.canManageGiftCards } returns false; assertFalse(vm.puedeCancelar)
@@ -193,6 +248,31 @@ class CuentaDeTarjetasViewModelTest {
         cancellation=enCurso;vm.abrir(order).join()
         assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertEquals(TextosDeTarjetas.DEVUELVE_COMPLETO,vm.aviso.value)
         coVerify(exactly=0){repo.cancelarVenta(any(),any(),any())}
+    }
+    /** hz:801a9cf9:D2: con el PRIMER reembolso el SERVIDOR ya la da por cancelada. El otro cobro dejaba de ofrecerse y nadie decía que faltaba. */
+    @Test fun `pagada en dos cobros - ya cancelada, sigue ofreciendo el que falta, y sin nada que falte sólo dice que se canceló`() = runBlocking {
+        fun ofrecidos()=vm.pagosPorDevolver.value.map{it.id}
+        cancellation=enCurso;vm.abrir(order).join();assertEquals(listOf("p1","p3"),ofrecidos())
+        cancellation=cancelada;faltan=setOf("p3");vm.refrescar().join()
+        assertEquals(listOf("p3"),ofrecidos());assertEquals(TextosDeTarjetas.FALTA_DEVOLVER,vm.aviso.value)
+        assertFalse("ya no hay cancelación que liberar",vm.muestraLiberar);assertFalse(vm.muestraCancelar)
+        guardado=PendingRefund(venue,"p3","{}","llave-3",importeCents=50001,orderId=order);vm.refrescar().join()
+        assertTrue("con ése sin confirmar no se ofrece otra vez",ofrecidos().isEmpty())
+        guardado=null;faltan=emptySet();vm.refrescar().join()
+        assertTrue(ofrecidos().isEmpty());assertEquals(cancelada.message,vm.aviso.value)
+    }
+    /** Codex r15: el «no» de la ventana tapaba que falta un cobro, o que no se pudo saber. */
+    @Test fun `otra caja ya la canceló y falta un cobro - el 409 de esta ventana no lo tapa`() = runBlocking {
+        for (noSePudoSaber in listOf(false,true)) {
+            if (noSePudoSaber) coEvery { txs.fetchTransactionDetail("p3") } returns null
+            cancellation=Cancelacion(true);faltan=setOf("p3");vm.abrir(order).join();vm.abrirDialogo()
+            alCancelar={ cancellation=cancelada;rechazo(409,"GIFT_CARD_SALE_ALREADY_CANCELLED",cancelada.message) }
+            vm.confirmarCancelacion()!!.join()
+            assertTrue(vm.ventanaTerminada)
+            assertEquals(if (noSePudoSaber) "No se pudieron consultar todos los cobros. Reintenta antes de reembolsar." else TextosDeTarjetas.FALTA_DEVOLVER,vm.aviso.value)
+            assertEquals(if (noSePudoSaber) emptyList<String>() else listOf("p3"),vm.pagosPorDevolver.value.map{it.id})
+            vm.cerrarDialogo()
+        }
     }
     @Test fun sinPermisoDeLeerNoConsultaCuentaNiPermiteDinero() = runBlocking {
         every { roles.canReadGiftCards } returns false;vm.abrir(order).join()
@@ -503,7 +583,7 @@ class CuentaDeTarjetasViewModelTest {
         alCancelar={cancellation=Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.");Respuesta.Ok(listOf("tarjeta"))}
         tocar(liberar=false)
         assertTrue(vm.ventanaTerminada);assertEquals("Esta venta de tarjetas ya se canceló.",vm.aviso.value)
-        assertTrue(porDevolver().isEmpty());coVerify(exactly=0){orders.fetchOrderDetail(any())}
+        assertTrue(porDevolver().isEmpty())
         assertFalse(vm.muestraCancelar);assertFalse(vm.muestraLiberar)
     }
 

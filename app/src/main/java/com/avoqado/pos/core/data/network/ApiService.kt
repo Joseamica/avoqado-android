@@ -623,6 +623,7 @@ interface ApiService {
 
     // Detalles del cheque (TABLE_SERVICE) — nombre/notas/comensales/cliente.
     // null = sin cambio; string vacío borra (semántica tolerante del server).
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:0dc01bdd:D1: sin respuesta, rápido a la cola: mientras viaja, detiene lo de detrás
     @POST("mobile/venues/{venueId}/orders/{orderId}/details")
     suspend fun updateOrderDetails(
         @Path("venueId") venueId: String,

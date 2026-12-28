@@ -351,6 +351,43 @@ class ForbiddenInterceptorTest {
         assertEquals("al cancelar, la petición termina con su 403", 403, codigo)
     }
 
+    private fun conSello(ruta: String) = Request.Builder().url(server.url(ruta)).tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
+
+    /** hz:4df35876:D1 (Codex r1 #2): lo que se tocó en una mesa ya no se corta al salir; su teclado no se queda para quien entra después. */
+    @Test
+    fun `entra otra persona con el teclado del gerente abierto - se quita solo, y la peticion no se repite`() {
+        val coordinator = ManagerOverrideCoordinator(mockk(relaxed = true))
+        val sesion = java.util.concurrent.atomic.AtomicLong(1)
+        val cliente = OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(errorNotifier, coordinator) { it == sesion.get() }).build()
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(overridable403))
+        var codigo = 0
+        val hilo = kotlin.concurrent.thread { cliente.newCall(conSello("/comp")).execute().use { codigo = it.code } }
+        runBlocking { withTimeout(3_000) { coordinator.prompt.filterNotNull().first() } }
+
+        sesion.set(2)
+
+        hilo.join(3_000)
+        val seQuito = coordinator.prompt.value == null
+        coordinator.prompt.value?.let { coordinator.cancel(it.id) }
+        assertEquals("el teclado se quitó solo", true, seQuito)
+        assertEquals(403, codigo)
+        assertEquals(1, server.requestCount)
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    /** hz:4df35876:D1 (Codex r1 #5): «No tienes permiso» es de quien lo tocó, no de quien ya entró. */
+    @Test
+    fun `un no de permisos que llega con otra persona adentro no le abre el dialogo`() {
+        for ((sigue, dialogos) in listOf(true to 1, false to 0)) {
+            errorNotifier.clear()
+            val cliente = OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator(null)) { sigue }).build()
+            server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody(overridable403.replace(",\"overridable\":true", "")))
+            assertEquals(403, cliente.newCall(conSello("/comp")).execute().use { it.code })
+            assertEquals("sigue=$sigue", dialogos, if (errorNotifier.forbiddenError.value == null) 0 else 1)
+        }
+    }
+
     /**
      * 🔴 Regresión del review 2026-08-16 (el hallazgo más caro del lote).
      *
@@ -501,6 +538,29 @@ class ForbiddenInterceptorTest {
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
             errorNotifier.forbiddenError.value?.mensaje,
         )
+    }
+
+    /** hz:801a9cf9:D2 (Codex r12): el «no» era de la cajera que salió; el gerente que ya había entrado leía que a él le falta permiso. */
+    @Test
+    fun `si mientras viajaba entro otra persona, el no de la anterior no le sale, tampoco tras el PIN`() {
+        val sinPin = """{"error":"Forbidden","message":"Permission 'payments:refund' required","required":"payments:refund"}"""
+        val ventasApagadas = """{"message":"La sucursal no está habilitada para registrar ventas","code":"VENUE_SALES_DISABLED"}"""
+        for ((cuerpo, vueltas) in listOf(sinPin to 1, ventasApagadas to 1, overridable403 to 2)) for (sigue in listOf(false, true)) {
+            var miradas = 0
+            // Tras el PIN: seguía al pedirlo y al reenviar, y se fue mientras viajaba el reenvío.
+            val cliente = OkHttpClient.Builder()
+                .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator("tok_quemado")) { assertEquals(7L, it); sigue || ++miradas < 2 * vueltas - 1 })
+                .build()
+            val antes = server.requestCount
+            repeat(vueltas) { server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(cuerpo)) }
+            val pedido = Request.Builder().url(server.url("/refund")).tag(SelloDePeticion::class.java, SelloDePeticion(7)).build()
+            assertEquals("el «no» llega tal cual a quien lo pidió", 403, cliente.newCall(pedido).execute().use { it.code })
+            assertEquals("vueltas $vueltas", vueltas, server.requestCount - antes)
+            val aviso = errorNotifier.forbiddenError.value
+            assertEquals("vueltas $vueltas: sólo a quien sigue", sigue, aviso != null)
+            assertEquals("vueltas $vueltas: y con su dueño", 7L.takeIf { sigue }, aviso?.sesion)
+            errorNotifier.clear()
+        }
     }
 
     @Test

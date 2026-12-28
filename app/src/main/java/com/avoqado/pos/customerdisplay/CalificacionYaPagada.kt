@@ -23,6 +23,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 import okhttp3.Authenticator
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -43,10 +45,16 @@ data class Calificacion(
     val motivos: List<String> = emptyList(),
     val ligaDeGoogle: String? = null,
     val estrellas: Int = 0,
+    /** Las que agregó el dueño, hasta 2: van en esta misma pantalla (founder, 27-dic-2026, hz:736a17d8:D1). */
+    val extras: List<String> = emptyList(),
+    /** Lo que contestó de cada una de [extras], por su posición. */
+    val respuestas: Map<Int, Int> = emptyMap(),
+    /** Comprobante de las preguntas que leyó: regresa con las estrellas. */
+    val comprobante: String? = null,
     /** Ya salió: no se cambia. */
     val enviada: Boolean = false,
 ) {
-    val pideMotivo get() = estrellas in 1..3 && !enviada
+    val pideMotivo get() = estrellas in 1..3 && !enviada && extras.isEmpty()
     val aGoogle get() = ligaDeGoogle?.takeIf { estrellas == 5 }
 }
 
@@ -65,49 +73,63 @@ class CalificacionYaPagada internal constructor(
 
     private val _estado = MutableStateFlow<Calificacion?>(null)
     val estado: StateFlow<Calificacion?> = _estado.asStateFlow()
-    private var sinMotivo: Job? = null
+    private var espera: Job? = null
 
-    /** El cliente ve el «Gracias» de este ticket. Lo que el anterior dejó sin motivo sale ahora. */
+    /** El cliente ve el «Gracias» de este ticket. Lo que el anterior dejó a medias sale ahora. */
     fun preguntar(ticket: String) {
         if (_estado.value?.ticket == ticket) return
-        motivo(null)
+        espera?.cancel()
+        mandarCalificacion(null)
         _estado.value = Calificacion(ticket)
         alcance.launch {
-            val datos = intentar(2, "$ticket/review/status")?.let(::leer)?.takeIf { it.texto("canSubmit") == "true" } ?: return@launch
+            val datos = intentar(2, "$ticket/review/status?pantalla=cliente")?.let(::leer)?.takeIf { it.texto("canSubmit") == "true" } ?: return@launch
             _estado.update { actual ->
                 if (actual?.ticket != ticket) actual
                 else actual.copy(
                     sePregunta = true,
                     pregunta = datos.texto("question"),
-                    motivos = runCatching { datos["reasons"]!!.jsonArray.map { it.jsonPrimitive.content } }.getOrNull()
-                        ?.takeIf { it.isNotEmpty() } ?: MOTIVOS_DE_FABRICA,
+                    motivos = datos.textos("reasons").ifEmpty { MOTIVOS_DE_FABRICA },
+                    extras = datos.textos("extraQuestions"),
+                    comprobante = datos.texto("asked"),
                     ligaDeGoogle = datos.texto("googleReviewUrl"),
                 )
             }
         }
     }
 
-    /** Con 4 y 5 sale en el acto; con 1 a 3 espera el motivo, a lo más [ESPERA_DEL_MOTIVO_MS]. Mientras no sale, se puede corregir. */
-    fun calificar(estrellas: Int) {
-        val actual = _estado.value?.takeIf { it.sePregunta && !it.enviada } ?: return
-        sinMotivo?.cancel()
-        _estado.value = actual.copy(estrellas = estrellas)
-        if (estrellas > 3) mandarCalificacion(null) else sinMotivo = alcance.launch { delay(ESPERA_DEL_MOTIVO_MS); mandarCalificacion(null) }
+    /**
+     * Con 4 y 5 sale en el acto; con 1 a 3 espera el motivo. Con más preguntas sale al contestarlas todas. Lo que falte se espera a lo más
+     * [ESPERA_MS] desde el último toque, y mientras no sale se puede corregir.
+     */
+    fun calificar(estrellas: Int) = tocar { it.copy(estrellas = estrellas) }
+
+    /** Las estrellas de una de las preguntas del dueño ([Calificacion.extras]). */
+    fun responder(cual: Int, estrellas: Int) = tocar { it.copy(respuestas = it.respuestas + (cual to estrellas)) }
+
+    private fun tocar(cambio: (Calificacion) -> Calificacion) {
+        val c = cambio(_estado.value?.takeIf { it.sePregunta && !it.enviada } ?: return)
+        espera?.cancel()
+        _estado.value = c
+        if (c.estrellas > 0 && !c.pideMotivo && c.respuestas.size == c.extras.size) mandarCalificacion(null)
+        else espera = alcance.launch { delay(ESPERA_MS); mandarCalificacion(null) }
     }
 
     fun motivo(motivo: String?) {
         if (_estado.value?.pideMotivo != true) return
-        sinMotivo?.cancel()
+        espera?.cancel()
         mandarCalificacion(motivo)
     }
 
+    /** Sin la principal no hay calificación que mandar: de ella sale el promedio del negocio. */
     private fun mandarCalificacion(motivo: String?) {
-        val c = _estado.value ?: return
+        val c = _estado.value?.takeIf { it.estrellas > 0 && !it.enviada } ?: return
         _estado.value = c.copy(enviada = true)
         val nota = buildJsonObject {
             put("overallRating", c.estrellas)
             motivo?.let { put("comment", it) }
             put("fromDevice", true)
+            c.comprobante?.let { put("asked", it) }
+            if (c.extras.isNotEmpty()) putJsonArray("answers") { c.extras.indices.forEach { add(c.respuestas[it]) } }
         }
         alcance.launch { intentar(3, "${c.ticket}/review", nota.toString()) }
     }
@@ -133,8 +155,11 @@ class CalificacionYaPagada internal constructor(
     private fun JsonObject.texto(campo: String): String? =
         runCatching { this[campo]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
 
+    private fun JsonObject.textos(campo: String): List<String> =
+        runCatching { this[campo]!!.jsonArray.map { it.jsonPrimitive.content } }.getOrDefault(emptyList())
+
     private companion object {
-        const val ESPERA_DEL_MOTIVO_MS = 20_000L
+        const val ESPERA_MS = 20_000L
         val MOTIVOS_DE_FABRICA = listOf("Tiempo de espera", "Atención", "Otro")
     }
 }

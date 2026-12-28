@@ -153,13 +153,15 @@ class CajaConMuchosMovimientosTest {
     }
 
     @Test
-    fun `sin permiso siguen sin verse el esperado ni las ventas`() {
+    fun `sin permiso siguen sin verse el esperado ni el importe de las ventas`() {
         conCaja(*ventas(300), movimiento(301, "PAY_IN", 1_100))
         rule.caja(pantalla(puedeVer = false))
         esperar("+\$11.00")
         assertEquals(0, cuantos("Efectivo esperado"))
-        assertEquals(0, cuantos("Venta en efectivo"))
-        rule.onNodeWithText("Las ventas en efectivo se revelan al cerrar la caja.").assertIsDisplayed()
+        assertTrue("la venta sí sale (hz:99e19f75:D28)", cuantos("Venta en efectivo") > 0)
+        assertEquals("cada una sin su importe", cuantos("Venta en efectivo"), cuantos(CierreDelDiaPorCaja.SE_REVELA))
+        assertEquals(0, cuantos("+\$1.00"))
+        rule.onNodeWithText("Las ventas en efectivo salen sin importe. El total se revela al cerrar la caja.").assertIsDisplayed()
     }
 
     // MARK: - Mientras no se sabe el esperado, no se dice $0.00

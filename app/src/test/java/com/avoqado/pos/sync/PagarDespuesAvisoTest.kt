@@ -333,7 +333,7 @@ class PagarDespuesAvisoTest {
                 venta = SavedCart(id = "copia-1", name = "Ana", items = emptyList(), venueId = "venue-A"))))
             coEvery { f.orders.enviarPagarDespues(any(), any()) } returns
                 OrderRepository.RespuestaCruda(403, "application/json", null, correlationId = "cid", body = """{"message":"No tienes permiso"}""")
-            coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any()) } returns
+            coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any(), any()) } returns
                 OrderRepository.RespuestaCruda(200, "application/json", null, """{"released":false,"order":{"id":"ord-1","total":100}}""")
             f.copies.discoSano = false
             val vm = f.quarantine()
@@ -356,7 +356,7 @@ class PagarDespuesAvisoTest {
                 venta = SavedCart(id = "venta-ana", name = "Ana", items = emptyList(), venueId = "venue-A"))))
             coEvery { f.orders.enviarPagarDespues(any(), any()) } returns
                 OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Products not found: p1"}""")
-            coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any()) } returns
+            coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any(), any()) } returns
                 OrderRepository.RespuestaCruda(200, "application/json", null, """{"success":true,"released":true}""")
             val vm = f.quarantine()
 

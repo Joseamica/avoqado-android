@@ -182,6 +182,7 @@ class BuscarClienteEnTodoElNegocioTest {
         pintar { ClassSessionDetailScreen({}, {}, onChargeSeeded = null, viewModel = vm) }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         compose.onNodeWithText("Agregar asistente").tocar()
+        dejarLeer() // la hoja sale cuando dejan de tocar (hz:01434b10:D2)
     }
 
     private fun abrirClienteDeLaCita(): CreateReservationViewModel {
@@ -231,6 +232,28 @@ class BuscarClienteEnTodoElNegocioTest {
         compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
         assertEquals(listOf("c55"), inscritos.map { it.customerId })
         assertEquals("a quien se encontró buscando también se le usa su paquete (D3)", true, inscritos.single().usePackage)
+    }
+
+    /** hz:b0318b41:D7: sin respuesta decía «No hay clientes registrados», y RECEPCIÓN daba de alta otra vez a quien ya estaba. */
+    @Test
+    fun `cita - si los clientes no cargaron lo dice, y Reintentar los trae`() {
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
+        abrirClienteDeLaCita()
+        compose.onNodeWithText("No pudimos cargar los clientes.").assertExists()
+        compose.onNodeWithText("No hay clientes registrados").assertDoesNotExist()
+
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.success(primeros)
+        compose.onNodeWithText("Reintentar").tocar()
+        compose.onNodeWithText("No pudimos cargar los clientes.").assertDoesNotExist()
+        compose.onNodeWithText("Nombre1").assertExists()
+    }
+
+    @Test
+    fun `cita - un negocio sin clientes si dice que no hay`() {
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.success(emptyList())
+        abrirClienteDeLaCita()
+        compose.onNodeWithText("No hay clientes registrados").assertExists()
+        compose.onNodeWithText("Reintentar").assertDoesNotExist()
     }
 
     @Test
@@ -489,5 +512,43 @@ class BuscarClienteEnTodoElNegocioTest {
         pasar(1)
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
         noSeVe("Sin resultados para \"Zulema\"")
+    }
+
+    /** hz:b0318b41:D7: la lista que llega tarde repite la búsqueda. Si ésa falla, quien ya se encontró sigue: el repositorio la guarda. */
+    @Test
+    fun `cita - la lista que llega tarde con Reintentar no borra lo que ya se encontro`() {
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
+        abrirClienteDeLaCita()
+        val tarde = CompletableDeferred<Result<List<Customer>>>()
+        coEvery { clientes.fetchCustomers(any(), any()) } coAnswers { tarde.await() }
+        compose.onNodeWithText("Reintentar").tocar()
+        escribir("Zulema")
+        pasar(300)
+        guardados += zulema
+        contestar(0, encontro(zulema))
+        tarde.complete(Result.success(primeros))
+        pasar(1) // la lista llega y repite la búsqueda, que espera sus 300 ms
+        pasar(300)
+        contestar(1, Result.failure(UnknownHostException()))
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
+    }
+
+    /** Codex r2 #1: el orden contrario. Si la búsqueda falló sin nadie guardado, la lista que llega después sí la completa. */
+    @Test
+    fun `cita - si la busqueda fallo, la lista que llega tarde ensena a quien se buscaba`() {
+        guardados.clear()
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
+        abrirClienteDeLaCita()
+        val tarde = CompletableDeferred<Result<List<Customer>>>()
+        coEvery { clientes.fetchCustomers(any(), any()) } coAnswers { tarde.await() }
+        compose.onNodeWithText("Reintentar").tocar()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, Result.failure(UnknownHostException()))
+        seVe("Sin resultados para \"Zulema\"")
+        guardados += zulema
+        tarde.complete(Result.success(listOf(zulema)))
+        pasar(300)
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
     }
 }

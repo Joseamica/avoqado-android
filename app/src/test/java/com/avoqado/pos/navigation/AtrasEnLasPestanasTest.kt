@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -57,6 +58,7 @@ class AtrasEnLasPestanasTest {
                     if (ventanaAbierta) BackHandler { ventanaAbierta = false }
                 }
                 composable("detalle") { Text("Detalle") }
+                composable("table-order") { Text("Mesa 5") }
             }
         }
         rule.waitForIdle()
@@ -70,6 +72,23 @@ class AtrasEnLasPestanasTest {
         ir("cobrar")
         rule.runOnIdle { carrito.piezas = 3 }
         rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    // hz:dcc82294:D6: «Mover» con el SERVIDOR lento; el mesero se va a otra pestaña o ya salió, y entonces contesta.
+    @Test
+    fun `lo que termina en una mesa que ya no se ve no quita la pantalla donde esta el mesero`() {
+        montar()
+        rule.runOnUiThread { nav.navigate("table-order") }
+        ir("cobrar")
+        rule.runOnUiThread { nav.cerrarLaMesa() }
+        assertEquals("cobrar", ruta())
+
+        ir("mesas") // la mesa sigue abierta en su pestaña, y ahí sí se cierra
+        assertEquals("table-order", ruta())
+        rule.runOnUiThread { nav.cerrarLaMesa() }
+        assertEquals("mesas", ruta())
+        rule.runOnUiThread { nav.navigate("detalle"); nav.cerrarLaMesa() }
+        assertEquals("detalle", ruta())
     }
 
     @Test
@@ -240,5 +259,49 @@ class AtrasEnLasPestanasTest {
         val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
         assertFalse("usa pestana(MainTab.X): con composable a secas, «atrás» borra lo capturado", "composable(MainTab." in fuente)
         assertTrue("pestana(MainTab.CHECKOUT" in fuente)
+    }
+
+    /** hz:0e9fdf20:D4: en la CPAD, picando «Cancelar» en la ficha se encimaban cuatro hojas, y a veces la caja quedaba en blanco y sin contestar. */
+    private lateinit var ficha: NavBackStackEntry
+    private lateinit var hoja: NavBackStackEntry
+    private fun enLaFicha() {
+        rule.setContent {
+            nav = rememberNavController()
+            NavHostDelPos(navController = nav, startDestination = "calendario", modifier = Modifier) {
+                composable("calendario") { Text("Calendario") }
+                composable("ficha") { ficha = it; Text("Ficha") }
+                composable("cancelar") { hoja = it; Text("Cancelar reserva") }
+                composable("reagendar") { Text("Reagendar") }
+            }
+        }
+        enPantalla { nav.navigate("ficha") }
+    }
+    private fun enPantalla(toques: () -> Unit) = rule.runOnUiThread(toques).also { rule.waitForIdle() }
+
+    @Test
+    fun `picar dos botones de la ficha antes de que salga la hoja abre una sola`() {
+        enLaFicha()
+        enPantalla { listOf("cancelar", "cancelar", "reagendar", "cancelar").forEach { nav.abreDesde(ficha, it) } }
+        assertEquals("cancelar", ruta())
+        enPantalla { nav.popBackStack() }
+        assertEquals("ficha", ruta())
+    }
+
+    @Test
+    fun `cerrar dos veces la hoja o la ficha no se lleva lo de abajo`() {
+        enLaFicha()
+        enPantalla { nav.abreDesde(ficha, "cancelar") }
+        enPantalla { repeat(3) { nav.cierraDesde(hoja) } }
+        assertEquals("ficha", ruta())
+        enPantalla { repeat(3) { nav.cierraDesde(ficha) } }
+        assertEquals("calendario", ruta())
+    }
+
+    @Test
+    fun `la ficha de la cita y sus hojas abren y cierran con ese cuidado, en la tableta y en el telefono`() {
+        val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertEquals("editar, reagendar y cancelar", 6, Regex("""abreDesde\(backStackEntry, "reservations/""").findAll(fuente).count())
+        assertEquals("la ficha no abre una ventana si ya se abrió una hoja", 2, Regex("""estaEncima = \{ navController.estaEncima\(backStackEntry\) }""").findAll(fuente).count())
+        assertEquals("la ficha y sus tres hojas", 8, Regex("""cierraDesde\((backStackEntry|formulario|hoja)\)""").findAll(fuente).count())
     }
 }

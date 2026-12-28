@@ -63,10 +63,11 @@ internal fun digitosDeTelefonoBuscado(texto: String): String? {
 
 /**
  * Minúsculas y sin acentos («Muñoz» → «munoz»), como `unaccent` + `ILIKE` en el servidor. Sin expresión regular: con ella, cada letra
- * de «Buscar» entre 5,000 productos tardaba 92 ms en una tableta y así 33 (medido el 25-dic, hz:f240839f:D7).
+ * de «Buscar» entre 5,000 productos tardaba 92 ms en una tableta y así 33 (medido el 25-dic, hz:f240839f:D7). La «µ» del teclado y la
+ * griega son dos letras: se igualan a mano, porque NFKD también vuelve «½ kg» «1⁄2 kg» y «2 kg» lo encontraba (Codex r2 #2).
  */
 internal fun sinAcentos(texto: String): String =
-    Normalizer.normalize(texto.lowercase(), Normalizer.Form.NFD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+    Normalizer.normalize(texto.lowercase().replace('\u00B5', '\u03BC'), Normalizer.Form.NFD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
 
 /**
  * «{n} de {total}: escribe más para afinar» (auditoría A #10 y B3). La tablet pide 50; el servidor dice cuántos cumplen

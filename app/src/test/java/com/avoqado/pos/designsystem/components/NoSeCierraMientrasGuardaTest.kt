@@ -24,6 +24,7 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.InventoryRepository
@@ -253,8 +254,8 @@ class NoSeCierraMientrasGuardaTest {
     private val cita = MutableStateFlow(ReservationDetailUiState())
 
     private fun cancelacion() {
-        val vm = mockk<ReservationDetailViewModel>(relaxed = true) { every { state } returns cita }
-        pintar { CancelReservationSheet(onDismiss = { abierta = false }, viewModel = vm) }
+        val vm = mockk<ReservationDetailViewModel>(relaxed = true) { every { state } returns cita; every { cosa } returns "cita" }
+        pintar { CancelReservationSheet(onDismiss = { abierta = false }, formatter = VenueDateTimeFormatter(mockk(relaxed = true)), viewModel = vm) }
     }
 
     private fun cancelando() {
@@ -265,7 +266,7 @@ class NoSeCierraMientrasGuardaTest {
     @Test fun `cancelar reserva no se cierra mientras guarda`() {
         cancelacion()
         cancelando()
-        noSeCierra("Cancelar reserva")
+        noSeCierra("Cancelar cita")
     }
 
     @Test

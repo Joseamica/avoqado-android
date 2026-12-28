@@ -1175,6 +1175,9 @@ internal fun colaTrasAdoptarLaCaja(
     }
 }
 
+/** Milisegundos que sólo avanzan: para medir esperas, nunca una hora del día. */
+internal fun ahoraMs(): Long = System.nanoTime() / 1_000_000
+
 /**
  * El aviso durable de que una apertura terminó ADOPTANDO la caja de alguien más (I1).
  *
@@ -1706,13 +1709,27 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    private fun claveDelSync(): String = "$venueId|" + if (enNinguna()) CAJA_NINGUNA else (cajaActual() ?: CAJA_PRINCIPAL)
+    private fun claveDelSync(caja: String? = cajaActual(), ninguna: Boolean = enNinguna(), sucursal: String = venueId): String =
+        "$sucursal|" + if (ninguna) CAJA_NINGUNA else (caja ?: CAJA_PRINCIPAL)
 
     private val candadoDelSync = Mutex()
 
     /** La clave (sucursal|caja) y el resultado del último vuelo de [syncFromApi]. */
     @Volatile
     private var ultimoVuelo: Pair<String, Boolean>? = null
+
+    /**
+     * hz:ddb06eb6:D3: la última vez que el SERVIDOR contestó por la caja abierta: a qué hora SALIÓ la pregunta ([ahoraMs]) y de qué
+     * sucursal y caja era ([clave]). Es de todo el aparato: cada pantalla que espera decide si es de su visita. Se anota antes de pedir
+     * el historial, y con la caja ya guardada.
+     */
+    data class RespuestaDeLaCaja(val clave: String, val preguntadaA: Long)
+
+    /** Una respuesta de otra sucursal, o de la caja que este aparato tenía antes, no dice nada de la de ahora. */
+    fun esDeEstaCaja(respuesta: RespuestaDeLaCaja): Boolean = respuesta.clave == claveDelSync()
+
+    private val _respuestaDeLaCaja = MutableStateFlow<RespuestaDeLaCaja?>(null)
+    val respuestaDeLaCaja: StateFlow<RespuestaDeLaCaja?> = _respuestaDeLaCaja.asStateFlow()
 
     private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
         return try {
@@ -1727,8 +1744,11 @@ class CashDrawerRepository @Inject constructor(
             // «ninguna» de esa caja nunca cierra la sesión de otra.
             val sucursal = venueId
             val candidatas = cajasQuePudoCerrarOtroAparato(cajaPedida)
+            val preguntadaA = ahoraMs()
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
+            // La clave, de lo que se preguntó: el sondeo pudo cambiar la caja del aparato mientras tanto.
+            _respuestaDeLaCaja.value = RespuestaDeLaCaja(claveDelSync(cajaPedida, sinCaja, sucursal), preguntadaA)
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
@@ -2250,10 +2270,12 @@ class CashDrawerRepository @Inject constructor(
             // 🔴 Codex POS r4 #1: una certeza de llave nunca se degrada. Si la fila (la mía adoptada o la de una lectura anterior) ya sabía
             // de qué cobro es, y esta lectura viene SIN el campo (al SERVIDOR le falló la consulta de llaves), se conserva lo sabido; sólo
             // un campo presente (con llave o `null`) la cambia.
-            val anterior = if (event.paymentKeyKnown) null else dao.getEvent(event.id)?.takeIf { it.paymentKeyKnown }
-            dao.insertEvent(
-                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true) } ?: event,
-            )
+            // hz:ddb06eb6:D2 (Codex r1 #3): igual con la hora, por su propio campo: un SERVIDOR anterior manda la llave y no la hora. Un `null`
+            // sí manda: el SERVIDOR conoce el cobro y descartó la hora del aparato (o no la tiene), así que sale la de llegada.
+            val anterior = dao.getEvent(event.id)
+            val conSuLlave = if (event.paymentKeyKnown || anterior?.paymentKeyKnown != true) event
+            else event.copy(paymentIdempotencyKey = anterior.paymentIdempotencyKey, paymentKeyKnown = true)
+            dao.insertEvent(if (obj.containsKey("horaDelCobro")) conSuLlave else conSuLlave.copy(horaDelCobro = anterior?.horaDelCobro))
             event.id
         }
 
@@ -3471,6 +3493,17 @@ class CashDrawerRepository @Inject constructor(
             staffName = capturedStaffName,
             orderId = orderId,
             createdAt = System.currentTimeMillis(),
+            // hz:ddb06eb6:D2: la hora que viaja con este cobro, para que no cambie al subir. Es un adorno: si no se puede leer, la venta entra igual.
+            horaDelCobro = llaveDelCobro?.takeIf { it.isNotBlank() }?.let { llave ->
+                try {
+                    pendingCashSales.horaDeLaCola(capturedVenueId, llave)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo leer la hora del cobro $llave: ${e.message}")
+                    null
+                }
+            },
             roundingCents = roundingCents,
             // Codex POS r3 #2: la venta de un cobro lleva su llave en la fila (sin llave, como antes: no se sabe).
             paymentIdempotencyKey = llaveDelCobro?.takeIf { it.isNotBlank() },
@@ -5317,6 +5350,7 @@ class CashDrawerRepository @Inject constructor(
             // DASHBOARD) = el SERVIDOR sabe de quién es; ausente (servidor viejo, pago que no pudo leer) = no se sabe: se parea por importe.
             paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             paymentKeyKnown = obj.containsKey(CAMPO_LLAVE_DEL_COBRO),
+            horaDelCobro = parseTimestampOrNull(obj["horaDelCobro"]?.jsonPrimitive?.contentOrNull),
         )
     }
 

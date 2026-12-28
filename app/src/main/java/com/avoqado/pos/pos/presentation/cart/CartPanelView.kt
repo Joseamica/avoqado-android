@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -86,11 +88,35 @@ import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 import com.avoqado.pos.tables.presentation.FULFILLMENT_OPTIONS
-import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
+import com.avoqado.pos.tables.presentation.PastillaDeTipo
 
 /** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
 internal fun motivoSinDividir(s: CartState): String? =
     if (s.comboQueAplica) com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO else null
+
+/** hz:0dc01bdd:D3: el tipo de pedido de la venta, a la vista como botón, con su menú. */
+@Composable
+internal fun SelectorDeTipo(orderType: String, onOrderTypeChange: (String) -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Box {
+        PastillaDeTipo(orderType) { abierto = true }
+        if (abierto) BarreraDeAtajos()   // menú abierto: F12 espera
+        AvoqadoDropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }) {
+            FULFILLMENT_OPTIONS.forEach { (codigo, texto) ->
+                DropdownMenuItem(text = { Text(texto) }, onClick = { abierto = false; onOrderTypeChange(codigo) })
+            }
+        }
+    }
+}
+
+/**
+ * hz:0dc01bdd:D3: el tipo ANTES del primer producto («para llevar» es lo primero que dice el cliente). En el carrito vacío, y en la pantalla de
+ * Cobrar del teléfono. Ahí se queda también con productos: al quitarse, la lista brincaba y el segundo toque caía en otro producto (N86, 26-dic).
+ */
+@Composable
+internal fun TipoDeLaVenta(orderType: String, seOfrece: Boolean, modifier: Modifier = Modifier, onOrderTypeChange: (String) -> Unit) {
+    if (seOfrece) Box(modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) { SelectorDeTipo(orderType, onOrderTypeChange) }
+}
 
 @Composable
 fun CartPanelView(
@@ -163,8 +189,10 @@ fun CartPanelView(
     anticiposDelCliente: @Composable () -> Unit,
     /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
     premioPorVer: PremioPorVer?,
-    /** Cumplimiento de la venta (header de la sección, antes fija). */
+    /** El tipo de pedido de la venta (header de la sección, antes fija). */
     onOrderTypeChange: (String) -> Unit = {},
+    /** hz:0dc01bdd:D3: el tipo se elige también antes del primer producto (giros de comida). SIN default, por la misma lección que [onSplitPayment]. */
+    conTipoSinProductos: Boolean,
     // Referral capture (Plan 5B) — optional, the cart still works without it.
     referralCode: String = "",
     referralUiState: ReferralCaptureUiState = ReferralCaptureUiState.Idle,
@@ -227,6 +255,7 @@ fun CartPanelView(
 
             // Cart Content
             if (cartState.isEmpty) {
+                TipoDeLaVenta(cartState.orderType, conTipoSinProductos, Modifier.padding(vertical = AvoqadoTheme.spacing.sm), onOrderTypeChange)
                 // Empty state with cart icon (matching iOS)
                 Column(
                     modifier = Modifier
@@ -273,54 +302,13 @@ fun CartPanelView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(
-                                    horizontal = sectionInnerPadding,
-                                    vertical = sectionInnerPadding,
-                                ),
+                                // La pastilla ya mide lo que un dedo (48 dp): sin aire de más, el encabezado no le quita lugar a los productos.
+                                .padding(horizontal = sectionInnerPadding, vertical = AvoqadoTheme.spacing.xs),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Cumplimiento (Square): el título de la sección ES el
-                            // selector — tap para cambiar En el local/Llevar/Entrega/Recoger.
-                            var showFulfillmentMenu by remember { mutableStateOf(false) }
-                            val fulfillmentLabel = etiquetaDelTipoDeOrden(mesa = null, cartState.orderType)
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { showFulfillmentMenu = true },
-                                ) {
-                                    Text(
-                                        text = fulfillmentLabel,
-                                        style = if (useDenseTabletLayout) {
-                                            MaterialTheme.typography.bodyMedium
-                                        } else {
-                                            MaterialTheme.typography.titleSmall
-                                        },
-                                        fontWeight = if (useDenseTabletLayout) FontWeight.Medium else FontWeight.SemiBold,
-                                    )
-                                    Icon(
-                                        Icons.Filled.ArrowDropDown,
-                                        contentDescription = "Cambiar forma de entrega",
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (showFulfillmentMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                AvoqadoDropdownMenu(
-                                    expanded = showFulfillmentMenu,
-                                    onDismissRequest = { showFulfillmentMenu = false },
-                                ) {
-                                    FULFILLMENT_OPTIONS.forEach { (code, label) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            onClick = {
-                                                showFulfillmentMenu = false
-                                                onOrderTypeChange(code)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
+                            // Square: el título de la sección ES el selector del tipo de pedido.
+                            SelectorDeTipo(cartState.orderType, onOrderTypeChange)
                             Box {
                                 Icon(
                                     Icons.Filled.MoreHoriz,
@@ -498,14 +486,13 @@ fun CartPanelView(
                         .padding(vertical = AvoqadoTheme.spacing.xl),
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
                 ) {
-                    // "Guardar carrito" button (outlined)
+                    // "Guardar carrito" button (outlined). En 360 dp, a la mitad, «Cobrar $800.00» se partía: ahí toma lo que sobra, como en Mesas (hz:0dc01bdd:D13).
                     OutlinedButton(
                         onClick = onSaveCart,
                         enabled = cartState.items.none { it.locked },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(AvoqadoTheme.dimensions.buttonLarge),
+                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
                         shape = RoundedCornerShape(50),
+                        contentPadding = if (useDenseTabletLayout) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     ) {
                         Text(
                             text = "Guardar carrito",
@@ -524,6 +511,7 @@ fun CartPanelView(
                         modifier = Modifier.weight(1f),
                         enabled = primaryActionEnabled,
                         tecla = teclaCobrar,
+                        horizontalPadding = if (useDenseTabletLayout) AvoqadoTheme.adaptive.primaryButtonHorizontalPadding else AvoqadoTheme.spacing.md,
                     )
                 }
             }

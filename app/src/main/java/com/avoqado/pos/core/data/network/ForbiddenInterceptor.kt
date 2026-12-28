@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import javax.inject.Inject
@@ -35,7 +36,12 @@ private data class ForbiddenResponse(
 )
 
 /** hz:ddfcd1d0:D5: casi siempre es falta de permiso, pero no todo «no» lo es (las ventas apagadas tampoco). */
-data class AvisoDeRechazo(val titulo: String, val mensaje: String)
+data class AvisoDeRechazo(
+    val titulo: String,
+    val mensaje: String,
+    /** Con qué sesión salió la petición: puede esperar a que haya pantalla, y para entonces ya entró otra persona (hz:801a9cf9:D2, Codex r13). */
+    val sesion: Long? = null,
+)
 
 @Singleton
 class ErrorNotifier @Inject constructor() {
@@ -43,8 +49,8 @@ class ErrorNotifier @Inject constructor() {
     val forbiddenError: StateFlow<AvisoDeRechazo?> = _forbiddenError.asStateFlow()
 
     /** Título y texto viajan JUNTOS (Codex r16): dos rechazos casi a la vez no pueden cruzar el título de uno con el texto del otro. */
-    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO) {
-        _forbiddenError.value = AvisoDeRechazo(titulo, message)
+    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO, sesion: Long? = null) {
+        _forbiddenError.value = AvisoDeRechazo(titulo, message, sesion)
     }
 
     companion object {
@@ -54,8 +60,9 @@ class ErrorNotifier @Inject constructor() {
             "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
     }
 
-    fun clear() {
-        _forbiddenError.value = null
+    /** Sólo borra [leido]: si mientras se leía llegó otro, ése se queda. */
+    fun clear(leido: AvisoDeRechazo? = _forbiddenError.value) {
+        _forbiddenError.compareAndSet(leido, null)
     }
 }
 
@@ -199,7 +206,7 @@ class ForbiddenInterceptor(
         // Decía «No tienes permiso» y mandaba al gerente a revisar el puesto.
         if (RespuestaProhibida.esVentasApagadas(body)) {
             Log.w("🔒 RBAC", "403 de ventas apagadas en ${request.url.encodedPath} — no es falta de permiso")
-            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
+            avisar(request, ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
             return response
         }
 
@@ -238,8 +245,9 @@ class ForbiddenInterceptor(
             // puede tardar lo que tarde el gerente).
             val sello = request.sello
             if (sello != null && !sigueLaSesion(sello)) return response
-            // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token.
-            val vivo = { !chain.call().isCanceled() }
+            // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token. Ni si ya entró otra
+            // persona: su teclado se quita solo (hz:4df35876:D1).
+            val vivo = { !chain.call().isCanceled() && (sello == null || sigueLaSesion(sello)) }
             val contexto = request.tag(ContextoDelGerente::class.java)?.texto
             val token = if (contexto != null && sello != null) {
                 runBlocking { overrideCoordinator.autorizarApertura(parsed.required, contexto, sello, vivo) }
@@ -282,6 +290,9 @@ class ForbiddenInterceptor(
             return response
         }
 
+        // hz:4df35876:D1: contestó cuando ya entró otra persona. El «no tienes permiso» no es de ella.
+        if (request.sello.let { it != null && !sigueLaSesion(it) }) return response
+
         // El server manda el detalle técnico ("Permission 'x' required"), útil
         // para logs; a la persona se le enseña algo que pueda accionar.
         //
@@ -295,9 +306,17 @@ class ForbiddenInterceptor(
             "403 Forbidden en ${request.url.encodedPath} — falta '${parsed.required ?: "?"}' " +
                 "(rol ${parsed.userRole ?: "?"}); en pantalla: $message",
         )
-        errorNotifier.notify(message)
+        avisar(request, message)
 
         return response
+    }
+
+    /**
+     * hz:801a9cf9:D2 (Codex r12 y r15): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta
+     * permiso, y además tapaba el aviso que sí era de él.
+     */
+    private fun avisar(request: Request, mensaje: String, titulo: String = ErrorNotifier.TITULO_SIN_PERMISO) {
+        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(mensaje, titulo, request.sello)
     }
 }
 

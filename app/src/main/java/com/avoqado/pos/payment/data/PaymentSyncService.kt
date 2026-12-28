@@ -186,6 +186,13 @@ class PaymentSyncService @Inject constructor(
         }
 
         /**
+         * La hora con la que viaja un cobro de la cola: la de la PRIMERA captura (Q15); fila heredada sin ella, su `createdAt`. Un «Reintentar»
+         * reescribe `createdAt`, no la captura. El cajón del aparato enseña esta misma (hz:ddb06eb6:D2).
+         */
+        internal fun horaQueViaja(fila: PendingPaymentEntity): Long =
+            ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, fila.venueId, fila.id)?.primeraCapturaEn ?: fila.createdAt
+
+        /**
          * El cuerpo EXACTO que la cola reproduce contra el server.
          *
          * Vive aquí —y no dentro de `syncPayment`— para que un test pruebe el camino
@@ -205,9 +212,8 @@ class PaymentSyncService @Inject constructor(
              */
             cajaParaElServidor: String? = null,
         ): String = buildJsonObject {
-            // La hora de la PRIMERA captura (Q15); fila heredada sin ella: el `createdAt`. Un «Reintentar» reescribe `createdAt`, no la captura.
             val captura = ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id)
-            val horaDeLaVenta = captura?.primeraCapturaEn ?: payment.createdAt
+            val horaDeLaVenta = horaQueViaja(payment)
             put("venueId", venueId)
             put("amount", payment.amountCents)
             put("tip", payment.tipCents)

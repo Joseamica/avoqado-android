@@ -8,6 +8,12 @@ enum class ReservationAction {
 
     /** hz:0e9fdf20:D1: sólo desde «¿Qué pasó en la caja?»; nunca en la barra de botones (por eso no están en la tabla de abajo). */
     DEPOSIT_SETTLED, DEPOSIT_REFUND,
+
+    /** hz:0e9fdf20:D4: «El negocio se los queda». */
+    DEPOSIT_KEEP,
+
+    /** hz:0e9fdf20:D23: «Pedir anticipo», «Volver a mandar» y «Quitar anticipo», desde su sección de la ficha. */
+    DEPOSIT_REQUEST, DEPOSIT_SEND, DEPOSIT_REMOVE,
 }
 
 object ReservationStateMachine {
@@ -21,7 +27,7 @@ object ReservationStateMachine {
         // Como el SERVIDOR (Codex A2 #4): una vez que llegó, sólo se completa; un botón de cancelar ahí sólo daba un rechazo.
         ReservationAction.CANCEL to setOf(PENDING, CONFIRMED),
         ReservationAction.RESCHEDULE to setOf(PENDING, CONFIRMED),
-        ReservationAction.UPDATE to setOf(PENDING, CONFIRMED, CHECKED_IN),  // can edit before completion
+        ReservationAction.UPDATE to setOf(PENDING, CONFIRMED),  // igual: con «Llegó», «Guardar» siempre se rechazaba (hz:b0318b41:D6)
     )
 
     fun canExecute(current: ReservationStatus, action: ReservationAction): Boolean =

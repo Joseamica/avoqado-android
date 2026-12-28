@@ -49,8 +49,8 @@ class FuenteDelCandadoTest {
         assertTrue("El resultado de la tarjeta de regalo espera",
             navegacion.contains("if (avisosEsperan) return@LaunchedEffect"))
         assertTrue("El cobro recuperado espera", navegacion.contains("otraPantallaAbierta = avisosEsperan ||"))
-        val aviso403 = Regex("""forbiddenDialog\?\.takeIf\s*\{\s*!tapada\s*}""")
-        assertTrue("El aviso global de 403 espera a que se destape", aviso403.containsMatchIn(navegacion))
+        // Que espere a que se destape lo prueba `VentanaDeRechazoTest`; aquí, que la raíz le diga cuándo está tapada.
+        assertTrue("El aviso global de 403 sabe si está tapada", Regex("""VentanaDeRechazo\(.*, sesionActual, tapada\)""").containsMatchIn(navegacion))
     }
 
     /** hz:a5bfc2b4:D1: la franja del POS queda debajo del candado. Sólo lo de la sucursal de ahora, igual que ella. */

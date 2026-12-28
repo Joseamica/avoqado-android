@@ -5,10 +5,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
 import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import io.mockk.every
 import io.mockk.mockk
@@ -62,7 +64,12 @@ class AnticipoEnLaFichaPantallaTest {
     @Test fun `el anticipo del personal se llama Anticipo y dice en que va`() {
         val enLaCaja = "2026-04-29T18:00:00.000Z"
         pintar()
-        dice(anticipo.copy(depositStatus = DepositStatus.PENDING), "Anticipo", "Pendiente")
+        dice(anticipo.copy(depositStatus = DepositStatus.PENDING, status = ReservationStatus.CONFIRMED), "Anticipo", "Falta que lo pague")
+        dice(anticipo.copy(depositStatus = DepositStatus.PENDING, status = ReservationStatus.CHECKED_IN), "Anticipo", "Pendiente")
+        dice(
+            anticipo.copy(depositStatus = DepositStatus.PENDING, status = ReservationStatus.CONFIRMED, depositPayable = AnticipoPorPagar(false, "ABOVE_TOTAL")),
+            "Anticipo", "No se puede pagar: es más de lo que cobra la reserva. Quítalo y pide otro",
+        )
         dice(anticipo, "Anticipo", "Pagado")
         dice(anticipo.copy(depositSettledAt = enLaCaja), "Anticipo", "Ya se descontó en la caja")
         dice(anticipo.copy(refundStatus = "PENDING"), "Anticipo", "Devolución en proceso")
@@ -79,11 +86,11 @@ class AnticipoEnLaFichaPantallaTest {
         dice(cobradoTodo.copy(refundStatus = "UN_VALOR_NUEVO"), "Anticipo", "Pagado")
     }
 
-    @Test fun `el anticipo lleva centavos como lo demas de la caja, y el deposito en linea su monto como hoy`() {
+    @Test fun `el anticipo lleva centavos como lo demas de la caja, y el deposito en linea tambien`() {
         pintar()
         dice(anticipo.copy(depositAmount = "1300"), "Anticipo", "\$1,300.00")
         dice(anticipo.copy(depositAmount = "N/A"), "Anticipo", "N/A")
-        dice(deposito.copy(depositAmount = "300"), "Depósito", "300")
+        dice(deposito.copy(depositAmount = "300"), "Depósito", "\$300.00")
     }
 
     @Test fun `el deposito en linea se ve igual que hoy`() {

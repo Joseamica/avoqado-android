@@ -14,6 +14,7 @@ import com.avoqado.pos.reservations.data.model.ReservationAvailabilitySlot
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservedTablesContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInResult
@@ -65,6 +66,9 @@ class ReservationApi @Inject constructor(
     private val clienteDeEscritura by lazy { conPlazo(totalSeg = 10) }
     private val clienteDeRelectura by lazy { conPlazo(totalSeg = 5) }
 
+    /** hz:0e9fdf20:D23: el SERVIDOR espera a WhatsApp (10 s) o a que Stripe cierre la liga (15 s) antes de contestar. */
+    private val clienteDelAnticipo by lazy { conPlazo(totalSeg = ReservationRepository.PLAZO_DEL_ANTICIPO_MS / 1000) }
+
     /** El de las escrituras, sin tope total: el PIN de un gerente se pide DENTRO de la llamada y puede tardar 2 min. 10 s sin un byte sí la cortan. */
     private val clienteQueEsperaAlGerente by lazy { clienteDeEscritura.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build() }
 
@@ -113,7 +117,25 @@ class ReservationApi @Inject constructor(
         json.decodeFromJsonElement(ListSerializer(ReservationAvailabilitySlot.serializer()), arr)
     }
 
-    suspend fun settings(): Result<ReservationSettingsContract> = call {
+    /**
+     * hz:dfe25992:D27: las mesas que otra reserva necesita en ese rato exacto. Al editar basta [reservationId]: el rato es el suyo y ella
+     * no cuenta. Sin [durationMin], lo que el negocio aparta por omisión.
+     */
+    suspend fun reservedTables(
+        startsAt: String,
+        durationMin: Int?,
+        productId: String?,
+        reservationId: String?,
+    ): Result<ReservedTablesContract> = call(cancelable = true, cliente = clienteDeEscritura) { // 10 s en total, y se corta si cambia la hora
+        val params = if (reservationId != null) "reservationId=$reservationId" else listOfNotNull(
+            "startsAt=$startsAt",
+            durationMin?.let { "duration=$it" },
+            productId?.let { "productId=$it" },
+        ).joinToString("&")
+        Request.Builder().url("${base() ?: error("No venue")}/reserved-tables?$params").get().build()
+    }.mapCatching { json.decodeFromString(ReservedTablesContract.serializer(), it) }
+
+    suspend fun settings(): Result<ReservationSettingsContract> = call(cancelable = true) {
         Request.Builder().url("${base() ?: error("No venue")}/settings").get().build()
     }.mapCatching { json.decodeFromString(ReservationSettingsContract.serializer(), it) }
 
@@ -133,9 +155,12 @@ class ReservationApi @Inject constructor(
         background: Boolean = false,
         /** D26: la marca de la carga del Calendario (reservas + clases comparten UN PIN de gerente). */
         rafaga: String? = null,
+        todosLosEstados: Boolean = false,
     ): Result<List<Reservation>> = call(background, cancelable = true) {
         val params = buildList {
             add("dateFrom=$dateFrom"); add("dateTo=$dateTo")
+            // hz:0e9fdf20:D4: sin esto no trae la cancelada, la terminada ni la que no vino. Desde media semana pesa el doble: sólo si se van a ver.
+            if (todosLosEstados) add("allStatuses=1")
             groupBy?.let { add("groupBy=$it") }
         }.joinToString("&")
         Request.Builder().url("${base() ?: error("No venue")}/calendar?$params").get()
@@ -217,30 +242,76 @@ class ReservationApi @Inject constructor(
     }
 
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
-    suspend fun noShow(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
-        stateTransition(id, "no-show", llave, contestaElAnticipo)
+    /**
+     * [deposit]: qué se hace con lo que ya pagó (`REFUND` o `KEEP`). Sin permiso de cancelar, el SERVIDOR contesta 200 y no lo guarda.
+     * [expectedStartsAt]: la hora de la cita que se decidió; si la movieron, contesta 409 y no toca nada.
+     */
+    suspend fun noShow(
+        id: String, llave: String? = null, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ) = stateTransition(id, "no-show", llave, contestaElAnticipo, deposit, expectedStartsAt)
 
     /** «Le cobramos sólo lo que faltaba»: la caja ya lo tomó en cuenta. */
     suspend fun depositSettled(id: String, llave: String? = null): Result<Reservation> =
         transicion(id, "deposit-request/settled", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
 
-    /** «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. */
-    suspend fun depositRefund(id: String, llave: String? = null): Result<Reservation> =
-        transicion(id, "deposit-request/refund", llave, contestaElAnticipo = true)
+    /**
+     * «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. Con [contestaElAnticipo] en false es
+     * «Se le devuelven» de una cancelada, y ahí sí se le escribe al cliente.
+     */
+    suspend fun depositRefund(id: String, llave: String? = null, contestaElAnticipo: Boolean = true): Result<Reservation> =
+        transicion(id, "deposit-request/refund", llave, contestaElAnticipo)
             .mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** «El negocio se los queda». */
+    suspend fun depositKeep(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/keep", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
 
     @Serializable
     private data class ReservaAdentro(val reservation: Reservation)
+
+    /** La ficha como quedó, y si la liga salió por WhatsApp: SENT · NOT_SENT (no se pidió) · FAILED · NO_PHONE. */
+    @Serializable
+    data class AnticipoPedido(val reservation: Reservation, val whatsapp: String? = null)
+
+    /** Cómo quedó la cita, con la hora en que salió. Null si el SERVIDOR no la pudo releer: el mensaje ya se mandó. */
+    @Serializable
+    data class LigaMandada(val whatsapp: String? = null, val reservation: Reservation? = null)
+
+    /** hz:0e9fdf20:D23 · «Pedir anticipo». [amount] en pesos. */
+    suspend fun requestDeposit(id: String, amount: String, porWhatsApp: Boolean, llave: String? = null): Result<AnticipoPedido> =
+        escribir(llave, clienteDelAnticipo) {
+            val cuerpo = buildJsonObject {
+                put("amount", JsonPrimitive(amount.toBigDecimal()))
+                put("sendWhatsApp", JsonPrimitive(porWhatsApp))
+            }.toString()
+            Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+        }.mapCatching { json.decodeFromString(AnticipoPedido.serializer(), it) }
+
+    /** «Volver a mandar»: la misma liga, por WhatsApp. Contesta lo mismo que [AnticipoPedido.whatsapp]. */
+    suspend fun sendDepositLink(id: String, llave: String? = null, pedidoEl: String? = null): Result<LigaMandada> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/send").post(elQueSeVio(pedidoEl))
+    }.mapCatching { json.decodeFromString(LigaMandada.serializer(), it) }
+
+    /** «Quitar anticipo»: la liga deja de servir. */
+    suspend fun removeDepositRequest(id: String, llave: String? = null, pedidoEl: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").delete(elQueSeVio(pedidoEl))
+    }.mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** Cuándo se pidió el anticipo que enseñaba la ficha: si ya es otro, el SERVIDOR contesta 409 y no lo toca. */
+    private fun elQueSeVio(pedidoEl: String?) = buildJsonObject {
+        pedidoEl?.let { put("expectedRequestedAt", JsonPrimitive(it)) }
+    }.toString().toByteArray().toRequestBody(jsonMedia)
 
     suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id/reschedule").post(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun cancel(id: String, body: CancelReservationRequest, llave: String? = null): Result<Unit> = escribir(llave) {
+    /** La reserva como quedó, o null si la respuesta no se pudo leer: la cancelación ya quedó, así que nunca es un error. */
+    suspend fun cancel(id: String, body: CancelReservationRequest, llave: String? = null): Result<Reservation?> = escribir(llave) {
         val payload = json.encodeToString(CancelReservationRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id").delete(payload)
-    }.map { Unit }
+    }.map { runCatching { json.decodeFromString(Reservation.serializer(), it) }.getOrNull() }
 
     suspend fun create(body: CreateReservationRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(CreateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
@@ -287,11 +358,19 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<Reservation> =
-        transicion(id, action, llave, contestaElAnticipo).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+    private suspend fun stateTransition(
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ): Result<Reservation> =
+        transicion(id, action, llave, contestaElAnticipo, deposit, expectedStartsAt).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    private suspend fun transicion(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<String> = escribir(llave) {
-        val cuerpo = if (contestaElAnticipo) """{"answersDepositQuestion":true}""" else ""
+    private suspend fun transicion(
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ): Result<String> = escribir(llave) {
+        val cuerpo = buildJsonObject {
+            if (contestaElAnticipo) put("answersDepositQuestion", JsonPrimitive(true))
+            deposit?.let { put("deposit", JsonPrimitive(it)) }
+            expectedStartsAt?.let { put("expectedStartsAt", JsonPrimitive(it)) }
+        }.takeIf { it.isNotEmpty() }?.toString().orEmpty() // sin nada que decir va vacío, como siempre
         Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
     }
 
@@ -344,7 +423,14 @@ class ReservationApiException(
     val required: String? = null,
     /** ¿El SERVIDOR ofrece el PIN de gerente para ese permiso? Lo mismo que lee `ForbiddenInterceptor`. */
     val overridable: Boolean = false,
+    /** hz:4088e050:D6: el horario que tiene hoy la reserva, en el 409 APPOINTMENT_TIME_CHANGED. */
+    val horarioDeHoy: HorarioDeHoy? = null,
+    /** hz:c4dc4b15:D3: cuánto dura hoy el servicio, en el 409 APPOINTMENT_WINDOW_CHANGED. */
+    val duracionCorrecta: Int? = null,
 ) : Exception(message)
+
+/** [updatedAt]: de cuándo es, para no ponerlo sobre una lectura más nueva. */
+data class HorarioDeHoy(val startsAt: String, val endsAt: String, val updatedAt: String)
 
 /** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
 data class CitaQueYaExiste(val id: String, val confirmationCode: String, val startsAt: String, val nombre: String?)
@@ -369,6 +455,8 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull
             ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
+        horarioDeHoy = listOf("startsAt", "endsAt", "updatedAt").mapNotNull { (details?.get(it) as? JsonPrimitive)?.contentOrNull }
+            .takeIf { it.size == 3 }?.let { (inicio, fin, desde) -> HorarioDeHoy(inicio, fin, desde) },
         existing = (details?.get("existing") as? JsonObject)?.let { e ->
             val id = e["id"]?.jsonPrimitive?.contentOrNull
             val folio = e["confirmationCode"]?.jsonPrimitive?.contentOrNull
@@ -379,6 +467,7 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
                 null
             }
         },
+        duracionCorrecta = (details?.get("expectedBaseDurationMin") as? JsonPrimitive)?.intOrNull,
         required = (payload?.get("required") as? JsonPrimitive)?.contentOrNull,
         overridable = (payload?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true,
     )

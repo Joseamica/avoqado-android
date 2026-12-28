@@ -72,6 +72,18 @@ data class Reservation(
     val refundStatus: String? = null,
     /** «¿Qué pasó en la caja?»: sólo si el SERVIDOR la está haciendo. */
     val depositQuestion: PreguntaDelAnticipo? = null,
+    /** hz:0e9fdf20:D4: qué se puede hacer con lo que ya pagó. Null si no hay nada que decidir o en un SERVIDOR anterior: manda [depositQuestion]. */
+    val depositDecision: DecisionDelDeposito? = null,
+    /** hz:0e9fdf20:D4: nadie pregunta por su dinero, pero un gerente lo puede devolver en el panel. */
+    val depositRefundable: Boolean = false,
+    /** hz:0e9fdf20:D23: si se le puede pedir un anticipo. Sólo en la ficha; null en una respuesta que no la trae o en un SERVIDOR anterior. */
+    val depositRequestable: AnticipoPorPedir? = null,
+    /** Si el que ya se pidió todavía se puede pagar en línea. */
+    val depositPayable: AnticipoPorPagar? = null,
+    /** La página donde el cliente lo paga. Sólo mientras se pueda pagar. */
+    val depositPayUrl: String? = null,
+    /** Cuándo salió la liga por WhatsApp la última vez. */
+    val depositLinkSentAt: String? = null,
     /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
     val checkInMethod: String? = null,
     /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
@@ -85,9 +97,38 @@ data class Reservation(
     val noEsDeClase: Boolean get() = classSessionId == null && classSession == null
 }
 
+/**
+ * hz:0e9fdf20:D23 · [offered]: Avoqado ya lo encendió; sin eso no se ofrece. [ok] en falso trae su [motivo], ya en llano. [min] y [max] en
+ * pesos, como texto («1550.5»).
+ */
+@Serializable
+data class AnticipoPorPedir(
+    val offered: Boolean = false,
+    val ok: Boolean = false,
+    val motivo: String? = null,
+    val code: String? = null,
+    val min: String? = null,
+    val max: String? = null,
+)
+
+/** [motivo]: ENDED · ABOVE_TOTAL · HAS_BILL · ONLINE_CHARGES_OFF · ARRIVED… Texto suelto: uno nuevo no rompe la lectura. */
+@Serializable
+data class AnticipoPorPagar(val ok: Boolean = true, val motivo: String? = null)
+
 /** Un anticipo pagado que nadie ha usado. [amount] en pesos, como texto («300»); sin él, la ficha se abre igual. */
 @Serializable
 data class PreguntaDelAnticipo(val amount: String? = null, val orderWithoutDeposit: CuentaSinAnticipo? = null)
+
+/** Lo que el SERVIDOR deja contestar: en la ficha ([options]), al cancelar y al marcar «No se presentó». Textos sueltos: uno nuevo se ignora. */
+@Serializable
+data class DecisionDelDeposito(
+    val amount: String? = null,
+    val options: List<String> = emptyList(),
+    /** `REFUND`: se le devuelve sin preguntar · `ASK`: se contesta con [cancelOptions]. */
+    val onCancel: String? = null,
+    val cancelOptions: List<String> = emptyList(),
+    val noShowOptions: List<String> = emptyList(),
+)
 
 /** Su cuenta, si se abrió sin descontarle el anticipo. */
 @Serializable

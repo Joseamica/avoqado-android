@@ -178,6 +178,19 @@ class KDSRepositoryTest {
         assertEquals("Aperitivos", c.items.single().course)
     }
 
+    /** hz:0dc01bdd:D1: con mesa sólo se leía la mesa, aunque el SERVIDOR sí mandara el tipo. */
+    @Test
+    fun `D1 la comanda de una mesa para llevar lo dice, y la de siempre no`() = runTest {
+        val mesa = ",\"tableNumber\":\"8\""
+        server.enqueue(MockResponse().setBody(lista(
+            comanda(extraJson = mesa).replace("\"DINE_IN\"", "\"TAKEOUT\""),
+            comanda(extraJson = "$mesa,\"etiqueta\":\"Juan\"").replace("\"DINE_IN\"", "\"PICKUP\""),
+            comanda(extraJson = mesa),
+        )))
+
+        assertEquals(listOf("Mesa 8 · Para llevar", "Juan · Recoger", "Mesa 8"), repo.fetchOrders("st-barra").getOrThrow().map { it.orderType })
+    }
+
     @Test
     fun `impresionReparto se lee tal cual y los null no se vuelven la cadena null`() = runTest {
         server.enqueue(MockResponse().setBody(lista(comanda(extraJson = ",\"impresionReparto\":{\"proveedor\":\"RAPPI\",\"estacionUnicaId\":\"cA\",\"empaque\":false,\"empaqueEstacionId\":null}"))))

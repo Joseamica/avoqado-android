@@ -3,6 +3,7 @@ package com.avoqado.pos.reservations.presentation.detail
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -19,9 +20,12 @@ import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
@@ -54,10 +58,12 @@ class CuentaSinCobrarPantallaTest {
     private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
     private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { cosa } returns "cita"
         every { state } returns estado
         every { isOnline } returns enLinea
         every { undo } returns siLlego
         every { conMesas } returns false
+        coEvery { sePuedeCobrar(any()) } returns true
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
     }
 
@@ -77,12 +83,12 @@ class CuentaSinCobrarPantallaTest {
 
         estado.update { it.copy(reservation = enCurso.copy(status = ReservationStatus.COMPLETED), justCompletedAction = ReservationAction.COMPLETE) }
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertExists()
+        rule.onNodeWithText("¡Cita completada!").assertExists()
         rule.onAllNodesWithText(falta).assertCountEquals(2) // la palomita y la ficha
 
         rule.mainClock.advanceTimeBy(6_000)
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertDoesNotExist()
+        rule.onNodeWithText("¡Cita completada!").assertDoesNotExist()
         rule.onAllNodesWithText(falta).assertCountEquals(1)
     }
 
@@ -105,6 +111,43 @@ class CuentaSinCobrarPantallaTest {
     }
 
     @Test
+    fun `P1 mientras se relee dice Consultando, y solo si todavia se puede abre el cobro`() {
+        var lectura = CompletableDeferred<Boolean>()
+        coEvery { vm.sePuedeCobrar(cuenta) } coAnswers { lectura.await() }
+        pintar()
+        rule.onNodeWithText("Cobrar $200.50").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Consultando…").assertIsNotEnabled().performClick()
+        lectura.complete(false)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Consultando…").assertDoesNotExist()
+
+        lectura = CompletableDeferred()
+        rule.onNodeWithText("Cobrar $200.50").performClick()
+        lectura.complete(true)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA o1 20050").assertExists()
+        coVerify(exactly = 2) { vm.sePuedeCobrar(cuenta) }
+    }
+
+    /** Codex ventanas r2 #5: se encimaban, y al salir del cobro la pregunta estaba lista debajo del dedo: cancelaba la cuenta sin cobrar. */
+    @Test
+    fun `P1 mientras se consulta la cuenta no se abre Deshacer llegada, ni al reves`() {
+        val deshacer = "↩︎ Deshacer llegada"
+        val lectura = CompletableDeferred<Boolean>()
+        coEvery { vm.sePuedeCobrar(cuenta) } coAnswers { lectura.await() }
+        pintar()
+        rule.onNodeWithText("Cobrar $200.50").performScrollTo().performClick()
+        rule.onNodeWithText(deshacer).assertIsNotEnabled().performClick()
+        rule.onNodeWithText("¿Deshacer la llegada de Ana López?").assertDoesNotExist()
+        lectura.complete(true)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA o1 20050").assertExists().performClick()
+        rule.onNodeWithText(deshacer).assertIsEnabled()
+    }
+
+    @Test
     fun `sin cuenta por cobrar no dice nada, tampoco al completar`() {
         estado.update { it.copy(reservation = enCurso.copy(unpaidOrder = null)) }
         pintar()
@@ -112,7 +155,7 @@ class CuentaSinCobrarPantallaTest {
 
         estado.update { it.copy(reservation = it.reservation!!.copy(status = ReservationStatus.COMPLETED), justCompletedAction = ReservationAction.COMPLETE) }
         rule.waitForIdle()
-        rule.onNodeWithText("¡Reserva completada!").assertExists()
+        rule.onNodeWithText("¡Cita completada!").assertExists()
         rule.onNodeWithText("Falta cobrar", substring = true).assertDoesNotExist()
     }
 

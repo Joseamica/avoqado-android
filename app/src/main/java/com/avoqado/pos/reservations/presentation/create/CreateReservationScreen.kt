@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.create
 
 import androidx.compose.foundation.clickable
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,9 +33,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,10 +57,15 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
+import com.avoqado.pos.reservations.domain.MesasOcupadas
+import com.avoqado.pos.reservations.domain.avisoDeLaMesa
+import com.avoqado.pos.reservations.domain.loQueFaltaSaber
 import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
 import com.avoqado.pos.reservations.presentation.create.sections.DateTimeSection
 import com.avoqado.pos.reservations.presentation.create.sections.DetailsSection
 import com.avoqado.pos.reservations.presentation.create.sections.ServiceSection
+import com.avoqado.pos.reservations.presentation.detail.LA_CLASE_SE_CAMBIA_EN_EL_PANEL
+import com.avoqado.pos.reservations.presentation.detail.PEDIR_ANTICIPO
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
@@ -92,6 +102,17 @@ fun CreateReservationScreen(
     val citaDuplicada by viewModel.citaDuplicada.collectAsStateWithLifecycle()
     val editLoaded by viewModel.editLoaded.collectAsStateWithLifecycle()
     val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
+    val tables by viewModel.tables.collectAsStateWithLifecycle()
+    val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
+    val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
+    val horaOcupada by viewModel.avisoDeHora.collectAsStateWithLifecycle()
+    val sinComprobar by viewModel.horasSinComprobar.collectAsStateWithLifecycle()
+    val falloLaLista by viewModel.slotLoadError.collectAsStateWithLifecycle()
+    // «Revisando…» sale sólo dentro de las hojas: aquí movería los renglones en cada cambio.
+    val avisoDeHora = horaOcupada ?: sinComprobar.takeIf { falloLaLista != null }
+    val editandoClase by viewModel.editandoClase.collectAsStateWithLifecycle()
+    val ofreceAnticipo by viewModel.ofreceAnticipo.collectAsStateWithLifecycle()
+    val pedirAnticipo by viewModel.pedirAnticipo.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
@@ -114,7 +135,7 @@ fun CreateReservationScreen(
             } else {
                 submitError = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
                     error.message,
-                    "No se pudo guardar la reserva. Intenta de nuevo.",
+                    "No se pudo guardar la ${viewModel.cosa}. Intenta de nuevo.",
                 )
             }
         }
@@ -122,20 +143,29 @@ fun CreateReservationScreen(
 
     var activeSheet by remember { mutableStateOf<CreateSheet?>(null) }
 
-    val title = if (isEditing) "Editar reserva" else "Crear cita"
+    val title = "${if (isEditing) "Editar" else "Crear"} ${viewModel.cosa}"
     val actionLabel = when {
         isSubmitting -> com.avoqado.pos.reservations.presentation.detail.GUARDANDO
         isEditing -> "Guardar"
         else -> "Crear"
     }
     val staffAwareAppointment = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
-    val canSubmit = draft.canSubmit && (
-        isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
+    val falta = draft.loQueFalta(servicioOpcional, viewModel.cosa)
+    val canSubmit = falta == null && (
+        isEditing || (!requiresSlotReselection && (!staffAwareAppointment || eligibleStaffAvailable))
     )
 
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
     // envío tiene su tope, así que la espera es corta.
     androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    // Tampoco con la barra de abajo: tocar «Calendario» quitaba el formulario y no se sabía cómo terminó. Si no se supo, hasta leer
+    // el aviso: un «Ver» de un pedido en línea espera a «Entendido» en vez de taparlo.
+    val noSeSale = isSubmitting ||
+        result?.exceptionOrNull() is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException
+    DisposableEffect(noSeSale) {
+        PantallaDelPos.guardandoAlta.value = noSeSale
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -146,7 +176,8 @@ fun CreateReservationScreen(
                 navEnabled = !isSubmitting,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = canSubmit && !isSubmitting && editLoaded,
+                // `result == null`: con un resultado sin leer no sale otro envío; «Entendido» borraría el del segundo (hz:dfe25992:D27).
+                primaryActionEnabled = canSubmit && !isSubmitting && result == null && editLoaded,
                 showDivider = true,
             )
         },
@@ -162,21 +193,19 @@ fun CreateReservationScreen(
 
             // Por qué "Crear" está apagado. Sin esto el botón se ve muerto y nada en
             // pantalla lo conecta con los renglones que faltan por llenar.
-            if (!isEditing && !isSubmitting) {
-                draft.missingToSubmit?.let { falta ->
-                    Text(
-                        text = falta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
-                    )
-                }
+            if (!isEditing && !isSubmitting && falta != null) {
+                Text(
+                    text = falta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                )
             }
 
             // D6 · A: al editar, sin la reserva leída no se pintan renglones vacíos (el D6 original): se dice por qué.
             if (!editLoaded) {
                 Text(
-                    text = editLoadError ?: "Cargando la reserva…",
+                    text = editLoadError ?: "Cargando la ${viewModel.cosa}…",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
@@ -200,12 +229,12 @@ fun CreateReservationScreen(
                 )
 
                 PickerRow(
-                    sectionLabel = "Servicio",
+                    sectionLabel = if (servicioOpcional) "Servicio (opcional)" else "Servicio",
                     icon = Icons.Filled.Inventory2,
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",
-                    secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
-                    enabled = !isSubmitting,
+                    secondaryText = draft.durationMinutes?.takeIf { draft.productName != null }?.let { "$it min" },
+                    enabled = !editandoClase && !isSubmitting,
                     onClick = { activeSheet = CreateSheet.SERVICE },
                 )
 
@@ -215,7 +244,11 @@ fun CreateReservationScreen(
                     primaryText = dateTimeSummary(draft),
                     placeholder = dateTimeSummary(draft),
                     enabled = !isEditing && !isSubmitting,
-                    hint = "Para cambiar fecha u hora usa Reprogramar".takeIf { isEditing },
+                    hint = when {
+                        editandoClase -> LA_CLASE_SE_CAMBIA_EN_EL_PANEL
+                        isEditing -> "Para cambiar fecha u hora usa «Reagendar»"
+                        else -> avisoDeHora
+                    },
                     onClick = { activeSheet = CreateSheet.DATE_TIME },
                 )
 
@@ -227,8 +260,36 @@ fun CreateReservationScreen(
                     secondaryText = detailsSecondary(draft),
                     // Codex A5 #7: mientras dice «Guardando…» todo el formulario va apagado (la relectura de una duda lo reemplaza).
                     enabled = !isSubmitting,
+                    // También aquí: la hora se puede cambiar después de haber elegido mesa.
+                    hint = listOfNotNull(
+                        avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
+                        loQueFaltaSaber(mesasOcupadas).takeIf { draft.tableId != null && mesasOcupadas == MesasOcupadas.NoSeSabe },
+                        avisoDeHora.takeIf { isEditing },
+                    ).joinToString(" ").ifEmpty { null },
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )
+
+                // hz:0e9fdf20:D23
+                if (ofreceAnticipo) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .toggleable(pedirAnticipo, enabled = !isSubmitting, role = Role.Switch, onValueChange = viewModel::ponerPedirAnticipo)
+                            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(PEDIR_ANTICIPO, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Al crear la ${viewModel.cosa} escribes cuánto. El cliente lo paga en línea.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = pedirAnticipo, onCheckedChange = null, enabled = !isSubmitting)
+                    }
+                }
             }
 
             Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
@@ -251,13 +312,18 @@ fun CreateReservationScreen(
 
     // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
     // la misma llave: el SERVIDOR no hace otro folio.
+    val leido = {
+        aviso = null
+        submitError = null
+        viewModel.resultadoLeido()
+    }
     aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = { aviso = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { aviso = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )
@@ -267,9 +333,9 @@ fun CreateReservationScreen(
         AvoqadoDialog(
             title = "No se pudo guardar",
             description = submitError ?: "",
-            onDismiss = { submitError = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { submitError = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )
@@ -299,12 +365,12 @@ fun CreateReservationScreen(
 
     citaDuplicada?.let { aviso ->
         AvoqadoDialog(
-            title = "Puede que esta cita ya exista",
+            title = "Puede que esta ${viewModel.cosa} ya exista",
             description = aviso.texto,
             onDismiss = viewModel::descartarCitaDuplicada,
             actionButton = {
                 PrimaryButton(
-                    text = "Ver la cita",
+                    text = "Ver la ${viewModel.cosa}",
                     onClick = { viewModel.verCitaExistente(onOpenReservation) },
                     isLoading = isSubmitting,
                     fullWidth = true,
@@ -323,10 +389,10 @@ fun CreateReservationScreen(
 
     if (showSuccess) {
         AvoqadoSuccessToast(
-            message = if (isEditing) "¡Reserva actualizada!" else "¡Reserva creada!",
+            message = "¡${viewModel.cosa.replaceFirstChar { it.uppercase() }} ${if (isEditing) "actualizada" else "creada"}!",
             onDismiss = {
                 showSuccess = false
-                onClose()
+                viewModel.fichaParaPedirAnticipo()?.let(onOpenReservation) ?: onClose()
             },
         )
     }

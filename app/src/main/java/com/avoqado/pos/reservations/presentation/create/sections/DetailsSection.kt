@@ -26,12 +26,16 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
-import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.reservations.domain.avisoDeLaMesa
+import com.avoqado.pos.reservations.domain.loQueFaltaSaber
+import com.avoqado.pos.reservations.domain.mesasParaReservar
 
 /**
  * DetailsSection — embedded picker for party size, optional table, optional
@@ -57,6 +63,13 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
+    val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
+    val mesasLeidas by viewModel.mesasLeidas.collectAsStateWithLifecycle()
+    // Donde se reservan mesas, que no hayan cargado se dice: no es lo mismo que no tener.
+    val faltanLasMesas = mesasLeidas != true && (viewModel.cosa == "reserva" || draft.tableId != null)
+    val opciones = remember(tables, mesasOcupadas, draft.partySize) { mesasParaReservar(tables, mesasOcupadas, draft.partySize) }
+    // Otra persona pudo apartar una mesa desde que se abrió el formulario.
+    LaunchedEffect(Unit) { viewModel.preguntarMesas() }
 
     LazyColumn(
         modifier = Modifier
@@ -111,7 +124,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
             }
         }
 
-        if (tables.isNotEmpty()) {
+        if (opciones.isNotEmpty() || faltanLasMesas) {
             item("table") {
                 Column {
                     SectionHeader("MESA")
@@ -127,17 +140,42 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                                 label = { Text("Sin mesa") },
                             )
                         }
-                        items(tables.filter { it.active }, key = { it.id }) { table ->
+                        items(opciones, key = { it.mesa.id }) { opcion ->
                             FilterChip(
-                                selected = draft.tableId == table.id,
+                                selected = draft.tableId == opcion.mesa.id,
                                 onClick = {
                                     viewModel.update {
-                                        it.copy(tableId = table.id, tableNumber = table.number)
+                                        it.copy(tableId = opcion.mesa.id, tableNumber = opcion.mesa.number)
                                     }
                                 },
-                                label = { Text(etiquetaDeMesa(table.number)) },
+                                label = { Text(opcion.texto) },
+                                colors = if (opcion.ocupada) {
+                                    // Letra apagada y no fondo gris: el gris es el de la elegida.
+                                    FilterChipDefaults.filterChipColors(labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                } else {
+                                    FilterChipDefaults.filterChipColors()
+                                },
                             )
                         }
+                    }
+                    val aviso = when {
+                        !faltanLasMesas -> listOfNotNull(
+                            avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
+                            loQueFaltaSaber(mesasOcupadas),
+                        ).joinToString(" ")
+                        mesasLeidas == null -> "Cargando las mesas…"
+                        else -> "No pudimos cargar las mesas."
+                    }
+                    if (aviso.isNotEmpty()) {
+                        Text(
+                            text = aviso,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                        )
+                    }
+                    if (faltanLasMesas && mesasLeidas == false) {
+                        TextButton(onClick = viewModel::preguntarMesas) { Text("Reintentar") }
                     }
                 }
             }
@@ -146,7 +184,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
         if (staff.isNotEmpty()) {
             item("staff") {
                 Column {
-                    SectionHeader("STAFF ASIGNADO")
+                    SectionHeader("PERSONAL ASIGNADO")
                     ChipRow {
                         item("any") {
                             FilterChip(
@@ -167,6 +205,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                             )
                         }
                     }
+                    AvisoDeHora(viewModel)
                 }
             }
         }
@@ -180,7 +219,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Este servicio no tiene profesionistas configurados. Asígnalos desde el dashboard antes de crear la cita.",
+                        text = "Este servicio no tiene profesionistas configurados. Asígnalos desde el dashboard antes de crear la ${viewModel.cosa}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(AvoqadoTheme.spacing.lg),
@@ -200,7 +239,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Ej. mesa lejos de la puerta") },
+                    placeholder = { Text("Ej. alergias, cumpleaños, accesibilidad") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(12.dp),

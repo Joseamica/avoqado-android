@@ -47,6 +47,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.activity.compose.BackHandler
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
+import com.avoqado.pos.designsystem.components.HojaConAtajo
 import com.avoqado.pos.designsystem.components.FullscreenHeaderNav
 import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
@@ -509,6 +510,7 @@ fun PaymentFlowScreen(
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
             prepararMediosDeMesa = habilitarPagoMixtoDeMesa,
+            desdeCuentasAbiertas = desdeCuentasAbiertas,
         )
         aperturaIniciada = true
     }
@@ -1304,7 +1306,8 @@ fun PaymentFlowScreen(
     }
 
     if (showCustomersSheet) {
-        BarreraDeAtajos()   // panel de pantalla completa propio: Esc no es «Venta nueva» mientras se elige cliente
+        // Panel de pantalla completa propio: Esc no es «Venta nueva», cierra la lista como su X; nunca el alta a medio llenar.
+        HojaConAtajo(Key.Escape, activo = !showCreateCustomer) { showCustomersSheet = false }
         Box(
             modifier = androidx.compose.ui.Modifier
                 .fillMaxSize()

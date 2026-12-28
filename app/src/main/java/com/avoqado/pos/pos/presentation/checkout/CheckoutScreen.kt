@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -99,6 +100,7 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.TipoDeLaVenta
 import com.avoqado.pos.pos.presentation.cart.ResultadoPagarDespues
 import com.avoqado.pos.pos.presentation.cart.ScannedBarcodeResult
 import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
@@ -123,6 +125,8 @@ import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.components.tiraEncima
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
+import com.avoqado.pos.tables.presentation.PastillaDelProducto
+import com.avoqado.pos.tables.presentation.giroSinComida
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,6 +227,8 @@ fun CheckoutScreen(
     // «Vendiendo» se quedaba en quien estaba elegido.
     val sesion by cartViewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
+    // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada, o por producto, sólo estorba.
+    val vendeComida = remember(sesion) { !giroSinComida(cartViewModel.giro) }
 
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
@@ -264,21 +270,9 @@ fun CheckoutScreen(
     // sin reglas, todo esto es inerte y el cobro no se entera de que existe.
     val upsellViewModel: com.avoqado.pos.pos.presentation.upsell.UpsellViewModel = hiltViewModel()
     val upsellMoment by upsellViewModel.moment.collectAsState()
-    /**
-     * 🔴 COBRAR UNA MESA NO OFRECE UPSELL — todavía. No es un olvido, es un candado.
-     *
-     * Al cobrar una mesa, `consumePendingTableCobrar` limpia el carrito y siembra UNA
-     * línea de monto libre ("Cuenta Mesa 5" = el saldo). El pago se registra contra la
-     * ORDEN que ya vive en el server, no contra este carrito. Si el upsell metiera un
-     * postre aquí, el cliente lo PAGARÍA y la orden real nunca lo tendría: sin
-     * descuento de inventario, fuera de ventas por producto, y con $0 atribuido en el
-     * reporte (el ingreso sale de las líneas reales de la orden, a propósito).
-     *
-     * Cobrado sin registrar. Para habilitarlo hace falta el acomodador de mesa, que
-     * agrega vía ADD_ITEMS con comparación de versión contra el server — está en el
-     * spec y no está construido. Hasta entonces, mostrador y nada más.
-     */
-    val isTablePaying = tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
+    // Aquí nunca se cobra una mesa: se cobran en su pantalla (`TableOrderScreen`). Preguntar en cada paso «¿hay una mesa cobrándose?» le
+    // quitaba su cuenta a la venta de aquí cuando la mesa de antes seguía pegada (hz:f240839f:D15). La que llega así regresa al piso:
+    // `consumePendingTableCobrar`.
     val upsellContext = com.avoqado.pos.pos.presentation.upsell.UpsellContext.COUNTER
     LaunchedEffect(Unit) { upsellViewModel.refresh() }
 
@@ -363,7 +357,8 @@ fun CheckoutScreen(
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
-    LaunchedEffect(tableSessionActive?.orderId, tableSessionActive?.mode) {
+    // La sesión entera (hz:f240839f:D15): si algo de la mesa cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
+    LaunchedEffect(tableSessionActive) {
         cartViewModel.consumePendingTableCobrar()
     }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
@@ -430,6 +425,10 @@ fun CheckoutScreen(
         )
     }
     var amountCents by remember { mutableIntStateOf(0) }
+    DisposableEffect(amountCents > 0) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = amountCents > 0
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = false }
+    }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
@@ -547,8 +546,8 @@ fun CheckoutScreen(
         if (!showCustomersSheet && !showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
     }
     val anticiposDelCliente: @Composable () -> Unit = {
-        // La cuenta de la mesa que se está cobrando no es noticia. La de una venta a medias no hace falta: nunca es la de una cita con anticipo.
-        AnticiposDelClienteRows(anticiposViewModel, cartState, tableSessionActive?.takeIf { isTablePaying }?.idsDeLaOrden.orEmpty(), onOpenReservation)
+        // La cuenta de una venta a medias no hace falta: nunca es la de una cita con anticipo.
+        AnticiposDelClienteRows(anticiposViewModel, cartState, emptySet(), onOpenReservation)
     }
     var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
@@ -696,12 +695,14 @@ fun CheckoutScreen(
     fun proceedToPayment(cart: CartState = cartViewModel.cartState.value, dudaRevisada: Boolean = false) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
+        // hz:f240839f:D15: F12 puede entrar antes de que corra el efecto que suelta la mesa pegada; este cobro se la llevaría.
+        cartViewModel.consumePendingTableCobrar()
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
         if (cartViewModel.detenerPorPagarDespues()) return
         // 🔴 D2 (spec punto 18): el descuento del cliente sin permiso ni PIN suficiente (carrito restaurado por otra sesión, cuenta que
         // creció tras el PIN) no llega al cobro: lo dice con el texto del 403. Todos los caminos al cobro pasan por aquí.
         // D9: si al descuento de cuenta le falta el PIN del gerente, se pide aquí; con él, el siguiente «Cobrar» ya sale.
-        if (!isTablePaying && cartViewModel.detenerCobroPorDescuentoDelCliente()) return
+        if (cartViewModel.detenerCobroPorDescuentoDelCliente()) return
         // Mientras se consulta un código leído, el cobro no se abre: lo leído entra ANTES de fotografiar el carrito, y un
         // vale no queda en la sesión de vales sin cobrarse. Lo cuenta el CARRITO, que sobrevive a que esta pantalla se
         // recree (pendientes, Codex r2 #1 a r4 #1). Es una fracción de segundo; el siguiente «Cobrar» ya abre. Todos los
@@ -709,19 +710,19 @@ fun CheckoutScreen(
         if (cartViewModel.hayConsultasDeCodigo) return
         // f998c8: la última puerta del motivo. Un carrito restaurado, una venta que regresó del cobro con saldo o cualquier camino
         // que no preguntó: lo que pide motivo y no lo trae se pide aquí, antes de fotografiar el carrito. Mesas tiene su propio flujo.
-        if (!isTablePaying && faltaMotivo { proceedToPayment() }) return
+        if (faltaMotivo { proceedToPayment() }) return
         cartViewModel.bloqueoDeEntrega()?.let { savedCartError = it; return }
         // D1 (26-oct): la primera parte de esta venta se guardó sin red; el resto se cobra en la MISMA venta cuando suba.
-        if (!isTablePaying && cartViewModel.detenerCobroPorParteEnEspera()) return
+        if (cartViewModel.detenerCobroPorParteEnEspera()) return
         // Regla 11 (vales) y tablero D3 (venta normal): una venta a medio cobrar sólo se cobra por su saldo; el carrito dice
         // qué quitar. Antes lo agregado se cobraba como venta nueva llevándose el saldo de la vieja.
         if (cartViewModel.detenerCobroDeVentaCambiada()) return
         // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
         // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
-        if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
+        if (cartViewModel.comboDetieneElCobro()) return
         // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta quedó sin respuesta: primero se le pregunta al SERVIDOR cómo terminó.
         if (revisionDelCobroAnterior != null) return
-        if (!isTablePaying && !dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
+        if (!dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
             // LAZY: se anota antes de que corra, o una que terminara al instante dejaría el aviso puesto.
             revisionDelCobroAnterior = checkoutScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 cartViewModel.revisarCobroEnDuda()
@@ -731,14 +732,14 @@ fun CheckoutScreen(
             return
         }
         // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
-        if (!isTablePaying) cartViewModel.avisoDeYaCobrado()?.let {
+        cartViewModel.avisoDeYaCobrado()?.let {
             tituloDelAviso = "Esta venta ya se cobró"
             savedCartError = it
             return
         }
         // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
         // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
-        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let {
+        cartViewModel.bloqueoPorMembresia()?.let {
             tituloDelAviso = com.avoqado.pos.pos.presentation.cart.TITULO_MEMBRESIA_SIN_PERMISO
             savedCartError = it
             return
@@ -761,12 +762,11 @@ fun CheckoutScreen(
         // Se resuelve AQUÍ, en el momento del cobro, contra el carrito real: si el
         // cajero agregó mercancía nueva el vínculo se rompe (y avisa) en vez de
         // cobrarle en silencio a la orden vieja algo que no tiene registrado.
-        // En mesa manda la sesión, que ya siembra su propia orden.
         //
         // El resultado se congela DENTRO del carrito (`chargingAgainstOrderId`),
         // no en un `remember` de esta pantalla: así sobrevive a que se recree la
         // Activity —girar la tablet— que antes borraba el vínculo y revivía el bug.
-        if (isTablePaying) cartViewModel.releaseChargingOrder() else cartViewModel.resolvePendingSplitOrderForCharge()
+        cartViewModel.resolvePendingSplitOrderForCharge()
         // Las hojas (la ficha cuando es hoja, la de tallas) son otra ventana y quedarían ENCIMA del cobro con su «Agregar»
         // vivo: cambiarían el carrito ya fotografiado. Pasa cuando el cobro lo abre otro, p. ej. el «No, gracias» del cliente
         // en su pantalla (pizarrón D8).
@@ -851,7 +851,7 @@ fun CheckoutScreen(
     }
 
     val admitePremio = com.avoqado.pos.customers.presentation.ventaAdmitePremio(
-        cartState, yaTieneOrden = isTablePaying || cartViewModel.hayVentaAMedias(), emiteVale = etiquetaDelVale != null,
+        cartState, yaTieneOrden = cartViewModel.hayVentaAMedias(), emiteVale = etiquetaDelVale != null,
     )
     val premioPorVer = com.avoqado.pos.customers.presentation.textoDePremiosPorCobrar(premiosDelCliente)?.takeIf { admitePremio }?.let { texto ->
         com.avoqado.pos.pos.presentation.cart.PremioPorVer(texto) {
@@ -890,9 +890,7 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        // `!isTablePaying`: ver la nota del candado arriba — en una mesa se cobraría
-        // un producto que la orden del server nunca registra.
-        if (!isTablePaying && upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
 
         proceedToPayment()
     }
@@ -1119,6 +1117,7 @@ fun CheckoutScreen(
                         onUsarPuntos = abrirUsarPuntos,
                         onItemTap = abrirRenglon,
                         onOrderTypeChange = { cartViewModel.setOrderType(it) },
+                        conTipoSinProductos = vendeComida,
                         onCharge = {
                             runPrimaryAction()
                         },
@@ -1170,7 +1169,7 @@ fun CheckoutScreen(
                             // charged the pack without ever granting credits.
                             else if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
                             // D1 (founder «B»): en tienda, dividir pide conexión con Avoqado.
-                            else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) Unit
+                            else if (cartViewModel.detenerDividirSinConexion()) Unit
                             else showSplitPayment = true
                         },
                         referralCode = referralCodeState,
@@ -1239,6 +1238,9 @@ fun CheckoutScreen(
                         onRefresh = { cartViewModel.refreshProducts() },
                         onBarcodeScan = { showBarcodeScanner = true },
                     )
+
+                    // hz:0dc01bdd:D3 (Codex r1 #5): en el teléfono el carrito vacío no se puede abrir; se elige aquí.
+                    TipoDeLaVenta(cartState.orderType, vendeComida, Modifier.padding(bottom = AvoqadoTheme.spacing.md)) { cartViewModel.setOrderType(it) }
 
                     // Tab selector
                     TabSelectorView(
@@ -1358,6 +1360,7 @@ fun CheckoutScreen(
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
+            conNotasRapidas = vendeComida,
             onAddToCart = { quantity, modifiers, note, isCortesia, cortesiaReason, priceAdj, discountId, motivo ->
                 // D8 (Codex r1): si el cobro ya se abrió (el «No, gracias» del cliente ganó por un instante a este toque), lo
                 // de la ficha no entra al carrito ya fotografiado para cobrar: la ficha se cierra y se agrega al terminar.
@@ -1677,6 +1680,7 @@ fun CheckoutScreen(
             } },
             onItemTap = abrirRenglon,
             onOrderTypeChange = { cartViewModel.setOrderType(it) },
+            conTipoSinProductos = vendeComida,
             onCharge = {
                 runPrimaryAction(closePhoneCart = true)
             },
@@ -1729,7 +1733,7 @@ fun CheckoutScreen(
                     showComboNoSplitAlert = true // fase 2 (r9 #12): el combo se cobra en un solo pago
                 } else if (cartViewModel.hasCreditPack) {
                     showPackNoSplitAlert = true
-                } else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) {
+                } else if (cartViewModel.detenerDividirSinConexion()) {
                     // D1 (founder «B»): en tienda, dividir pide conexión con Avoqado.
                 } else {
                     // 🔴 El carrito de teléfono ocupa la pantalla completa: hay que
@@ -1770,6 +1774,7 @@ fun CheckoutScreen(
         CartItemDetailPanel(
             item = item,
             isTablet = isTablet,
+            tipoDeLaVenta = cartState.orderType.takeIf { vendeComida },
             onUpdateQuantity = { newQty ->
                 cartViewModel.updateQuantity(item.id, newQty)
                 // Refresh state
@@ -2586,8 +2591,10 @@ fun CheckoutScreen(
                     //
                     // En mesa NO: ese camino ya re-siembra su orden desde la sesión
                     // (`TableSession` en PAYING) y funciona; es el modelo a igualar.
+                    // Y manda de quién era ESTE cobro, no si hay una mesa cobrándose ahora (hz:f240839f:D15): la de otra cuenta, pegada, le quitaba
+                    // su orden a esta venta y el resto salía como venta aparte.
                     val ordenQueSigueViva = completion.orderId
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                     // 🔴 DINERO. Las tres ramas —y la decisión de si la venta
                     // terminó, que es la que suelta al cliente— viven en el
                     // `CartViewModel`: es lógica de negocio, y aquí arriba no había
@@ -2614,7 +2621,7 @@ fun CheckoutScreen(
                             // TABLE_SERVICE (PAYING): the session's charge target
                             // becomes the remainder so a re-entry never re-seeds
                             // the original (already partially paid) total.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.updateTableSessionRemaining(completion.remainingBalanceCents)
                             }
                         }
@@ -2627,7 +2634,7 @@ fun CheckoutScreen(
                             cartViewModel.consumePendingPackGrant()?.venta?.let(creditsViewModel::entregarCobradas)
                             // TABLE_SERVICE (PAYING): the table's order was just
                             // fully paid through the normal flow — release it.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
                             }
                         }
@@ -2642,7 +2649,7 @@ fun CheckoutScreen(
                     // se cobra contra la orden que le dé el servidor (una sola venta). Aunque ya hubiera orden (falló sólo el
                     // pago, Codex r2 #3): mientras su dinero no suba, el saldo del servidor no lo cuenta. Mesas: su sesión.
                     completion.parteEnCola
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                         ?.let(cartViewModel::esperarParteEnCola)
                     // Referral is real now: capture on actual payment success
                     // (a cancelled payment no longer leaves a dangling referral).
@@ -2741,7 +2748,7 @@ fun CheckoutScreen(
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
                     if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
+                    if (!paymentFlowViewModel.cobroDeMesa && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
@@ -2914,12 +2921,13 @@ fun CheckoutScreen(
 
     // Customers sheet (full screen overlay matching iOS)
     if (showCustomersSheet) {
-        BarreraDeAtajos()   // panel propio encima del mostrador: F12/F3 esperan
         val cerrarClientes: () -> Unit = {
             showCustomersSheet = false
             showCreateCustomer = false
             customerSelectionContext = CustomerSelectionContext.GENERAL
         }
+        // Panel propio encima del mostrador: F12/F3 esperan. Esc cierra la lista, nunca el alta a medio llenar.
+        HojaConAtajo(Key.Escape, activo = !showCreateCustomer, accion = cerrarClientes)
         // «Atrás» hace lo que la ✕ de cada pantalla: sin esto mandaba el POS al fondo (hz:94a235df:D2).
         BackHandler { if (showCreateCustomer) showCreateCustomer = false else cerrarClientes() }
         Box(
@@ -3205,6 +3213,7 @@ internal fun IPhoneCartSheet(
     onItemTap: (CartItem) -> Unit,
     onCharge: () -> Unit,
     onOrderTypeChange: (String) -> Unit = {},
+    conTipoSinProductos: Boolean,
     onClearCart: () -> Unit,
     onSaveCart: () -> Unit,
     onAddCustomAmount: () -> Unit,
@@ -3308,6 +3317,7 @@ internal fun IPhoneCartSheet(
                 onItemTap = onItemTap,
                 onCharge = onCharge,
                 onOrderTypeChange = onOrderTypeChange,
+                conTipoSinProductos = conTipoSinProductos,
                 onClearCart = onClearCart,
                 onSaveCart = onSaveCart,
                 onAddCustomAmount = onAddCustomAmount,
@@ -3358,6 +3368,8 @@ internal fun IPhoneCartSheet(
 internal fun CartItemDetailPanel(
     item: CartItem,
     isTablet: Boolean,
+    /** hz:0dc01bdd:D3: cómo se entrega la venta; null = el giro no vende comida: ni «Para llevar» en el producto ni notas rápidas. */
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,
@@ -3394,6 +3406,7 @@ internal fun CartItemDetailPanel(
             ) {
                 CartItemDetailContent(
                     item = item,
+                    tipoDeLaVenta = tipoDeLaVenta,
                     onUpdateQuantity = onUpdateQuantity,
                     onUpdateNote = onUpdateNote,
                     onToggleCortesia = onToggleCortesia,
@@ -3419,6 +3432,7 @@ internal fun CartItemDetailPanel(
         ) {
             CartItemDetailContent(
                 item = item,
+                tipoDeLaVenta = tipoDeLaVenta,
                 onUpdateQuantity = onUpdateQuantity,
                 onUpdateNote = onUpdateNote,
                 onToggleCortesia = onToggleCortesia,
@@ -3433,6 +3447,7 @@ internal fun CartItemDetailPanel(
 @Composable
 private fun CartItemDetailContent(
     item: CartItem,
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,
@@ -3458,6 +3473,7 @@ private fun CartItemDetailContent(
                 showNote = false
             },
             onBack = { showNote = false },
+            conNotasRapidas = tipoDeLaVenta != null, // null = el giro no vende comida (hz:0dc01bdd:D5)
         )
         return
     }
@@ -3617,6 +3633,8 @@ private fun CartItemDetailContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
+        PastillaDelProducto(item, tipoDeLaVenta, onUpdateNote, Modifier.padding(start = 56.dp, bottom = AvoqadoTheme.spacing.lg))
 
         HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
 

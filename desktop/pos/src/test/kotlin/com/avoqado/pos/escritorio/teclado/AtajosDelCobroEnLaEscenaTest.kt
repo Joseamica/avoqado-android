@@ -27,7 +27,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -769,14 +773,14 @@ class AtajosDelCobroEnLaEscenaTest {
     }
 
     @Composable
-    private fun PantallaR6(e: R6Entorno, m: com.avoqado.pos.payment.presentation.PaymentFlowViewModel, cobro: Cobro, tarjetas: Boolean = true) {
+    private fun PantallaR6(e: R6Entorno, m: com.avoqado.pos.payment.presentation.PaymentFlowViewModel, cobro: Cobro, tarjetas: Boolean = true, yaCobrada: Boolean = false) {
         CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides e.owner) {
             EnWindows {
                 com.avoqado.pos.payment.presentation.PaymentFlowScreen(
                     cartState = com.avoqado.pos.pos.presentation.cart.CartState(items = listOf(
                         com.avoqado.pos.pos.data.model.CartItem(type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
                             name = "Tarjetas de regalo", unitPrice = 13_700))),
-                    onPaymentCommitted = { error("No debe cobrar en este recorrido") }, onDone = { error("No debe terminar una venta") },
+                    onPaymentCommitted = { check(yaCobrada) { "No debe cobrar en este recorrido" } }, onDone = { error("No debe terminar una venta") },
                     onCancel = { cobro.cancelado++ }, onPreviousChargeResolved = { error("Sin otro cobro") },
                     resumeOrderId = "c623456789012345678901234", viewModel = m, cuentaDeTarjetas = tarjetas,
                 )
@@ -830,6 +834,32 @@ class AtajosDelCobroEnLaEscenaTest {
             onNodeWithText("Tarjeta").assertIsNotEnabled()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
             assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    /** hz:f240839f:D13: en «Venta terminada», Esc cierra «Clientes» como su X; nunca es «Venta nueva» con el panel encima ni pierde un alta. */
+    @Test fun `en Venta terminada Esc cierra Clientes y se queda en el recibo`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            e.storage.userRole = "OWNER"
+            setContent { PantallaR6(e, m, Cobro(), tarjetas = false, yaCobrada = true) }
+            runOnIdle { escenaDeMesa(m, PaymentFlowState.Success(13_700, PaymentMethod.CASH), EstadoDeLaCuenta(13_700, 13_700, 0, 0, true, emptyList())) }
+            mainClock.advanceTimeBy(5_000)
+            val clientes = hasTestTag("panel-encima")
+            fun abiertos(cuantos: Int) = onAllNodes(clientes).assertCountEquals(cuantos)
+            fun esc() { runOnIdle { AtajosDeTeclado.atender(Key.Escape) }; waitForIdle() }
+            onNodeWithText("Agregar cliente").performClick()
+            abiertos(1)
+            onAllNodes(hasText("Crear") and hasAnyAncestor(clientes)).onFirst().performClick()
+            val alta = hasText("Guardar") and hasAnyAncestor(clientes)
+            onAllNodes(alta).onFirst().assertExists()
+            esc()
+            abiertos(1)
+            onAllNodes(alta).onFirst().assertExists()
+            onNode(hasContentDescription("Cerrar") and hasAnyAncestor(clientes)).performClick()
+            esc()
+            abiertos(0)
+            onNodeWithText("Agregar cliente").assertExists()
         }
     }
 
@@ -994,6 +1024,8 @@ class AtajosDelCobroEnLaEscenaTest {
                 e.ruta(false)
                 terminal.javaClass.getDeclaredField("intentoVivo").apply { isAccessible = true }
                     .set(terminal, IntentoDeCobroEnVuelo(solicitud, "Caja 1", checkNotNull(e.storage.venueId)))
+                // hz:f240839f:D15: «Cancelar» sólo toca el envío de ESTA venta; al mandar de verdad lo anota el propio cobro.
+                PaymentFlowViewModel::class.java.getDeclaredField("envioDeEstaVenta").apply { isAccessible = true }.set(m, solicitud)
                 escenaDeMesa(m, PaymentFlowState.SentToTerminal(5_000, ultimoPagoDeMesa = pago), saldo)
             }
             val cancelar = onNodeWithText("Cancelar").assertIsEnabled()

@@ -656,6 +656,21 @@ class SecureStorage @Inject constructor(
         return confirmarPreparacionesDeMesa(llave, planes + (operador to retirada))
     }
 
+    /**
+     * H47 y H76: la cuenta [orderId] ya es de otro tamaño (se separó, se dividió o se juntó con otra, también desde el plano). La propina elegida
+     * en «Pagar» y sin cobrar era del total de antes: se borra y su cobro la vuelve a preguntar. La de todos, no sólo la de quien está: pudo
+     * entrar otra persona mientras contestaba el SERVIDOR (hz:dcc82294:D6). Con pagos preparados no se toca nada: ya cuentan con ella.
+     */
+    @Synchronized
+    fun olvidarPropinaSinCobrar(venueId: String, orderId: String) {
+        val llave = llaveDePreparacion(venueId, orderId)
+        val planes = runCatching { leerPreparacionesDeMesa(llave) }.getOrNull() ?: return
+        val sinPropina = planes.mapValues { (_, plan) ->
+            if (plan.propinaPendienteCents > 0 && plan.pagos.isEmpty() && plan.intento == null) plan.copy(propinaPendienteCents = 0, revision = plan.revision + 1) else plan
+        }
+        if (sinPropina != planes) confirmarPreparacionesDeMesa(llave, sinPropina)
+    }
+
     private fun operadorDePreparacion(venueId: String, orderId: String, sello: Long): String? =
         userId?.takeIf { it.isNotBlank() && generacion == sello && this.venueId == venueId && orderId.isNotBlank() }
 

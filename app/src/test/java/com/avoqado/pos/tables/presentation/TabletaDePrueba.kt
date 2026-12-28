@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.core.data.lan.LanHubService
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
@@ -38,7 +39,11 @@ import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
@@ -127,6 +132,14 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     val guardado = ConcurrentHashMap<String, CachedPayloadEntity>()
     /** La app murió (o se llenó el disco) justo entre la fila y la tarjeta del plano. */
     @Volatile var muereAlGuardarLaTarjeta = false
+    /** Lo que pasa justo antes de que una fila deje de estar por subir: ahí cabe una respuesta que venía en camino. */
+    @Volatile var alResolver: () -> Unit = {}
+    /** Lo que tarda el disco en decir los tipos elegidos. */
+    @Volatile var antesDeLeerLosTipos: suspend () -> Unit = {}
+    /** El disco se llenó: nada nuevo se puede escribir en la cola. */
+    @Volatile var lleno = false
+    /** La app ya murió: la respuesta que venía en camino no alcanza a soltar su fila. */
+    @Volatile var apagado = false
     /** La cola no se puede leer (escribir sí): nunca quiere decir «no hay nada». */
     @Volatile var ilegible = false
     private val ultima = AtomicLong()
@@ -143,6 +156,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun maxSeq(): Long = filas.maxOfOrNull { it.seq } ?: 0L
     override suspend fun advanceSequenceState(floor: Long): Int { ultima.updateAndGet { maxOf(it, floor) }; return 1 }
     override suspend fun insertSqlQ16(entity: SyncIntentEntity): Long {
+        if (lleno) error("El disco se llenó")
         if (filas.any { it.id == entity.id }) return -1L
         enDisco.update { it + entity }
         return entity.seq
@@ -163,8 +177,10 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
         super<SyncIntentDao>.resolverCobroQ15(id, venueId, sentSeq, status, errorCode, message, resultJson, motivo, economicJson, ahora)
     override suspend fun registrarResultadoQ15(venueId: String, id: String, motivo: String?, resultadoJson: String?, ahora: Long): Int = 1
     override suspend fun retenerIntentQ15(venueId: String, id: String, motivo: String, ahora: Long): Int { cambiar(id) { it.copy(q15Reason = motivo) }; return 1 }
-    override suspend fun resolve(id: String, status: String, errorCode: String?, message: String?, resultJson: String?) =
+    override suspend fun resolve(id: String, status: String, errorCode: String?, message: String?, resultJson: String?) {
+        alResolver()
         cambiar(id) { it.copy(status = status, errorCode = errorCode, message = message, resultJson = resultJson) }
+    }
 
     private inline fun enUnaTransaccion(escribir: () -> Long): Long {
         val antes = enDisco.value
@@ -183,13 +199,16 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun filasDesde(venueId: String, desde: Long): List<FilaConSecuencia> { leer()
         return filas.filter { it.venueId == venueId && (it.seq > desde || it.status in setOf(STATUS_PENDING, STATUS_HELD, STATUS_REJECTED)) }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
+    override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer(); antesDeLeerLosTipos()
+        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" && "\"orderType\"" in it.payloadJson }
+            .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> =
         filas.filter { it.venueId == venueId && it.status != STATUS_REJECTED && it.type in setOf("CANCEL_ORDER", "SPLIT_ORDER", "SPLIT_BY_SEAT") }
             .map { IntentSinResolver(it.type, it.status, it.payloadJson) }
     override suspend fun pendingFifo(venueId: String, limit: Int) = de(venueId, STATUS_PENDING, STATUS_HELD).take(limit)
     override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int, despuesDe: Long) =
         de(venueId, STATUS_PENDING, STATUS_HELD).filter { (it.type == "KDS_ITEM_PROGRESS") == preparationLane && it.seq > despuesDe }.take(limit)
-    override suspend fun soltar(id: String): Int = if (findById(id)?.status == STATUS_HELD) { cambiar(id) { it.copy(status = STATUS_PENDING) }; 1 } else 0
+    override suspend fun soltar(id: String): Int = if (!apagado && findById(id)?.status == STATUS_HELD) { cambiar(id) { it.copy(status = STATUS_PENDING) }; 1 } else 0
     override suspend fun descartar(id: String): Int {
         val estaba = findById(id)?.status in setOf(STATUS_PENDING, STATUS_HELD)
         if (estaba) enDisco.update { todas -> todas.filterNot { it.id == id } }
@@ -254,6 +273,10 @@ internal class TabletaDePrueba {
     val puertas = ConcurrentLinkedQueue<CompletableDeferred<Unit>>()
     /** Quien imprime en cocina: lo que manda «¡MARCHAR!». */
     val cocina = mockk<ComandaDispatcher>(relaxed = true)
+    /** La impresora de «Volver a imprimir comanda»: siempre imprime. */
+    val impresora = mockk<ComandaPrinter>(relaxed = true).also { coEvery { it.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(1, 1, 0, null) }
+    private val impresoras = mockk<PrinterService>(relaxed = true).also { every { it.getDefaultPrinter(PrinterRole.KITCHEN) } returns
+        SavedPrinter(id = "pr1", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100, roles = listOf(PrinterRole.KITCHEN.value)) }
     /** Los pagos que el MESERO dejó preparados en la cuenta, los cambios sin entregar y, si la prueba los pone, la cola de COBROS y los tiempos. */
     @Volatile var pagosPreparados: PreparacionDeMesa? = null
     /** Lo que el cobro deja guardado de cada cuenta (su propina sin cobrar), en el disco: sigue al volver a abrir la app. */
@@ -262,6 +285,8 @@ internal class TabletaDePrueba {
     var colaDeCobros: CashPaymentRepository? = null
     var tiempos: KitchenPreparationRepository? = null
     private val trabajos = mutableListOf<Job>()
+    /** Los saldos guardados del piloto sin red; sin ninguno, la cola se comporta como en un negocio que no lo tiene. */
+    val fotos = com.avoqado.pos.core.data.sync.FotosDeMesas(File(carpeta, "fotos"))
     private val colas = mutableListOf<SyncOutbox>()
     private val pantallas = mutableListOf<ViewModel>()
     private val pantallaDelCliente = lazy { CustomerDisplayState() } // vive en el hilo principal, que aquí todavía no existe
@@ -286,6 +311,9 @@ internal class TabletaDePrueba {
         every { storage.guardarPreparacionDeMesa(SUCURSAL, any(), any(), any(), any()) } answers {
             val (cuenta, vista) = secondArg<String>() to thirdArg<Long?>()
             (preparaciones[cuenta]?.revision == vista).also { if (it) preparaciones[cuenta] = arg<PreparacionDeMesa>(3).copy(revision = (vista ?: 0) + 1) }
+        }
+        every { storage.olvidarPropinaSinCobrar(SUCURSAL, any()) } answers {
+            preparaciones.computeIfPresent(secondArg()) { _, p -> if (p.pagos.isEmpty()) p.copy(propinaPendienteCents = 0) else p }
         }
         every { red.isConnected } returns conRed
         every { red.isServerReachable } returns conRed
@@ -315,12 +343,17 @@ internal class TabletaDePrueba {
     fun encender() {
         apagarProcesos()
         sesion = TableSession()
-        cola = SyncOutbox(disco, api, red, storage, cajon, contexto, guardado, sesion)
+        cola = SyncOutbox(disco, api, red, storage, cajon, contexto, guardado, sesion, fotos = fotos)
         val trabajo = SupervisorJob().also { trabajos += it }
         cola.usarContextoDeSincronizacion(Dispatchers.IO + trabajo)
         colas += cola
         repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, RoleManager(storage), borradores, storage)
         TableSyncCoordinator(cola, sesion, repo, storage, disco).start() // al abrir la app, antes de cualquier mesa
+    }
+
+    /** Los borradores como los dejaba la versión que no anotaba qué tipo se había leído. */
+    fun borradoresDeLaVersionAnterior() = File(carpeta, "table-round-drafts").listFiles().orEmpty().forEach {
+        it.writeText(it.readText().replace(Regex("\"tipoVisto\":\\{[^}]*\\}"), "\"tipoVisto\":null"))
     }
 
     fun abrir(cuenta: TableSession.Active) { sesion.start(cuenta) }
@@ -331,7 +364,7 @@ internal class TabletaDePrueba {
     fun pantalla(): TableOrderViewModel {
         val impresion = mockk<PrintConfigRepository>(relaxed = true)
         every { impresion.getCurrentConfig() } returns PrintConfig()
-        return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
+        return TableOrderViewModel(repo, sesion, impresion, impresora, impresoras, storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
             efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also {
             // Con `Dispatchers.IO` este disco en memoria a veces contesta antes de que la pantalla alcance a suspenderse: se salta la fila y pasa
@@ -343,7 +376,7 @@ internal class TabletaDePrueba {
     }
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
-    fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
+    fun planoDeMesas(hub: LanHubService = mockk(relaxed = true)) = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, hub,
         FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), RoleManager(storage), mockk<ApiFuenteDeVersiones>(relaxed = true),
         mockk(relaxed = true), efectivoEnColaDeCobros = colaDeCobros, draftStore = borradores).also { pantallas += it }
 
@@ -400,8 +433,9 @@ internal class TabletaDePrueba {
     private fun apagarProcesos() {
         // Lo que la pantalla dejó en disco regresa a su hilo: se espera a que termine antes de que la prueba lo suelte.
         val cerrando = pantallas.map { it.viewModelScope.coroutineContext.job.apply { cancel() } }
+        val leyendo = pantallas.mapNotNull { (it as? TableOrderViewModel)?.leyendoParaCocina } // no es hija de la pantalla
         pantallas.clear()
-        hilo.scheduler.esperarHasta("cerrar la pantalla") { cerrando.all { it.isCompleted } }
+        hilo.scheduler.esperarHasta("cerrar la pantalla") { (cerrando + leyendo).all { it.isCompleted } }
         colas.forEach { it.stop() }
         colas.clear()
         runBlocking { trabajos.forEach { it.cancelAndJoin() } }

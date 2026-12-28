@@ -59,7 +59,7 @@ class AvisoAlCambiarClientaTest {
     }
 
     @Test fun `el SERVIDOR quitó el premio - el mesero ve cuál y por qué, antes de recargar el plano`() = runTest {
-        coEvery { repo.updateOrderDetails(any(), any(), any()) } returns
+        coEvery { repo.updateOrderDetails(any(), any(), any(), any()) } returns
             Result.success(DetallesGuardados(Aplicado.AHORA, listOf("Premio de referidos")))
         coEvery { repo.refresh(any()) } coAnswers { awaitCancellation() } // el plano no contesta: el aviso no lo espera
         val vm = mesa()
@@ -73,7 +73,7 @@ class AvisoAlCambiarClientaTest {
     }
 
     @Test fun `no se quitó nada - el aviso de siempre`() = runTest {
-        coEvery { repo.updateOrderDetails(any(), any(), any()) } returns Result.success(DetallesGuardados(Aplicado.AHORA))
+        coEvery { repo.updateOrderDetails(any(), any(), any(), any()) } returns Result.success(DetallesGuardados(Aplicado.AHORA))
         val vm = mesa()
         try {
             vm.loadCheck(); advanceUntilIdle()
@@ -83,7 +83,7 @@ class AvisoAlCambiarClientaTest {
     }
 
     @Test fun `sin red queda en la cola - aviso gris, no «Cuenta actualizada»`() = runTest {
-        coEvery { repo.updateOrderDetails(any(), any(), any()) } returns Result.success(DetallesGuardados(Aplicado.AL_SINCRONIZAR))
+        coEvery { repo.updateOrderDetails(any(), any(), any(), any()) } returns Result.success(DetallesGuardados(Aplicado.AL_SINCRONIZAR))
         val vm = mesa()
         try {
             vm.loadCheck(); advanceUntilIdle()
@@ -94,7 +94,7 @@ class AvisoAlCambiarClientaTest {
     }
 
     @Test fun `el mesero cambió de cuenta mientras esperaba - el aviso de la otra cuenta no sale aquí`() = runTest {
-        coEvery { repo.updateOrderDetails(any(), any(), any()) } coAnswers {
+        coEvery { repo.updateOrderDetails(any(), any(), any(), any()) } coAnswers {
             session.start(TableSession.Active("t", "1", null, "o2", "ORD2", 1, 0, TableSession.Mode.ORDERING))
             Result.success(DetallesGuardados(Aplicado.AHORA, listOf("Premio de referidos")))
         }
