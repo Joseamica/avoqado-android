@@ -6,6 +6,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -99,7 +100,7 @@ internal fun Modifier.avisaSiHayDedo(hayDedo: MutableState<Boolean>) = pointerIn
     awaitPointerEventScope { while (true) hayDedo.value = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
 }
 
-/** Los toques de TODA la ventana del POS: también los de las franjas y la barra de abajo. [modifier] va en su raíz. */
+/** Los toques de TODA la ventana del POS: también los de las franjas y la barra de abajo. [modifier] va una vez, en su raíz: MainActivity y AppEscritorio. */
 internal object ToquesDelPos {
     var cuantos by mutableIntStateOf(0)
         private set
@@ -110,7 +111,8 @@ internal object ToquesDelPos {
         awaitPointerEventScope {
             while (true) {
                 val cambios = awaitPointerEvent(PointerEventPass.Initial).changes
-                if (cambios.any { it.pressed != it.previousPressed }) cuantos++
+                if (cambios.none { it.pressed != it.previousPressed }) continue // sólo se movió
+                cuantos++
                 dedos = cambios.filter { it.pressed }.map { it.id }.toSet()
             }
         }
@@ -146,12 +148,14 @@ internal class AperturaSinToques {
     fun Vigila() {
         val pantalla = LocalLifecycleOwner.current.lifecycle
         val vistos = ToquesDelPos.cuantos
-        LaunchedEffect(abre, vistos) {
+        val abiertas by PantallaDelPos.ventanasAbiertas.collectAsState()
+        LaunchedEffect(abre, vistos, abiertas) {
             val que = abre ?: return@LaunchedEffect
+            if (PantallaDelPos.ventanasAbiertas.value > ventanas) return@LaunchedEffect olvida() // «Reloj checador», «Cambiar usuario»: aunque la cierren enseguida
             delay(SIN_TOQUES_MS)
             if (ToquesDelPos.cuantos != vistos || (ToquesDelPos.dedos - deAntes).isNotEmpty()) return@LaunchedEffect // el siguiente cambio la empieza otra vez
             olvida()
-            // Se abrió otra ventana encima («Reloj checador», «Cambiar usuario»), o ya van saliendo y la pantalla se sigue pintando mientras se desvanece.
+            // Se abrió otra ventana en este cuadro, o ya van saliendo y la pantalla se sigue pintando mientras se desvanece.
             if (PantallaDelPos.ventanasAbiertas.value <= ventanas && pantalla.currentState.isAtLeast(Lifecycle.State.STARTED)) que()
         }
     }

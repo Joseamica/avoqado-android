@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
@@ -10,8 +11,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onFirst
@@ -23,9 +26,13 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.escritorio.dibujo.DibujoDeLaCaja
+import com.avoqado.pos.escritorio.dibujo.ETIQUETA_DE_LA_BANDA
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -125,7 +132,7 @@ class ToquesDeMasEnUnaClaseEnLaEscenaTest {
 
     private fun enUnaClase(prueba: ComposeUiTest.() -> Unit) = runDesktopComposeUiTest(1366, 768) {
         mainClock.autoAdvance = false // antes de pintar: con las reservas prendidas la app nunca llega al reposo
-        setContent { AppEscritorio() }
+        setContent { CompositionLocalProvider(LocalEsEscritorio provides true) { AppEscritorio() } } // como Main: las hojas llevan su X
         pasan(1_600) // el splash tapa los clics
         esperar(hasText("Calendario"))
         tocaPorNombre(hasText("Calendario"))
@@ -136,36 +143,44 @@ class ToquesDeMasEnUnaClaseEnLaEscenaTest {
         prueba()
     }
 
+    private val interruptor = hasText("Usar su paquete") and isToggleable()
+    private val mas = hasText("+")
+
     private fun guardadas() = peticiones.filter { (metodo) -> metodo == "PATCH" }
 
-    /** Y la primera elección, con un toque de verdad en cuanto la hoja deja alcanzar el interruptor: un filtro dentro de la hoja se la quedaría. */
-    private fun ComposeUiTest.picaYElige(conRaton: Boolean, donde: (Rect) -> Offset) {
+    /**
+     * Y la primera elección ([primero]), con un toque de verdad en cuanto la hoja la deja alcanzar: un filtro dentro de la hoja se la quedaría. La otra
+     * va después; [conPaquete]: cómo debe quedar el interruptor.
+     */
+    private fun ComposeUiTest.picaYElige(conRaton: Boolean, primero: SemanticsMatcher = interruptor, donde: (Rect) -> Offset) {
         val boton = donde(centroDe(hasText("Agregar asistente")))
         repeat(7) {
             pica(boton, conRaton)
             pasan(300)
             assertTrue(!hay("Usar su paquete"), "la hoja salió bajo el toque ${it + 1}")
         }
-        val interruptor = hasText("Usar su paquete") and isToggleable()
         var antes: Rect? = null
         var cuadros = 0
         while (true) { // hasta que deja de subir: antes de eso nadie le atina
             check(cuadros++ < 100) { "la hoja no salió" }
             runOnUiThread { mainClock.advanceTimeByFrame() }
-            val ahora = if (hay(interruptor)) centroDe(interruptor) else null
+            val ahora = if (hay(primero)) centroDe(primero) else null
             if (ahora != null && ahora == antes && ahora.height > 0) break
             antes = ahora
         }
-        pica(centroDe(interruptor).center, conRaton)
+        pica(centroDe(primero).center, conRaton)
         pasan(1_000)
-        assertTrue(hay(interruptor and isOff()), "el primer toque no apagó «Usar su paquete»; sale: ${loQueSale()}")
-        pica(centroDe(hasText("+")).center, conRaton)
-        pasan(200)
+        val apagaElPaquete = primero == interruptor
+        assertTrue(hay(interruptor and if (apagaElPaquete) isOff() else isOn()), "«Usar su paquete» no quedó como se eligió; sale: ${loQueSale()}")
+        if (apagaElPaquete) {
+            pica(centroDe(mas).center, conRaton)
+            pasan(200)
+        }
         tocaPorNombre(hasContentDescription("Solo inscribir"))
         pasan(1_000)
         val alta = peticiones.single { (metodo, ruta) -> metodo == "POST" && ruta.endsWith("$CLASE/attendees") }.third
-        assertTrue("usePackage" !in alta, alta)
-        assertTrue("\"partySize\":2" in alta, "los de más movieron «Lugares»: $alta")
+        assertEquals(!apagaElPaquete, "\"usePackage\":true" in alta, alta)
+        assertTrue("\"partySize\":2" in alta, "«Lugares» no quedó en los que se eligieron: $alta")
     }
 
     @Test fun `P1 picar Agregar asistente con el dedo no elige nada, y la primera eleccion cuenta`() = enUnaClase { picaYElige(conRaton = false) { it.center } }
@@ -173,6 +188,9 @@ class ToquesDeMasEnUnaClaseEnLaEscenaTest {
     /** En la orilla del botón: la hoja es más angosta, y el segundo clic a su lado la cerraba. */
     @Test fun `P1 picar con el raton a un lado de la hoja no la cierra, y la primera eleccion cuenta`() =
         enUnaClase { picaYElige(conRaton = true) { Offset(it.left + 20, it.center.y) } }
+
+    /** Codex r2 #3: «+» se tocaba siempre un segundo después, y una espera sólo sobre «Lugares» habría pasado. */
+    @Test fun `P1 el primer toque en Lugares cuenta`() = enUnaClase { picaYElige(conRaton = true, primero = mas) { it.center } }
 
     @Test fun `P1 picar Editar no guarda`() = enUnaClase {
         val boton = centroDe(hasText("Editar")).center
@@ -201,6 +219,47 @@ class ToquesDeMasEnUnaClaseEnLaEscenaTest {
         pica(boton)
         pasan(300)
         assertEquals(emptyList(), guardadas())
+    }
+
+    /** Codex r2 #1: la banda «Esta computadora tarda en dibujar la pantalla» va en su renglón, arriba de la app. */
+    @Test fun `P1 los toques en la banda de la computadora lenta tambien cuentan`() {
+        val carpeta = Files.createTempDirectory("banda")
+        var reloj = 0L
+        DibujoDeLaCaja.reiniciarParaPruebas()
+        DibujoDeLaCaja.alArrancar(carpeta, { null }, { null }, fijar = { }, ahoraNs = { reloj })
+        reloj = 60_000_000_000
+        DibujoDeLaCaja.alPintar("OPENGL")
+        try {
+            enUnaClase {
+                val banda = runOnUiThread { onAllNodes(hasTestTag(ETIQUETA_DE_LA_BANDA)).onFirst().fetchSemanticsNode().boundsInWindow }
+                pica(centroDe(hasText("Editar")).center)
+                repeat(3) {
+                    pasan(300)
+                    pica(Offset(4f, banda.center.y)) // su margen: ahí no hay botón
+                }
+                pasan(300)
+                assertTrue(!hay("Editar clase"), "abrió con toques cada 300 ms")
+            }
+        } finally {
+            DibujoDeLaCaja.reiniciarParaPruebas()
+            carpeta.toFile().deleteRecursively()
+        }
+    }
+
+    /** Codex r2 #2: al vencer la espera ya no había otra ventana, y salía lo que se había pedido antes de abrirla. */
+    @Test fun `P1 otra ventana que se abre y se cierra mientras espera tambien la olvida`() {
+        for ((pide, sale) in listOf("Agregar asistente" to "Usar su paquete", "Editar" to "Editar clase")) enUnaClase {
+            pica(centroDe(hasText(pide)).center)
+            pasan(100)
+            pica(centroDe(hasContentDescription("Cambiar usuario")).center)
+            var cuadros = 0
+            while (PantallaDelPos.ventanasAbiertas.value == 0) { check(cuadros++ < 20) { "no abrió" }; runOnUiThread { mainClock.advanceTimeByFrame() } }
+            pasan(50)
+            pica(runOnUiThread { onAllNodes(hasContentDescription("Cerrar") and hasClickAction()).onLast().fetchSemanticsNode().boundsInWindow }.center) // la suya, no la ✕ de la clase
+            pasan(1_500)
+            assertEquals(0, PantallaDelPos.ventanasAbiertas.value, "$pide: quedó algo abierto")
+            assertTrue(!hay(sale), "$pide se abrió al cerrar «Cambiar usuario»")
+        }
     }
 
     /** Codex r1 #2: salían las dos ventanas, una encima de la otra. */
