@@ -64,8 +64,9 @@ fun CancelReservationSheet(
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     fun dinero() = depositoAlCancelar(r?.depositDecision, elegido)
     // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
+    // Tampoco mientras se escribe el motivo: el teclado flotante no lo tapa, y sus toques no pasan por la hoja.
     val calma = rememberCalmaDeLaVentana(
-        listOf(r, state.pendingAction, state.error), dedoDeAntes = remember { mutableStateOf(false) }, hastaConfirmar = true,
+        listOf(r, state.pendingAction, state.error, reason), dedoDeAntes = remember { mutableStateOf(false) }, hastaConfirmar = true,
     )
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss, enLaHoja = calma.modifier.fillMaxWidth()) {

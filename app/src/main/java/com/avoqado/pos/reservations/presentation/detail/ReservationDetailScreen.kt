@@ -93,6 +93,8 @@ fun ReservationDetailScreen(
     /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
     cobroDeLaCuenta: @Composable (orderId: String, saldoTocado: Int, onSalir: (pagada: Boolean) -> Unit) -> Unit =
         { id, saldo, salir -> CobrarCuentaPorId(id, saldo, salir) },
+    /** No, si ya se abrió otra pantalla o se está cerrando: mientras sale, sus botones siguen tomando toques. */
+    estaEncima: () -> Boolean = { true },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -143,7 +145,8 @@ fun ReservationDetailScreen(
     LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
     val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
-    fun sinVentanas() = !vaACobrar() && porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null
+    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null
+    fun sinVentanas() = sinPreguntas() && !vaACobrar() && estaEncima()
 
     val hayDedo = remember { mutableStateOf(false) }
 
@@ -167,9 +170,9 @@ fun ReservationDetailScreen(
                         if (r.depositDecision?.noShowOptions.isNullOrEmpty()) viewModel.runAction(ReservationAction.NO_SHOW)
                         else if (sinVentanas()) marcandoQueNoVino = true
                     },
-                    onReschedule = onReschedule,
-                    onEdit = onEdit,
-                    onCancel = { onCancel(r.startsAt) },
+                    onReschedule = { if (sinPreguntas()) onReschedule() },
+                    onEdit = { if (sinPreguntas()) onEdit() },
+                    onCancel = { if (sinPreguntas()) onCancel(r.startsAt) },
                 )
             }
         },

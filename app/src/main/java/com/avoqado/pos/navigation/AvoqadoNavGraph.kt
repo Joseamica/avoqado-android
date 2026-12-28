@@ -970,6 +970,7 @@ private fun MainScaffold(
                         onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
                         onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
                         onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }
@@ -1328,6 +1329,7 @@ private fun MainScaffold(
                         onEdit = { navController.abreDesde(backStackEntry, "reservations/edit/$id") },
                         onReschedule = { navController.abreDesde(backStackEntry, "reservations/$id/reschedule") },
                         onCancel = { navController.abreDesde(backStackEntry, "reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        estaEncima = { navController.estaEncima(backStackEntry) },
                         formatter = formatter,
                     )
                 }

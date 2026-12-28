@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -214,6 +215,8 @@ internal fun PreguntaDelAnticipoPanel(
         if (destinos.isNotEmpty()) OutlinedButton(onClick = { siVino = false }, enabled = libre, shape = RoundedCornerShape(50)) { Text("Volver") }
     }
 
+    // Otro aparato contestó y el recuadro se va con su ventana: la ficha no se queda creyendo que sigue abierta.
+    DisposableEffect(Unit) { onDispose { porConfirmar.value = null } }
     porConfirmar.value?.let { (cual, antes) ->
         if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
             NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { porConfirmar.value = null }, onMarcar = onNoVino)

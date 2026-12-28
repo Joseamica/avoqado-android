@@ -301,6 +301,7 @@ class AtrasEnLasPestanasTest {
     fun `la ficha de la cita y sus hojas abren y cierran con ese cuidado, en la tableta y en el telefono`() {
         val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
         assertEquals("editar, reagendar y cancelar", 6, Regex("""abreDesde\(backStackEntry, "reservations/""").findAll(fuente).count())
+        assertEquals("la ficha no abre una ventana si ya se abrió una hoja", 2, Regex("""estaEncima = \{ navController.estaEncima\(backStackEntry\) }""").findAll(fuente).count())
         assertEquals("la ficha y sus tres hojas", 8, Regex("""cierraDesde\((backStackEntry|formulario|hoja)\)""").findAll(fuente).count())
     }
 }

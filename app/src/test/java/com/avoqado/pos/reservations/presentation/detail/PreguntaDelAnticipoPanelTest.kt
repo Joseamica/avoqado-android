@@ -531,6 +531,9 @@ class PreguntaDelAnticipoPanelTest {
         rule.onNode(isDialog()).assertDoesNotExist()
         rule.onNodeWithText(titulo).assertDoesNotExist()
         verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        // Codex ventanas r4 #1: la ventana se iba con el recuadro sin avisar, y «Cobrar» y «Deshacer llegada» quedaban prendidos sin hacer nada.
+        boton(DESHACER_LLEGADA).performScrollTo().performClick()
+        rule.onNode(isDialog()).assertExists()
     }
 
     // MARK: - Al terminar

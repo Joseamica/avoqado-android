@@ -194,6 +194,21 @@ class CancelarConDepositoTest {
         assertEquals(false, abierta)
     }
 
+    /** Codex ventanas r4 #3: el teclado flotante no tapa el botón rojo ni lo mueve, y sus toques no pasan por la hoja. */
+    @Test fun `P1 mientras se escribe el motivo no se confirma, y lo elegido se queda`() {
+        hoja(pregunta)
+        boton(DEVOLVER).performScrollTo().performClick()
+        rule.ventanaQuieta()
+        boton(CONFIRMAR).assertIsEnabled()
+        rule.onNodeWithText("Motivo (opcional)").performTextInput("Ya no puede")
+        rule.waitForIdle()
+        boton(CONFIRMAR).performClick()
+        rule.waitForIdle()
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(listOf(CancelReservationRequest("Ya no puede", "REFUND", cita.startsAt)), mandados)
+    }
+
     @Test fun `si solo hay respuestas desconocidas se cancela sin mandar ninguna`() {
         hoja(cita.copy(depositDecision = decide("ASK", "UNA_NUEVA")))
         noSale(queHacemos)
@@ -571,10 +586,15 @@ class CancelarConDepositoTest {
         estado.update { it.copy(reservation = r, capability = c) }
         rule.setContent {
             AvoqadoTheme {
-                ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
+                ReservationDetailScreen(
+                    onClose = {}, onReschedule = {}, onCancel = { hojas++; encima = false }, formatter = VenueDateTimeFormatter(reloj), viewModel = vm,
+                    estaEncima = { encima },
+                )
             }
         }
     }
+    private var hojas = 0
+    private var encima = true
 
     private fun cambia(r: Reservation) {
         estado.update { it.copy(reservation = r) }
@@ -694,6 +714,24 @@ class CancelarConDepositoTest {
         rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
         sinVentana()
+    }
+
+    /** Codex ventanas r4 #2: con dos dedos salían la ventana y la hoja; la hoja se abre en otra pantalla, con la ficha todavía tomando toques. */
+    @Test fun `P1 No se presento y Cancelar a la vez abren una sola, la del primer toque`() {
+        ficha(alNoVenir)
+        rule.ventanaQuieta()
+        val cancelar = boton("Cancelar").alTocar()
+        val noSePresento = boton(NO_SE_PRESENTO).alTocar()
+        rule.runOnUiThread { cancelar(); noSePresento(); cancelar() }
+        rule.waitForIdle()
+        sinVentana()
+        assertEquals("sólo la hoja, y una vez", 1, hojas)
+
+        encima = true // regresó de la hoja
+        rule.runOnUiThread { noSePresento(); cancelar() }
+        rule.waitForIdle()
+        rule.onAllNodes(isDialog()).assertCountEquals(1)
+        assertEquals("sólo la ventana", 1, hojas)
     }
 
     /** Codex ventanas r2 #3: el toque se descartaba en silencio y se mandaba lo elegido antes. */

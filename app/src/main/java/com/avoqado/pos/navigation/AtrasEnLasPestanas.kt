@@ -24,8 +24,9 @@ internal fun NavController.cerrarLaMesa() { popBackStack("table-order", inclusiv
  * Abrir o cerrar, sólo si [desde] sigue siendo la pantalla de encima: mientras una sale o se cierra, sus botones siguen tomando toques. En la CPAD,
  * picando «Cancelar» en la ficha de una cita se encimaban cuatro hojas y a veces la caja quedaba en blanco (hz:0e9fdf20:D4).
  */
-internal fun NavController.abreDesde(desde: NavBackStackEntry, ruta: String) { if (currentBackStackEntry?.id == desde.id) navigate(ruta) }
-internal fun NavController.cierraDesde(desde: NavBackStackEntry) { if (currentBackStackEntry?.id == desde.id) popBackStack() }
+internal fun NavController.abreDesde(desde: NavBackStackEntry, ruta: String) { if (estaEncima(desde)) navigate(ruta) }
+internal fun NavController.cierraDesde(desde: NavBackStackEntry) { if (estaEncima(desde)) popBackStack() }
+internal fun NavController.estaEncima(pantalla: NavBackStackEntry) = currentBackStackEntry?.id == pantalla.id
 
 /**
  * Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. Con [aSuRaiz] se quita la pantalla de consulta que
