@@ -176,6 +176,9 @@ class CreateReservationViewModel @Inject constructor(
     private var servicio: Product? = null
 
     private fun minutosAlCrear(): Int? = minutosAlReservar(servicio, _minutosDeLosAjustes.value)
+    /** Codex r1 #4: en qué orden se pidieron los Ajustes, para que una respuesta vieja no pise a la nueva. */
+    private var ajustesPedidos = 0
+    private var ajustesPuestos = 0
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -292,7 +295,10 @@ class CreateReservationViewModel @Inject constructor(
         cargarClientes()
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            reconcileSelectedProduct()
+            if (_isEditing.value) reconcileSelectedProduct() else if (ponerAlDia()) loadSlots()
+        }
+        viewModelScope.launch {
+            combine(productsRepository.products, _minutosDeLosAjustes, _isSubmitting) { _, _, _ -> }.collect { if (ponerAlDia()) loadSlots() }
         }
         viewModelScope.launch {
             leerAjustes().onFailure { loadSlots() } // si no, la lista no se pide y se quedaría «Revisando…»
@@ -306,12 +312,31 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
-    private suspend fun leerAjustes(): Result<*> = repository.reservationSettings().onSuccess { settings ->
-        _staffAware.value = settings.isStaffAware
-        _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
-        if (editingId == null) _draft.update { it.copy(durationMinutes = minutosAlCrear()) }
-        refreshStaffForCurrentProduct()
-        loadSlots()
+    private suspend fun leerAjustes(): Result<*> {
+        val turno = ++ajustesPedidos
+        return repository.reservationSettings().onSuccess { settings ->
+            if (turno < ajustesPuestos) return@onSuccess
+            ajustesPuestos = turno
+            _staffAware.value = settings.isStaffAware
+            _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
+            ponerAlDia()
+            refreshStaffForCurrentProduct()
+            loadSlots()
+        }
+    }
+
+    /**
+     * hz:c4dc4b15:D3 (Codex r1 #1 y #2): al crear, el formulario sigue al catálogo y a los Ajustes igual que la lista de servicios. Mientras
+     * se guarda o con un alta en duda no se mueve: se guarda lo que se veía, y el reintento lleva los mismos datos con la misma llave.
+     * @return si cambió cuánto dura: los horarios eran de la otra duración.
+     */
+    private fun ponerAlDia(): Boolean {
+        if (_isEditing.value || _isSubmitting.value || _altaEnDuda.value) return false
+        val antes = _draft.value.durationMinutes
+        val id = _draft.value.productId
+        if (id != null && productsRepository.getProduct(id) != servicio) reconcileSelectedProduct()
+        _draft.update { it.copy(durationMinutes = minutosAlCrear()) }
+        return _draft.value.durationMinutes != antes
     }
 
     private fun seedFromNavArgs(handle: SavedStateHandle) {
@@ -458,17 +483,9 @@ class CreateReservationViewModel @Inject constructor(
 
     private fun reconcileSelectedProduct() {
         val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
-        val antes = _draft.value.durationMinutes
         servicio = fresh
-        _draft.update {
-            it.copy(
-                productName = fresh.name,
-                productType = fresh.type,
-                durationMinutes = if (_isEditing.value) it.durationMinutes else minutosAlCrear(),
-            )
-        }
+        _draft.update { it.copy(productName = fresh.name, productType = fresh.type) }
         refreshStaffForCurrentProduct()
-        if (_draft.value.durationMinutes != antes) loadSlots() // la lista era de la duración vieja
     }
 
     private fun refreshStaffForCurrentProduct() {
@@ -645,7 +662,7 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             _isSubmitting.value = true
             // Con red lenta se puede tocar «Crear» antes de saber cuánto aparta el negocio: no se guarda con otra duración.
-            if (!_isEditing.value && minutosAlCrear() == null) {
+            if (!_isEditing.value && d.durationMinutes == null) {
                 val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
                 if (minutosAlCrear() == null) {
                     val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
@@ -657,8 +674,9 @@ class CreateReservationViewModel @Inject constructor(
                     _isSubmitting.value = false
                     return@launch
                 }
+                _draft.update { it.copy(durationMinutes = minutosAlCrear()) }
             }
-            val requestDraft = if (_isEditing.value) d else d.copy(durationMinutes = minutosAlCrear())
+            val requestDraft = d.copy(durationMinutes = d.durationMinutes ?: minutosAlCrear())
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
             val r = if (_isEditing.value && editingId != null) {
@@ -707,8 +725,13 @@ class CreateReservationViewModel @Inject constructor(
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
                 productsRepository.fetchProducts()
-                withTimeoutOrNull(5_000) { leerAjustes() } // un servicio sin duración propia cambia cuando cambian los Ajustes
                 reconcileSelectedProduct()
+                // Codex r1 #3: si no es la propia, cambió la de los Ajustes. El rechazo ya la trae; volver a preguntarla podía no contestar.
+                if (apiError.duracionCorrecta != null && servicio?.duration == null) {
+                    ajustesPuestos = ++ajustesPedidos
+                    _minutosDeLosAjustes.value = apiError.duracionCorrecta
+                }
+                if (!_isEditing.value) _draft.update { it.copy(durationMinutes = minutosAlCrear()) }
                 _requiresSlotReselection.value = true
                 loadSlots()
                 _result.value = Result.failure(

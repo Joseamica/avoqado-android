@@ -1065,7 +1065,8 @@ class CreateReservationViewModelTest {
         val repo = repoConMesas { Result.success(emptySet()) }
         val de60 = sinDuracion.copy(duration = 60)
         val catalogo = MutableStateFlow(listOf(de60))
-        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogoVivo = catalogo)
+        val llega = CompletableDeferred<Unit>()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogoVivo = catalogo, llegaElCatalogo = llega)
         val contesta = CompletableDeferred<Unit>()
         val pedidos = mutableListOf<Int>()
         coEvery { repo.createReservation(any(), any()) } coAnswers {
@@ -1076,7 +1077,7 @@ class CreateReservationViewModelTest {
         vm.update { it.copy(customerId = "c1") }
         vm.selectProduct(de60); advanceUntilIdle()
         vm.submit(); advanceUntilIdle()
-        catalogo.value = listOf(sinDuracion); advanceUntilIdle()
+        catalogo.value = listOf(sinDuracion); llega.complete(Unit); advanceUntilIdle()
         assertEquals("se guarda lo que se veía", 60, vm.draft.value.durationMinutes)
         contesta.complete(Unit); advanceUntilIdle()
         assertEquals("en duda: la misma llave lleva los mismos datos", 60, vm.draft.value.durationMinutes)

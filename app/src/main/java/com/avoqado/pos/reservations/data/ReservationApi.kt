@@ -407,6 +407,7 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
                 null
             }
         },
+        duracionCorrecta = (details?.get("expectedBaseDurationMin") as? JsonPrimitive)?.intOrNull,
         required = (payload?.get("required") as? JsonPrimitive)?.contentOrNull,
         overridable = (payload?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true,
     )
