@@ -96,7 +96,6 @@ import com.avoqado.pos.reservations.presentation.components.ReservationStatusBad
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
-import com.avoqado.pos.reservations.presentation.detail.BotonYaQuieto
 import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
@@ -265,12 +264,14 @@ fun ClassSessionDetailScreen(
     }
 
     if (showCancelConfirm) {
+        val calma = rememberCalmaDeLaVentana(session?.cancelRefunds, hayDedo)
         AvoqadoDialog(
             title = "¿Cancelar esta sesión?",
             description = "Se cancelarán las reservaciones de los asistentes inscritos.",
             onDismiss = { showCancelConfirm = false },
+            enLaVentana = calma.modifier,
             actionButton = {
-                BotonYaQuieto("Cancelar sesión", onClick = { showCancelConfirm = false; viewModel.cancel() }, dice = session?.cancelRefunds)
+                PrimaryButton("Cancelar sesión", onClick = { showCancelConfirm = false; viewModel.cancel() }, enabled = calma.quieta, fullWidth = true)
             },
         ) {
             session?.cancelRefunds?.takeIf { it.count > 0 }?.let { LoQueSeDevuelve(it) }

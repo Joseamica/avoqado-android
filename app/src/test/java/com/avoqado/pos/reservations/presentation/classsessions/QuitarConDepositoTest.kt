@@ -253,17 +253,31 @@ class QuitarConDepositoTest {
     @Test fun `P1 una rafaga que cae en la ventana no quita a nadie`() {
         abrir(clase(""))
         abrirQuitar()
-        val boton = rule.onNodeWithText("Quitar").fetchSemanticsNode().boundsInWindow
-        val margen = Offset(boton.left - 4f, boton.center.y)
+        rafagaQueAcabaEn("Quitar")
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+    }
+
+    @Test fun `P1 una rafaga que cae en la ventana no cancela la clase`() {
+        abrir(clase(""))
+        coEvery { api.cancel("s1") } returns Result.success(clase(""","status":"CANCELLED""""))
+        abrirCancelar()
+        rafagaQueAcabaEn("Cancelar sesión")
+        coVerify(exactly = 0) { api.cancel("s1") }
+        tocar("Cancelar sesión")
+        coVerify(exactly = 1) { api.cancel("s1") }
+    }
+
+    /** Pica junto al botón y el último toque cae en él: antes sólo contaban los que caían en el botón. */
+    private fun rafagaQueAcabaEn(texto: String) {
+        val boton = enVentana(texto).fetchSemanticsNode().boundsInWindow
         repeat(8) {
-            rule.onNode(isDialog()).performTouchInput { click(margen) }
+            rule.onNode(isDialog()).performTouchInput { click(Offset(boton.left - 4f, boton.center.y)) }
             rule.mainClock.advanceTimeBy(300)
         }
         rule.onNode(isDialog()).performTouchInput { click(boton.center) }
         rule.waitForIdle()
-        assertTrue(quitadas.isEmpty())
-        tocar("Quitar")
-        assertEquals(listOf("Ana López" to null), quitadas)
     }
 
     @Test fun `quitar a dos seguidas - la segunda tambien dice que quedo`() {
