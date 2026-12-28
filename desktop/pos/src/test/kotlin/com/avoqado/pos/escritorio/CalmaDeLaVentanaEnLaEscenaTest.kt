@@ -1,6 +1,8 @@
 package com.avoqado.pos.escritorio
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,15 +28,21 @@ import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.HojaQueEnvia
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import java.nio.file.Files
+import java.util.function.LongSupplier
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** hz:0e9fdf20:D22 en WINDOWS: los clics de afuera también renuevan la espera. El reloj es el de la computadora, así que se espera de verdad. */
+/**
+ * hz:0e9fdf20:D22 en WINDOWS: los clics de afuera también renuevan la espera. El reloj lo pone la prueba: con el de la
+ * computadora, si el CI iba lento pasaba más de un segundo entre dos toques y ya no eran una ráfaga.
+ */
 @OptIn(ExperimentalTestApi::class)
 class CalmaDeLaVentanaEnLaEscenaTest {
     @BeforeTest fun contextoDeEscritorio() {
@@ -44,6 +52,11 @@ class CalmaDeLaVentanaEnLaEscenaTest {
         val actividad = ActividadDeEscritorio(carpeta)
         Escritorio.instalar(actividad, Inyector.crear(actividad))
     }
+
+    private val elDeVerdad = SystemClock.reloj
+    private var ahora = 10_000L
+    @BeforeTest fun ponerElReloj() { SystemClock.reloj = LongSupplier { ahora } }
+    @AfterTest fun regresarlo() { SystemClock.reloj = elDeVerdad }
 
     private var elegidas = 0
     private var cierres = 0
@@ -62,7 +75,7 @@ class CalmaDeLaVentanaEnLaEscenaTest {
 
     private fun ComposeUiTest.espera(ms: Long) {
         waitForIdle()
-        Thread.sleep(ms)
+        ahora += ms
         mainClock.advanceTimeBy(ms)
         waitForIdle()
     }
@@ -107,5 +120,29 @@ class CalmaDeLaVentanaEnLaEscenaTest {
         onNode(isDialog()).performMouseInput { click(equis) }
         waitForIdle()
         assertEquals(1, cierres)
+    }
+
+    /** hz:0e9fdf20:D4: la franja de la X es de la hoja y no de su contenido, y ahí el clic no contaba. */
+    @Test fun `P1 un clic en la franja de la X de una hoja vuelve a empezar la espera`() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true, LocalConfiguration provides configuracionDeAndroid(1024.dp, 768.dp, 1f)) {
+                MaterialTheme {
+                    val calma = rememberCalmaDeLaVentana("Ana", remember { mutableStateOf(false) }, hastaConfirmar = true)
+                    HojaQueEnvia(enviando = false, onCerrar = { cierres++ }, enLaHoja = calma.modifier.fillMaxWidth()) {
+                        TextButton({ elegidas++ }, enabled = calma.quieta, modifier = calma.delBoton) { Text("Cancelar reserva") }
+                    }
+                }
+            }
+        }
+        espera(1_100)
+        val equis = onNodeWithContentDescription("Cerrar").fetchSemanticsNode().boundsInRoot
+        val boton = onNodeWithText("Cancelar reserva").fetchSemanticsNode().boundsInRoot.center
+        fun clic(donde: Offset) { onAllNodes(isRoot()).onLast().performMouseInput { click(donde) }; waitForIdle() }
+        clic(Offset(equis.left - 60f, equis.center.y))
+        clic(boton)
+        assertEquals(0 to 0, elegidas to cierres)
+        espera(1_100)
+        clic(boton)
+        assertEquals(1 to 0, elegidas to cierres)
     }
 }

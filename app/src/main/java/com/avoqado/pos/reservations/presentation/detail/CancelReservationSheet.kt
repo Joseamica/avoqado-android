@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +31,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.HojaQueEnvia
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,12 +62,14 @@ fun CancelReservationSheet(
         }
     }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
-    val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    fun dinero() = depositoAlCancelar(r?.depositDecision, elegido)
     // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
-    val toques = remember { mutableIntStateOf(0) }
-    val asentada = yaSeAsentaron(listOf(r == null), guardando = false, toques.intValue)
+    // Tampoco mientras se escribe el motivo: el teclado flotante no lo tapa, y sus toques no pasan por la hoja.
+    val calma = rememberCalmaDeLaVentana(
+        listOf(r, state.pendingAction, state.error, reason), dedoDeAntes = remember { mutableStateOf(false) }, hastaConfirmar = true,
+    )
 
-    HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
+    HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss, enLaHoja = calma.modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
@@ -88,7 +90,9 @@ fun CancelReservationSheet(
                 )
                 Spacer(Modifier.padding(8.dp))
                 when {
-                    r != null -> DepositoAlCancelar(r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede)
+                    r != null -> DepositoAlCancelar(
+                        r, elegido, onElegir = { elegido = it }, enabled = state.pendingAction == null && !yaNoSePuede && calma.abierta,
+                    )
                     state.isLoading -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
                     else -> {
                         Text("No pudimos leer la reserva.", style = MaterialTheme.typography.bodyMedium)
@@ -123,15 +127,16 @@ fun CancelReservationSheet(
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
+                    val que = dinero() // al tocar y no al pintar: lo último que eligió
                     viewModel.runAction(
                         ReservationAction.CANCEL,
                         ReservationRepository.ActionPayload.Cancel(
-                            reason.takeIf { it.isNotBlank() }, dinero.deposit?.name, r?.startsAt.takeIf { dinero.deposit != null },
+                            reason.takeIf { it.isNotBlank() }, que.deposit?.name, r?.startsAt.takeIf { que.deposit != null },
                         ),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && asentada,
-                modifier = Modifier.fillMaxWidth().cuenta(toques),
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero().falta && !seMovio && calma.quieta,
+                modifier = calma.delBoton.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
             ) {
