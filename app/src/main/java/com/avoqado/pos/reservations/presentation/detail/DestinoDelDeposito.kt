@@ -59,24 +59,37 @@ internal val ToqueEnLaCaja.queSeLeEntrega: String get() = if (paidWith == EFECTI
 
 /**
  * Desde la raíz de la app: ya quedó registrada la devolución y falta dársela. Sale en cualquier pantalla, y otra vez si la tableta se apagó,
- * hasta que alguien toque «Listo» (Codex código r1 #2). La ✕ no dice que ya se los dieron: sólo la quita de enfrente (r2 #3).
+ * hasta que alguien toque «Listo» (Codex código r1 #2). La ✕ no dice que ya se los dieron: sólo la quita de enfrente (r2 #3). También la duda,
+ * si su ficha no está a la vista: la siguiente persona no tenía cómo enterarse (r3 #1).
  */
 @Composable
 internal fun EntregarLoDevuelto(toques: ToquesEnLaCaja, venueId: String?, sesion: Any? = Unit) {
     LaunchedEffect(sesion) { toques.abrirVentana() } // otra persona: que se entere
     val cerradas = toques.cerradas.collectAsState().value
-    val falta = toques.todos.collectAsState().value.find { it.porEntregar && it.venueId == venueId && it.llave !in cerradas } ?: return
-    key(falta.llave) {
+    val aLaVista = toques.aLaVista.collectAsState().value
+    val falta = toques.todos.collectAsState().value.find {
+        it.venueId == venueId && it.llave !in cerradas && (it.porEntregar || it.enDuda && it.reservationId != aLaVista)
+    } ?: return
+    key(falta.llave, falta.porEntregar) {
         var noSeGuardo by remember { mutableStateOf(false) }
         val calma = rememberCalmaDeLaVentana(falta.llave, remember { mutableStateOf(false) }, hastaConfirmar = true)
         AvoqadoDialog(
-            title = falta.queSeLeEntrega,
-            description = "Es el anticipo de ${falta.deQuien} y su devolución ya quedó registrada. Cuando se los des, toca «Listo». Si cierras esta ventana, queda pendiente en su cita.",
+            title = if (falta.porEntregar) falta.queSeLeEntrega else "No sabemos si se registró",
+            description = if (falta.porEntregar) {
+                "Es el anticipo de ${falta.deQuien} y su devolución ya quedó registrada. Cuando se los des, toca «Listo». Si cierras esta ventana, queda pendiente en su cita."
+            } else {
+                "${falta.queEs.replaceFirstChar(Char::uppercase)}. " +
+                    (if (falta.accion == ReservationAction.DEPOSIT_PAY_BACK) "No entregues nada todavía" else "No le cobres otra vez") + ": abre su cita y toca «Revisar»."
+            },
             onDismiss = { toques.cerrarVentana(falta.llave) },
             dismissOnClickOutside = false,
             enLaVentana = calma.modifier,
             actionButton = {
-                PrimaryButton("Listo", onClick = { noSeGuardo = !toques.entregado(falta.llave) }, modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true)
+                PrimaryButton(
+                    if (falta.porEntregar) "Listo" else "Entendido",
+                    onClick = { if (falta.porEntregar) noSeGuardo = !toques.entregado(falta.llave) else toques.cerrarVentana(falta.llave) },
+                    modifier = calma.delBoton, enabled = calma.quieta, fullWidth = true,
+                )
             },
         ) {
             if (noSeGuardo) Text("No se pudo guardar en este aparato. Toca «Listo» otra vez.", color = MaterialTheme.colorScheme.error)

@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
@@ -125,6 +126,10 @@ fun ReservationDetailScreen(
     LifecycleResumeEffect(viewModel) {
         viewModel.refrescar()
         onPauseOrDispose { }
+    }
+    DisposableEffect(viewModel) {
+        viewModel.seVe(true)
+        onDispose { viewModel.seVe(false) }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, viewModel) {

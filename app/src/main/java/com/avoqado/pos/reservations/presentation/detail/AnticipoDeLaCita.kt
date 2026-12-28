@@ -135,12 +135,15 @@ internal fun AnticipoDeLaCita(
     val sePuedePedir = seOfrece && (state.porLaLiga ?: state.dejandoloAqui) != null
     val yaLoPago = r.depositAmount != null && state.dejandoloAqui != null
     val sePuedeMandar = state.esperaQueLoPague && state.capability.canUpdate && conTelefono
+    // Desde el día de la cita se pregunta por ese dinero, y ahí «Le cobramos todo» también marca su llegada: a quien no ha llegado se le puede
+    // devolver aparte (Codex código r3 #4). Ya que llegó, o si ya no va a venir, se contesta en su recuadro.
+    val sePuedeDevolver = r.seDevuelveAqui && (r.porLlegar || !r.sePreguntaPorSuDinero)
     val liga = r.depositPayUrl
     val toques = remember { mutableIntStateOf(0) }
     // Al pedirlo, «Volver a mandar» sale donde estaba «Pedir anticipo»: quien sigue picando mandaría otro mensaje. Y si alguien pidió otro,
     // los botones son los mismos y el importe no.
     val quieto = yaSeAsentaron(
-        listOf(sePuedePedir, yaLoPago, sePuedeMandar, liga != null, state.puedeQuitarAnticipo, r.seDevuelveAqui, r.depositRequestedAt), state.pendingAction != null, toques.intValue, alSalir = false,
+        listOf(sePuedePedir, yaLoPago, sePuedeMandar, liga != null, state.puedeQuitarAnticipo, sePuedeDevolver, r.depositRequestedAt), state.pendingAction != null, toques.intValue, alSalir = false,
     )
     val libre = quieto && isOnline && !ocupada && state.porRevisar == null
     val portapapeles = LocalClipboardManager.current
@@ -192,8 +195,7 @@ internal fun AnticipoDeLaCita(
                         Text(if (state.pendingAction == ReservationAction.DEPOSIT_RECEIVE) GUARDANDO else YA_LO_PAGO_AQUI)
                     }
                 }
-                // Con una pregunta sobre ese dinero, se contesta en su recuadro.
-                if (r.seDevuelveAqui && !r.sePreguntaPorSuDinero) {
+                if (sePuedeDevolver) {
                     OutlinedButton(onClick = { abrir(VentanaDelAnticipo.DEVOLVER) }, enabled = libre, shape = RoundedCornerShape(50)) {
                         Text(if (state.pendingAction == ReservationAction.DEPOSIT_PAY_BACK) GUARDANDO else "Devolver ${montoDelAnticipo(r.depositAmount)}")
                     }

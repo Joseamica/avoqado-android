@@ -352,6 +352,9 @@ class ReservationDetailViewModel @Inject constructor(
         _state.value.enLaCaja?.takeIf { it.enDuda }?.let { ejecutar(it.accion, ReservationRepository.ActionPayload.ComoQuedoEnLaCaja(it)) }
     }
 
+    /** Con la ficha en pantalla, su duda no sale también en una ventana. */
+    fun seVe(aLaVista: Boolean) = if (aLaVista) repository.enLaCaja.seVe(reservationId) else repository.enLaCaja.yaNoSeVe(reservationId)
+
     fun entregarlo() {
         _state.value.enLaCaja?.let { repository.enLaCaja.abrirVentana(it.llave) }
     }

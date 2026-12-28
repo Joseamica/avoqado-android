@@ -56,6 +56,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -1337,7 +1339,8 @@ class CashDrawerViewModel @Inject constructor(
     suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()
 
     /** hz:0e9fdf20:D24, para la misma hoja: el esperado de aquí no trae lo que se quedó sin respuesta (Codex código r1 #3). */
-    val anticiposPorRevisar: List<String> get() = anticipos?.porRevisar(secureStorage.venueId).orEmpty()
+    val anticiposPorRevisar: Flow<List<String>> =
+        anticipos?.let { a -> a.todos.map { a.porRevisar(secureStorage.venueId) } } ?: flowOf(emptyList())
 
     /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
     private suspend fun imprimirElCorte(

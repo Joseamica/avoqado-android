@@ -3,6 +3,7 @@ package com.avoqado.pos.reservations.data
 import android.content.Context
 import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.presentation.detail.comoLoDejo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,8 @@ data class ToqueEnLaCaja(
     val porEntregar: Boolean = false,
 ) {
     val enLaCaja get() = ReservationApi.EnLaCaja(paidWith, cashSessionId)
+    /** «la devolución del anticipo de Ana (RES-ANA): $300.00 en efectivo». */
+    val queEs get() = "${if (accion == ReservationAction.DEPOSIT_RECEIVE) "el anticipo" else "la devolución del anticipo"} de $deQuien: $cuanto ${comoLoDejo(paidWith)}"
 }
 
 /**
@@ -62,18 +65,24 @@ class ToquesEnLaCaja internal constructor(guardado: String?, private val escribi
     fun de(reservationId: String): ToqueEnLaCaja? = todos.value.find { it.reservationId == reservationId }
 
     private val _cerradas = MutableStateFlow(emptySet<String>())
-    /** Las «Entrégale» que alguien cerró sin tocar «Listo»: siguen pendientes en su cita, y la ventana vuelve al cambiar de persona o abrir la app. */
+    /** Las ventanas que alguien cerró sin terminar: siguen pendientes en su cita, y vuelven al cambiar de persona o abrir la app. */
     val cerradas: StateFlow<Set<String>> = _cerradas.asStateFlow()
 
     fun cerrarVentana(llave: String) = _cerradas.update { it + llave }
     /** Null: todas. */
     fun abrirVentana(llave: String? = null) = _cerradas.update { if (llave == null) emptySet() else it - llave }
 
-    /** El efectivo de esta caja que no cuadra todavía con lo registrado, dicho para quien la va a cerrar. */
-    fun porRevisar(venueId: String?): List<String> = todos.value.filter { it.venueId == venueId && it.cashSessionId != null }.map {
-        val que = if (it.accion == ReservationAction.DEPOSIT_RECEIVE) "el anticipo" else "la devolución del anticipo"
-        if (it.porEntregar) "Falta entregarle ${it.cuanto} en efectivo a ${it.deQuien}: la devolución de su anticipo ya quedó registrada."
-        else "No sabemos si se registró $que de ${it.deQuien}: ${it.cuanto} en efectivo. Abre su cita y toca «Revisar»."
+    private val _aLaVista = MutableStateFlow<String?>(null)
+    /** La cita cuya ficha está en pantalla: su duda ya se dice ahí. */
+    val aLaVista: StateFlow<String?> = _aLaVista.asStateFlow()
+
+    fun seVe(reservationId: String) { _aLaVista.value = reservationId }
+    fun yaNoSeVe(reservationId: String) = _aLaVista.update { if (it == reservationId) null else it }
+
+    /** Lo que nadie ha terminado en esta caja, dicho para quien la va a cerrar. También las transferencias: no cambian el conteo, pero alguien las espera. */
+    fun porRevisar(venueId: String?): List<String> = todos.value.filter { it.venueId == venueId }.map {
+        if (it.porEntregar) "Falta entregarle ${it.cuanto} ${comoLoDejo(it.paidWith)} a ${it.deQuien}: la devolución de su anticipo ya quedó registrada."
+        else "No sabemos si se registró ${it.queEs}. Abre su cita y toca «Revisar»."
     }
 
     /** Antes de mandarlo. False: hay otro de esa cita, o el aparato no lo pudo guardar. No se manda. */
@@ -86,6 +95,7 @@ class ToquesEnLaCaja internal constructor(guardado: String?, private val escribi
     @Synchronized fun quedo(llave: String, como: (ToqueEnLaCaja) -> ToqueEnLaCaja?) {
         val a = todos.value.mapNotNull { if (it.llave == llave) como(it) else it }
         if (!guardar(a)) _todos.value = a
+        if (a.any { it.llave == llave && it.porEntregar }) abrirVentana(llave) // la que cerraron era la de la duda
     }
 
     /**

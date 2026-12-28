@@ -237,6 +237,24 @@ class AnticipoEnLaCajaTest {
         )
     }
 
+    /** Codex código r3 #1: la hoja de «Cerrar caja» sólo decía lo de efectivo, y una transferencia pendiente no la veía la siguiente persona. */
+    @Test fun `P1 devolver por transferencia sin respuesta - tambien se dice al cerrar la caja, en duda y por entregar`() {
+        val porTransferencia = dejada.copy(depositPaidWith = "TRANSFER", depositAtRegister = dejada.depositAtRegister!!.copy(paidWith = "TRANSFER"))
+        coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } returns Result.failure(SocketTimeoutException())
+        val vm = abrir(porTransferencia)
+        vm.devolverEnLaCaja(contesta = false)
+        assertEquals(
+            listOf("No sabemos si se registró la devolución del anticipo de Ana (RES-ANA): \$300.00 por transferencia. Abre su cita y toca «Revisar»."),
+            toques.porRevisar("v"),
+        )
+        coEvery { api.comoQuedoEnLaCaja("r1", false, any()) } coAnswers { yaQuedo(devuelta.copy(depositPaidWith = "TRANSFER")) }
+        vm.revisarSiSeRegistro()
+        assertEquals("Ahora transfiérele \$300.00", entregale)
+        assertEquals(
+            listOf("Falta entregarle \$300.00 por transferencia a Ana (RES-ANA): la devolución de su anticipo ya quedó registrada."), toques.porRevisar("v"),
+        )
+    }
+
     /** Codex código r2 #4: borrado sólo en memoria, al reiniciar volvía a pedir que se los entregaran. */
     @Test fun `P1 Listo - si el aparato no lo guarda sigue pendiente, y guardado ya no vuelve`() {
         coEvery { api.payBackDeposit("r1", any(), any(), any(), any()) } coAnswers { yaQuedo(devuelta) }
