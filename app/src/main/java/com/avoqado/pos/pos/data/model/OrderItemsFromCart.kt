@@ -188,5 +188,9 @@ private fun CartItem.toOrderItemRequest(): OrderItemRequest {
 internal fun CartItem.ajusteQueViaja(): Int? =
     priceAdjustment.takeIf { type is CartItemType.ProductItem && !isCortesia && it != null && it < unitPrice }
 
-/** hz:3d4be3d8:D3: el descuento automático que se está cobrando en el renglón. La firma y la hora son las guardadas: un reintento manda lo mismo. */
-internal fun CartItem.automaticoQueViaja(): AutoDiscountRequest? = automaticoVigente?.let { AutoDiscountRequest(it.firma, it.agregadoEn) }
+/**
+ * hz:3d4be3d8:D3: el descuento automático que se está cobrando en el renglón. La firma y la hora son las guardadas: un reintento manda lo
+ * mismo. Una rebaja de $0.00 no viaja: en la caja no se ve ni se puede quitar.
+ */
+internal fun CartItem.automaticoQueViaja(): AutoDiscountRequest? =
+    automaticoVigente?.takeIf { itemDiscountCents > 0 }?.let { AutoDiscountRequest(it.firma, it.agregadoEn) }

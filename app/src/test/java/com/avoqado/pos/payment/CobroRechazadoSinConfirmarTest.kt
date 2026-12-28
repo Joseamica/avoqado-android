@@ -267,6 +267,59 @@ class CobroRechazadoSinConfirmarTest {
         assertTrue("Cancelar la borró", disco.filas.isEmpty())
     }
 
+    // MARK: - hz:3d4be3d8:D3: firma de descuento sin comprobar: el SERVIDOR no guardó nada y la fila se va con el error
+
+    private fun laFirmaNoSePudoComprobar() {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(OrderRepository.ServerException(400, "Quítalo y vuelve a cobrar.", codigo = "AUTO_DISCOUNT_INVALIDO"))
+        vm.startPaymentFlow(dosCafes)
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(10_000)
+    }
+
+    @Test
+    fun `P1 firma de descuento sin comprobar - la fila se borra sola y si la app muere ahi no sube nada`() = runTest {
+        laFirmaNoSePudoComprobar()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value is PaymentFlowState.Error)
+        assertTrue("no queda fila", disco.filas.isEmpty())
+        assertEquals(1, disco.borrados)
+        assertEquals("tras morir la app no hay nada que dar por cobrado", 0, CashPaymentRepository(secureStorage, disco.dao).darPorCobradasLasAbandonadas())
+    }
+
+    @Test
+    fun `P1 firma de descuento sin comprobar y el disco falla - la fila sigue del flujo y Volver al carrito la borra`() = runTest {
+        disco.fallaAlBorrar = true
+        laFirmaNoSePudoComprobar()
+        advanceUntilIdle()
+
+        assertEquals("Quítalo y vuelve a cobrar.", (vm.state.value as PaymentFlowState.Error).message)
+        val llave = enVuelo().single()
+        assertEquals("sigue del flujo", 0, caja.darPorCobradasLasAbandonadas())
+
+        disco.fallaAlBorrar = false
+        vm.cancelarVenta()
+        advanceUntilIdle()
+        assertNull(disco.filas[llave])
+        assertTrue(vm.debeSalir.value)
+    }
+
+    @Test
+    fun `P1 firma de descuento sin comprobar - si otra venta empieza mientras se borra, su pantalla no se toca`() = runTest {
+        disco.compuertaDelBorrado = CompletableDeferred()
+        laFirmaNoSePudoComprobar()
+        advanceUntilIdle()
+
+        vm.startPaymentFlow(otroImporte(), apertura = "carrito-2")
+        val deLaOtra = vm.state.value
+        disco.compuertaDelBorrado!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(deLaOtra, vm.state.value)
+        assertTrue(disco.filas.isEmpty())
+    }
+
     // MARK: - Error de la API: sigue del flujo; «Cancelar» la borra; el reintento con la misma llave no borra
 
     @Test

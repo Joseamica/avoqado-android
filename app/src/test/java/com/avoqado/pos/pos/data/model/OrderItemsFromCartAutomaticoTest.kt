@@ -31,8 +31,9 @@ class OrderItemsFromCartAutomaticoTest {
     }
 
     @Test
-    fun `una rebaja de cero centavos tambien viaja`() {
-        assertEquals("firma-1", pedido(limonada.copy(unitPrice = 1)).single().autoDiscount?.firma)
+    fun `P1 una rebaja de cero centavos no viaja, y de un centavo si`() {
+        assertNull("nadie la ve ni la puede quitar", pedido(limonada.copy(unitPrice = 1)).single().autoDiscount)
+        assertEquals("firma-1", pedido(limonada.copy(unitPrice = 7)).single().autoDiscount?.firma)
     }
 
     @Test

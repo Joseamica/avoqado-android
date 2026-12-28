@@ -16,6 +16,10 @@ import com.avoqado.pos.payment.data.CashPaymentResult
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.AutoDiscountRequest
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import com.avoqado.pos.payment.data.model.CreateOrderResponse
+import com.avoqado.pos.payment.data.model.OrderData
+import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
@@ -35,11 +39,15 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
-/** Un vale y un producto suelto en el mismo cobro (hz:3d4be3d8:D3): el automático viaja en el suelto y nunca en el vale. */
+/**
+ * El automático (hz:3d4be3d8:D3) en un cobro que no es de una sola pieza: con un vale viaja en el suelto y nunca en el vale; dividido, la
+ * orden nace completa con la primera parte.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PagoMixtoAutomaticoTest {
 
@@ -132,9 +140,42 @@ class PagoMixtoAutomaticoTest {
         vm.confirmCashCustom(8_600)
         advanceUntilIdle()
 
-        assertEquals(texto, (vm.state.value as PaymentFlowState.Error).message)
+        val error = vm.state.value as PaymentFlowState.Error
+        assertEquals(texto to PaymentErrorSource.RECHAZADO, error.message to error.source)
         coVerify(exactly = 0) {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+
+        vm.cancelarVenta() // «Volver al carrito»
+        advanceUntilIdle()
+        assertTrue(vm.debeSalir.value)
+        coVerify(exactly = 0) { vales.cancel(any()) } // el vale sigue en la cuenta: no se vuelve a escanear
+    }
+
+    @Test
+    fun `P1 dividir por importe o por producto - la primera parte crea la orden con el automatico`() = runTest {
+        every { vales.session.current() } returns null
+        val pan = CartItem(id = "l2", type = CartItemType.ProductItem("p2"), name = "Pan", unitPrice = 2_000)
+        val carrito = CartState(items = listOf(limonada, pan))
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery { ordenes.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "orden-1", total = 105.0)))
+
+        vm.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 5_000)
+        vm.startPaymentFlow(carrito)
+        vm.confirmCashCustom(5_000)
+        advanceUntilIdle()
+
+        // La parte que se cobra no es la que trae el descuento: la orden lo lleva igual.
+        vm.setSplitConfig(type = "BYPRODUCT", selectedItemIds = listOf("l2"))
+        vm.startPaymentFlow(carrito)
+        vm.confirmCashCustom(2_000)
+        advanceUntilIdle()
+
+        assertEquals(2, pedidos.size)
+        pedidos.forEach { pedido ->
+            assertEquals(listOf("p1", "p2"), pedido.items.map { it.productId })
+            assertEquals(listOf(AutoDiscountRequest("firma-1", "2026-12-29T00:30:00Z"), null), pedido.items.map { it.autoDiscount })
         }
     }
 

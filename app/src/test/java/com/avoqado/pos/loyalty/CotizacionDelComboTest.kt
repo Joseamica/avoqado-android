@@ -108,18 +108,22 @@ class CotizacionDelComboTest {
         assertNotEquals(h, huellaDelCombo(venta.copy(pendingStampReward = combo.copy(version = "v2"))))
     }
 
-    /** hz:3d4be3d8:D3: también con una rebaja de $0.00, que no mueve el total pero sí lo que el SERVIDOR valora. */
+    /** hz:3d4be3d8:D3: el automático mueve el total del combo; una rebaja de $0.00 no viaja, así que no mueve nada. */
     @Test
     fun `P1 quitar o poner el descuento automatico vence la cotizacion`() {
         val auto = AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
-        for (item in listOf(gel, gel.copy(unitPrice = 1))) {
-            val con = venta.copy(items = listOf(item.copy(automatico = auto)))
-            val sin = con.copy(items = listOf(item.copy(automatico = auto, automaticoQuitado = true)))
+        val con = venta.copy(items = listOf(gel.copy(automatico = auto)))
+        val sin = con.copy(items = listOf(gel.copy(automatico = auto, automaticoQuitado = true)))
 
-            assertNotEquals(huellaDelCombo(con), huellaDelCombo(sin))
-            assertEquals("sin él, la huella es la de siempre", huellaDelCombo(venta.copy(items = listOf(item))), huellaDelCombo(sin))
-            assertNull("la cotización de antes ya no vale", con.cotizado(8000).copy(items = sin.items).desgloseDelCombo)
-            assertNull(sin.cotizado(8000).copy(items = con.items).desgloseDelCombo)
-        }
+        assertNotEquals(huellaDelCombo(con), huellaDelCombo(sin))
+        assertEquals("sin él, la huella es la de siempre", huellaDelCombo(venta.copy(items = listOf(gel))), huellaDelCombo(sin))
+        assertNull("la cotización de antes ya no vale", con.cotizado(8000).copy(items = sin.items).desgloseDelCombo)
+        assertNull(sin.cotizado(8000).copy(items = con.items).desgloseDelCombo)
+
+        val barato = gel.copy(unitPrice = 1)
+        assertEquals(
+            huellaDelCombo(venta.copy(items = listOf(barato))),
+            huellaDelCombo(venta.copy(items = listOf(barato.copy(automatico = auto)))),
+        )
     }
 }

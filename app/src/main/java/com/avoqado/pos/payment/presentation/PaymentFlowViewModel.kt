@@ -20,6 +20,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.areatickets.data.AreaTicketCheckout
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
+import com.avoqado.pos.areatickets.data.DESCUENTO_SIN_COMPROBAR
 import com.avoqado.pos.areatickets.data.tieneAbono
 import com.avoqado.pos.areatickets.data.NormalCheckoutItem
 import com.avoqado.pos.areatickets.data.RenglonEnPantalla
@@ -5759,6 +5760,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
         val texto = error.message ?: "Error al crear la orden"
         val codigo = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo
+        // hz:3d4be3d8:D3: la firma del descuento no se reconoce: repetir da el mismo «no». Se quita en el carrito y se vuelve a cobrar.
+        if (codigo == DESCUENTO_SIN_COMPROBAR) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.RECHAZADO)
         if (codigo !in CODIGOS_DE_CITA_YA_COBRADA) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
         // D5: también para «¿Vaciar carrito?». Si sólo cambió de personas no hay otra cuenta: al vaciar, la clase sí queda SIN cobro.
         if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) reservaDelCobro?.let { _citaEnOtraCuenta.value = CitaEnOtraCuenta(it, texto) }
@@ -8110,6 +8113,12 @@ class PaymentFlowViewModel @Inject constructor(
                                         autoPrintAfterPayment(PaymentMethod.CASH, result.changeCents)
                                     } else {
                                         // Non-queueable error (validation, auth, etc.)
+                                        // hz:3d4be3d8:D3: con este código no se guardó nada: su apartado se borra ya, o subiría como
+                                        // cobrado si la app muere en esta pantalla. Los demás «no» siguen con D2 v7: lo decide la cajera.
+                                        if ((error as? OrderRepository.ServerException)?.codigo == DESCUENTO_SIN_COMPROBAR) {
+                                            borrarApartadosDeEstaVenta()
+                                            if (otraVenta(venta)) return@fold
+                                        }
                                         estrenarLlaveTrasRechazoDeOrden(error)
                                         _state.value = errorAlCrearLaOrden(error, conDineroEnMano = true)
                                     }
@@ -10571,11 +10580,12 @@ class PaymentFlowViewModel @Inject constructor(
         // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
         // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
         // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
-        // hz:28d26371:D2: lo que falta para lo cobrado son sus cobros por servicio, que van en su renglón.
+        // hz:28d26371:D2: lo que falta para lo cobrado son sus cobros por servicio, que van en su renglón. hz:3d4be3d8:D3: y lo que sobra,
+        // sus descuentos automáticos, que el papel nombra.
         val cargoSinRed = mesaDelCobro?.serviceChargeCents ?: 0
         val conSusProductos = cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null && cart != null &&
             cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
-            cart.renglonesDelPapel.sumOf { it.grossPrice } + cargoSinRed == cart.subtotalCents && cobrado == cart.subtotalCents
+            cart.renglonesDelPapel.sumOf { it.grossPrice } + cargoSinRed == cart.subtotalCents && cobrado == cart.totalCents
         val receiptItems = when {
             cart == null || cart.items.isEmpty() -> listOf(
                 ReceiptItem(
@@ -11435,9 +11445,12 @@ class PaymentFlowViewModel @Inject constructor(
                 if (!otraVenta(venta) && generacion == paymentGeneration) runCatching { areaTicketRepository.restore() }
             }
             if (!otraVenta(venta) && generacion == paymentGeneration) {
+                // hz:3d4be3d8:D3: sin «Reintentar», y al volver al carrito no se sueltan los vales: la venta no se armó.
+                val sinComprobar = codigo == DESCUENTO_SIN_COMPROBAR
                 _state.value = PaymentFlowState.Error(
                     message = if (codigo == VALES_CAMBIARON) VALES_CAMBIARON_SIN_RELEER else error.message ?: "No se pudo preparar la venta de vales.",
-                    source = PaymentErrorSource.SERVER,
+                    source = if (sinComprobar) PaymentErrorSource.RECHAZADO else PaymentErrorSource.SERVER,
+                    soloVolverAlCarrito = sinComprobar,
                 )
             }
             null

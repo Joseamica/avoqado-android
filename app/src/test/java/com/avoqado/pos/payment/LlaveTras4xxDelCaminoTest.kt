@@ -205,6 +205,8 @@ class LlaveTras4xxDelCaminoTest {
         cobrarEnEfectivo()
         advanceUntilIdle()
         assertEquals("el «no» de la API resuelve la creación", 1, resueltas.size)
+        // D2 v7: un «no» cualquiera no borra lo apartado; eso lo decide la cajera.
+        coVerify(exactly = 0) { cashPaymentRepository.descartarReservaRechazada(any()) }
 
         vm.retry()
         advanceUntilIdle()
@@ -214,7 +216,10 @@ class LlaveTras4xxDelCaminoTest {
         assertEquals(llaves[0], resueltas[0])
     }
 
-    /** hz:3d4be3d8:D3: no se cobra ni se guarda nada, se enseña el texto del SERVIDOR y el siguiente cobro (ya sin el descuento) estrena llave. */
+    /**
+     * hz:3d4be3d8:D3: no se cobra ni queda nada guardado, se enseña el texto del SERVIDOR sin «Reintentar» (daría lo mismo) y el siguiente
+     * cobro (ya sin el descuento) estrena llave.
+     */
     @Test
     fun `una firma de descuento que el SERVIDOR no reconoce no cobra y ensena su texto, en efectivo y con tarjeta`() = runTest {
         val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
@@ -223,13 +228,17 @@ class LlaveTras4xxDelCaminoTest {
 
         cobrarEnEfectivo()
         advanceUntilIdle()
-        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.SERVER), vm.state.value)
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
+        coVerify(exactly = 1) { cashPaymentRepository.descartarReservaRechazada(llaves[0]) }
+        vm.cancelarVenta() // «Volver al carrito»
+        advanceUntilIdle()
+        assertTrue(vm.debeSalir.value)
 
         empezar()
         vm.selectPaymentMethod(PaymentMethod.CARD)
         vm.selectTerminalAndPay("t1")
         advanceUntilIdle()
-        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.SERVER), vm.state.value)
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
 
         coVerify(exactly = 0) {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())

@@ -808,6 +808,9 @@ class PaymentFlowViewModelMaquinaTest {
         // Quitado el automático, la misma venta vuelve a poder cobrarse ahí.
         val sin = abrir(CartState(items = listOf(cafe.copy(automatico = auto, automaticoQuitado = true))))
         assertEquals(true to null, sin.habilitada to sin.motivo)
+        // Tampoco la apaga una rebaja de $0.00: no se ve ningún descuento que quitar.
+        val deCero = abrir(CartState(items = listOf(cafe.copy(automatico = auto.copy(porcentaje = 0.001)))))
+        assertEquals(true to null, deCero.habilitada to deCero.motivo)
     }
 
     // MARK: - El ticket (C7)
