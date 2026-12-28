@@ -31,8 +31,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
+
+fun cuentaDeOtroCliente(cliente: String?, folio: String) =
+    "Esta venta ya estaba guardada a nombre de ${cliente?.takeIf { it.isNotBlank() } ?: "otro cliente"}, no del que elegiste (folio $folio). " +
+        "Revísala en «Cuentas» antes de capturarla otra vez."
+
+private fun clienteDe(cuerpo: String): String? = runCatching {
+    Json.parseToJsonElement(cuerpo).jsonObject["customerId"]?.jsonPrimitive?.content
+}.getOrNull()
 
 /** Qué pasó al mandar una cuenta de «Pagar después» ([OrderRepository.leerPagarDespues]). */
 sealed interface DesenlacePagarDespues {
@@ -267,6 +277,11 @@ class PayLaterQueue @Inject constructor(
         if (desenlace is DesenlacePagarDespues.Creada) {
             cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
             avisosDeVentas.subioCuenta(venueId)
+        }
+        // 🔴 DINERO. hz:f240839f:D14 (Codex r3 y r4): con la misma llave el SERVIDOR contesta la cuenta que ya existía. Si el cliente se
+        // cambió tras perder la respuesta, la debe el primero: no se da por enviada a nombre del segundo.
+        if (desenlace is DesenlacePagarDespues.Creada && desenlace.orden?.customerId.let { it != null && it != clienteDe(cuerpo) }) {
+            return desenlace.copy(motivoRevision = cuentaDeOtroCliente(desenlace.orden?.customerName, desenlace.orden?.orderNumber ?: desenlace.orderId))
         }
         // Una cuenta conocida sin prueba de cortesía no es un fallo de red ni un rechazo que diga que no existe.
         return if (desenlace is DesenlacePagarDespues.Creada && CortesiaPersistida.solicitada(cuerpo) &&

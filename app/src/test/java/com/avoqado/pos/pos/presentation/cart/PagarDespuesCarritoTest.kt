@@ -1840,9 +1840,9 @@ class PagarDespuesCarritoTest {
         assertEquals("DESC10", vm.cartState.value.couponCode)
     }
 
-    /** 🔴 DINERO (Codex r3 #1): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contestaría la de Ana. */
+    /** 🔴 DINERO (Codex r3 y r4): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contesta la de Ana. */
     @Test
-    fun `D14 tras perder la respuesta la cuenta no se manda a nombre de otra persona`() = runTest {
+    fun `D14 tras perder la respuesta la cuenta de Ana no se da por enviada a nombre de Bea`() = runTest {
         val vm = createViewModel()
         vm.addCustomAmount("Compostura", 10_000)
         vm.setSelectedCustomer("cli-1", "Ana")
@@ -1850,14 +1850,25 @@ class PagarDespuesCarritoTest {
         sinRed()
         assertEquals(ResultadoPagarDespues.Error(PAGAR_DESPUES_CUPON_SIN_RED), vm.createPayLaterOrder("cli-1"))
 
-        responde(201, creada(90.0))
-        val mandados = enviados.size
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0,"customerId":"cli-1","customerName":"Ana"}}""")
         vm.setSelectedCustomer("cli-2", "Bea")
-        assertEquals(ResultadoPagarDespues.Error(pudoQuedarANombreDe("Ana")), vm.createPayLaterOrder("cli-2"))
-        assertEquals("con Bea no sale nada", mandados, enviados.size)
+        assertEquals(ResultadoPagarDespues.Error(com.avoqado.pos.payment.data.cuentaDeOtroCliente("Ana", "ORD-7")), vm.createPayLaterOrder("cli-2"))
+        assertEquals("la venta sigue en el carrito", 9_000, vm.cartState.value.totalCents)
 
         vm.setSelectedCustomer("cli-1", "Ana")
         assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
         assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    /** Sin cupón va por la fila: tampoco dice «enviada», y su fila queda por revisar con el motivo. */
+    @Test
+    fun `D14 por la fila la cuenta que ya era de Ana queda por revisar`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 10_000)
+        vm.setSelectedCustomer("cli-2", "Bea")
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":100.0,"customerId":"cli-1","customerName":"Ana"}}""")
+        val aviso = com.avoqado.pos.payment.data.cuentaDeOtroCliente("Ana", "ORD-7")
+        assertEquals(ResultadoPagarDespues.Aviso(aviso), vm.createPayLaterOrder("cli-2"))
+        assertEquals(PayLaterRow.Estado.REVISAR to aviso, fila.filas.value.single().let { it.estado to it.motivo })
     }
 }

@@ -685,6 +685,9 @@ data class OrderData(
      */
     val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
     val items: List<CreatedOrderItemData> = emptyList(),
+    /** hz:f240839f:D14: a nombre de quién quedó GUARDADA la cuenta. Ausente = sin cliente o SERVIDOR anterior. */
+    val customerId: String? = null,
+    val customerName: String? = null,
 ) {
     /**
      * El total de la orden en CENTAVOS, que es la unidad en la que cobra el POS.
