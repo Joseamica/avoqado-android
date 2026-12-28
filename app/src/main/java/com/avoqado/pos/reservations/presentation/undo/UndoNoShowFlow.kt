@@ -60,7 +60,10 @@ class UndoNoShowFlow(
         val blocked: String? = null,
         val done: Done? = null,
         val notice: Notice? = null,
-    )
+    ) {
+        /** Revisa, pregunta o manda: hasta que acabe, la pantalla no abre otra pregunta (hz:0e9fdf20:D22). */
+        val enCurso: Boolean get() = busyId != null || prompt != null || blocked != null
+    }
 
     private val _ui = MutableStateFlow(Ui())
     val ui: StateFlow<Ui> = _ui.asStateFlow()

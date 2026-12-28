@@ -50,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +75,9 @@ import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
 import com.avoqado.pos.customers.presentation.sePuedeElegir
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.CalmaDeLaVentana
+import com.avoqado.pos.designsystem.components.avisaSiHayDedo
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -92,7 +96,6 @@ import com.avoqado.pos.reservations.presentation.components.ReservationStatusBad
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
-import com.avoqado.pos.reservations.presentation.detail.BotonYaQuieto
 import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
 import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
@@ -179,7 +182,14 @@ fun ClassSessionDetailScreen(
         onDispose { PantallaDelPos.guardandoAlta.value = false }
     }
 
+    // Una pregunta a la vez (hz:0e9fdf20:D22): si no, la de «Sí llegó» que tardó en revisarse sale sobre la inscripción de otra, y la que queda atrás
+    // cumple su segundo sin que nadie la lea. Se mira al tocar, no lo que ya se pintó.
+    fun sinOtraPregunta() = !showAdd && !showCancelConfirm && attendeeToRemove == null && !viewModel.undo.ui.value.enCurso &&
+        viewModel.alInscribir.value !is AlInscribir.Pregunta
+    val ocupada = isSubmitting || undoUi.busyId != null
+    val hayDedo = remember { mutableStateOf(false) }
     Scaffold(
+        modifier = Modifier.avisaSiHayDedo(hayDedo),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
@@ -213,27 +223,32 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, ocupada = isSubmitting, cancelando = cancelando, onCancel = {
-                        showCancelConfirm = true
-                        // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
-                        if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                    DetailsTab(s, viewModel.zone, ocupada = ocupada, cancelando = cancelando, onCancel = {
+                        if (sinOtraPregunta()) {
+                            showCancelConfirm = true
+                            // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
+                            if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                        }
                     })
                 } else {
                     AttendeesTab(
                         s,
                         zone = viewModel.zone,
                         listaVieja = listaVieja,
-                        onAdd = { showAdd = true },
+                        onAdd = { if (sinOtraPregunta()) showAdd = true },
                         onRemove = {
-                            attendeeToRemove = it
-                            // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
-                            if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                            // El aviso de inscribir ya llegó y su ventana va saliendo: ese toque no era para el bote (hz:0e9fdf20:D22).
+                            if (viewModel.alInscribir.value == null && sinOtraPregunta()) {
+                                attendeeToRemove = it
+                                // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
+                                if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                            }
                         },
                         canUndo = viewModel::canUndo,
-                        onUndo = viewModel::undoNoShow,
+                        onUndo = { if (sinOtraPregunta()) viewModel.undoNoShow(it) },
                         online = isOnline,
                         undoBusyId = undoUi.busyId,
-                        ocupada = isSubmitting,
+                        ocupada = ocupada,
                     )
                 }
             }
@@ -256,12 +271,14 @@ fun ClassSessionDetailScreen(
     }
 
     if (showCancelConfirm) {
+        val calma = rememberCalmaDeLaVentana(session?.cancelRefunds, hayDedo)
         AvoqadoDialog(
             title = "¿Cancelar esta sesión?",
             description = "Se cancelarán las reservaciones de los asistentes inscritos.",
             onDismiss = { showCancelConfirm = false },
+            enLaVentana = calma.modifier,
             actionButton = {
-                BotonYaQuieto("Cancelar sesión", onClick = { showCancelConfirm = false; viewModel.cancel() }, dice = session?.cancelRefunds)
+                PrimaryButton("Cancelar sesión", onClick = { showCancelConfirm = false; viewModel.cancel() }, enabled = calma.quieta, fullWidth = true)
             },
         ) {
             session?.cancelRefunds?.takeIf { it.count > 0 }?.let { LoQueSeDevuelve(it) }
@@ -274,6 +291,7 @@ fun ClassSessionDetailScreen(
             hayDinero = (session?.cancelRefunds?.count ?: 0) > 0,
             isOnline = isOnline,
             loQuePago = viewModel::loQuePago,
+            hayDedo = hayDedo,
             onDismiss = { attendeeToRemove = null },
             onQuitar = { deposit ->
                 attendeeToRemove = null
@@ -301,10 +319,10 @@ fun ClassSessionDetailScreen(
             is AlInscribir.ConSuPaquete ->
                 AvoqadoSuccessToast(message = aviso.titulo, subtitle = aviso.texto, onDismiss = viewModel::cerrarAlInscribir, durationMs = 3_500L)
             is AlInscribir.Pregunta ->
-                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
+                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, hayDedo = hayDedo, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
         }
     }
-    UndoNoShowOverlays(viewModel.undo)
+    UndoNoShowOverlays(viewModel.undo, hayDedo)
 }
 
 /**
@@ -317,6 +335,7 @@ private fun QuitarDeLaClase(
     hayDinero: Boolean,
     isOnline: Boolean,
     loQuePago: suspend (String) -> Result<Reservation>,
+    hayDedo: State<Boolean>,
     onDismiss: () -> Unit,
     onQuitar: (DestinoDelDeposito?) -> Unit,
 ) {
@@ -330,13 +349,16 @@ private fun QuitarDeLaClase(
     }
     val r = lectura?.getOrNull()
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    val sePuede = !hayDinero || r != null // al acabar de revisar, «Quitar» sube a donde estaba «Reintentar»
+    val calma = rememberCalmaDeLaVentana(sePuede to r?.depositDecision, hayDedo) // toda la ventana, no sólo el botón (hz:0e9fdf20:D22)
     AvoqadoDialog(
         title = "¿Quitar a ${attendee.displayName} de la clase?",
         description = if (dinero.opciones.isEmpty()) "Se cancelará su reservación." else "Se cancela su reservación y no se puede deshacer.",
         onDismiss = onDismiss,
+        enLaVentana = calma.modifier,
         actionButton = {
-            BotonYaQuieto(
-                "Quitar", onClick = { onQuitar(dinero.deposit) }, dice = r?.depositDecision, enabled = (!hayDinero || r != null) && !dinero.falta,
+            PrimaryButton(
+                "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = calma.quieta && sePuede && !dinero.falta, fullWidth = true,
             )
         },
     ) {
@@ -388,20 +410,29 @@ private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
     }
 }
 
-/** hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido». */
+/**
+ * hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido».
+ *
+ * hz:0e9fdf20:D22: sale mientras siguen picando «+» con la red lenta. En un teléfono el dedo cae en «Agregar otro lugar» (apartaba otro lugar y
+ * descontaba otra clase) y en una tableta, afuera (la cerraba sin leerse). La ventana entera no oye ningún toque hasta que
+ * pasa un segundo sin dedos encima ([CalmaDeLaVentana]). Atrás y Escape sí la cierran.
+ */
 @Composable
-private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
+private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, hayDedo: State<Boolean>, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
     val sinCaja = aviso.principal.cobra && !puedeCobrar
     val principal = if (sinCaja) Boton("Entendido") else aviso.principal
+    val calma = rememberCalmaDeLaVentana(aviso to sinCaja, hayDedo)
     AvoqadoDialog(
         title = aviso.titulo,
         description = aviso.texto,
         onDismiss = onCerrar,
+        dismissOnClickOutside = false,
+        enLaVentana = calma.modifier,
         actionButton = {
             Column(Modifier.fillMaxWidth()) {
-                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, fullWidth = true)
+                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = calma.quieta, fullWidth = true)
                 aviso.otro?.takeUnless { sinCaja }?.let { otro ->
-                    TextButton(onClick = { onBoton(otro) }, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
+                    TextButton(onClick = { onBoton(otro) }, enabled = calma.quieta, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
                 }
             }
         },
@@ -547,7 +578,7 @@ private fun AttendeesTab(
                     } else if (canUndo(noShow)) {
                         OutlinedButton(
                             onClick = { onUndo(noShow) },
-                            enabled = online && undoBusyId == null,
+                            enabled = online && undoBusyId == null && !ocupada,
                             shape = RoundedCornerShape(50),
                         ) { Text(if (undoBusyId == noShow.id) "…" else UndoNoShowTexts.BUTTON) }
                     }

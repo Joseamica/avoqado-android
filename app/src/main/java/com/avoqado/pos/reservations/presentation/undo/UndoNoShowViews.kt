@@ -11,6 +11,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -22,6 +25,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
@@ -76,18 +80,23 @@ fun PendingPanel(
     }
 }
 
-/** Confirmación, aviso del pase, resultado (con su pendiente) y error de [flow]. Va una vez por pantalla. */
+/**
+ * Confirmación, aviso del pase, resultado (con su pendiente) y error de [flow]. Va una vez por pantalla. La confirmación puede volver a descontar una
+ * clase: espera un segundo sin toques, como «Quitar» (hz:0e9fdf20:D22). [hayDedo]: ver [rememberCalmaDeLaVentana].
+ */
 @Composable
-fun UndoNoShowOverlays(flow: UndoNoShowFlow) {
+fun UndoNoShowOverlays(flow: UndoNoShowFlow, hayDedo: State<Boolean> = remember { mutableStateOf(false) }) {
     val ui by flow.ui.collectAsState()
     ui.prompt?.let { p ->
         val enviando = ui.busyId != null
+        val calma = rememberCalmaDeLaVentana(p, hayDedo)
         AvoqadoDialog(
             title = p.title,
             onDismiss = { flow.dismiss() },
             dismissOnClickOutside = !enviando,
+            enLaVentana = calma.modifier,
             actionButton = {
-                PrimaryButton(text = UndoNoShowTexts.CONFIRM, onClick = flow::confirm, isLoading = enviando, enabled = !enviando, fullWidth = true)
+                PrimaryButton(text = UndoNoShowTexts.CONFIRM, onClick = flow::confirm, isLoading = enviando, enabled = calma.quieta && !enviando, fullWidth = true)
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), modifier = Modifier.padding(end = AvoqadoTheme.spacing.md)) {
