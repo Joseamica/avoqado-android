@@ -313,17 +313,19 @@ class ReservationDetailViewModel @Inject constructor(
     fun pedirAnticipo(amount: String, porWhatsApp: Boolean) {
         val s = _state.value
         if (ofreceAnticipo(s) && s.reservation?.depositRequestable?.ok == true) {
-            ejecutar(ReservationAction.DEPOSIT_REQUEST, ReservationRepository.ActionPayload.PedirAnticipo(amount, porWhatsApp))
+            ejecutar(ReservationAction.DEPOSIT_REQUEST, ReservationRepository.ActionPayload.PedirAnticipo(amount, porWhatsApp, s.reservation.updatedAt))
         }
     }
 
     fun mandarLiga() {
-        if (_state.value.esperaQueLoPague && _state.value.capability.canUpdate) ejecutar(ReservationAction.DEPOSIT_SEND, null)
+        if (_state.value.esperaQueLoPague && _state.value.capability.canUpdate) ejecutar(ReservationAction.DEPOSIT_SEND, deEseAnticipo())
     }
 
     fun quitarAnticipo() {
-        if (_state.value.puedeQuitarAnticipo) ejecutar(ReservationAction.DEPOSIT_REMOVE, null)
+        if (_state.value.puedeQuitarAnticipo) ejecutar(ReservationAction.DEPOSIT_REMOVE, deEseAnticipo())
     }
+
+    private fun deEseAnticipo() = _state.value.reservation.let { ReservationRepository.ActionPayload.DeEseAnticipo(it?.depositRequestedAt, it?.updatedAt) }
 
     fun ligaCopiada() = _state.update { it.copy(notice = "Liga copiada") }
     fun yaSePidioAlAbrir() = _state.update { it.copy(abrePedirAnticipo = false) }

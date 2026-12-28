@@ -308,6 +308,7 @@ fun ReservationDetailScreen(
                         AnticipoDeLaCita(
                             state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), seOfrece = viewModel.ofreceAnticipo(state), formatter, hayDedo,
                             ventanaDelAnticipo, ::sinVentanas, cosa = viewModel.cosa,
+                            onAbrir = viewModel::refrescar,
                             onPedir = viewModel::pedirAnticipo,
                             onMandar = viewModel::mandarLiga,
                             onQuitar = viewModel::quitarAnticipo,

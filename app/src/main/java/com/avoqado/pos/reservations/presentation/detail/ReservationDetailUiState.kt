@@ -60,10 +60,11 @@ data class ReservationDetailUiState(
     val esperaQueLoPague: Boolean
         get() = reservation?.let { it.anticipoSinPagar && it.porLlegar && it.depositPayable?.ok != false } == true
 
-    /** También si ya llegó y no lo pagó; terminada, el SERVIDOR ya no deja. */
+    /** También si ya llegó y no lo pagó. Terminada, el SERVIDOR ya no deja; de quien ya llegó dice que llegó, no que terminó: se mira la hora. */
     val puedeQuitarAnticipo: Boolean
         get() = reservation?.let {
-            it.anticipoSinPagar && (it.porLlegar || it.status == ReservationStatus.CHECKED_IN) && it.depositPayable?.motivo != "ENDED"
+            it.anticipoSinPagar &&
+                (it.porLlegar && it.depositPayable?.motivo != "ENDED" || it.status == ReservationStatus.CHECKED_IN && !it.yaTermino)
         } == true && capability.canUpdate
 
     /** hz:0e9fdf20:D1: la respuesta que va en camino. */

@@ -100,6 +100,7 @@ class AnticipoDeLaCitaPantallaTest {
     @Test fun `pedir - el boton dice cuanto, y confirmar espera un segundo sin toques`() {
         pintar()
         boton("Pedir anticipo").performClick()
+        verify(exactly = 1) { vm.refrescar() } // el teléfono o el precio pudieron cambiar desde que se abrió la ficha
         importe().performTextInput("100")
         enLaVentana("Pedir anticipo de \$100.00").assertIsNotEnabled()
         rule.ventanaQuieta()
@@ -178,6 +179,7 @@ class AnticipoDeLaCitaPantallaTest {
         rule.onNode(hasText("Enviada por WhatsApp el", substring = true)).assertExists()
         boton("Volver a mandar").assertIsEnabled()
         boton("Quitar anticipo").performClick()
+        rule.onNodeWithText("Quitar anticipo de \$100.00").assertIsDisplayed()
         rule.onNodeWithText("La liga deja de servir. La cita no cambia.").assertIsDisplayed()
         rule.ventanaQuieta()
         enLaVentana("Quitar anticipo").performClick()

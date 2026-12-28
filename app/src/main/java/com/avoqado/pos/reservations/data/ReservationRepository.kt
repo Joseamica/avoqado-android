@@ -172,11 +172,12 @@ class ReservationRepository @Inject constructor(
                         it.reservation
                     }
                 }
-                ReservationAction.DEPOSIT_SEND -> api.sendDepositLink(reservationId, llave).mapCatching {
+                ReservationAction.DEPOSIT_SEND -> api.sendDepositLink(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).mapCatching {
                     if (it != "SENT") throw AvisoConReserva(NO_SE_PUDO_MANDAR, null)
                     null
                 }
-                ReservationAction.DEPOSIT_REMOVE -> api.removeDepositRequest(reservationId, llave).map { it as Reservation? }
+                ReservationAction.DEPOSIT_REMOVE ->
+                    api.removeDepositRequest(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
@@ -450,8 +451,15 @@ class ReservationRepository @Inject constructor(
             override val deposit: String get() = "REFUND"
         }
 
-        /** hz:0e9fdf20:D23. [amount] en pesos, ya revisado: el mismo importe es el mismo toque y lleva la misma llave. */
-        data class PedirAnticipo(val amount: String, val porWhatsApp: Boolean) : ActionPayload
+        /**
+         * hz:0e9fdf20:D23. [amount] en pesos, ya revisado. [vista]: `updatedAt` de la cita que enseñaba la ficha. El mismo toque sobre la misma
+         * lectura lleva la misma llave (no se supo si quedó: no pide dos ni manda dos mensajes); si ya se leyó otra cosa, es otro toque. Sin eso,
+         * quitar $100 sin respuesta, pedir $200 y quitarlos repetía el «listo» de los $100 y los $200 seguían.
+         */
+        data class PedirAnticipo(val amount: String, val porWhatsApp: Boolean, val vista: String?) : ActionPayload
+
+        /** Mandar su liga o quitarlo. [pedidoEl]: `depositRequestedAt` del que se vio. [vista], como arriba. */
+        data class DeEseAnticipo(val pedidoEl: String?, val vista: String?) : ActionPayload
 
         data class Reschedule(
             val startsAt: String,

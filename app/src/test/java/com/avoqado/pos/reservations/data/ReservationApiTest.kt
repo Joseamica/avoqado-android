@@ -604,14 +604,15 @@ class ReservationApiTest {
         assertEquals("https://x/liga", pidio.reservation.depositPayUrl)
         assertEquals("Ya se pidió", pidio.reservation.depositRequestable?.motivo)
         assertEquals("UNO_NUEVO", pidio.reservation.depositPayable?.motivo)
-        assertEquals("SENT", api.sendDepositLink("r1", "k").getOrThrow())
-        assertTrue(api.removeDepositRequest("r1", "k").isSuccess)
+        val visto = "2026-04-28T16:01:00.000Z"
+        assertEquals("SENT", api.sendDepositLink("r1", "k", visto).getOrThrow())
+        assertTrue(api.removeDepositRequest("r1", "k", visto).isSuccess)
 
         val salieron = List(3) { server.takeRequest() }
         assertEquals(
             listOf(
-                Triple("POST", "/deposit-request", """{"amount":100.5,"sendWhatsApp":true}"""), Triple("POST", "/deposit-request/send", ""),
-                Triple("DELETE", "/deposit-request", ""),
+                Triple("POST", "/deposit-request", """{"amount":100.5,"sendWhatsApp":true}"""), Triple("POST", "/deposit-request/send", """{"expectedRequestedAt":"$visto"}"""),
+                Triple("DELETE", "/deposit-request", """{"expectedRequestedAt":"$visto"}"""),
             ),
             salieron.map { Triple(it.method, it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1"), it.body.readUtf8()) },
         )

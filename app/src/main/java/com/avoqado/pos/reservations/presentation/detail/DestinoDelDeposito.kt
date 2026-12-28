@@ -38,6 +38,7 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import java.time.Instant
 
 /** Lo que se contesta en «¿Qué hacemos con sus $300.00?», en el orden en que sale. Se llaman como los espera el SERVIDOR. */
 enum class DestinoDelDeposito { REFUND, KEEP, SETTLED }
@@ -48,6 +49,8 @@ internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDepos
 /** Pagó en línea y nadie ha dicho qué se hace con eso. */
 internal val Reservation.dineroSinDecidir: Boolean
     get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
+
+internal val Reservation.yaTermino: Boolean get() = runCatching { !Instant.parse(endsAt).isAfter(Instant.now()) }.getOrDefault(false)
 
 /** Lo pidió el personal y el cliente todavía no lo paga. */
 internal val Reservation.anticipoSinPagar: Boolean get() = depositRequestedAt != null && depositStatus == DepositStatus.PENDING

@@ -284,14 +284,19 @@ class ReservationApi @Inject constructor(
         }.mapCatching { json.decodeFromString(AnticipoPedido.serializer(), it) }
 
     /** «Volver a mandar»: la misma liga, por WhatsApp. Contesta lo mismo que [AnticipoPedido.whatsapp]. */
-    suspend fun sendDepositLink(id: String, llave: String? = null): Result<String?> = escribir(llave, clienteDelAnticipo) {
-        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/send").post(ByteArray(0).toRequestBody(jsonMedia))
+    suspend fun sendDepositLink(id: String, llave: String? = null, pedidoEl: String? = null): Result<String?> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/send").post(elQueSeVio(pedidoEl))
     }.mapCatching { json.parseToJsonElement(it).jsonObject["whatsapp"]?.jsonPrimitive?.contentOrNull }
 
     /** «Quitar anticipo»: la liga deja de servir. */
-    suspend fun removeDepositRequest(id: String, llave: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {
-        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").delete()
+    suspend fun removeDepositRequest(id: String, llave: String? = null, pedidoEl: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").delete(elQueSeVio(pedidoEl))
     }.mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** Cuándo se pidió el anticipo que enseñaba la ficha: si ya es otro, el SERVIDOR contesta 409 y no lo toca. */
+    private fun elQueSeVio(pedidoEl: String?) = buildJsonObject {
+        pedidoEl?.let { put("expectedRequestedAt", JsonPrimitive(it)) }
+    }.toString().toByteArray().toRequestBody(jsonMedia)
 
     suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)

@@ -72,6 +72,8 @@ internal fun AnticipoDeLaCita(
     /** No, si ya se abrió otra ventana de la ficha y todavía no sale. */
     puedeAbrir: () -> Boolean,
     cosa: String,
+    /** Al abrir una ventana se relee la cita: el teléfono, el precio o el anticipo pudieron cambiar desde que se abrió la ficha. */
+    onAbrir: () -> Unit,
     onPedir: (amount: String, porWhatsApp: Boolean) -> Unit,
     onMandar: () -> Unit,
     onQuitar: () -> Unit,
@@ -91,12 +93,17 @@ internal fun AnticipoDeLaCita(
     )
     val libre = quieto && isOnline && !ocupada
     val portapapeles = LocalClipboardManager.current
+    fun abrir(v: VentanaDelAnticipo) {
+        if (!puedeAbrir()) return
+        ventana.value = v
+        onAbrir()
+    }
 
     Column(Modifier.cuenta(toques)) {
         InfoSection(if (r.depositAmount == null) "Anticipo" else r.palabraConMayuscula) {
             if (pide != null) {
                 OutlinedButton(
-                    onClick = { if (puedeAbrir()) ventana.value = VentanaDelAnticipo.PEDIR },
+                    onClick = { abrir(VentanaDelAnticipo.PEDIR) },
                     enabled = libre && pide.ok,
                     shape = RoundedCornerShape(50),
                 ) { Text(if (state.pendingAction == ReservationAction.DEPOSIT_REQUEST) "Pidiendo…" else PEDIR_ANTICIPO) }
@@ -134,7 +141,7 @@ internal fun AnticipoDeLaCita(
                     ) { Text("Copiar liga") }
                 }
                 if (state.puedeQuitarAnticipo) {
-                    OutlinedButton(onClick = { if (puedeAbrir()) ventana.value = VentanaDelAnticipo.QUITAR }, enabled = libre, shape = RoundedCornerShape(50)) {
+                    OutlinedButton(onClick = { abrir(VentanaDelAnticipo.QUITAR) }, enabled = libre, shape = RoundedCornerShape(50)) {
                         Text(if (state.pendingAction == ReservationAction.DEPOSIT_REMOVE) "Quitando…" else QUITAR_ANTICIPO)
                     }
                 }
@@ -163,9 +170,9 @@ internal fun AnticipoDeLaCita(
             }
         }
         VentanaDelAnticipo.QUITAR -> {
-            val calma = rememberCalmaDeLaVentana(listOf(r.depositAmount, isOnline), hayDedo, hastaConfirmar = true)
+            val calma = rememberCalmaDeLaVentana(listOf(r.depositRequestedAt, isOnline), hayDedo, hastaConfirmar = true)
             AvoqadoDialog(
-                title = QUITAR_ANTICIPO,
+                title = "$QUITAR_ANTICIPO de ${montoDelAnticipo(r.depositAmount) ?: r.depositAmount}",
                 description = "La liga deja de servir. La $cosa no cambia.",
                 onDismiss = { ventana.value = null },
                 enLaVentana = calma.modifier,
