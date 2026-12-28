@@ -239,7 +239,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Ej. mesa lejos de la puerta") },
+                    placeholder = { Text("Ej. alergias, cumpleaños, accesibilidad") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(12.dp),

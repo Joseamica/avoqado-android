@@ -589,7 +589,7 @@ class CreateReservationViewModel @Inject constructor(
                     _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
                         ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
                     } else {
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la reserva. Reintenta.")
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la $cosa. Reintenta.")
                     }
                 }
         }
@@ -726,7 +726,7 @@ class CreateReservationViewModel @Inject constructor(
                     // the stuck entry instead of re-promoting blindly.
                     waitlistRepository.promoteEntry(pid, created.id).onFailure {
                         _result.value = Result.failure(
-                            Exception("Reserva creada, pero la entrada de lista de espera no se marcó como promovida. NO la vuelvas a promover: revisa la lista de espera."),
+                            Exception("${cosa.replaceFirstChar { it.uppercase() }} creada, pero la entrada de lista de espera no se marcó como promovida. NO la vuelvas a promover: revisa la lista de espera."),
                         )
                     }
                 }

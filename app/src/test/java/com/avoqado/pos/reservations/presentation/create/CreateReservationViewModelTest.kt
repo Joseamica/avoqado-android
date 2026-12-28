@@ -1016,7 +1016,8 @@ class CreateReservationViewModelTest {
     fun `c4dc D3 - sin los Ajustes no se guarda un servicio sin duración, y uno con duración sí`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val guardado = repo.anotaLoQueSeGuarda()
-        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        val noContesta = Result.failure<ReservationSettingsContract>(ReservationApiException(500, ""))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = noContesta)
         vm.update { it.copy(customerId = "c1") }
         vm.selectProduct(sinDuracion); vm.submit(); advanceUntilIdle()
         assertEquals(emptyList<Int>(), guardado)
@@ -1027,7 +1028,7 @@ class CreateReservationViewModelTest {
         vm.submit(); advanceUntilIdle()
         assertEquals(listOf(90), guardado)
 
-        val otro = vmDelGiro("SALON", repo, estado = enero15, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        val otro = vmDelGiro("SALON", repo, estado = enero15, ajustes = noContesta)
         otro.update { it.copy(customerId = "c1") }
         otro.selectProduct(sinDuracion.copy(duration = 45)); otro.submit(); advanceUntilIdle()
         assertEquals(listOf(90, 45), guardado)
