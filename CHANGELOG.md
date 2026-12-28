@@ -483,6 +483,10 @@
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
   la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
   sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quien recomienda a una clienta nueva ya no se queda sin su recomendación (ANDROID y WINDOWS, hz:f0195707:D2).** La caja registraba el código con una
+  segunda llamada después de cobrar: sin internet, con la respuesta perdida o si la app se cerraba en ese momento, la clienta tenía su descuento pero
+  quien la recomendó no sumaba, y nadie se enteraba. Ahora el código viaja dentro de la venta, también en la que se guarda sin internet y en «Pagar
+  después». Un referido nunca frena ni cambia un cobro. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

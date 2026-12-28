@@ -1,6 +1,5 @@
 package com.avoqado.pos.referrals.data.api
 
-import com.avoqado.pos.referrals.data.dto.ReferralCaptureRequest
 import com.avoqado.pos.referrals.data.dto.ReferralCaptureResponse
 import com.avoqado.pos.referrals.data.dto.ReferralForceOverrideRequest
 import com.avoqado.pos.referrals.data.dto.ReferralValidateRequest
@@ -20,8 +19,9 @@ import retrofit2.http.Path
  *
  * **Endpoints:**
  * 1. POST /dashboard/venues/{venueId}/referrals/validate — no side effects.
- * 2. POST /dashboard/venues/{venueId}/referrals/capture — creates PENDING Referral.
- * 3. POST /dashboard/venues/{venueId}/referrals/force-override — manager override.
+ * 2. POST /dashboard/venues/{venueId}/referrals/force-override — manager override.
+ *
+ * The referral itself is recorded by the SERVER when the sale is created (`referralCode`, hz:f0195707:D2).
  *
  * See backend router: avoqado-server/src/routes/dashboard/referrals.routes.ts
  */
@@ -45,23 +45,6 @@ interface ReferralsApiService {
         @Path("venueId") venueId: String,
         @Body request: ReferralValidateRequest,
     ): Response<ReferralValidateResponse>
-
-    /**
-     * Creates a PENDING Referral row. The backend re-runs validation; if
-     * that fails, the response is 400 with `{ valid:false, reason:<...> }`.
-     *
-     * **Success codes:**
-     * - 201: Referral persisted; response body is the new row.
-     *
-     * **Error codes:**
-     * - 400: validation failed (parsable via [ReferralValidateResponse]).
-     * - 401/403: auth/permission.
-     */
-    @POST("dashboard/venues/{venueId}/referrals/capture")
-    suspend fun capture(
-        @Path("venueId") venueId: String,
-        @Body request: ReferralCaptureRequest,
-    ): Response<ReferralCaptureResponse>
 
     /**
      * Manager override path for the EXISTING_CUSTOMER reject case. Requires

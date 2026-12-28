@@ -2,7 +2,6 @@ package com.avoqado.pos.referrals.data.repository
 
 import android.util.Log
 import com.avoqado.pos.referrals.data.api.ReferralsApiService
-import com.avoqado.pos.referrals.data.dto.ReferralCaptureRequest
 import com.avoqado.pos.referrals.data.dto.ReferralForceOverrideRequest
 import com.avoqado.pos.referrals.data.dto.ReferralValidateRequest
 import com.avoqado.pos.referrals.data.dto.ReferralValidateResponse
@@ -50,39 +49,6 @@ class ReferralsRepositoryImpl @Inject constructor(
             body.toDomain()
         }.onFailure { e ->
             Log.e(TAG, "validate failed", e)
-        }
-    }
-
-    override suspend fun capture(
-        venueId: String,
-        referralCode: String,
-        newCustomerId: String,
-        capturedByStaffVenueId: String,
-        intendedOrderId: String?,
-    ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            Log.d(TAG, "capture code=$referralCode customer=$newCustomerId order=$intendedOrderId")
-            val response = api.capture(
-                venueId = venueId,
-                request = ReferralCaptureRequest(
-                    referralCode = referralCode.trim().uppercase(),
-                    newCustomerId = newCustomerId,
-                    capturedByStaffVenueId = capturedByStaffVenueId,
-                    intendedOrderId = intendedOrderId,
-                ),
-            )
-            if (response.code() == 400) {
-                throw parseValidationException(response.errorBody()?.string())
-            }
-            if (!response.isSuccessful) {
-                throw IllegalStateException(
-                    "HTTP ${response.code()} capturing referral",
-                )
-            }
-            response.body()?.id
-                ?: throw IllegalStateException("Empty capture response body")
-        }.onFailure { e ->
-            Log.e(TAG, "capture failed", e)
         }
     }
 

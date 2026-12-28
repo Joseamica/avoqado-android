@@ -29,7 +29,6 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.TotalCambiado
 import com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro
 import com.avoqado.pos.pos.data.model.totalQueVioElCliente
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.every
 import io.mockk.mockk
@@ -339,7 +338,6 @@ class TotalCambiadoEnElCarritoTest {
         staffRepository = mockk<StaffRepository>(relaxed = true).also { io.mockk.coEvery { it.getActiveStaff() } returns Result.success(emptyList()) },
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
-        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = pantallaDelCliente,
