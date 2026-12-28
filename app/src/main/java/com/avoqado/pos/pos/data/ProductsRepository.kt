@@ -214,7 +214,7 @@ class ProductsRepository @Inject constructor(
 
             // El cuerpo también se baja aquí: leído después, la pantalla se congelaba mientras llegaba (hz:c4dc4b15:D3, Codex r5).
             val (response, body) = withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { it to it.body?.string().orEmpty() }
+                client.newCall(request).execute().use { it to if (it.isSuccessful || it.code == 403) it.body?.string().orEmpty() else "" }
             }
             if (response.isSuccessful) {
                 val result = json.decodeFromString<ProductsResponse>(body)
