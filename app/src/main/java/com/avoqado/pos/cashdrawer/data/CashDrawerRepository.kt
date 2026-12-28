@@ -1161,6 +1161,9 @@ internal fun colaTrasAdoptarLaCaja(
     }
 }
 
+/** Milisegundos que sólo avanzan: para medir esperas, nunca una hora del día. */
+internal fun ahoraMs(): Long = System.nanoTime() / 1_000_000
+
 /**
  * El aviso durable de que una apertura terminó ADOPTANDO la caja de alguien más (I1).
  *
@@ -1692,13 +1695,27 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    private fun claveDelSync(): String = "$venueId|" + if (enNinguna()) CAJA_NINGUNA else (cajaActual() ?: CAJA_PRINCIPAL)
+    private fun claveDelSync(caja: String? = cajaActual(), ninguna: Boolean = enNinguna(), sucursal: String = venueId): String =
+        "$sucursal|" + if (ninguna) CAJA_NINGUNA else (caja ?: CAJA_PRINCIPAL)
 
     private val candadoDelSync = Mutex()
 
     /** La clave (sucursal|caja) y el resultado del último vuelo de [syncFromApi]. */
     @Volatile
     private var ultimoVuelo: Pair<String, Boolean>? = null
+
+    /**
+     * hz:ddb06eb6:D3: la última vez que el SERVIDOR contestó por la caja abierta: a qué hora SALIÓ la pregunta ([ahoraMs]) y de qué
+     * sucursal y caja era ([clave]). Es de todo el aparato: cada pantalla que espera decide si es de su visita. Se anota antes de pedir
+     * el historial, y con la caja ya guardada.
+     */
+    data class RespuestaDeLaCaja(val clave: String, val preguntadaA: Long)
+
+    /** Una respuesta de otra sucursal, o de la caja que este aparato tenía antes, no dice nada de la de ahora. */
+    fun esDeEstaCaja(respuesta: RespuestaDeLaCaja): Boolean = respuesta.clave == claveDelSync()
+
+    private val _respuestaDeLaCaja = MutableStateFlow<RespuestaDeLaCaja?>(null)
+    val respuestaDeLaCaja: StateFlow<RespuestaDeLaCaja?> = _respuestaDeLaCaja.asStateFlow()
 
     private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
         return try {
@@ -1713,8 +1730,11 @@ class CashDrawerRepository @Inject constructor(
             // «ninguna» de esa caja nunca cierra la sesión de otra.
             val sucursal = venueId
             val candidatas = cajasQuePudoCerrarOtroAparato(cajaPedida)
+            val preguntadaA = ahoraMs()
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
+            // La clave, de lo que se preguntó: el sondeo pudo cambiar la caja del aparato mientras tanto.
+            _respuestaDeLaCaja.value = RespuestaDeLaCaja(claveDelSync(cajaPedida, sinCaja, sucursal), preguntadaA)
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
