@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.presentation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,6 +101,7 @@ fun PrinterConfigSheet(
  * «Configurar impresora»: el cuerpo de la hoja con su diálogo «Eliminar impresora». `onListo` = la impresora se borró.
  * Al salir guarda lo que hay en pantalla y cuelga las conexiones (hoja o página de Ajustes, igual).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PrinterConfigContent(
     printer: SavedPrinter,
