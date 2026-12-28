@@ -3578,7 +3578,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val nuncaLlego = estado != null && estado.orderId.isNullOrBlank() && estado.terminalId.isNullOrBlank()
                 if ((comprobado || nuncaLlego) && desenlace?.outcome is CardChargeOutcome.NotCharged) {
                     // Codex r2 #1: el servicio guarda aparte su pendiente; sin soltarlo, el siguiente cobro ni salía. Antes de cerrar el intento.
-                    terminalPaymentService.soltarLlaveSiEs(intento.llave)
+                    terminalPaymentService.soltarSinCobro(intento.llave)
                     rechazado = (desenlace.outcome as CardChargeOutcome.NotCharged).message
                     releerLaCuenta = true
                 }

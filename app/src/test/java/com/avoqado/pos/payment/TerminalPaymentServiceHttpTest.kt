@@ -997,6 +997,20 @@ class TerminalPaymentServiceHttpTest {
         assertEquals("1", pedido.getHeader("X-No-Auto-Retry"))
     }
 
+    // hz:736a17d8:D6 (Codex r3 #1): la respuesta de la declaración se perdió y la mesa se enteró al reabrir; una consulta anterior seguía en vuelo.
+    @Test
+    fun `si la mesa se entera al reabrir, un INDETERMINADO viejo tampoco repone la llave y un cobro tardio si`() {
+        pendientes = PendientesDeTarjeta.agregar(null, "req-1", "orden-8", "{}")
+
+        service.soltarSinCobro("req-1")
+        service.aplicarDesenlaceTardio("req-1", CardChargeOutcome.Undetermined(CardChargeDecision.UNDETERMINED_MESSAGE))
+        assertTrue("la consulta vieja no la revive", idsPendientes().isEmpty())
+        assertNull(service.pendienteDeLaVenta("orden-8"))
+
+        service.aplicarDesenlaceTardio("req-1", CardChargeOutcome.Charged("pay-1"), aunSiFueDeclarado = true)
+        assertTrue("el dinero probado manda", service.yaCobrado("req-1"))
+    }
+
     @Test
     fun `tras declarar, rearmar con un resultado INDETERMINADO viejo NO repone la llave`() = runBlocking {
         // 🔴 P2 de Codex (20-sep): mi cierre anterior puso la guarda en `armarLlaveSiLibre`, pero la

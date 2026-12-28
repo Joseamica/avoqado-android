@@ -745,7 +745,7 @@ class PagoMixtoViewModelTest {
             )
             // Como el servicio real: mientras guarde ese pendiente, ningún cobro de la mesa sale (Codex r2 #1).
             var pendiente: String? = "k-tarjeta"
-            every { terminal.soltarLlaveSiEs("k-tarjeta") } answers { pendiente = null }
+            every { terminal.soltarSinCobro("k-tarjeta") } answers { pendiente = null }
             val enviados = mutableListOf<Pair<String, Int>>()
             coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
                 pendiente?.let { TerminalPaymentResult.Undetermined("Sin respuesta", requestId = it, inherited = true) }

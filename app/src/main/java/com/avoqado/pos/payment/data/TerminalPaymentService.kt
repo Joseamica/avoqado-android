@@ -608,6 +608,16 @@ class TerminalPaymentService @Inject constructor(
      */
     private val declaradosSinCobro = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    /**
+     * El SERVIDOR acreditó que [requestId] no se cobró: se RECUERDA y se suelta, bajo el mismo candado. Lo usan la declaración aceptada y
+     * la mesa que se entera al reabrir (hz:736a17d8:D6, Codex r3 #1: sin recordarlo, una consulta vieja lo volvía a poner pendiente).
+     */
+    fun soltarSinCobro(requestId: String) = synchronized(attemptLock) {
+        // N3 (Codex r2): un cobro que ya consta como cobrado no lo marca ningún negativo.
+        if (!yaCobrado(requestId)) declaradosSinCobro.add(requestId)
+        clearMatching(requestId)
+    }
+
     /** ¿Este cobro ya lo declaró el cajero y el servidor lo acreditó? */
     fun yaDeclaradoSinCobro(requestId: String): Boolean = declaradosSinCobro.contains(requestId)
 
@@ -1407,11 +1417,7 @@ class TerminalPaymentService @Inject constructor(
                 // única condición bajo la que se suelta la llave durable. Y se RECUERDA, para que
                 // una consulta anterior que siga en vuelo no la vuelva a poner (P2 de Codex). Bajo el
                 // candado de `aplicarDesenlaceTardio`: «recordar + soltar» no se intercala con un re-armado.
-                synchronized(attemptLock) {
-                    // N3 (Codex r2): un cobro que ya consta como cobrado no lo marca ningún negativo.
-                    if (!yaCobrado(requestId)) declaradosSinCobro.add(requestId)
-                    clearMatching(requestId)
-                }
+                soltarSinCobro(requestId)
                 ResultadoDeDeclaracion.Liberada
             } else {
                 ResultadoDeDeclaracion.Rechazada(
