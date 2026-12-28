@@ -685,9 +685,8 @@ data class OrderData(
      */
     val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
     val items: List<CreatedOrderItemData> = emptyList(),
-    /** hz:f240839f:D14: a nombre de quién quedó GUARDADA la cuenta. Ausente = sin cliente o SERVIDOR anterior. */
-    val customerId: String? = null,
-    val customerName: String? = null,
+    /** hz:f240839f:D14: sólo si la venta ya existía y la debe OTRO cliente que el mandado ahora (lo compara el SERVIDOR). */
+    val otherCustomer: DeOtroCliente? = null,
 ) {
     /**
      * El total de la orden en CENTAVOS, que es la unidad en la que cobra el POS.
@@ -697,6 +696,9 @@ data class OrderData(
     val totalCents: Int?
         get() = total?.let { kotlin.math.round(it * 100).toInt() } ?: totalAmount
 }
+
+@Serializable
+data class DeOtroCliente(val name: String? = null, val orderNumber: String? = null)
 
 @Serializable
 data class CreatedOrderItemData(

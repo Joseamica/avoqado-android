@@ -1852,11 +1852,12 @@ class PagarDespuesCarritoTest {
         sinRed()
         assertEquals(ResultadoPagarDespues.Error(PAGAR_DESPUES_CUPON_SIN_RED), vm.createPayLaterOrder("cli-1"))
 
-        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0,"customerId":"cli-1","customerName":"Ana"}}""")
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0,"otherCustomer":{"name":"Ana","orderNumber":"ORD-7"}}}""")
         vm.setSelectedCustomer("cli-2", "Bea")
-        assertEquals(ResultadoPagarDespues.Error(com.avoqado.pos.payment.data.cuentaDeOtroCliente("Ana", "ORD-7")), vm.createPayLaterOrder("cli-2"))
+        assertEquals(ResultadoPagarDespues.Error(com.avoqado.pos.payment.data.cuentaDeOtroCliente(com.avoqado.pos.payment.data.model.DeOtroCliente("Ana", "ORD-7"))), vm.createPayLaterOrder("cli-2"))
         assertEquals("la venta sigue en el carrito", 9_000, vm.cartState.value.totalCents)
 
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":90.0}}""")
         vm.setSelectedCustomer("cli-1", "Ana")
         assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
         assertTrue(vm.cartState.value.isEmpty)
@@ -1868,8 +1869,8 @@ class PagarDespuesCarritoTest {
         val vm = createViewModel()
         vm.addCustomAmount("Compostura", 10_000)
         vm.setSelectedCustomer("cli-2", "Bea")
-        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":100.0,"customerId":"cli-1","customerName":"Ana"}}""")
-        val aviso = com.avoqado.pos.payment.data.cuentaDeOtroCliente("Ana", "ORD-7")
+        responde(201, """{"success":true,"order":{"id":"ord-1","orderNumber":"ORD-7","total":100.0,"otherCustomer":{"name":"Ana","orderNumber":"ORD-7"}}}""")
+        val aviso = com.avoqado.pos.payment.data.cuentaDeOtroCliente(com.avoqado.pos.payment.data.model.DeOtroCliente("Ana", "ORD-7"))
         assertEquals(ResultadoPagarDespues.Aviso(aviso), vm.createPayLaterOrder("cli-2"))
         assertEquals(PayLaterRow.Estado.REVISAR to aviso, fila.filas.value.single().let { it.estado to it.motivo })
     }

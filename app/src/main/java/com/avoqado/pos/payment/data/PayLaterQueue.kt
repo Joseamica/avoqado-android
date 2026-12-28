@@ -8,6 +8,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.CambioDePrecio
+import com.avoqado.pos.payment.data.model.DeOtroCliente
 import com.avoqado.pos.payment.data.model.OrderData
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -31,18 +32,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
-fun cuentaDeOtroCliente(cliente: String?, folio: String) =
-    "Esta venta ya estaba guardada a nombre de ${cliente?.takeIf { it.isNotBlank() } ?: "otro cliente"}, no del que elegiste (folio $folio). " +
-        "Revísala en «Cuentas» antes de capturarla otra vez."
-
-private fun clienteDe(cuerpo: String): String? = runCatching {
-    Json.parseToJsonElement(cuerpo).jsonObject["customerId"]?.jsonPrimitive?.content
-}.getOrNull()
+fun cuentaDeOtroCliente(de: DeOtroCliente) =
+    "Esta venta ya estaba guardada a nombre de ${de.name?.takeIf { it.isNotBlank() } ?: "otro cliente"}, no del que elegiste " +
+        "(folio ${de.orderNumber.orEmpty()}). Revísala en «Cuentas» antes de capturarla otra vez."
 
 /** Qué pasó al mandar una cuenta de «Pagar después» ([OrderRepository.leerPagarDespues]). */
 sealed interface DesenlacePagarDespues {
@@ -69,7 +64,7 @@ sealed interface CierreDeLlave {
     /** La cuenta no existe y ya no podrá crearse con esa llave: la venta puede volver a «Carritos guardados». */
     data object Cerrada : CierreDeLlave
     /** La cuenta SÍ existe (un envío anterior la creó). [totalCents] null = ilegible. */
-    data class Existe(val orderId: String, val totalCents: Int?) : CierreDeLlave
+    data class Existe(val orderId: String, val totalCents: Int?, val otroCliente: DeOtroCliente? = null) : CierreDeLlave
     /** Sin red, sin permiso, 5xx o una respuesta ilegible: no se sabe; nada se devuelve. */
     data object NoSeSabe : CierreDeLlave
 }
@@ -278,11 +273,10 @@ class PayLaterQueue @Inject constructor(
             cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
             avisosDeVentas.subioCuenta(venueId)
         }
-        // 🔴 DINERO. hz:f240839f:D14 (Codex r3 y r4): con la misma llave el SERVIDOR contesta la cuenta que ya existía. Si el cliente se
-        // cambió tras perder la respuesta, la debe el primero: no se da por enviada a nombre del segundo.
-        if (desenlace is DesenlacePagarDespues.Creada && desenlace.orden?.customerId.let { it != null && it != clienteDe(cuerpo) }) {
-            return desenlace.copy(motivoRevision = cuentaDeOtroCliente(desenlace.orden?.customerName, desenlace.orden?.orderNumber ?: desenlace.orderId))
-        }
+        // 🔴 DINERO. hz:f240839f:D14 (Codex r3 a r5): se perdió la respuesta, se cambió de cliente y se reintentó con la misma llave: la
+        // deuda es del primero y no se da por enviada a nombre del segundo.
+        val deOtro = (desenlace as? DesenlacePagarDespues.Creada)?.orden?.otherCustomer
+        if (desenlace is DesenlacePagarDespues.Creada && deOtro != null) return desenlace.copy(motivoRevision = cuentaDeOtroCliente(deOtro))
         // Una cuenta conocida sin prueba de cortesía no es un fallo de red ni un rechazo que diga que no existe.
         return if (desenlace is DesenlacePagarDespues.Creada && CortesiaPersistida.solicitada(cuerpo) &&
             !CortesiaPersistida.confirmada(cuerpo, respuesta.body)) {
@@ -440,22 +434,26 @@ class PayLaterQueue @Inject constructor(
                     ?.let { aCarritosGuardados(it) }
             }
             // La cortesía de una cuenta que no creó ESTE envío no se puede comprobar: la revisa una persona, como en el 201.
-            cierre is CierreDeLlave.Existe && cierre.totalCents == fila.totalEsperadoCents && !CortesiaPersistida.solicitada(fila.cuerpo) ->
+            cierre is CierreDeLlave.Existe && cierre.otroCliente == null && cierre.totalCents == fila.totalEsperadoCents &&
+                !CortesiaPersistida.solicitada(fila.cuerpo) ->
                 cerrarAceptada(fila.id)
             cierre is CierreDeLlave.Existe -> cambiar(fila.id) {
                 it.copy(estado = PayLaterRow.Estado.REVISAR, orderId = cierre.orderId, totalRegistradoCents = cierre.totalCents,
-                    motivo = if (CortesiaPersistida.solicitada(fila.cuerpo)) "${CortesiaPersistida.AVISO} Folio: ${cierre.orderId}." else null,
+                    motivo = cierre.otroCliente?.let(::cuentaDeOtroCliente)
+                        ?: if (CortesiaPersistida.solicitada(fila.cuerpo)) "${CortesiaPersistida.AVISO} Folio: ${cierre.orderId}." else null,
                     intentos = it.intentos + 1)
             }
             else -> cambiar(fila.id) {
                 it.copy(estado = PayLaterRow.Estado.RECHAZADA, intentos = it.intentos + 1, motivo = motivo)
             }
         }
-        return if (cierre is CierreDeLlave.Existe) DesenlacePagarDespues.Creada(cierre.orderId, cierre.totalCents) else rechazo
+        return if (cierre is CierreDeLlave.Existe) DesenlacePagarDespues.Creada(
+            cierre.orderId, cierre.totalCents, motivoRevision = cierre.otroCliente?.let(::cuentaDeOtroCliente),
+        ) else rechazo
     }
 
     private suspend fun cerrarLlave(fila: PayLaterRow): CierreDeLlave = try {
-        val r = orderRepository.cerrarLlaveDePagarDespues(fila.venueId, fila.id)
+        val r = orderRepository.cerrarLlaveDePagarDespues(fila.venueId, fila.id, fila.customerId)
         OrderRepository.leerCierreDeLlave(r.code, r.contentType, r.ngrokError, r.body)
             // D12: la cuenta existe y la abrió esta llave: se marca antes de que `trasElRechazo` borre la fila.
             .also {
