@@ -502,7 +502,7 @@ class CancelarConDepositoTest {
     }
 
     @Test fun `sin red, ademas de que no pudo leerla, dice que hace falta internet`() {
-        val sinRed = "Sin conexión: para cancelar la reserva necesitas internet. Inténtalo cuando regrese."
+        val sinRed = "Sin conexión: para cancelarla necesitas internet. Inténtalo cuando regrese."
         val conectado = MutableStateFlow(true)
         every { red.isConnected } returns conectado
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
