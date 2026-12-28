@@ -6521,10 +6521,11 @@ class PaymentFlowViewModelTest {
         assertEquals("la consulta conserva el encabezado, sin repetir la instrucción", esperado, tras.message)
     }
 
-    // MARK: - hz:9934d7f6:D2: la terminal que vuelve se ve sola
+    // MARK: - hz:9934d7f6:D2: la terminal que vuelve se ve sola. Quién la corre (el aviso, sólo mientras se ve): TerminalQueVuelvePantallaTest.
 
     private val sinTerminales = TerminalListResult.Success(emptyList())
     private val unaTerminal = TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1")))
+    private val eligiendoTerminal get() = viewModel.state.value as PaymentFlowState.SelectingTerminal
 
     @Test
     fun `D2 la terminal vuelve con las formas de pago a la vista, se ofrece sola y sin parpadear`() = runTest {
@@ -6532,15 +6533,17 @@ class PaymentFlowViewModelTest {
             listOf(sinTerminales, sinTerminales, TerminalListResult.Error("se cortó"), unaTerminal)
         val vistas = mutableListOf<PaymentFlowViewModel.TerminalAvailability>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.terminalAvailability.collect { vistas += it } }
-
         viewModel.startPaymentFlow(cardCart())
         runCurrent()
         assertEquals("montaje: sin terminales", PaymentFlowViewModel.TerminalAvailability.NONE, viewModel.terminalAvailability.value)
         vistas.clear()
+
+        val busqueda = backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
         advanceTimeBy(15_001)
 
         assertEquals(listOf(PaymentFlowViewModel.TerminalAvailability.AVAILABLE), vistas)
         assertEquals("t1", viewModel.onlineTerminals.value.single().terminalId)
+        assertTrue("ya la encontró: deja de preguntar", busqueda.isCompleted)
         // La del arranque y las tres que siguen, todas de fondo: ninguna abre un aviso de permiso que nadie pidió.
         coVerify(exactly = 4) { terminalPaymentService.fetchOnlineTerminals(background = true) }
     }
@@ -6551,40 +6554,45 @@ class PaymentFlowViewModelTest {
         viewModel.startPaymentFlow(cardCart())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         runCurrent()
-        assertEquals("montaje: sin terminales", "No hay terminales conectadas",
-            (viewModel.state.value as? PaymentFlowState.SelectingTerminal)?.sinLista)
+        assertEquals("montaje: sin terminales", "No hay terminales conectadas", eligiendoTerminal.sinLista)
 
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
         advanceTimeBy(5_001)
 
-        assertNull((viewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
+        assertNull(eligiendoTerminal.sinLista)
         assertEquals("t1", viewModel.onlineTerminals.value.single().terminalId)
     }
 
     @Test
-    fun `D2 a los 5 minutos deja de preguntar y «Reintentar» lo vuelve a empezar`() = runTest {
-        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns sinTerminales
+    fun `D2 a los 5 minutos de reloj deja de preguntar, aunque la red vaya lenta`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } coAnswers { delay(3_000); sinTerminales }
         viewModel.startPaymentFlow(cardCart())
-        advanceTimeBy(60 * 60_000)
+        advanceTimeBy(3_001)
+        val desde = testScheduler.currentTime
 
-        coVerify(exactly = 1 + 60) { terminalPaymentService.fetchOnlineTerminals(any()) }
+        viewModel.esperarQueVuelvaUnaTerminal()
+
+        assertEquals(5 * 60_000L, testScheduler.currentTime - desde)
         assertEquals(PaymentFlowViewModel.TerminalAvailability.NONE, viewModel.terminalAvailability.value)
-
-        viewModel.probeTerminalAvailability(background = false)
-        advanceTimeBy(5_001)
-        coVerify(exactly = 1 + 60 + 2) { terminalPaymentService.fetchOnlineTerminals(any()) }
     }
 
     @Test
-    fun `D2 fuera de esas pantallas no pregunta`() = runTest {
-        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns sinTerminales
+    fun `D2 el error que pidió ver la cajera con «Reintentar» no lo borra la búsqueda callada`() = runTest {
+        var van = 0
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } coAnswers {
+            when (++van) { 1 -> unaTerminal; 2 -> sinTerminales; 3 -> TerminalListResult.Error("Error al buscar terminales (429)"); else -> unaTerminal }
+        }
         viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
         runCurrent()
-        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.retry()
         runCurrent()
-        assertFalse("montaje: ya eligió efectivo", viewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
-        advanceTimeBy(60_000)
+        assertEquals("montaje", "Error al buscar terminales (429)", eligiendoTerminal.sinLista)
 
-        coVerify(exactly = 1) { terminalPaymentService.fetchOnlineTerminals(any()) }
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
+        advanceTimeBy(5_001)
+
+        assertEquals("Error al buscar terminales (429)", eligiendoTerminal.sinLista)
     }
 
     @Test
@@ -6597,13 +6605,14 @@ class PaymentFlowViewModelTest {
         viewModel.startPaymentFlow(cardCart())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         runCurrent()
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
         advanceTimeBy(5_001) // la callada sale y se queda esperando
         viewModel.retry()
         runCurrent()
         tardia.complete(unaTerminal)
         runCurrent()
 
-        assertEquals("No hay terminales conectadas", (viewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
+        assertEquals("No hay terminales conectadas", eligiendoTerminal.sinLista)
     }
 
     @Test

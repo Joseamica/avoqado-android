@@ -112,6 +112,15 @@ class TerminalPaymentServiceHttpTest {
         }
     }
 
+    // hz:9934d7f6:D2: sin el corte, la petición de una pantalla ya cerrada vencía sola a los 8 s y daba por caído al SERVIDOR.
+    @Test
+    fun `D2 dejar de esperar la lista corta la peticion de verdad`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+        val empezo = System.nanoTime()
+        kotlinx.coroutines.withTimeoutOrNull(500) { service.fetchOnlineTerminals(background = true) }
+        assertTrue("esperó a que venciera", System.nanoTime() - empezo < 3_000_000_000)
+    }
+
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test
