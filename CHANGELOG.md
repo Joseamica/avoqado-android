@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Caja abierta: quien cuenta a ciegas ve cada venta en efectivo, sin su importe (ANDROID y WINDOWS, hz:99e19f75:D28).** En «Movimientos» le salían
+  las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
+  el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo
+  esperado y los totales siguen ocultos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo

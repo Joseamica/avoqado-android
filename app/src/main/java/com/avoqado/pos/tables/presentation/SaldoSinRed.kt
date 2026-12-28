@@ -133,7 +133,7 @@ internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: 
     // Un «Deshacer» sólo cuenta detrás de su separación y en la cuenta a la que regresa: si ésa ya subió, es un cambio más.
     fun diceCuantoVale(f: FilaDeLaOrden) = f.tipo == "SPLIT_ORDER" || f.deshace != null && f.deshace !in ids && f.deshace in separaciones
     // Dividir por puesto, juntar, mover, descuentos o cancelar: la cuenta ya no es la suma de lo que le registró esta tablet.
-    if (filas.any { it.estado !in enCamino || it.tipo !in tipos && !diceCuantoVale(it) }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    if (filas.any { it.estado !in enCamino || it.tipo !in tipos && !diceCuantoVale(it) && !it.soloTipo }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     val ultima = filas.filter(::diceCuantoVale).maxByOrNull { it.seq }
     // Sin su apertura en la cola, el servidor ya pudo conocerla (B2b): espera al internet.
     if (ultima == null && filas.none { it.tipo == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
@@ -245,7 +245,7 @@ internal fun saldoDeMesaDelServidor(
         return SaldoSinRed.EnGris(motivoDeRechazo(rechazadas.any { it.tipo == SyncIntentTypes.PAY_CASH }))
     }
     // Otro cambio sin subir (descuento, dividir, juntar…) o un cobro en otra cola: la cuenta ya no es foto + lo propio.
-    if (filas.any { it.estado in enCamino && it.tipo !in dinero } || cobroFueraDeLaCola)
+    if (filas.any { it.estado in enCamino && it.tipo !in dinero && !it.soloTipo } || cobroFueraDeLaCola)
         return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     if (foto == null) return SaldoSinRed.EnGris(when {
         filas.any { it.tipo == SyncIntentTypes.PAY_CASH && it.estado in enCamino } -> COBRO_AQUI_SIN_SUBIR
@@ -260,7 +260,7 @@ internal fun saldoDeMesaDelServidor(
     if (recuperando) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
     val (posteriores, previas) = filas.partition { it.seq > foto.seq }
     // Algo de antes de la foto sigue sin subir: la foto no lo contiene y no se sabe cuánto suma.
-    if (previas.any { it.estado in enCamino }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    if (previas.any { it.estado in enCamino && !it.soloTipo }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     val renglones = foto.detalle.items.mapNotNull { it.externalId }
     fun enLaFoto(llave: String) = renglones.any { it.startsWith("sync:$llave:") }
     val rondasPosteriores = posteriores.filter { it.tipo == SyncIntentTypes.ADD_ITEMS && it.estado in cuentan }

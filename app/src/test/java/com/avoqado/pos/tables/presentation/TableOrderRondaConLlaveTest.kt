@@ -871,6 +871,31 @@ class TableOrderRondaConLlaveTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    /** hz:0dc01bdd:D3 (Codex, código r1 #2): el botón decía «Ya pagada» y junto a la mesa se seguía pudiendo elegir «Para llevar». */
+    @Test
+    fun `D3 el tipo de una cuenta ya pagada no se cambia y se dice por que`() = runTest {
+        val vm = vm()
+        try {
+            org.junit.Assert.assertTrue("abierta, se puede", vm.puedeCambiarElTipo())
+            coEvery { repository.getOrderDetail(any(), any()) } returns
+                Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", paymentStatus = "PAID", items = emptyList()))
+            vm.loadCheck()
+            advanceUntilIdle()
+            org.junit.Assert.assertFalse(vm.puedeCambiarElTipo())
+            assertEquals("La cuenta ya se pagó: el tipo de pedido ya no se cambia.", vm.actionMessage.value)
+            // Codex r2 #2: la ventana ya estaba abierta cuando la cobraron en otra caja, y el MESERO toca «Guardar».
+            vm.consumeActionMessage()
+            vm.updateDetails(orderType = "PICKUP")
+            advanceUntilIdle()
+            io.mockk.coVerify(exactly = 0) { repository.updateOrderDetails(any(), any(), any(), any()) }
+            assertEquals("La cuenta ya se pagó: el tipo de pedido ya no se cambia.", vm.actionMessage.value)
+        } finally { vm.viewModelScope.cancel() }
+        // La pantalla completa no se monta aquí: se vigila que la pastilla y Acciones abran la ventana por la misma puerta.
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
+        assertEquals(1, Regex("showFulfillmentDialog = true").findAll(pantalla).count())
+        assertEquals(1, Regex("puedeCambiarElTipo\\(\\)\\) showFulfillmentDialog = true").findAll(pantalla).count())
+    }
+
     /**
      * D72 (D3, 13-nov): «Borrar nuevos artículos» salió con el círculo ROJO y «Esa estación no tiene impresora…» aunque borró
      * bien. Ese rojo y esa pista eran de la comanda anterior que no salió: un aviso escrito a mano no los limpiaba.

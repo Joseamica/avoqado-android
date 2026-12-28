@@ -65,6 +65,16 @@ class SaldoDeMesaDelServidorTest {
         assertEquals(SaldoSinRed.EnGris(TOMADA_EN_OTRA_TABLET), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11)), tomadaAqui = false))
     }
 
+    /** hz:0dc01bdd:D1: «Recoger» sin internet no quita el cobro; rechazado, sí hace dudar. */
+    @Test fun `elegir el tipo de pedido no mueve el saldo, salvo que el SERVIDOR lo rechace`() {
+        val r = mapOf("r1" to listOf(item(2000)))
+        fun tipo(seq: Long, estado: String = "PENDING") = fila("t1", "UPDATE_DETAILS", seq, estado).copy(soloTipo = true)
+        for (seq in listOf(9L, 12L)) for (estado in listOf("PENDING", "HELD", "ACKED"))
+            assertEquals("$seq $estado", SaldoSinRed.Conocido(12000, 0, hayCobro = false), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11), tipo(seq, estado))))
+        assertEquals(SaldoSinRed.EnGris(MESA_CAMBIO_RECHAZADO), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11), tipo(12, "REJECTED"))))
+        assertEquals("con comensales ya no es sólo el tipo", SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11), fila("t1", "UPDATE_DETAILS", 12))))
+    }
+
     @Test fun `sin foto dice la razon concreta`() {
         assertEquals(SaldoSinRed.EnGris(COBRO_AQUI_SIN_SUBIR), saldo(foto = null, filas = listOf(fila("c1", "PAY_CASH", 12, importe = 100))))
         assertEquals(SaldoSinRed.EnGris(TOMADA_EN_OTRA_TABLET), saldo(foto = null, tomadaAqui = false))

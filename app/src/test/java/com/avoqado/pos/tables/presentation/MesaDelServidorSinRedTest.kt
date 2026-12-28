@@ -856,6 +856,18 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    /** hz:0dc01bdd:D1 (Codex r7 #4): el piloto cobra con su foto; un tipo por subir no le abre la puerta al importe del plano. */
+    @Test fun `con el piloto, un tipo por subir no deja cobrar el importe del plano sin foto`() = runTest {
+        conInternet = false
+        abrirDesdeElPlanoConSaldo(2500)
+        val subject = vm()
+        cola += FilaDeLaOrden("tipo-1", "UPDATE_DETAILS", "PENDING", null, ++seq)
+        coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, emptySet(), 0) // sólo cambia el tipo
+        assertFalse(subject.preparePagar())
+        assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+        subject.viewModelScope.cancel()
+    }
+
     @Test fun `A3 con el piloto apagado la caja dice el aviso de siempre`() = runTest {
         piloto = false
         conInternet = false

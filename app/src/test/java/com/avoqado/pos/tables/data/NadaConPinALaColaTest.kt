@@ -51,6 +51,7 @@ class NadaConPinALaColaTest {
         init {
             coEvery { dao.insertWithNextSeq(any()) } answers { intents += firstArg<SyncIntentEntity>().type; 1L }
             coEvery { dao.insertWithNextSeqYTarjeta(any(), any()) } answers { intents += firstArg<SyncIntentEntity>().type; 1L }
+            coEvery { dao.descartar(any()) } answers { if (intents.isEmpty()) 0 else { intents.removeAt(intents.lastIndex); 1 } }
             coEvery { cache.get(any()) } answers { filas[firstArg()] }
             coEvery { cache.upsert(any()) } answers { val r = firstArg<CachedPayloadEntity>(); filas[r.cacheKey] = r }
         }
@@ -78,7 +79,8 @@ class NadaConPinALaColaTest {
     private fun repo(disco: Disco, api: ApiService): TableServiceRepository =
         TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(),
             mockk(relaxed = true) { every { canUpdateTables } returns true },
-            TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")), coloresDeMesaEnMemoria())
+            TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")),
+            coloresDeMesaEnMemoria().also { every { it.userId } returns "mesero-A" }) // la misma persona que en la cola
 
     /** El ApiService de verdad (Retrofit + OkHttp) contra un servidor en 127.0.0.1, con el teclado del PIN en el camino. */
     private fun <T> conServidor(block: (MockWebServer, ApiService) -> T): T {
@@ -185,6 +187,7 @@ class NadaConPinALaColaTest {
             "APPLY_DISCOUNT manual" to { r -> r.applyManualOrderDiscount("v", "o1", manual, null, encolarSinRed = true, provisional = false) },
             "COMP_ORDER" to { r -> r.compWholeOrder("v", "o1", "cortesía") },
             "UPDATE_DETAILS" to { r -> r.updateOrderDetails("v", "o1", OrderDetailsRequest(name = "x")) },
+            "UPDATE_DETAILS del tipo de pedido" to { r -> r.updateOrderDetails("v", "o1", OrderDetailsRequest(orderType = "PICKUP")) },
             "CANCEL_ORDER" to { r -> r.cancelOrder("v", "o1", "error") },
         )
         for ((nombre, accion) in acciones) {

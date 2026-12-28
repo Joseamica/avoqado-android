@@ -178,6 +178,9 @@ class AgregarProductosViewModel @Inject constructor(
         val puedeAgregar: Boolean get() = cuenta?.aceptaProductos == true && cuenta.version != null && lineas.isNotEmpty()
     }
 
+    /** hz:0dc01bdd:D5: se descifra en cada lectura: la pantalla lo recuerda. */
+    val vendeComida: Boolean get() = !com.avoqado.pos.tables.presentation.giroSinComida(storage.venueType)
+
     /** Lo último que entró, para decirlo en su cuenta. [cambioDePrecio]: lo que el SERVIDOR cobró distinto de lo que se vio. */
     data class Agregado(val orderId: String, val cambioDePrecio: String?)
 

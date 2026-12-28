@@ -78,6 +78,22 @@ class PapelDe42ColumnasTest {
         }
     }
 
+    /** hz:0dc01bdd:D1: visto en papel de 80 mm: con «Para llevar» y el tiempo salía «Ti Mesa M1 · …», y en 58 mm partía las palabras. */
+    @Test
+    fun `la comanda no corta el titulo ni las palabras del tipo`() {
+        fun renglones(papel: PaperWidth, tipo: String) = String(ESCPOSPrinter(paperWidth = papel).generateKitchenTicket(
+            com.avoqado.pos.printing.data.model.KitchenTicketData(orderNumber = "ORD-1", orderType = tipo, items = emptyList())), Charsets.ISO_8859_1)
+            .lines().map { it.replace(Regex("[^A-Za-z0-9: ]"), "").trim() }
+        fun delTipo(papel: PaperWidth, tipo: String) = renglones(papel, tipo).let { r -> r.drop(r.indexOfFirst { it.startsWith("Ti") }).takeWhile { it.isNotEmpty() } }
+        val larga = "Mesa M1 - Para llevar - Postres - REIMPRESION"
+        for (papel in listOf(PaperWidth.MM58, PaperWidth.MM72, PaperWidth.MM80)) {
+            val salio = delTipo(papel, larga)
+            assertEquals("Tipo:", salio.first())
+            assertEquals(Regex("[A-Za-z0-9]+").findAll(larga).map { it.value }.toList(), salio.drop(1).flatMap { it.split(Regex(" +")) })
+        }
+        assertEquals("Tipo:                Para llevar", delTipo(PaperWidth.MM58, "Para llevar").single())
+    }
+
     @Test
     fun `el reset fija el area de impresion en 512 puntos para este papel`() {
         val comando = ESCPOSPrinter(paperWidth = PaperWidth.MM72).apply { reset() }.getData()
