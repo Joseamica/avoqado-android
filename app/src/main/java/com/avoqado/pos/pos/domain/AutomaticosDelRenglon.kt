@@ -54,9 +54,9 @@ class PonAutomaticos @Inject constructor(
 }
 
 /**
- * Si otra pieza igual ([nueva]) se suma a este renglón. Una línea de combo, por peso, de cortesía o rebajada a mano nunca se junta; otro
- * precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % y el mismo nombre; si a este renglón se le
- * quitó, la otra pieza sigue sin él.
+ * Si otra pieza igual ([nueva]) se suma a este renglón. Una línea de combo, por peso, de cortesía o rebajada a mano nunca se junta, de
+ * ninguno de los dos lados; otro precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % y el mismo
+ * nombre; si a este renglón se le quitó, la otra pieza sigue sin él.
  */
 internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
     type is CartItemType.ProductItem && type == nueva.type &&
@@ -64,15 +64,18 @@ internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
         itemNote.orEmpty().trim() == nueva.itemNote.orEmpty().trim() &&
         !isCortesia && promotionInstanceId == null && weightKg == null &&
         itemDiscountId == null && priceAdjustment == null &&
+        nueva.admiteAutomatico && nueva.weightKg == null &&
         unitPrice == nueva.unitPrice &&
-        (automaticoQuitado || automatico.esElMismoQue(nueva.automatico))
+        (automaticoQuitado || (!nueva.automaticoQuitado && automatico.esElMismoQue(nueva.automatico)))
 
 private fun AutomaticoDelRenglon?.esElMismoQue(otro: AutomaticoDelRenglon?): Boolean =
     this?.id == otro?.id && this?.porcentaje == otro?.porcentaje && this?.nombre == otro?.nombre
 
 /** Suma [nuevo] al primer renglón igual, que conserva su descuento y su hora, o lo agrega al final. */
-fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> {
-    val igual = firstOrNull { it.seJuntaCon(nuevo) } ?: return this + nuevo
+fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> = sumarA(firstOrNull { it.seJuntaCon(nuevo) }, nuevo)
+
+private fun List<CartItem>.sumarA(igual: CartItem?, nuevo: CartItem): List<CartItem> {
+    if (igual == null) return this + nuevo
     return map {
         if (it !== igual) it
         else it.copy(quantity = it.quantity + nuevo.quantity, catalogAt = catalogAtMasNueva(it.catalogAt, nuevo.catalogAt))
@@ -81,8 +84,8 @@ fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> {
 
 /**
  * Cambia la cantidad del renglón [id]. Al SUBIR, si [ahora] (lo que le toca en este momento) no es lo que lleva, las piezas de más van
- * aparte con lo de ahora: lo que el cliente ya vio no cambia. Con el automático quitado o algo puesto a mano, sube como siempre; una pesada
- * nunca cambia.
+ * aparte con lo de ahora: lo que el cliente ya vio no cambia. Nunca caen en un renglón de otro tiempo: la cocina las sacaría con ése. Con
+ * el automático quitado o algo puesto a mano, sube como siempre; una pesada nunca cambia.
  */
 fun List<CartItem>.conCantidad(id: String, cantidad: Int, ahora: AutomaticoDelRenglon?): List<CartItem> {
     val renglon = firstOrNull { it.id == id && it.weightKg == null } ?: return this
@@ -90,7 +93,6 @@ fun List<CartItem>.conCantidad(id: String, cantidad: Int, ahora: AutomaticoDelRe
     if (deMas <= 0 || renglon.automaticoQuitado || !renglon.admiteAutomatico || renglon.automatico.esElMismoQue(ahora)) {
         return map { if (it === renglon) it.copy(quantity = cantidad) else it }
     }
-    return agregarOJuntar(
-        renglon.copy(id = UUID.randomUUID().toString(), quantity = deMas, automatico = ahora, piezasEnCocina = 0, notaEnCocina = null),
-    )
+    val aparte = renglon.copy(id = UUID.randomUUID().toString(), quantity = deMas, automatico = ahora, piezasEnCocina = 0, notaEnCocina = null)
+    return sumarA(firstOrNull { it.serviceCourse == aparte.serviceCourse && it.seJuntaCon(aparte) }, aparte)
 }

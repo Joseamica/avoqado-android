@@ -7,6 +7,7 @@ import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
 import com.avoqado.pos.areatickets.data.AreaTicketTerminalCapabilities
 import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
 import com.avoqado.pos.areatickets.data.VariableWeightBarcodeSettings
+import com.avoqado.pos.areatickets.presentation.areaTicketIssueBlocker
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -19,8 +20,11 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.Discount
+import com.avoqado.pos.pos.data.model.Modifier
+import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.ReglaAutomatica
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SelectedModifier
@@ -35,6 +39,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,6 +72,11 @@ class CartViewModelAutomaticoTest {
 
     private val limonada = Product(id = "limonada", name = "Limonada", priceValue = 100.0)
     private val jamon = Product(id = "jamon", name = "Jamón", priceValue = 420.0, soldByWeight = true, unit = "KILOGRAM")
+
+    private val conOpciones = Product(
+        id = "cafe", name = "Café", priceValue = 50.0,
+        modifierGroups = listOf(ProductModifierGroupEntry(group = ModifierGroupData("g", "Leche", modifiers = listOf(Modifier("m", "Avena"))))),
+    )
 
     @Before
     fun setup() {
@@ -524,6 +534,24 @@ class CartViewModelAutomaticoTest {
         assertNotNull(vm.items.last().automatico)
     }
 
+    @Test
+    fun `P1 un aparato que emite no saca el vale de un renglon que ya traia el automatico`() {
+        val vm = createViewModel()
+        vm.addProduct(limonada)
+        val cortesia = areaTicketIssueBlocker(CartState(items = listOf(vm.unico.copy(isCortesia = true))))
+        assertNotNull(cortesia)
+        assertEquals("se veria en 85 y saldria en 100", cortesia, areaTicketIssueBlocker(vm.cartState.value))
+
+        vm.quitarAutomatico(vm.unico.id)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+
+        // Si no rebaja nada no hay diferencia, ni un «Quitar» en pantalla con qué destrabarlo.
+        vm.clearCart()
+        vm.addProduct(limonada.copy(priceValue = 0.0))
+        assertNotNull(vm.unico.automaticoVigente)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+    }
+
     private fun papel(emite: Boolean) = AreaTicketSettingsData(
         venueId = "venue-1",
         areaTickets = AreaTicketModuleSettings(entitled = true, enabled = emite),
@@ -556,6 +584,55 @@ class CartViewModelAutomaticoTest {
     }
 
     @Test
+    fun `con la categoria anidada, por los tres caminos, la cantidad sube en el mismo renglon`() {
+        bajan(regla().copy(scope = "CATEGORY", categoryIds = listOf("bebidas")))
+        val anidada = ProductCategory(id = "bebidas", name = "Bebidas")
+        val vm = createViewModel()
+        vm.addProduct(limonada.copy(category = anidada))
+        vm.addProductWithModifiers(limonada.copy(category = anidada), modifiers = emptyList(), note = "sin hielo")
+        vm.addProductByWeight(jamon.copy(category = anidada), 0.5)
+        vm.items.forEach { vm.incrementQuantity(it.id) }
+
+        assertEquals(listOf(2, 2, 1), vm.items.map { it.quantity })
+        assertEquals(listOf("bebidas", "bebidas", "bebidas"), vm.items.map { it.categoryId })
+        assertTrue(vm.items.all { it.automaticoVigente != null })
+    }
+
+    @Test
+    fun `con una parte ya cobrada, las piezas de mas van aparte y frenan el cobro como hoy`() {
+        listOf(true, false).forEach { conAutomaticos ->
+            transcurrido = 0
+            val vm = createViewModel(conAutomaticos)
+            vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+            val id = vm.unico.id
+            vm.markPendingSplitOrder("orden-1")
+            assertFalse(vm.detenerCobroDeVentaCambiada())
+            terminaLaHora()
+
+            vm.incrementQuantity(id)
+            assertEquals(if (conAutomaticos) listOf(2, 1) else listOf(3), vm.items.map { it.quantity })
+            assertTrue(vm.detenerCobroDeVentaCambiada())
+            assertEquals(VENTA_A_MEDIAS_CAMBIADA, vm.avisoDeVales.value)
+
+            // El de la venta no baja de lo que traía al cobrarse la parte, ni con «−» ni tecleando.
+            val antes = vm.items
+            vm.updateQuantity(id, 1)
+            assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
+            vm.abrirDetalle()
+            assertNull(vm.teclearCantidad(id, 1))
+            assertEquals(antes, vm.items)
+
+            vm.teclearCantidad(id, 13)
+            assertEquals(if (conAutomaticos) listOf(2, 12) else listOf(13), vm.items.map { it.quantity })
+            assertTrue(vm.detenerCobroDeVentaCambiada())
+
+            // Quitando lo agregado, la venta sigue por su saldo.
+            if (conAutomaticos) assertTrue(vm.quitarPorElCajero(vm.items.last().id)) else vm.updateQuantity(id, 2)
+            assertFalse(vm.detenerCobroDeVentaCambiada())
+        }
+    }
+
+    @Test
     fun `sin reglas el carrito queda igual que antes`() {
         fun recorrido(vm: CartViewModel): List<CartItem> {
             vm.addProduct(limonada)
@@ -565,10 +642,26 @@ class CartViewModelAutomaticoTest {
             vm.incrementQuantity(vm.items[0].id)
             vm.updateQuantity(vm.items[1].id, 5)
             vm.decrementQuantity(vm.items[1].id)
+
+            // Con extras, dos altas iguales son dos renglones; un producto que pide opciones, también.
+            val grande = listOf(SelectedModifier("g", "Tamaño", "m", "Grande", 2_000))
+            repeat(2) { vm.addProductWithModifiers(limonada, modifiers = grande) }
+            vm.incrementQuantity(vm.items.last().id)
+            repeat(2) { vm.addProduct(conOpciones) }
+            vm.incrementQuantity(vm.items.last().id)
+
+            // Una cortesía y un precio a mano suben en su renglón, y la siguiente pieza va aparte.
+            vm.updateItemCortesia(vm.items[0].id, isCortesia = true, reason = "Demora")
+            vm.incrementQuantity(vm.items[0].id)
+            vm.addProduct(limonada)
+            vm.updateItemPriceAdjustment(vm.items.last().id, 9_000)
+            vm.updateQuantity(vm.items.last().id, 2)
+            repeat(2) { vm.addProduct(limonada) }
             return vm.items.map { it.copy(id = "") }
         }
         val antes = recorrido(createViewModel(conAutomaticos = false))
-        assertEquals(listOf(3, 4, 1), antes.map { it.quantity })
+        assertEquals(listOf(4, 4, 1, 1, 2, 1, 2, 2, 2), antes.map { it.quantity })
+        assertEquals(listOf(0, 40_000, 18_270, 12_000, 24_000, 5_000, 10_000, 18_000, 20_000), antes.map { it.totalPrice })
 
         listOf(null, AutomaticosGuardados("venue-1", emptyList(), "2026-12-29T00:30:00Z", "arranque-a", 0, 0)).forEach {
             automaticos.value = it
