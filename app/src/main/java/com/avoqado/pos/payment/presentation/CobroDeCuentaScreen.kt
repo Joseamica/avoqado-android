@@ -894,7 +894,9 @@ internal fun saldoLeidoDelServidor(cuenta: com.avoqado.pos.tables.data.OrderDeta
  */
 @Composable
 internal fun carritoDelSaldo(orderId: String, cents: Int, nombre: String): CartState {
-    val ids = rememberSaveable(orderId, cents) { arrayListOf(java.util.UUID.randomUUID().toString(), java.util.UUID.randomUUID().toString()) }
+    // `key`: rememberSaveable no compara sus entradas al restaurar; sin él, si Android mató la app, la cuenta que se pinta en este
+    // mismo lugar heredaría la identidad de la anterior (y su «Esta venta ya se cobró»).
+    val ids = key(orderId, cents) { rememberSaveable { arrayListOf(java.util.UUID.randomUUID().toString(), java.util.UUID.randomUUID().toString()) } }
     return remember(orderId, cents) {
         CartState(items = listOf(CartItem(id = ids[0], type = CartItemType.CustomAmount, name = nombre, unitPrice = cents)), identidadDeVenta = ids[1])
     }

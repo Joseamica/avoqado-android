@@ -42,6 +42,18 @@ class GirarConElCobroAbiertoTest {
         rule.runOnIdle { assertNotEquals(antes.identidadDeVenta, carrito!!.identidadDeVenta) }
     }
 
+    // Android mata la app en segundo plano: al volver, el lugar que ocupaba la cuenta A puede pintar la B.
+    @Test fun `otra cuenta no hereda la identidad guardada`() {
+        val giro = StateRestorationTester(rule)
+        var cuenta = "o1" // sin estado de Compose a propósito: cambia mientras la pantalla no existe
+        giro.setContent { carrito = carritoDelSaldo(cuenta, 12_500, "Saldo pendiente") }
+        val deA = rule.runOnIdle { carrito!! }
+
+        cuenta = "o2"
+        giro.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { assertNotEquals(deA.identidadDeVenta, carrito!!.identidadDeVenta) }
+    }
+
     @Test fun `Cuentas se sigue viendo despues de girar`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
         for (estado in listOf("showOrders", "ordersInitialStatusFilter")) {
