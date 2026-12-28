@@ -46,7 +46,7 @@ import com.avoqado.pos.reservations.data.PendingReservationActionEntity
         // v29 — las checadas guardadas sin internet (hz:45c542ef:D4); la tabla ES su cola
         com.avoqado.pos.timeclock.data.ChecadaPendienteEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = true,
 )
 abstract class AvoqadoDatabase : RoomDatabase() {

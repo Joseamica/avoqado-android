@@ -166,12 +166,16 @@ object LlegoDespues {
     fun importeConSigno(cents: Int): String = (if (cents > 0) "+" else "") + formatMoneyFromCents(cents)
 
     /** «20:41 · Barra», con el día si el cobro no fue el día en que se cerró la caja. */
-    fun detalle(m: MovimientoQueLlegoDespues, cierreMillis: Long?): String {
-        val cobro = VenueTimeZone.at(java.time.Instant.ofEpochMilli(m.horaDelCobro))
-        val mismoDia = cierreMillis != null && VenueTimeZone.at(java.time.Instant.ofEpochMilli(cierreMillis)).toLocalDate() == cobro.toLocalDate()
+    fun detalle(m: MovimientoQueLlegoDespues, cierreMillis: Long?): String =
+        "${horaDelCobro(m.horaDelCobro, cierreMillis)} · ${m.aparato ?: APARATO_NO_DISPONIBLE}"
+
+    /** «20:41», o «26 dic, 20:41» si no fue el mismo día que [referenciaMillis]. En el reloj del negocio. */
+    fun horaDelCobro(millis: Long, referenciaMillis: Long?): String {
+        val cobro = VenueTimeZone.at(java.time.Instant.ofEpochMilli(millis))
+        val mismoDia =
+            referenciaMillis != null && VenueTimeZone.at(java.time.Instant.ofEpochMilli(referenciaMillis)).toLocalDate() == cobro.toLocalDate()
         val patron = if (mismoDia) "HH:mm" else "dd MMM, HH:mm"
-        val hora = cobro.format(java.time.format.DateTimeFormatter.ofPattern(patron, java.util.Locale("es", "MX")))
-        return "$hora · ${m.aparato ?: APARATO_NO_DISPONIBLE}"
+        return cobro.format(java.time.format.DateTimeFormatter.ofPattern(patron, java.util.Locale("es", "MX")))
     }
 
     /** «Con lo que llegó después: sobrante $20.00». `null` = sin conteo: no se pinta. */

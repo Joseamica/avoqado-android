@@ -414,6 +414,13 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+    /** v30 — a qué hora se cobró cada venta del cajón (hz:ddb06eb6:D2). Aditiva: una fila vieja queda NULL y enseña su hora de siempre. */
+    val MIGRATION_29_30 = object : Migration(29, 30) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN horaDelCobro INTEGER")
+        }
+    }
+
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {

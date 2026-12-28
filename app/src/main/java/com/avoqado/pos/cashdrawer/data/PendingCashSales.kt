@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.data.losQueSubenSolos
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -250,6 +251,14 @@ class PendingCashSales @Inject constructor(
             pares
         }
     }
+
+    /**
+     * hz:ddb06eb6:D2 (Codex r1 #2): la hora que viaja con el cobro [llave], de la cola en que esté. null = no va por ninguna cola (se cobró en
+     * línea y el SERVIDOR guarda la llegada).
+     */
+    suspend fun horaDeLaCola(venueId: String, llave: String): Long? =
+        pendingPaymentDao.findForVenue(venueId, llave)?.takeIf { it.syncStatus in COLA_VIVA }?.let { PaymentSyncService.horaQueViaja(it) }
+            ?: intentDao.findForVenue(venueId, llave)?.takeIf { it.type == SyncIntentTypes.PAY_CASH }?.createdAt
 
     private suspend fun <T> enTransaccion(bloque: suspend () -> T): T =
         if (database == null) bloque() else database.withTransaction { bloque() }
