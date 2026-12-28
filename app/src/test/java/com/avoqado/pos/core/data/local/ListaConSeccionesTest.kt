@@ -66,6 +66,22 @@ class ListaConSeccionesTest {
         assertTrue(s.listaConSecciones)
     }
 
+    /** hz:e255fb63:D1: la casilla del cajón llegó después: su marca se prende con la misma lista, aunque la de las secciones ya estuviera. */
+    @Test
+    fun `la marca del cajon se prende al refrescar, viaja con la sucursal y se borra al salir`() {
+        val (s, values) = AlmacenDePrueba.nuevo()
+        entrar(s)
+        assertTrue("entrar la prende", s.listaConCajon)
+        values.remove("listaConCajon")   // como una lista que guardó la app de antes
+        assertFalse(s.listaConCajon)
+        assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "v1", listOf("cash-drawer:pos-section")))
+        assertTrue(s.listaConCajon)
+        s.switchVenue(StoredVenue(id = "v2", name = "Guardada antes", permisosVigentes = true, listaConSecciones = true))
+        assertFalse(s.listaConCajon)
+        s.clearSession()
+        assertFalse(s.listaConCajon)
+    }
+
     /**
      * Codex 4c r3 #3: refrescar los permisos escribe la lista de la sesión y la copia de la sucursal (la que instala «Cambiar de sucursal»
      * sin red) en UNA escritura. Un apagón deja las dos viejas o las dos nuevas: nunca la sesión con «Caja» y la copia sin ella.

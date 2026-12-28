@@ -871,6 +871,7 @@ internal fun VenueData.toStoredVenue() = StoredVenue(
     venueType = type,
     permisosVigentes = permisosVigentes,
     listaConSecciones = true,
+    listaConCajon = true,
 )
 
 /**

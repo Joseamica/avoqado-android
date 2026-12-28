@@ -57,6 +57,8 @@ import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.PrinterStatus
 import com.avoqado.pos.printing.data.model.SavedPrinter
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.cashdrawer.sinventa.CajonSinVentaViewModel
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -104,6 +106,8 @@ fun PrinterConfigContent(
     val statuses by printerService.printerStatuses.collectAsState()
     val status = statuses[printer.id] ?: PrinterStatus.Disconnected
     val scope = rememberCoroutineScope()
+    val cajon: CajonSinVentaViewModel = hiltViewModel()
+    val abriendoCajon by cajon.abriendo.collectAsState()
 
     // 🔴 La conexion con la impresora NO se queda abierta al salir. Muchas impresoras de
     // puerto 9100 aceptan UNA sola conexion: dejarla colgada es el telefono descolgado, y la
@@ -574,15 +578,9 @@ fun PrinterConfigContent(
         // Open cash drawer
         TextButton(
             onClick = {
-                scope.launch {
-                    try {
-                        printerService.openCashDrawer(printerEditado())
-                        feedbackMessage = "Orden enviada al cajón"
-                    } catch (e: Exception) {
-                        feedbackMessage = "Error: ${e.message}"
-                    }
-                }
+                cajon.abrir(printerEditado()) { feedbackMessage = if (it.error) "Error: ${it.texto}" else it.texto }
             },
+            enabled = !abriendoCajon,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))

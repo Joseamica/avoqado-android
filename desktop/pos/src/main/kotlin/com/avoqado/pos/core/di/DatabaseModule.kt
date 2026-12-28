@@ -82,6 +82,10 @@ object DatabaseModule {
         database.checadasPendientesDao()
 
     @Provides
+    fun provideAperturasSinVentaDao(database: AvoqadoDatabase): com.avoqado.pos.cashdrawer.sinventa.AperturasSinVentaDao =
+        database.aperturasSinVentaDao()
+
+    @Provides
     fun provideEntregasKdsPendientesDao(database: AvoqadoDatabase): EntregasKdsPendientesDao = database.entregasKdsPendientesDao()
 
     @Provides
