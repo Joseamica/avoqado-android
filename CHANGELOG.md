@@ -6,6 +6,7 @@
 - **Girar la tablet a medio cobro ya no saca de «Cuentas» ni traba la tarjeta de regalo (ANDROID, hz:f240839f:D17).** En «Más › Cuentas» girar
   regresaba al menú. Y al cobrar una cuenta, también la de una cita, «Pagar con saldo» contestaba «No se pudo preparar el cobro» hasta cerrar el
   cobro y abrirlo otra vez. iOS: no aplica (en el iPad girar no rehace la pantalla).
+- **Girar la tablet ya no borra lo que se iba tecleando** (hz:254955fc:D1): la tarjeta de regalo identificada y su monto, el efectivo recibido y el filtro de «Cuentas» se conservan, y el apartado de una cuenta sin internet ya no se suelta. iOS: no aplica (en el iPad girar no rehace la pantalla).
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe

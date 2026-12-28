@@ -167,7 +167,12 @@ fun OrdersScreen(
     // del propio OrdersScreen. Por eso el estado que hay que resetear vive
     // en applyInitialStatusFilter (que lee el filtro ACTUAL del ViewModel),
     // no en esta llave.
-    LaunchedEffect(Unit) { applyInitialStatusFilter(viewModel, initialStatusFilter) }
+    // Girar rehace la pantalla: sin esta marca, el filtro de entrada pisaba el que la cajera eligió.
+    var filtroDeEntradaPuesto by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!filtroDeEntradaPuesto) applyInitialStatusFilter(viewModel, initialStatusFilter)
+        filtroDeEntradaPuesto = true
+    }
     LifecycleResumeEffect(Unit) {
         viewModel.autoRefresh()
         onPauseOrDispose { }

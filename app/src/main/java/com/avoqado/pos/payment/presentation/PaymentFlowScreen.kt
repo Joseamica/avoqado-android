@@ -190,11 +190,11 @@ fun PaymentFlowScreen(
     val debeSalir by viewModel.debeSalir.collectAsState()
     val hojaVigente = hojaDeSaldoVigente(resultadoDeSaldo, ocupadoDeSaldo, viewModel.llaveDeLaSolicitudDeSaldo,
         viewModel.venueParaSaldo, solicitudesDeSaldo, entradaDisponible = filaDeSaldo.visible, saliendo = debeSalir)
-    var hojaDelSaldo by remember { mutableStateOf<HojaDeSaldo?>(null) }
+    var hojaDelSaldo by viewModel.hojaDeSaldoAbierta
     val hojaMostrada = hojaDelSaldo
     val muestraSaldo = hojaMostrada != null
     val inicioDelToqueDeSaldo = if (habilitarPagoMixtoDeMesa) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
-    var preseleccionConsumida by remember { mutableStateOf(false) }
+    var preseleccionConsumida by rememberSaveable { mutableStateOf(false) }
     var reintentoDisponible by remember { mutableStateOf(false) }
     SideEffect {
         viewModel.configurarSaldo(ventaViva, fotoDeLaVenta, vaciarVenta, restaurarVenta, desdeCuentasAbiertas, alRestaurarSnapshot,

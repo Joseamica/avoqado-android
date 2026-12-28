@@ -1650,6 +1650,9 @@ class PaymentFlowViewModel @Inject constructor(
     /** El toque de «Cobrar» que arrancó el cobro en pantalla. Ver `startPaymentFlow`. */
     private var aperturaEnCurso: String? = null
 
+    /** La hoja de «Tarjeta de regalo» abierta. Aquí y no en la pantalla: al girar, Android la rehace y se perdía la tarjeta. */
+    internal val hojaDeSaldoAbierta = androidx.compose.runtime.mutableStateOf<HojaDeSaldo?>(null)
+
     /** Quién abrió el cobro en curso (`startPaymentFlow`). Ver [esCobroDeVales]. */
     private var origenDelCobro: com.avoqado.pos.payment.domain.OrigenDelCobro = com.avoqado.pos.payment.domain.OrigenDelCobro.NORMAL
 
@@ -4785,7 +4788,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun invalidarPorFotoRecuperada() {
         if (restaurandoFotoDeEsteCobro || !esDuenoLocalDeFotoT1()) return
         paymentGeneration++
-        aperturaEnCurso = null; aperturaInvalidadaPorFoto = true; completionConsumed = true
+        aperturaEnCurso = null; aperturaInvalidadaPorFoto = true; completionConsumed = true; hojaDeSaldoAbierta.value = null
         cartState = null; createdOrderId = null; createdOrderNumber = null; paymentIdempotencyKey = null
         llaveDelSaldo = null
         _state.value = PaymentFlowState.Error(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, PaymentErrorSource.SERVER)
@@ -5372,6 +5375,7 @@ class PaymentFlowViewModel @Inject constructor(
         val cambioAnterior = parteCobradaMixta?.exito?.changeAmount ?: 0
         val cobradaTrasCancelar = parteCobradaMixta?.exito?.cobroTrasCancelar == true
         aperturaEnCurso = apertura
+        hojaDeSaldoAbierta.value = null // otro cobro: la tarjeta del anterior no se hereda
         aperturaMixta = null
         confirmacionDeMesa = null
         envioMixtoEnCurso = null

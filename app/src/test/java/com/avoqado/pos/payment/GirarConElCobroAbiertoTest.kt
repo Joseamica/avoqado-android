@@ -60,4 +60,16 @@ class GirarConElCobroAbiertoTest {
             assertTrue(estado, Regex("""var $estado by rememberSaveable\b""").containsMatchIn(pantalla))
         }
     }
+
+    // hz:254955fc:D1: lo que se iba tecleando y el apartado de la cuenta sin red no se pierden al girar.
+    @Test fun `la hoja de efectivo conserva lo tecleado, y la tarjeta, el filtro y el apartado aguantan el giro`() {
+        fun fuente(ruta: String) = java.io.File("src/main/java/com/avoqado/pos/$ruta").readText()
+        fun tiene(ruta: String, texto: String) = assertTrue("$ruta: $texto", fuente(ruta).contains(texto))
+        tiene("payment/presentation/PaymentFlowScreen.kt", "var hojaDelSaldo by viewModel.hojaDeSaldoAbierta")
+        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var showCustomCashSheet by rememberSaveable(")
+        tiene("payment/presentation/PaymentMethodSelectionScreen.kt", "var inputCents by rememberSaveable(")
+        tiene("giftcards/presentation/MontoConSaldoSheet.kt", "rememberSaveable(oferta.montoCents)")
+        tiene("orders/presentation/OrdersScreen.kt", "if (!filtroDeEntradaPuesto) applyInitialStatusFilter(")
+        tiene("payment/presentation/CobroDeCuentaScreen.kt", "isChangingConfigurations != true) viewModel.soltarCobroSinRed()")
+    }
 }
