@@ -787,6 +787,11 @@ class HojaConXEnLaEscenaTest {
                     val alta = onNodeWithText(salida).fetchSemanticsNode().boundsInRoot.height
                     assertTrue(alta >= 36f, "«$salida» se ve $alta dp $aqui")
                 }
+                fun alto(n: androidx.compose.ui.test.SemanticsNodeInteraction) = n.fetchSemanticsNode().boundsInRoot.height
+                assertTrue(alto(onNodeWithText("¿Contaste lo que quedó dentro del cajón?")) >= 20f, "no se ve la pregunta $aqui")
+                val equis = onAllNodes(androidx.compose.ui.test.hasContentDescription("Cerrar")).fetchSemanticsNodes().last().boundsInRoot.height
+                assertTrue(equis >= 32f, "la X mide $equis dp $aqui")
+                if (alto >= 240) assertTrue(alto(onNodeWithText("Escribiste ${'$'}500.00", substring = true)) >= 20f, "no se ve la explicación $aqui")
                 onNodeWithText("Cerrar con este conteo").performClick()
                 waitForIdle()
                 assertEquals(50_000, cerro, aqui)

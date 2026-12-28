@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
@@ -343,23 +345,26 @@ fun CloseDrawerSheet(
             title = ConteoSospechoso.TITULO,
             onDismiss = { sospechaPendiente = null },
             // 🔴 Las dos salidas van abajo, donde siempre caben: en el contenido, con letra grande o una ventana baja, «Cerrar con este conteo»
-            // quedaba escondido y no había forma de cerrar con un conteo correcto (Codex r14 #4). Si falta lugar, se desliza el texto.
+            // quedaba escondido y no había forma de cerrar con un conteo correcto (Codex r14 #4). Si falta lugar, se desliza el texto; y en una
+            // pantalla baja van lado a lado, para que no se coman la pregunta ni la X (r15).
             actionButton = {
-                Column {
+                val cerrarAsi: @Composable (Modifier) -> Unit = { ancho ->
                     TextButton(
                         onClick = {
                             sospechaPendiente = null
                             confirmar()
                         },
                         enabled = leido,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = ancho,
                     ) {
                         Text(
                             text = ConteoSospechoso.CERRAR_ASI,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
                     }
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                }
+                val volverAContar: @Composable (Modifier) -> Unit = { ancho ->
                     PrimaryButton(
                         text = ConteoSospechoso.VOLVER_A_CONTAR,
                         onClick = {
@@ -368,8 +373,20 @@ fun CloseDrawerSheet(
                             conteo = ConteoDeEfectivo()
                         },
                         enabled = leido,
-                        fullWidth = true,
+                        modifier = ancho,
+                        horizontalPadding = AvoqadoTheme.spacing.md,
                     )
+                }
+                if (LocalConfiguration.current.screenHeightDp < 480) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                        cerrarAsi(Modifier.weight(1f))
+                        volverAContar(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                        cerrarAsi(Modifier.fillMaxWidth())
+                        volverAContar(Modifier.fillMaxWidth())
+                    }
                 }
             },
             content = {
