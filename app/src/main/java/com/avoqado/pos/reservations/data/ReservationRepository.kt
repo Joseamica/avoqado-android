@@ -515,14 +515,14 @@ class ReservationRepository @Inject constructor(
         /** [palabra]: «anticipo» o «depósito», como se le dice en esa reserva. */
         fun mensajeSinRed(action: ReservationAction, palabra: String = "anticipo"): String {
             val para = when (action) {
-                ReservationAction.CONFIRM -> "confirmar la reserva"
+                ReservationAction.CONFIRM -> "confirmarla"
                 ReservationAction.CHECK_IN -> "marcar la llegada"
                 ReservationAction.UNDO_CHECK_IN -> "deshacer la llegada"
-                ReservationAction.COMPLETE -> "completar la reserva"
+                ReservationAction.COMPLETE -> "completarla"
                 ReservationAction.NO_SHOW -> "marcar «No se presentó»"
-                ReservationAction.CANCEL -> "cancelar la reserva"
+                ReservationAction.CANCEL -> "cancelarla"
                 ReservationAction.RESCHEDULE -> "reagendar"
-                ReservationAction.CREATE -> "crear una reserva"
+                ReservationAction.CREATE -> "agendar"
                 ReservationAction.UPDATE -> "editar"
                 ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el $palabra"
                 ReservationAction.DEPOSIT_REFUND -> "devolver el $palabra"
