@@ -968,8 +968,8 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        onReschedule = { navController.navigate("reservations/$id/reschedule") { launchSingleTop = true } },
+                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") { launchSingleTop = true } },
                         formatter = formatter,
                     )
                 }
@@ -1326,8 +1326,8 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
-                        onReschedule = { navController.navigate("reservations/$id/reschedule") },
-                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") },
+                        onReschedule = { navController.navigate("reservations/$id/reschedule") { launchSingleTop = true } },
+                        onCancel = { navController.navigate("reservations/$id/cancel?startsAt=${encodeNavArg(it)}") { launchSingleTop = true } },
                         formatter = formatter,
                     )
                 }

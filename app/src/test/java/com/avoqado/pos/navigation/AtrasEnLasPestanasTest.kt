@@ -259,4 +259,16 @@ class AtrasEnLasPestanasTest {
         assertFalse("usa pestana(MainTab.X): con composable a secas, «atrás» borra lo capturado", "composable(MainTab." in fuente)
         assertTrue("pestana(MainTab.CHECKOUT" in fuente)
     }
+
+    /**
+     * hz:0e9fdf20:D4: en la CPAD, 12 toques seguidos en «Cancelar» apilaban cuatro hojas y 1 de 9 veces una quedaba invisible encima de todo: la app
+     * no contestaba hasta tocar atrás.
+     */
+    @Test
+    fun `desde la ficha de la cita picar de mas no abre dos veces la misma hoja`() {
+        val abren = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readLines()
+            .filter { Regex("""navigate\("reservations/(edit/[$]id"|[$]id/)""").containsMatchIn(it) }
+        assertEquals("editar, reagendar y cancelar, en la tableta y en el teléfono", 6, abren.size)
+        abren.forEach { assertTrue(it.trim(), "launchSingleTop = true" in it) }
+    }
 }
