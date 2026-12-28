@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **El cobro de una mesa ya no puede quedarse sin su cuenta (ANDROID y WINDOWS, hz:f240839f:D18).** Al volver de «Cobrar» a «Mesas» y tocar «Pagar»
+  antes de medio segundo, el dinero entraba como venta suelta y la mesa seguía debiendo. Ahora entra a su cuenta; y si la mesa se cerró antes de
+  empezar (otra caja la cobró mientras salía «Abrir caja»), el cobro no abre y dice que ya se cerró. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
   salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

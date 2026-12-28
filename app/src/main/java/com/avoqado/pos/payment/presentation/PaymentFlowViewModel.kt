@@ -1930,6 +1930,9 @@ class PaymentFlowViewModel @Inject constructor(
     /** ¿Esta apertura ya arrancó el cobro que está en pantalla? Entonces la pantalla no reparte ni arranca otra vez. */
     fun esElCobroEnCurso(apertura: String): Boolean = apertura == aperturaEnCurso
 
+    /** ¿Sigue la mesa que se va a cobrar? Pudo cerrarse mientras salía «Abrir caja» (otra caja la cobró). */
+    fun hayMesaCobrandose(): Boolean = tableSession.current()?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
+
     // MARK: - Cancelación durable del cobro (§C.4)
 
     /**

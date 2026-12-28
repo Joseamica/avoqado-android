@@ -482,6 +482,8 @@ fun PaymentFlowScreen(
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; viewModel.volverALaVista(); return@LaunchedEffect }
         if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
+        // 🔴 DINERO (hz:f240839f:D18): sin su mesa, este cobro entraría como venta suelta y la cuenta seguiría debiendo. «Mesas» dice por qué.
+        if (cobroDesdeMesa && !viewModel.hayMesaCobrandose()) { onCancel(); return@LaunchedEffect }
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
             selectedItemIds = splitConfig.selectedItemIds,

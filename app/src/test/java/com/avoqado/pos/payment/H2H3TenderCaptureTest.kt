@@ -811,6 +811,18 @@ class H2H3TenderCaptureTest {
         assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
     }
 
+    /** hz:f240839f:D18: mientras salía «Abrir caja», otra caja cobró la mesa; al abrir, el cobro seguía con el importe y sin la cuenta. */
+    @Test fun `P1 la mesa que se cerro mientras se abria la caja ya no esta cobrandose`() = runTest {
+        val mesa = TableSession.Active("table-A", "5", null, "order-R", "R-7", 3, 4000, TableSession.Mode.PAYING)
+        tableSession.sincronizarContexto("staff-1", "venue-1")
+        tableSession.start(mesa)
+        assertTrue(viewModel.hayMesaCobrandose())
+        tableSession.finalizar("venue-1", mesa.idsDeLaOrden)
+        assertFalse(viewModel.hayMesaCobrandose())
+        tableSession.start(mesa.copy(mode = TableSession.Mode.ORDERING))
+        assertFalse(viewModel.hayMesaCobrandose())
+    }
+
     @Test fun `P1 si no se pudo guardar la apertura la hoja lo dice y no arranca el cobro`() = runTest {
         coEvery { puerta.revisar() } returns pedirAbrir
         coEvery { puerta.abrir(any()) } throws com.avoqado.pos.cashdrawer.data.AperturaNoGuardada()
