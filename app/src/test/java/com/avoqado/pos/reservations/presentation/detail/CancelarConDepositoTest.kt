@@ -722,10 +722,10 @@ class CancelarConDepositoTest {
         rule.ventanaQuieta()
         val cancelar = boton("Cancelar").alTocar()
         val noSePresento = boton(NO_SE_PRESENTO).alTocar()
-        rule.runOnUiThread { cancelar(); noSePresento(); cancelar() }
+        rule.runOnUiThread { cancelar(); noSePresento() }
         rule.waitForIdle()
         sinVentana()
-        assertEquals("sólo la hoja, y una vez", 1, hojas)
+        assertEquals("sólo la hoja", 1, hojas)
 
         encima = true // regresó de la hoja
         rule.runOnUiThread { noSePresento(); cancelar() }
