@@ -539,11 +539,11 @@ class HojaConXEnLaEscenaTest {
         assertTrue(onNodeWithText("Usar este total").getUnclippedBoundsInRoot().bottom.value <= 640f, "el botón quedó fuera")
     }
 
-    private fun ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f) = setContent {
+    private fun ComposeUiTest.contador(conteo: androidx.compose.runtime.MutableState<com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo>, letra: Float = 1f, onUsar: () -> Unit = {}) = setContent {
         CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides true) {
             com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                 androidx.compose.foundation.layout.Column {
-                    ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {})
+                    ContarEfectivo(conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = onUsar)
                 }
             }
         }
@@ -614,6 +614,125 @@ class HojaConXEnLaEscenaTest {
                 assertEquals(antes, lugares(), aqui)
             }
             onNodeWithText("$3,817.60").assertExists("dos de cada pieza en $ancho x $alto")
+        }
+    }
+
+    private fun ComposeUiTest.cuenta() = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()).also { contador(it) }
+    private fun com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo.de(pesos: Int) =
+        cantidad(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.entries.first { it.cents == pesos * 100 && it.esBillete })
+
+    /** Codex r12 #1: el hueco del «−» no contestaba y lo tecleado caía en el billete anterior ($12,000 en vez de $2,000). */
+    @Test
+    fun `cualquier parte del renglon lo elige`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = cuenta()
+        waitForIdle()
+        val casilla = onNodeWithContentDescription("Billetes de $500").getUnclippedBoundsInRoot()
+        val y = (casilla.top.value + casilla.bottom.value) / 2
+        for ((donde, x) in listOf("hueco del menos" to casilla.left.value - 20, "billete" to casilla.left.value - 80, "importe" to casilla.right.value + 90)) {
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            onNodeWithContentDescription("Billetes de $1,000").performClick()
+            enPantalla("1")
+            waitForIdle()
+            loDeEncima().performTouchInput { down(Offset(x, y)); up() }
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $500").assertIsSelected()
+            enPantalla("2")
+            waitForIdle()
+            assertEquals(1 to 2, conteo.value.de(1_000) to conteo.value.de(500), "$donde: ${conteo.value}")
+        }
+    }
+
+    /** Codex r12 #2: después de llegar con Tab a «Usar este total», tocar un billete dejaba el teclado físico en el botón. */
+    @Test
+    fun `tocar un billete le quita el teclado fisico al boton`() = runDesktopComposeUiTest(1280, 800) {
+        var usos = 0
+        val conteo = mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo())
+        contador(conteo) { usos++ }
+        waitForIdle()
+        for (siguiente in listOf(Key.Tab, Key.Enter)) {
+            conteo.value = com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()
+            onNodeWithContentDescription("Otro importe").performClick()
+            teclas(Key.Tab)
+            onNodeWithText("Usar este total").assertIsFocused()
+            onNodeWithContentDescription("Billetes de $100").performClick()
+            waitForIdle()
+            teclas(Key.Three, siguiente, Key.Two)
+            assertEquals(3 to 2, conteo.value.de(100) to conteo.value.de(50))
+            assertEquals(40_000, conteo.value.totalCents)
+        }
+        assertEquals(0, usos, "Enter usó el total")
+    }
+
+    /** Codex r12 #3: abriendo con el mouse, el primer Enter se perdía aunque ya se hubiera tecleado: 12 de $1,000. */
+    @Test
+    fun `recien abierta con el mouse el primer Enter ya pasa al siguiente`() = runDesktopComposeUiTest(1280, 800) {
+        hojaDeCaja(abrir = false, enWindows = true) {}
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performClick()
+        mainClock.advanceTimeBy(150)
+        for (tecla in listOf<Any>(Key.One, Key.Enter, Key.Two)) {
+            loDeEncima().performKeyInput { pressKey(tecla as Key) }
+            mainClock.advanceTimeBy(60)
+        }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        onNodeWithText("$2,000.00").assertExists("1 de $1,000 y 2 de $500")
+    }
+
+    /** Codex r12 #5 y #6: la coma es de miles y «$» (Mayús+4) no es un 4. */
+    @Test
+    fun `la coma y el signo de pesos no cambian el importe`() = runDesktopComposeUiTest(1280, 800) {
+        val conteo = cuenta()
+        waitForIdle()
+        onNodeWithContentDescription("Otro importe").performClick()
+        loDeEncima().performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Four); keyUp(Key.ShiftLeft) }
+        teclas(Key.One, Key.Comma, Key.Two, Key.Five, Key.Zero, Key.Period, Key.Five, Key.Zero)
+        assertEquals("1250.50", conteo.value.otro)
+    }
+
+    /** Codex r12 #7: con letra grande se podía teclear sin ver en qué billete; y en una ventana muy baja, igual al deslizar. */
+    @Test
+    fun `siempre se ve donde cae lo que se teclea`() {
+        for ((ancho, alto) in listOf(320 to 640, 360 to 650, 411 to 860)) runDesktopComposeUiTest(ancho, alto) {
+            contador(mutableStateOf(com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo()), letra = 1.8f)
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $1,000").assertIsDisplayed().assertIsSelected()
+        }
+        runDesktopComposeUiTest(1280, 220) {
+            cuenta()
+            waitForIdle()
+            onNodeWithContentDescription("Billetes de $100").performScrollTo().performClick()
+            onNodeWithContentDescription("Tecla 5").performScrollTo().performClick()
+            waitForIdle()
+            onNodeWithText("Billetes de $100: 5").assertIsDisplayed()
+        }
+    }
+
+    /** Codex r12 #8: con letra grande en una pantalla baja la última fila quedaba recortada: no se podía escribir un cero. */
+    @Test
+    fun `el teclado siempre cabe completo`() {
+        for ((ancho, alto, letra) in listOf(Triple(560, 450, 2f), Triple(600, 400, 2f), Triple(560, 400, 2f), Triple(740, 360, 1f), Triple(740, 360, 1.3f), Triple(1280, 420, 1.8f), Triple(1280, 800, 2f), Triple(360, 640, 1f), Triple(360, 640, 2f))) {
+            for (enWindows in listOf(false, true)) runDesktopComposeUiTest(ancho, alto) {
+                setContent {
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides enWindows) {
+                        com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                            com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {})
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+                waitForIdle()
+                val aqui = "en $ancho x $alto, letra $letra, WINDOWS $enWindows"
+                val seDesliza = androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasScrollAction())
+                for (tecla in listOf("Tecla 1", "Tecla 8", "Tecla 0", "Borrar")) {
+                    val nodo = onNodeWithContentDescription(tecla)
+                    if (seDesliza.matches(nodo.fetchSemanticsNode())) nodo.performScrollTo()
+                    val alta = nodo.getBoundsInRoot().let { it.bottom.value - it.top.value }
+                    assertTrue(alta >= 30f, "«$tecla» se ve $alta dp $aqui")
+                }
+            }
         }
     }
 
@@ -796,10 +915,11 @@ class HojaConXEnLaEscenaTest {
                 // El importe más largo se lee completo, nunca cortado.
                 onNodeWithContentDescription("Billetes de $1,000").performScrollTo().performTouchInput { click() }
                 teclas(Key.Nine, Key.Nine, Key.Nine, Key.Nine)
-                assertEquals(barra.top, onNodeWithText("Usar este total").getUnclippedBoundsInRoot().top, "la barra con diez millones en $ancho x $alto, letra $letra")
+                assertEquals(barra, onNodeWithText("Usar este total").getUnclippedBoundsInRoot(), "la barra con diez millones en $ancho x $alto, letra $letra")
                 val hojas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
                 onNodeWithText("$10,018,990.00").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(hojas) }
-                assertEquals(false, hojas.single().hasVisualOverflow, "el total se corta en $ancho x $alto, letra $letra")
+                // No `hasVisualOverflow`: compara con todo el ancho que le ofrecieron y dice «cortado» aunque quepa.
+                hojas.single().let { assertTrue(it.lineCount == 1 && it.multiParagraph.maxIntrinsicWidth <= it.layoutInput.constraints.maxWidth, "el total se corta en $ancho x $alto, letra $letra") }
             }
         }
     }

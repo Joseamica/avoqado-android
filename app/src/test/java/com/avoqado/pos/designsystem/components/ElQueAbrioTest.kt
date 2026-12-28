@@ -51,5 +51,15 @@ class ElQueAbrioTest {
         assertFalse(a.esElSegundo(cerca, 1_350))
     }
 
+    @Test fun `solo el Enter que la abrio espera, y nada mas mientras nadie use otra cosa (Codex r12 3)`() {
+        val conEnter = ElQueAbrio(48f).apply { tecla(enter = true); cambioLaPantalla() }
+        assertTrue(conEnter.abrioConEnter)
+        conEnter.tecla(enter = true)
+        assertTrue("sostenerlo sigue siendo el mismo", conEnter.abrioConEnter)
+        conEnter.tecla()
+        assertFalse("ya se tecleó otra cosa", conEnter.abrioConEnter)
+        assertFalse("la abrió un toque", abierta().abrioConEnter)
+    }
+
     @Test fun `sin un toque que la abriera no se ignora nada`() = assertFalse(abierta(en = null).esElSegundo(boton, 1_100))
 }

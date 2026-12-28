@@ -11,8 +11,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -62,10 +64,18 @@ internal class ElQueAbrio(private val ahiMismo: Float) {
 
     private var ultimo: Toque? = null
     private var abrio: Toque? = null
+    private var ultimaFueEnter = false
 
-    fun solto(donde: Offset?, cuando: Long) { ultimo = donde?.let { Toque(it, cuando) } }
-    fun tecla() { ultimo = null; abrio = null }
-    fun cambioLaPantalla() { abrio = ultimo }
+    /** La pantalla la abrió un Enter y nadie ha usado otra cosa: sólo entonces otro Enter es el mismo (Codex r12 #3: se perdía uno bueno). */
+    var abrioConEnter = false
+        private set
+
+    fun solto(donde: Offset?, cuando: Long) { ultimo = donde?.let { Toque(it, cuando) }; ultimaFueEnter = false; abrioConEnter = false }
+    fun tecla(enter: Boolean = false) {
+        ultimo = null; abrio = null; ultimaFueEnter = enter
+        if (!enter) abrioConEnter = false
+    }
+    fun cambioLaPantalla() { abrio = ultimo; abrioConEnter = ultimaFueEnter }
 
     /** Al apoyar el dedo. Ahí mismo otra vez (tres toques de prisa) sigue siendo el mismo gesto; en otro lado, ya no. */
     fun esElSegundo(donde: Offset?, cuando: Long): Boolean {
@@ -93,8 +103,9 @@ internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
     return Modifier
         .onGloballyPositioned { aqui = it }
         .onPreviewKeyEvent {
-            abrio.tecla()
-            !yaAhora && (it.key == Key.Enter || it.key == Key.NumPadEnter) // el segundo Enter tampoco
+            val enter = it.key == Key.Enter || it.key == Key.NumPadEnter
+            if (it.type == KeyEventType.KeyDown) abrio.tecla(enter)
+            enter && !yaAhora && abrio.abrioConEnter // el segundo Enter tampoco
         }
         .pointerInput(Unit) {
             awaitPointerEventScope {

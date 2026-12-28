@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +71,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo
@@ -174,6 +178,8 @@ internal fun ColumnScope.ContarEfectivo(
     fun pieza() = PiezaDeEfectivo.entries.getOrNull(elegido.intValue)
     // Si la persona deslizó la lista, el renglón en el que está escribiendo regresa a la vista.
     fun aLaVista() { alcance.launch { vistas[elegido.intValue].bringIntoView() } }
+    // Tocar algo de la cuenta le quita el teclado físico al botón: si no, el siguiente Enter usaba el total (Codex r12 #2).
+    fun deVueltaALaCuenta() { if (enElBoton) raiz.requestFocus() }
     fun teclear(tecla: Char) {
         val donde = pieza()
         onCambiar {
@@ -194,6 +200,7 @@ internal fun ColumnScope.ContarEfectivo(
         val accion: () -> Unit = when {
             // Con el botón elegido, Enter y la barra lo oprimen a él.
             enElBoton && (e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Spacebar) -> return false
+            tecla != null && tecla != BORRAR && e.isShiftPressed -> ({}) // «$» es Mayús+4, no un 4 (Codex r12 #6)
             tecla != null -> ({ teclear(tecla); aLaVista() })
             e.key == Key.Tab && e.isShiftPressed -> ({ if (enElBoton) raiz.requestFocus() else pasar(elegido.intValue - 1) })
             e.key == Key.Tab && enElBoton -> ({ raiz.requestFocus(); pasar(0) })
@@ -212,24 +219,26 @@ internal fun ColumnScope.ContarEfectivo(
         val ancho = maxWidth - spacing.xxl * 2
         // El teclado va a un lado si hay ancho para todo, o si no hay alto para ponerlo debajo.
         val aUnLado = ancho >= 820.dp || (ancho >= 500.dp && alto < 620.dp)
-        // En un teléfono acostado el título se desliza con la lista: su lugar lo necesita el teclado.
-        val tituloFijo = aUnLado && alto >= 400.dp
-        // En una ventana donde no caben la lista, el teclado y el total, todo se desliza junto.
         val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val juntos = alto < (if (aUnLado) 170.dp + 80.dp * letra else 380.dp + 100.dp * letra)
+        // En un teléfono acostado o con letra grande el título se desliza con la lista: su lugar lo necesita el teclado.
+        val tituloFijo = aUnLado && alto >= 400.dp * letra
+        // En una ventana donde no caben la lista, el teclado y el total, todo se desliza junto.
+        val juntos = alto < (if (aUnLado) 160.dp + altoDelTotal(maxWidth, letra) else 380.dp + 100.dp * letra)
         val teclado: @Composable (Modifier) -> Unit = { donde ->
             TecladoDeContar(
                 conPunto = pieza() == null,
-                altoDeTecla = if (juntos) 44.dp else if (aUnLado) ((alto - (if (tituloFijo) 120.dp else 60.dp) - 80.dp * letra) / 4).coerceIn(30.dp, 56.dp) else if (alto < 640.dp) 40.dp else 48.dp,
+                altoDeTecla = if (juntos) 44.dp else if (aUnLado) 56.dp else if (alto < 640.dp) 40.dp else 48.dp,
+                repartido = aUnLado && !juntos,
                 modifier = donde,
-                onTecla = { teclear(it); if (!juntos) aLaVista() },
+                onTecla = { teclear(it); deVueltaALaCuenta(); if (!juntos) aLaVista() },
             )
         }
         val titulo: @Composable () -> Unit = { Titulo(onVolver, compacto = !aUnLado) }
         val total: @Composable () -> Unit = { BarraDelTotal(conteo.totalCents, Modifier.focusRequester(boton).onFocusChanged { enElBoton = it.isFocused }, onUsar) }
         Column(modifier = Modifier.focusRequester(raiz).onPreviewKeyEvent { delTecladoFisico(it) }.focusable()) {
             // Aquí adentro: afuera corría antes de que existiera a quién dárselo, y al girar la tableta cerraba la app.
-            LaunchedEffect(Unit) { raiz.requestFocus() }
+            // Con letra grande el primer renglón nacía fuera de la vista: el marco se tiene que ver antes de teclear (Codex r12 #7).
+            LaunchedEffect(Unit) { raiz.requestFocus(); vistas[elegido.intValue].bringIntoView() }
             if (tituloFijo) titulo()
             Row(modifier = Modifier.weight(1f, fill = false).padding(horizontal = spacing.xxl)) {
                 Column(
@@ -239,8 +248,14 @@ internal fun ColumnScope.ContarEfectivo(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     if (!tituloFijo) titulo()
-                    ListaDePiezas(conteo, instruccion, elegido.intValue, vistas, { elegido.intValue = it }, onCambiar)
+                    ListaDePiezas(conteo, instruccion, elegido.intValue, vistas, { elegido.intValue = it; deVueltaALaCuenta() }, onCambiar)
                     if (juntos) {
+                        // El renglón puede quedar arriba, fuera de la vista: el teclado dice en cuál escribe y cuánto lleva.
+                        val donde = pieza()
+                        Encabezado(
+                            if (donde == null) "$OTRO_IMPORTE: $ ${conteo.otro.ifEmpty { "0" }}"
+                            else "${if (donde.esBillete) "Billetes" else "Monedas"} de ${donde.etiqueta}: ${conteo.cantidad(donde)}",
+                        )
                         teclado(Modifier.fillMaxWidth())
                         total()
                     }
@@ -339,11 +354,13 @@ private fun Renglon(
     onCambiar: ((ConteoDeEfectivo) -> ConteoDeEfectivo) -> Unit,
 ) {
     val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val alElegir by rememberUpdatedState(onElegir)
     // «+» y «−» también eligen su renglón: lo que se teclea después cae en lo último que se tocó.
     val cambiar = { cuanto: Int -> onElegir(); onCambiar { it.con(pieza, it.cantidad(pieza) + cuanto) } }
     // Con letra grande en un teléfono el importe no cabe junto a su cantidad: baja a su propio renglón en vez de cortarse.
     FlowRow(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        // Todo el renglón elige: el hueco del «−» no contestaba y lo tecleado caía en el billete anterior (Codex r12 #1).
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).pointerInput(pieza) { detectTapGestures { alElegir() } },
         verticalArrangement = Arrangement.Center,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
@@ -351,9 +368,7 @@ private fun Renglon(
             modifier = Modifier
                 .align(Alignment.CenterVertically)
                 .width(72.dp)
-                .clearAndSetSemantics { }
-                .sinElegirseConTab()
-                .clickable(interactionSource = null, indication = null, onClick = onElegir), // tocar el billete es tocar su renglón
+                .clearAndSetSemantics { },
             contentAlignment = Alignment.Center,
         ) {
             if (pieza.esBillete) Billete(pieza, contado = n > 0) else Moneda(pieza, contado = n > 0)
@@ -454,7 +469,7 @@ private val TECLAS = listOf("123", "456", "789", ".0$BORRAR")
 /** Qué escribe una tecla del teclado físico: un número, el punto o [BORRAR]. */
 private fun teclaDeContar(e: KeyEvent): Char? = when (e.key) {
     Key.Backspace, Key.Delete -> BORRAR
-    Key.Period, Key.NumPadDot, Key.Comma, Key.NumPadComma -> '.'
+    Key.Period, Key.NumPadDot -> '.' // la coma es de miles y no escribe nada: «1,250.50» quedaba en $1.25 (Codex r12 #5)
     Key.Zero, Key.NumPad0 -> '0'
     Key.One, Key.NumPad1 -> '1'
     Key.Two, Key.NumPad2 -> '2'
@@ -470,13 +485,14 @@ private fun teclaDeContar(e: KeyEvent): Char? = when (e.key) {
 
 /** Siempre a la vista y siempre en el mismo lugar. El punto se apaga fuera de «Otro importe», sin irse. */
 @Composable
-private fun TecladoDeContar(conPunto: Boolean, altoDeTecla: Dp, modifier: Modifier, onTecla: (Char) -> Unit) {
+private fun TecladoDeContar(conPunto: Boolean, altoDeTecla: Dp, repartido: Boolean, modifier: Modifier, onTecla: (Char) -> Unit) {
     Column(
         modifier = modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         TECLAS.forEach { fila ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // [repartido]: si no caben a [altoDeTecla], las cuatro filas se achican parejo; una estimación recortaba la última (Codex r12 #8).
+            Row(modifier = if (repartido) Modifier.weight(1f, fill = false) else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 fila.forEach { tecla ->
                     val sirve = tecla != '.' || conPunto
                     val tinta = MaterialTheme.colorScheme.onSurface.copy(alpha = if (sirve) 1f else 0.3f)
@@ -500,6 +516,12 @@ private fun TecladoDeContar(conPunto: Boolean, altoDeTecla: Dp, modifier: Modifi
     }
 }
 
+/** El importe junto a su botón, o encima si no caben. Lo deciden el ancho y la letra, nunca el importe (Codex r11 #3). */
+private fun enUnRenglon(anchoDeAdentro: Dp, letra: Float) = anchoDeAdentro >= 280.dp * letra
+
+/** Cuánto pide [BarraDelTotal], con holgura, para saber si el teclado cabe a un lado. */
+private fun altoDelTotal(ancho: Dp, letra: Float) = if (enUnRenglon(ancho - 64.dp, letra)) 44.dp + 48.dp * letra else 100.dp + 45.dp * letra
+
 @Composable
 private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Unit) {
     val spacing = AvoqadoTheme.spacing
@@ -516,16 +538,16 @@ private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Uni
     ) {
         val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val holgada = maxWidth >= 400.dp * letra
-        val importe = ConteoSospechoso.pesos(totalCents)
         val total: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier = modifier) {
                 Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
                 Text(
-                    text = importe,
+                    text = ConteoSospechoso.pesos(totalCents),
+                    // En un teléfono, de un millón en adelante se achica la letra para no cortarse. 🔴 El alto del renglón no cambia: si
+                    // cambiara con el importe, el teclado se movería bajo el dedo (Codex r12 #9).
                     style = when {
                         holgada -> MaterialTheme.typography.displaySmall
-                        // En un teléfono, desde $100,000.00 se achica la letra en vez de cortarse; el alto lo pone el botón.
-                        importe.length > 10 -> MaterialTheme.typography.titleSmall
+                        totalCents >= 100_000_000 -> MaterialTheme.typography.headlineMedium.copy(fontSize = 14.sp)
                         else -> MaterialTheme.typography.headlineMedium
                     },
                     fontWeight = FontWeight.Bold,
@@ -547,7 +569,7 @@ private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Uni
         }
         // 🔴 Lado a lado o en dos renglones lo deciden el ancho y la letra, nunca el importe: al pasar de $990 a $1,000 cambiaba de alto y la
         // lista se movía bajo el dedo (Codex r11 #3).
-        if (maxWidth >= 280.dp * letra) {
+        if (enUnRenglon(maxWidth, letra)) {
             Row(verticalAlignment = Alignment.CenterVertically) { total(Modifier.weight(1f)); usar(Modifier) }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) { total(Modifier); usar(Modifier.fillMaxWidth().padding(end = spacing.sm)) }
