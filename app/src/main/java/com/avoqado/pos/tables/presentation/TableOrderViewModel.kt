@@ -4817,16 +4817,20 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * Antes de cobrar: si queda algo «En espera de liberar», abre el aviso y contesta `true` (el cobro espera lo que elija la cajera).
+     * Antes de cobrar: `true` = el cobro no sigue. Si queda algo «En espera de liberar», abre el aviso y espera lo que elija la cajera.
      * Sólo lee el aparato y a lo más [ESPERA_SIN_LIBERAR_MS]; si no se puede leer, `false`: se cobra como siempre. Sin nada a la vista y con la
      * cuenta recién llegada (la mandó otra tablet, lo de cocina viene detrás), le da ese mismo tiempo a que llegue.
      */
     internal suspend fun avisarSinLiberar(paraDividir: Boolean = false): Boolean {
-        var aviso = leerSinLiberar(paraDividir) ?: return false
+        // 🔴 DINERO (hz:f240839f:D18): el toque es de ESTA cuenta. Si mientras se espera pasó a otra de la misma mesa, no se cobra ésa.
+        val tocada = tableSession.current()?.idsDeLaOrden
+        fun esOtra() = tableSession.current()?.let { ahora -> tocada != null && ahora.idsDeLaOrden.none { it in tocada } } == true
+        var aviso = leerSinLiberar(paraDividir) ?: return esOtra()
         val enCamino = bajandoPreparacion?.takeIf { it.isActive && aviso.filas.isEmpty() && llevaTiempos() }
         if (enCamino != null) {
             withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) { enCamino.join() }
-            aviso = leerSinLiberar(paraDividir) ?: return false
+            if (esOtra()) return true
+            aviso = leerSinLiberar(paraDividir) ?: return esOtra()
         }
         if (cobroDeLaMesa.yaDecidio(aviso.llaves)) return false
         cobroDeLaMesa.avisoSinLiberar = aviso

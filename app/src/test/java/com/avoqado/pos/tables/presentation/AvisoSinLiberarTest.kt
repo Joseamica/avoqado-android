@@ -606,6 +606,24 @@ class AvisoSinLiberarTest {
         }
     }
 
+    /** 🔴 DINERO (hz:f240839f:D18, Codex r4): mientras esperaba, el mesero pasó a la otra cuenta de la mesa, y se abría el cobro de ÉSA. */
+    @Test fun `si mientras espera se cambia de cuenta, el toque en Pagar no cobra la otra`() {
+        val bajada = CompletableDeferred<Unit>()
+        guardado = emptyList()
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { bajada.await(); true }
+        conMesa { vm ->
+            var noSigue: Boolean? = null
+            launch { noSigue = vm.avisarSinLiberar() }
+            runCurrent()
+            session.estacionar("sucursal", session.current()!!)
+            session.start(TableSession.Active("mesa", "5", null, "cuenta-2", "2", 1, 100_000, TableSession.Mode.ORDERING), "sucursal")
+            bajada.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(true, noSigue)
+            assertNull("ni enseña el aviso de la otra", vm.cobroDeLaMesa.avisoSinLiberar)
+        }
+    }
+
     @Test fun `si la cuenta llega a media lectura, lo recien mandado no se escapa entre dos lecturas`() {
         val pay = flan.copy(id = "local", orderItemId = null, productName = "Pay", externalId = "sync:ronda:0", sourceKey = "round:ronda:cocina",
             draftRoundKey = "ronda")

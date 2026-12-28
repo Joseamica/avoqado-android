@@ -915,13 +915,12 @@ fun CheckoutScreen(
     // Si va llegando, la tecla espera a que termine de entrar; si se va, muere con la pantalla.
     val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val alFrente = rememberCoroutineScope()
-    AtajoDeTeclado(
-        Key.F12,
-        // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
-        activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
-            cuentaDelAtajo == null,
-    ) {
-        alFrente.launch { ciclo.withResumed { runPrimaryAction(closePhoneCart = true) } }
+    // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
+    fun f12Cobra() = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
+        cuentaDelAtajo == null
+    AtajoDeTeclado(Key.F12, activo = f12Cobra()) {
+        // Se vuelve a preguntar: mientras esperaba pudo abrir «Buscar» (F3).
+        alFrente.launch { ciclo.withResumed { if (f12Cobra()) runPrimaryAction(closePhoneCart = true) } }
     }
     AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
         // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).
