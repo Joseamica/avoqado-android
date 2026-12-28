@@ -103,7 +103,7 @@ class ReagendarSinRedTest {
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", v.state.value.error)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa cómo quedó.", v.state.value.error)
         assertEquals(true, v.state.value.errorSinRed)
         assertEquals(null, v.state.value.pendingAction)
     }

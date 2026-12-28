@@ -8,6 +8,16 @@
   7:00 pm» o «Empieza el vie 2 de enero», con y sin internet; el que ya terminó no sale. Con la lista abierta, la fila se prende o se apaga sola
   sin moverse de lugar. El que ya estaba puesto se queda, se cobra igual y se puede quitar. Las sugerencias de venta tampoco lo ofrecen fuera de su
   hora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
+  Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
+  salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta ya no sale pagada con la tarjeta de otra (ANDROID y WINDOWS, hz:f240839f:D15).** Si se salía de un cobro con tarjeta sin esperar
+  a la terminal y ésta lo confirmaba con otra cuenta en pantalla, al cancelar la segunda antes de mandarla la caja la daba por pagada con el
+  dinero de la primera. El dinero siempre quedó en la primera; ahora «Cancelar» sólo toca la tarjeta que mandó esa venta, también con dos
+  terminales a la vez.
+- **Al editar una reserva ya no se puede elegir a otro cliente, porque no se guardaba (ANDROID y WINDOWS, hz:01434b10:D5).** La tableta dejaba elegirlo y
+  decía «¡Reserva actualizada!», pero la reserva seguía a nombre del de antes. Ahora «Cliente» queda fijo y dice «Para cambiar de cliente, cancela esta
+  cita y agenda otra», como en Square. Los datos de un invitado sí se corrigen ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
@@ -23,6 +33,9 @@
   las entradas, los retiros y los reembolsos, pero ninguna venta: si cobraba, se reembolsaba y volvía a cobrar, sólo veía el reembolso y parecía que
   el cobro nuevo se había perdido. Ahora la venta sale con su hora y el nombre de quien cobró (o del vendedor), y en lugar del importe dice «Se revela al cerrar la caja». El efectivo
   esperado y los totales siguen ocultos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Más › Caja ya no dice «No hay caja abierta» mientras pregunta (ANDROID y WINDOWS, hz:ddb06eb6:D3).** Si la caja la abrió otro aparato y el internet
+  iba lento, ofrecía «Abrir caja» hasta tener la respuesta del SERVIDOR y todo el historial. Ahora dice «Cargando la caja…» y la enseña en cuanto
+  sabe de ella; si en 5 s no hay respuesta, o no hay conexión, se puede abrir como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
   si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
   tableta se cerraba sin leerse. Ahora no hace caso a ningún toque hasta que pasa un segundo quieta, y ya no se cierra tocando afuera. Tampoco
@@ -34,6 +47,8 @@
   dedo y esos toques apagaban «Usar su paquete», subían «Lugares» o cerraban la hoja; en «Editar» guardaban y cerraban sin cambios. Ahora se abren
   cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, «Usar su paquete» y «Lugares» cuentan desde el primer toque.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al editar la reserva de un invitado, borrar su teléfono o su correo ya se guarda (ANDROID y WINDOWS, hz:01434b10:D4).** Decía «actualizada», pero el
+  dato seguía ahí y los avisos le podían llegar a ese número o correo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
@@ -559,6 +574,10 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Pedir el anticipo de una cita desde la caja (ANDROID y WINDOWS, hz:0e9fdf20:D23).** En la ficha, «Pedir anticipo» manda la liga por WhatsApp o
+  la deja lista para copiar; mientras no lo paguen se puede volver a mandar o quitar. Al crear la cita, un interruptor abre su ficha con esa ventana
+  lista. Con la respuesta perdida, repetirlo no pide dos ni manda dos mensajes. No se ve hasta que Avoqado lo encienda en el SERVIDOR. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Cancelar una cita o marcar que no vino pregunta qué se hace con lo que ya pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** «¿Qué hacemos con sus
   $300.00?»: «Se le devuelven» o «El negocio se los queda», sin nada marcado de antes. Si toca devolverle, no pregunta: dice «Se le devuelven $300.00 a
   su tarjeta.». Antes se cancelaba sin decir nada de ese dinero. Quien no puede cancelar marca «No se presentó» igual, y el dinero queda para que un

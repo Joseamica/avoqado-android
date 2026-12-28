@@ -1024,6 +1024,8 @@ class AtajosDelCobroEnLaEscenaTest {
                 e.ruta(false)
                 terminal.javaClass.getDeclaredField("intentoVivo").apply { isAccessible = true }
                     .set(terminal, IntentoDeCobroEnVuelo(solicitud, "Caja 1", checkNotNull(e.storage.venueId)))
+                // hz:f240839f:D15: «Cancelar» sólo toca el envío de ESTA venta; al mandar de verdad lo anota el propio cobro.
+                PaymentFlowViewModel::class.java.getDeclaredField("envioDeEstaVenta").apply { isAccessible = true }.set(m, solicitud)
                 escenaDeMesa(m, PaymentFlowState.SentToTerminal(5_000, ultimoPagoDeMesa = pago), saldo)
             }
             val cancelar = onNodeWithText("Cancelar").assertIsEnabled()

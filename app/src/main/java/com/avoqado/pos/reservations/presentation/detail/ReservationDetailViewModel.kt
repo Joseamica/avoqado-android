@@ -25,6 +25,7 @@ import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
+import com.avoqado.pos.reservations.domain.reservaMesas
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.settings.domain.PosMode
@@ -70,7 +71,9 @@ class ReservationDetailViewModel @Inject constructor(
     /** hz:0e9fdf20:D4 · la hoja de cancelar: la hora que enseñaba la ficha al abrirla. Null en la ficha. */
     private val horaDeLaFicha: String? = savedStateHandle["startsAt"]
 
-    private val _state = MutableStateFlow(ReservationDetailUiState(capability = capabilityProvider.get()))
+    private val _state = MutableStateFlow(
+        ReservationDetailUiState(capability = capabilityProvider.get(), abrePedirAnticipo = repository.tocaPedirAnticipo(reservationId)),
+    )
     val state: StateFlow<ReservationDetailUiState> = _state.asStateFlow()
 
     private val _overCapacityConfirmation = MutableStateFlow<String?>(null)
@@ -157,7 +160,7 @@ class ReservationDetailViewModel @Inject constructor(
                             error = ServerErrorText.humanize(e),
                         )
                         ServerErrorText.isOffline(e) -> it.copy(isLoading = false, errorSinRed = true, error = TEXTO_SIN_RED_AL_CARGAR)
-                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la reserva."))
+                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la $cosa."))
                     }
                 }
             }
@@ -192,7 +195,7 @@ class ReservationDetailViewModel @Inject constructor(
         _state.update {
             if (e == null) it.conLaMasNueva(leida.getOrNull())
             else it.copy(
-                error = ServerErrorText.humanize(e, "No se pudo cargar la reserva.", TextosDeTarjetas.COBRAR_CUENTA_SIN_RED),
+                error = ServerErrorText.humanize(e, "No se pudo cargar la $cosa.", TextosDeTarjetas.COBRAR_CUENTA_SIN_RED),
                 errorSinRed = ServerErrorText.isOffline(e),
             )
         }
@@ -231,7 +234,9 @@ class ReservationDetailViewModel @Inject constructor(
 
     private suspend fun repasar() {
         if (_state.value.pendingAction != null) return
-        repository.releer(reservationId).onSuccess { nueva -> _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva) } }
+        repository.releer(reservationId).onSuccess { nueva ->
+            _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
+        }
     }
 
     private fun silentRefresh() {
@@ -295,6 +300,36 @@ class ReservationDetailViewModel @Inject constructor(
             DestinoDelDeposito.SETTLED -> ejecutar(ReservationAction.DEPOSIT_SETTLED, null)
         }
     }
+
+    /**
+     * hz:0e9fdf20:D23: la sección «Anticipo» con su botón. En un restaurante o un bar, una reserva sin servicio es una mesa: no abre cuenta de
+     * dónde descontarlo, y no se ofrece (como en el panel).
+     */
+    fun ofreceAnticipo(s: ReservationDetailUiState): Boolean = s.ofrecePedirAnticipo && s.reservation?.let {
+        !reservaMesas(secureStorage.venueType) || it.productId != null || !it.services.isNullOrEmpty() || !it.noEsDeClase
+    } == true
+
+    /** [amount]: lo que ya revisó [importeDelAnticipo]. */
+    fun pedirAnticipo(amount: String, porWhatsApp: Boolean) {
+        val s = _state.value
+        if (ofreceAnticipo(s) && s.reservation?.depositRequestable?.ok == true) {
+            ejecutar(ReservationAction.DEPOSIT_REQUEST, ReservationRepository.ActionPayload.PedirAnticipo(amount, porWhatsApp, s.reservation.updatedAt))
+        }
+    }
+
+    /** [pedidoEl]: `depositRequestedAt` del que estaba pintado al tocar, no del que acaba de llegar. */
+    fun mandarLiga(pedidoEl: String?) {
+        if (_state.value.esperaQueLoPague && _state.value.capability.canUpdate)
+            ejecutar(ReservationAction.DEPOSIT_SEND, ReservationRepository.ActionPayload.DeEseAnticipo(pedidoEl))
+    }
+
+    /** [pedidoEl], como en [mandarLiga]. */
+    fun quitarAnticipo(pedidoEl: String?) {
+        if (_state.value.puedeQuitarAnticipo) ejecutar(ReservationAction.DEPOSIT_REMOVE, ReservationRepository.ActionPayload.DeEseAnticipo(pedidoEl))
+    }
+
+    fun ligaCopiada() = _state.update { it.copy(notice = "Liga copiada") }
+    fun yaSePidioAlAbrir() = _state.update { it.copy(abrePedirAnticipo = false) }
 
     private fun ejecutar(action: ReservationAction, payload: ReservationRepository.ActionPayload?, respuesta: RespuestaDelAnticipo? = null) {
         // Global in-flight lock: PENDING allows CONFIRM+CHECK_IN+NO_SHOW+CANCEL
@@ -368,6 +403,7 @@ class ReservationDetailViewModel @Inject constructor(
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
                         justCompletedAction = action,
+                        sinRespuesta = false,
                         cuentaCancelada = r.getOrNull()?.cuentaCancelada,
                     )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
@@ -378,6 +414,7 @@ class ReservationDetailViewModel @Inject constructor(
                     ).copy(
                         pendingAction = null,
                         errorSinRed = true,
+                        sinRespuesta = current.sinRespuesta || aviso is ReservationRepository.UnknownOutcomeException,
                         // Sin red sale de aquí: el repositorio no sabe si en esta reserva se dice «anticipo» o «depósito».
                         error = current.reservation?.takeIf { aviso is ReservationRepository.OfflineRequiredException && action in DECIDEN_SU_DINERO }
                             ?.let { ReservationRepository.mensajeSinRed(action, it.palabra) } ?: aviso.message,
@@ -547,12 +584,12 @@ class ReservationDetailViewModel @Inject constructor(
         private const val TAG = "ReservationDetailVM"
 
         /** Sin red al abrir: la cita no se puede leer. Reagendar pide verla con internet (no se escribe sobre una copia vieja). */
-        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la reserva. Ábrela de nuevo cuando vuelva el internet."
+        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir. Inténtalo de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
-        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la reserva antes de cobrarla."
+        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa cómo quedó antes de cobrarle."
         const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
         /** hz:0e9fdf20:D4: quien no puede cancelar recibe un 200 y su respuesta no se guarda. */
-        const val DINERO_SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
+        const val DINERO_SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa cómo quedó."
         private fun yaHabianContestado(ganador: DestinoDelDeposito) = "Ya habían contestado: " + when (ganador) {
             DestinoDelDeposito.REFUND -> "se le devuelven."
             DestinoDelDeposito.KEEP -> "el negocio se los queda."
@@ -573,7 +610,7 @@ class ReservationDetailViewModel @Inject constructor(
          */
         private fun yaLaMovieron(mensaje: String?): String? {
             val estado = Regex("^No se puede cambiar de (\\w+) a ").find(mensaje.orEmpty())?.groupValues?.get(1)
-            return ReservationStatus.entries.find { it.name == estado }?.let { "La reserva ya está en «${it.displayLabel}». Te la enseñamos actualizada." }
+            return ReservationStatus.entries.find { it.name == estado }?.let { "Ya está en «${it.displayLabel}». Así quedó." }
         }
     }
 }

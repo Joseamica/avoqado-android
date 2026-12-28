@@ -19,4 +19,4 @@ internal fun <T> OkHttpClient.conPruebaDeOrigen(request: Request, leer: (respues
         .use { leer(it, it.header(CORRELACION) == id) }
 }
 
-private const val CORRELACION = "X-Correlation-ID"
+internal const val CORRELACION = "X-Correlation-ID"

@@ -66,6 +66,9 @@ class ReservationApi @Inject constructor(
     private val clienteDeEscritura by lazy { conPlazo(totalSeg = 10) }
     private val clienteDeRelectura by lazy { conPlazo(totalSeg = 5) }
 
+    /** hz:0e9fdf20:D23: el SERVIDOR espera a WhatsApp (10 s) o a que Stripe cierre la liga (15 s) antes de contestar. */
+    private val clienteDelAnticipo by lazy { conPlazo(totalSeg = ReservationRepository.PLAZO_DEL_ANTICIPO_MS / 1000) }
+
     /** El de las escrituras, sin tope total: el PIN de un gerente se pide DENTRO de la llamada y puede tardar 2 min. 10 s sin un byte sí la cortan. */
     private val clienteQueEsperaAlGerente by lazy { clienteDeEscritura.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build() }
 
@@ -265,6 +268,39 @@ class ReservationApi @Inject constructor(
 
     @Serializable
     private data class ReservaAdentro(val reservation: Reservation)
+
+    /** La ficha como quedó, y si la liga salió por WhatsApp: SENT · NOT_SENT (no se pidió) · FAILED · NO_PHONE. */
+    @Serializable
+    data class AnticipoPedido(val reservation: Reservation, val whatsapp: String? = null)
+
+    /** Cómo quedó la cita, con la hora en que salió. Null si el SERVIDOR no la pudo releer: el mensaje ya se mandó. */
+    @Serializable
+    data class LigaMandada(val whatsapp: String? = null, val reservation: Reservation? = null)
+
+    /** hz:0e9fdf20:D23 · «Pedir anticipo». [amount] en pesos. */
+    suspend fun requestDeposit(id: String, amount: String, porWhatsApp: Boolean, llave: String? = null): Result<AnticipoPedido> =
+        escribir(llave, clienteDelAnticipo) {
+            val cuerpo = buildJsonObject {
+                put("amount", JsonPrimitive(amount.toBigDecimal()))
+                put("sendWhatsApp", JsonPrimitive(porWhatsApp))
+            }.toString()
+            Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+        }.mapCatching { json.decodeFromString(AnticipoPedido.serializer(), it) }
+
+    /** «Volver a mandar»: la misma liga, por WhatsApp. Contesta lo mismo que [AnticipoPedido.whatsapp]. */
+    suspend fun sendDepositLink(id: String, llave: String? = null, pedidoEl: String? = null): Result<LigaMandada> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request/send").post(elQueSeVio(pedidoEl))
+    }.mapCatching { json.decodeFromString(LigaMandada.serializer(), it) }
+
+    /** «Quitar anticipo»: la liga deja de servir. */
+    suspend fun removeDepositRequest(id: String, llave: String? = null, pedidoEl: String? = null): Result<Reservation> = escribir(llave, clienteDelAnticipo) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/deposit-request").delete(elQueSeVio(pedidoEl))
+    }.mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** Cuándo se pidió el anticipo que enseñaba la ficha: si ya es otro, el SERVIDOR contesta 409 y no lo toca. */
+    private fun elQueSeVio(pedidoEl: String?) = buildJsonObject {
+        pedidoEl?.let { put("expectedRequestedAt", JsonPrimitive(it)) }
+    }.toString().toByteArray().toRequestBody(jsonMedia)
 
     suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)

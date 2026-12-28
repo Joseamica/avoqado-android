@@ -2340,12 +2340,15 @@ class CartViewModel @Inject constructor(
      * PAYING: se tocó «Venta nueva» antes de que contestara «liberar mesa», o falló la lectura que sigue. Regresa al piso como al salir de
      * ella: en PAYING, el siguiente cobro de mostrador se le pagaría a esa cuenta. Antes ponía aquí el renglón «Cuenta Mesa N», muchas veces
      * ya pagada, que se podía cobrar otra vez, guardar o dejar para después. Al reabrirla en «Mesas» se lee su saldo de Avoqado.
+     * También con un cobro de aquí todavía abierto (hz:f240839f:D15): no toca el carrito, y con la mesa pegada ese cobro perdía su cuenta.
      */
     fun consumePendingTableCobrar() {
-        if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
-        secureStorage.venueId?.let { tableSession.estacionar(it, session) }
+        secureStorage.venueId?.let { venue ->
+            // Si algo de la mesa cambió en ese instante (una ronda que se confirmó), se niega: otra vez con lo nuevo.
+            if (!tableSession.estacionar(venue, session)) tableSession.current()?.takeIf { it.mode == session.mode }?.let { tableSession.estacionar(venue, it) }
+        }
         if (precioYaDecidido()) _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
     }
 

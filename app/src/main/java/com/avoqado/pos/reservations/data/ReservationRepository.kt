@@ -136,13 +136,20 @@ class ReservationRepository @Inject constructor(
         // Vale para las dos llegadas: la de la barra y la de «Todavía no le cobramos».
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
         val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
-        val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
+        val plazo = when (action) {
+            ReservationAction.UNDO_CHECK_IN -> PLAZO_CON_GERENTE_MS
+            ReservationAction.DEPOSIT_REQUEST, ReservationAction.DEPOSIT_SEND, ReservationAction.DEPOSIT_REMOVE -> PLAZO_DEL_ANTICIPO_MS
+            else -> PLAZO_DE_ESCRITURA_MS
+        }
         // hz:0e9fdf20:D4: lo que contesta por su dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó
         // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Igual «No se
         // presentó» de quien no puede decidirlo: la repetida no dice si cambió de hora. Menos «Todavía no le cobramos»: esa ruta siempre
         // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
+        // hz:0e9fdf20:D23: también mandar la liga. El SERVIDOR ya no la manda dos veces en el mismo minuto; con la llave de antes, pasado ese
+        // minuto repetía «enviada» sin mandarla.
         val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
-            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED
+            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED ||
+            action == ReservationAction.DEPOSIT_SEND
         val llave = if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
         val r = conLlave(toque.takeUnless { porSuDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
@@ -161,6 +168,19 @@ class ReservationRepository @Inject constructor(
                     if (payload == ActionPayload.DevolverAQuienNoVino) api.noShow(reservationId, llave, deposit = payload.deposit).map { it as Reservation? }
                     else api.depositRefund(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
                 ReservationAction.DEPOSIT_KEEP -> api.depositKeep(reservationId, llave).map { it as Reservation? }
+                // hz:0e9fdf20:D23: sólo es «listo» si la liga salió. Si no, quedó pedido y falta que alguien se la mande: se dice con la ficha al día.
+                ReservationAction.DEPOSIT_REQUEST -> (payload as ActionPayload.PedirAnticipo).let { p ->
+                    api.requestDeposit(reservationId, p.amount, p.porWhatsApp, llave).mapCatching {
+                        if (it.whatsapp != "SENT") throw AvisoConReserva(if (p.porWhatsApp) PEDIDO_SIN_MANDAR else PEDIDO_COPIA_LA_LIGA, it.reservation)
+                        it.reservation
+                    }
+                }
+                ReservationAction.DEPOSIT_SEND -> api.sendDepositLink(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).mapCatching {
+                    if (it.whatsapp != "SENT") throw AvisoConReserva(NO_SE_PUDO_MANDAR, it.reservation)
+                    it.reservation
+                }
+                ReservationAction.DEPOSIT_REMOVE ->
+                    api.removeDepositRequest(reservationId, llave, (payload as ActionPayload.DeEseAnticipo).pedidoEl).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
@@ -275,7 +295,7 @@ class ReservationRepository @Inject constructor(
             else -> {
                 // Una respuesta real del SERVIDOR (un «no», 401, 403 o 429): se dice tal cual; el siguiente toque es otro.
                 toque?.let { llaves.remove(it, llave) }
-                if (e is ReservationApiException) _changes.tryEmit(Unit)
+                if (e is ReservationApiException || e is AvisoConReserva) _changes.tryEmit(Unit) // el anticipo sí quedó pedido, aunque su liga no salió
                 if ((e as? ReservationApiException)?.code == "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY") {
                     Result.failure(LlaveYaUsadaException())
                 } else {
@@ -307,6 +327,15 @@ class ReservationRepository @Inject constructor(
     /** Una sola vez; si nadie volvió a la ficha en un minuto, ya no se enseña. */
     fun tomarAviso(reservationId: String): Aviso? =
         avisos.remove(reservationId)?.takeIf { (_, desde) -> reloj() - desde < 60_000 }?.first
+
+    private val porPedirAnticipo = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** hz:0e9fdf20:D23: la cita recién creada con «Pedir anticipo» prendido. Su ficha abre esa ventana una sola vez, no cada vez que se vuelve a pintar. */
+    fun pedirAnticipoAlAbrir(reservationId: String) {
+        porPedirAnticipo += reservationId
+    }
+
+    fun tocaPedirAnticipo(reservationId: String): Boolean = porPedirAnticipo.remove(reservationId)
 
     /** El nombre de una clienta registrada (para una fila vieja de «Operaciones por revisar»); null si no se pudo leer. */
     suspend fun nombreDelCliente(customerId: String): String? =
@@ -425,6 +454,18 @@ class ReservationRepository @Inject constructor(
             override val deposit: String get() = "REFUND"
         }
 
+        /**
+         * hz:0e9fdf20:D23. [amount] en pesos, ya revisado. [vista]: `updatedAt` de la cita que enseñaba la ficha. El mismo toque sobre la misma
+         * lectura lleva la misma llave: no se supo si quedó, y no pide dos. Si ya se leyó otra cosa, es otro toque.
+         */
+        data class PedirAnticipo(val amount: String, val porWhatsApp: Boolean, val vista: String?) : ActionPayload
+
+        /**
+         * Mandar su liga o quitarlo. [pedidoEl]: `depositRequestedAt` del que se vio. Es también lo que distingue un toque de otro: sin él, quitar
+         * $100 sin respuesta, pedir $200 y quitarlos repetía el «listo» de los $100 y los $200 seguían.
+         */
+        data class DeEseAnticipo(val pedidoEl: String?) : ActionPayload
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
@@ -490,6 +531,11 @@ class ReservationRepository @Inject constructor(
         const val PLAZO_CON_GERENTE_MS =
             com.avoqado.pos.core.data.network.ManagerOverrideCoordinator.PROMPT_TIMEOUT_MS + 2 * PLAZO_DE_ESCRITURA_MS
         const val PLAZO_DE_RELECTURA_MS = 5_000L
+        /** hz:0e9fdf20:D23: el SERVIDOR espera a WhatsApp o a Stripe antes de contestar. */
+        const val PLAZO_DEL_ANTICIPO_MS = 25_000L
+        const val NO_SE_PUDO_MANDAR = "No se pudo mandar por WhatsApp: copia la liga y mándasela tú."
+        const val PEDIDO_SIN_MANDAR = "Anticipo pedido. $NO_SE_PUDO_MANDAR"
+        const val PEDIDO_COPIA_LA_LIGA = "Anticipo pedido. Copia la liga y mándasela al cliente."
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
 
         const val ES_OTRA_LLEGADA = "Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala."
@@ -498,19 +544,22 @@ class ReservationRepository @Inject constructor(
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
-        const val REAGENDADA_PERO_CANCELADA = "La reserva ya está cancelada."
-        const val NO_QUEDO_EN_ESE_HORARIO = "La reserva no quedó en ese horario: así está ahora."
-        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
+        const val REAGENDADA_PERO_CANCELADA = "Ya está cancelada."
+        const val NO_QUEDO_EN_ESE_HORARIO = "No quedó en ese horario: así está ahora."
+        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa cómo quedó."
         /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */
         const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende."
 
-        fun sinSaberSiSeGuardo(action: ReservationAction): String =
-            if (action == ReservationAction.CHECK_IN) "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO" else SIN_SABER_SI_SE_GUARDO
+        fun sinSaberSiSeGuardo(action: ReservationAction): String = when (action) {
+            ReservationAction.CHECK_IN -> "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO"
+            ReservationAction.DEPOSIT_SEND -> "Sin conexión: no sabemos si se mandó. Revisa a qué hora dice «Enviada por WhatsApp»."
+            else -> SIN_SABER_SI_SE_GUARDO
+        }
         const val SIN_SABER_SI_SE_CREO =
             "Sin conexión: no sabemos si se creó. Toca «Crear» otra vez cuando regrese el internet: no se duplica."
         const val YA_SE_MANDO_CON_OTROS_DATOS = "Ya se había mandado con otros datos: revisa la agenda antes de crearla otra vez."
         const val REVISAR_VERSION_ANTERIOR =
-            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta."
+            "Se guardó sin internet en una versión anterior: revisa cómo quedó y repítelo si hace falta."
 
         /** [palabra]: «anticipo» o «depósito», como se le dice en esa reserva. */
         fun mensajeSinRed(action: ReservationAction, palabra: String = "anticipo"): String {
@@ -527,6 +576,9 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el $palabra"
                 ReservationAction.DEPOSIT_REFUND -> "devolver el $palabra"
                 ReservationAction.DEPOSIT_KEEP -> "decir qué hacer con su dinero"
+                ReservationAction.DEPOSIT_REQUEST -> "pedir el anticipo"
+                ReservationAction.DEPOSIT_SEND -> "mandar la liga"
+                ReservationAction.DEPOSIT_REMOVE -> "quitar el anticipo"
             }
             return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
         }
