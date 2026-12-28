@@ -715,6 +715,34 @@ class HojaConXEnLaEscenaTest {
         assertEquals(150_000, conteo.value.totalCents, "tres «+» seguidos son tres")
     }
 
+    /** Codex r9 #1: de prisa, el «+» que cae donde estaba el botón se perdía aunque ya se hubiera contado otro billete: $50 en vez de $70. */
+    @Test
+    fun `de prisa el segundo billete cuenta aunque caiga donde estaba el boton`() = runDesktopComposeUiTest(1280, 800) {
+        hojaDeCaja(abrir = false, enWindows = true) {}
+        waitForIdle()
+        fun centro(b: androidx.compose.ui.unit.DpRect) = Offset((b.left.value + b.right.value) / 2, (b.top.value + b.bottom.value) / 2)
+        val boton = centro(onNodeWithText("Contar billetes y monedas").performScrollTo().getUnclippedBoundsInRoot())
+        onNodeWithText("Contar billetes y monedas").performClick()
+        waitForIdle()
+        val mases = listOf("$1,000", "$500", "$200", "$100", "$50", "$20").map { centro(onNodeWithContentDescription("Agregar uno: Billetes de $it").getUnclippedBoundsInRoot()) }
+        val otro = mases.first { (it - boton).getDistance() > 48 && it.y < boton.y }.let { lejano -> mases.last { (it - Offset(lejano.x, boton.y)).getDistance() > 48 && it.y < boton.y } }
+        val x = otro.x
+        val cerca = mases.minBy { kotlin.math.abs(it.y - boton.y) }
+        assertTrue(kotlin.math.abs(cerca.y - boton.y) < 48, "ningún «+» cae donde estaba el botón: la prueba ya no sirve")
+        onNodeWithContentDescription("Billetes de $1,000").performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        val piezas = listOf(100_000, 50_000, 20_000, 10_000, 5_000, 2_000)
+        val espera = "$" + "%,.2f".format(java.util.Locale.US, (piezas[mases.indexOf(otro)] + piezas[mases.indexOf(cerca)]) / 100.0)
+        enElPunto(Offset(x, boton.y)) {
+            press(); release(); advanceEventTime(224)
+            moveTo(otro); press(); release(); advanceEventTime(200)
+            moveTo(cerca); press(); release()
+        }
+        waitForIdle()
+        onNodeWithText(espera).assertExists()
+    }
+
     /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */
     private fun quitarElAviso(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
         var salidas = 0

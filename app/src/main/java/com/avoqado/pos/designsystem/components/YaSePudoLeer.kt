@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -52,30 +53,50 @@ internal fun yaSePudoLeerTrasCambiar(pantalla: Any): Boolean {
     return yaSePudoLeer(pantalla) || cambios[0] == 0
 }
 
-private class Toque(val donde: Offset?, val soltado: Long)
+/**
+ * Cuál toque es el segundo del doble toque que ABRIÓ una pantalla: el que sigue a aquél, ahí mismo y recién soltado, sin nada en medio. En
+ * cuanto la persona toca otro lugar o usa el teclado, lo que sigue ya es suyo (Codex r8 #1, r9 #1 a #3: se perdía un toque que sí quiso dar).
+ */
+internal class ElQueAbrio(private val ahiMismo: Float) {
+    private class Toque(val donde: Offset, val soltado: Long)
+
+    private var ultimo: Toque? = null
+    private var abrio: Toque? = null
+
+    fun solto(donde: Offset?, cuando: Long) { ultimo = donde?.let { Toque(it, cuando) } }
+    fun tecla() { ultimo = null; abrio = null }
+    fun cambioLaPantalla() { abrio = ultimo }
+
+    /** Al apoyar el dedo. Ahí mismo otra vez (tres toques de prisa) sigue siendo el mismo gesto; en otro lado, ya no. */
+    fun esElSegundo(donde: Offset?, cuando: Long): Boolean {
+        val primero = abrio
+        val si = primero != null && donde != null && cuando - primero.soltado < DOBLE_TOQUE_MS && (donde - primero.donde).getDistance() < ahiMismo
+        if (!si) abrio = null
+        return si
+    }
+}
 
 /**
  * El filtro del doble toque para una hoja que cambia por dentro: va en CADA pantalla suya, el mismo, porque recuerda el último toque.
  * Se traga un toque desde que empieza, entero: contesta al soltar, y soltarlo tarde no lo salva.
- * - Con [soloAhiMismo], sólo el segundo del doble toque que ABRIÓ esta pantalla: donde aquél y recién soltado. Quien entró con el teclado, o ya
- *   eligió otro lugar, no espera (Codex r6 #2, r8 #1).
+ * - Con [soloAhiMismo], sólo el segundo del que abrió esta pantalla ([ElQueAbrio]).
  * - Sin él, cualquiera mientras no [ya] (ver [yaSePudoLeerTrasCambiar]).
  */
 @Composable
 internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
-    val ultimo = remember { arrayOf(Toque(null, 0)) }
+    val densidad = LocalDensity.current
+    val abrio = remember { ElQueAbrio(with(densidad) { AHI_MISMO.toPx() }) }
+    remember(soloAhiMismo) { abrio.cambioLaPantalla() }
     val yaAhora by rememberUpdatedState(ya)
     val soloAhi by rememberUpdatedState(soloAhiMismo)
-    val elQueAbrio by rememberUpdatedState(remember(soloAhiMismo) { ultimo[0] })
     var aqui by remember { mutableStateOf<LayoutCoordinates?>(null) }
     return Modifier
         .onGloballyPositioned { aqui = it }
-        .onPreviewKeyEvent { !yaAhora && (it.key == Key.Enter || it.key == Key.NumPadEnter) } // el segundo Enter tampoco
+        .onPreviewKeyEvent {
+            abrio.tecla()
+            !yaAhora && (it.key == Key.Enter || it.key == Key.NumPadEnter) // el segundo Enter tampoco
+        }
         .pointerInput(Unit) {
-            fun esElSegundo(donde: Offset?, cuando: Long): Boolean {
-                val primero = elQueAbrio.donde
-                return donde != null && primero != null && cuando - elQueAbrio.soltado < DOBLE_TOQUE_MS && (donde - primero).getDistance() < AHI_MISMO.toPx()
-            }
             awaitPointerEventScope {
                 var tragar = false
                 var donde: Offset? = null
@@ -84,9 +105,9 @@ internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
                     if (evento.type == PointerEventType.Press) {
                         val dedo = evento.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: evento.changes.first()
                         donde = aqui?.takeIf { it.isAttached }?.localToRoot(dedo.position)
-                        tragar = if (soloAhi) esElSegundo(donde, dedo.uptimeMillis) else !yaAhora
+                        tragar = if (soloAhi) abrio.esElSegundo(donde, dedo.uptimeMillis) else !yaAhora
                     }
-                    if (evento.type == PointerEventType.Release) ultimo[0] = Toque(donde, evento.changes.first().uptimeMillis)
+                    if (evento.type == PointerEventType.Release) abrio.solto(donde, evento.changes.first().uptimeMillis)
                     if (tragar) evento.changes.forEach { it.consume() }
                     if (evento.changes.none { it.pressed }) tragar = false
                 }
