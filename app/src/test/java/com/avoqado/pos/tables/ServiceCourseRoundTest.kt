@@ -177,6 +177,10 @@ class ServiceCourseRoundTest {
         assertTrue(courses.all { it.lines.single().comboName == "Dos cafés" && it.etiquetaPantalla == "En el local" })
         assertTrue("el mostrador por tiempos es una venta del POS", courses.all { it.omitirSinComanda })
         assertNull(com.avoqado.pos.payment.domain.buildCounterCoursePedidos(items.map { it.copy(serviceCourse = null) }))
+        // hz:0dc01bdd:D1: lo que la cajera eligió arriba del carrito llega al papel y a la pantalla de cocina.
+        val paraLlevar = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(items, "Para llevar")!!
+        assertEquals(listOf("Para llevar · Al momento", "Para llevar · Dulces"), paraLlevar.map { it.orderType })
+        assertTrue(paraLlevar.all { it.etiquetaPantalla == "Para llevar" })
     }
 
     @Test fun `mesa manda modifierIds por pieza, con lista vacia presente y sin marca ausente`() {

@@ -32,6 +32,33 @@ class CarritoGuardadoDurableTest {
         assertEquals(listOf("s1"), SavedCartsRepository(prefs.reiniciarProceso().context).savedCarts.value.map { it.id })
     }
 
+    /** hz:0dc01bdd:D3: «Guardar carrito» perdía el tipo y la venta volvía «En el local». */
+    @Test
+    fun `D3 un carrito guardado como Recoger vuelve como Recoger, tambien si la app se cerro`() {
+        val prefs = PrefsDeDosCapas()
+        val vm = createViewModel(SavedCartsRepository(prefs.context))
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        vm.setOrderType("PICKUP")
+        assertTrue(vm.saveCurrentCart("Ana"))
+        assertEquals("la venta siguiente no lo hereda", "DINE_IN", vm.cartState.value.orderType)
+
+        val guardados = SavedCartsRepository(prefs.reiniciarProceso().context)
+        val otra = createViewModel(guardados)
+        otra.setOrderType("TAKEOUT") // lo que se estaba armando no manda sobre el guardado
+        otra.restoreSavedCart(guardados.savedCarts.value.single())
+        assertEquals("PICKUP", otra.cartState.value.orderType)
+    }
+
+    @Test
+    fun `D3 un carrito guardado con una version vieja se lee y vuelve En el local`() {
+        val viejo = kotlinx.serialization.json.Json.decodeFromString<SavedCart>(
+            """{"id":"s1","name":"Mesa 5","items":[{"productId":null,"name":"Agua","unitPrice":2500,"quantity":1}]}""")
+        val vm = createViewModel(SavedCartsRepository(PrefsDeDosCapas().context))
+        vm.setOrderType("TAKEOUT")
+        vm.restoreSavedCart(viejo)
+        assertEquals("DINE_IN", vm.cartState.value.orderType)
+    }
+
     @Test
     fun `P1 re-guardar reemplaza bajo el mismo id - una sola copia, la nueva`() {
         val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)

@@ -831,7 +831,10 @@ class TableOrderCuentaGarantizadaTest {
         val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPointsDeLaMesa", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
-            val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
+            // hz:0dc01bdd:D1: la única excepción. Cambiar SÓLO el tipo no mueve importe ni versión, así que no da la cuenta por vieja.
+            val porSuFuncion = name == "updateOrderDetails" && "suspend fun guardar() = repository.updateOrderDetails(" in source &&
+                "if (soloElTipo) guardar() else mutar { guardar() }" in source && Regex("\\bguardar\\(\\)").findAll(source).count() == 3
+            val wrapped = if (porSuFuncion) 1 else Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
             assertEquals(name, real, wrapped); assertTrue(name, real > 0)
         }
     }

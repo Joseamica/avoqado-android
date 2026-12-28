@@ -29,6 +29,7 @@ import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.presentation.admiteNotaDeEntrega
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -43,6 +44,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -216,6 +218,32 @@ class ComandaAlDividirPorProductoTest {
         cobrar()
         assertEquals(mapOf("Flan" to 1), aCocina.last())
         assertEquals(2, aCocina.size)
+    }
+
+    /** hz:0dc01bdd:D3 (Codex r1 #7): el segundo flan se sumaba al que ya decía «Para llevar», y la cocina empacaba los dos. */
+    @Test
+    fun `otro flan despues de marcar uno Para llevar es otro renglon, y la cocina lee los dos distintos`() = runTest {
+        carrito.addProduct(flan)
+        carrito.updateItemNote(renglon(flan), "Para llevar")
+        carrito.addProduct(flan)
+
+        assertEquals(listOf("Para llevar" to 1, null to 1), carrito.cartState.value.items.map { it.itemNote to it.quantity })
+        assertEquals(10_000, carrito.cartState.value.totalCents)
+        carrito.addProduct(flan)
+        assertEquals("el que no lleva nota sigue sumando", listOf(1, 2), carrito.cartState.value.items.map { it.quantity })
+        cobrar()
+        assertEquals(listOf("", "Para llevar"), notas.single().map { it.orEmpty() }.sorted())
+    }
+
+    /** hz:0dc01bdd:D3 (Codex r1 #8): cambiarle la nota a lo que ya fue a cocina lo mandaría otra vez: la pastilla ya no se ofrece ahí. */
+    @Test
+    fun `lo que ya fue a cocina no ofrece Para llevar, y cobrar el resto no lo manda otra vez`() = runTest {
+        carrito.addProduct(pizza); carrito.addProduct(flan)
+        assertTrue(carrito.cartState.value.items.all { it.admiteNotaDeEntrega })
+        cobrar(pizza)
+        assertEquals(listOf("Flan" to false), carrito.cartState.value.items.map { it.name to it.admiteNotaDeEntrega })
+        cobrar()
+        assertEquals(1, aCocina.size)
     }
 
     @Test

@@ -63,6 +63,7 @@ import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
 import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
 import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
+import com.avoqado.pos.tables.presentation.esperarHasta
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -230,6 +231,10 @@ private class CuentaDelMesero {
         coEvery { assignOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "asignar a ${thirdArg<AssignOrderRequest>().staffId}"; contesta() }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
+    /** Nada guardado de la cuenta: sin esto, preguntar con qué llaves está en la cola falla, y «no se sabe» la manda detrás. */
+    private val borradores = mockk<com.avoqado.pos.tables.data.TableRoundDraftStore>(relaxed = true) {
+        every { loadResolved(any(), any()) } answers { secondArg<String>() to com.avoqado.pos.tables.data.TableRoundDraftStore.Snapshot() }
+    }
     private fun en(cuenta: String) = if (cuenta == CUENTA) "" else " en $cuenta"
     private val disco = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
     private val cola = mockk<SyncOutbox>(relaxed = true) {
@@ -241,6 +246,7 @@ private class CuentaDelMesero {
             TrabajoSinResolver(suyas.size, suyas.count { it.estado == STATUS_REJECTED }, suyas.map { it.tipo }.toSet(), 0)
         }
         coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { de(secondArg()) }
+        coEvery { tiposElegidos(any(), any()) } returns emptyList()
         coEvery { enqueue(any(), any(), any(), any()) } answers { enCola += secondArg<String>(); "intent" }
     }
     private fun de(ids: Set<String>) = (filas ?: throw IOException("no se pudo leer la cola")).takeIf { guardadoCon in ids }.orEmpty()
@@ -269,7 +275,7 @@ private class CuentaDelMesero {
         every { tomarPreautorizado(any(), any()) } answers { "token-${teclados.size}" }
     }
 
-    val repo by lazy { TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()) }
+    val repo by lazy { TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), borradores, coloresDeMesaEnMemoria()) }
 
     fun viewModel(mesa: TableSession.Active): TableOrderViewModel {
         sesion.start(mesa, VENUE)
@@ -861,6 +867,7 @@ class CortesiaYCargoConPinTest {
         for (accion in ConPago.entries) for ((_, caso) in conDinero) conTodo(caso.second) {
             val donde = "$accion, ${caso.first}"
             accion.tocar(vm)
+            esperarHasta(donde) { m.sinPin.isNotEmpty() } // el tipo de pedido se guarda en disco antes de salir
             advanceUntilIdle()
             assertEquals(donde, listOf(accion.sale), m.sinPin)
             assertNull(donde, vm.actionHint.value)

@@ -83,6 +83,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,7 +107,7 @@ class PagoMixtoViewModelTest {
         every { userId } returns "staff-1"
     }
     private val ordenes = mockk<OrderRepository>(relaxed = true)
-    private val mesas = mockk<TableServiceRepository>()
+    private val mesas = mockk<TableServiceRepository> { coEvery { llavesEnLaCola(any(), any()) } answers { setOf(secondArg()) } }
     private val impresora = mockk<PrinterService>(relaxed = true)
     private lateinit var pantallaDelCliente: CustomerDisplayState
     private val terminal = mockk<TerminalPaymentService>(relaxed = true) {
@@ -4889,6 +4890,48 @@ class PagoMixtoViewModelTest {
     }
 
     private fun PaymentFlowViewModel.lectura() = state.value as? PaymentFlowState.LeyendoLaCuenta
+
+    private fun efectivosEnLaCola(veces: Int) = coVerify(exactly = veces) { colaDeMesas.enqueue(any(), "PAY_CASH", any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+    // hz:0dc01bdd:D1 (Codex r6 #1): el intento se guarda antes de revisar la cola. Si ahí se detiene, no salió nada: guardado, al volver a
+    // entrar exigía internet y la CAJERA no podía cobrar ni quitar ese efectivo.
+    @Test fun `un tropiezo al leer la cola no deja atorado el efectivo preparado sin internet`() = runTest {
+        val vm = cobroAbiertoSinRed(local = 100_000, delServidor = 100_000)
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", any()) } throws IllegalStateException("El disco no se puede leer")
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER, vm.lectura()?.aviso)
+        efectivosEnLaCola(0)
+
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", any()) } returns enLaCola("UPDATE_DETAILS", 0)
+        val otra = modelo()
+        // Sin internet la lectura falla: si contestara, la caja se recuperaría sola y esta prueba no vería el atorón.
+        abrir(otra, cobroSinRed = true, prepararMedios = true, obtenerDetalle = { Result.failure(java.io.IOException("Sin internet")) })
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), otra.state.value)
+        assertEquals(listOf(100_000), otra.preparacionDeMesa.value.pagos.map { it.montoCents })
+        otra.registrarPreparadosDeMesa(otra.preparacionDeMesa.value)
+        runCurrent()
+        efectivosEnLaCola(1)
+    }
+
+    /** Vecina: si ya se mandó a la cola, pudo quedar guardado: su intento no se suelta aunque después no se pueda leer. */
+    @Test fun `el efectivo que ya se mando a la cola conserva su intento aunque reintentar tropiece`() = runTest {
+        val vm = cobroAbiertoSinRed(local = 100_000, delServidor = 100_000)
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", any()) } returns enLaCola("UPDATE_DETAILS", 0)
+        coEvery { colaDeMesas.enqueue(any(), "PAY_CASH", any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("contadores")
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        val llave = vm.preparacionDeMesa.value.intento?.llave
+        assertNotNull(llave)
+        coEvery { colaDeMesas.tieneElIntento(any()) } throws IllegalStateException("El disco no se puede leer")
+        vm.retry()
+        runCurrent()
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER, vm.lectura()?.aviso)
+        assertEquals(llave, vm.preparacionDeMesa.value.intento?.llave)
+    }
 
     // hz:14c40593:D4: hasta que sube su separación, el SERVIDOR sigue contando los $247.50 completos.
     @Test fun `al volver la red, la cuenta separada espera a que suba su separación antes de leerse`() = runTest {
