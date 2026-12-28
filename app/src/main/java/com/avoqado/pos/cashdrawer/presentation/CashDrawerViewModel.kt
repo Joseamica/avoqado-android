@@ -4,9 +4,12 @@ import com.avoqado.pos.cashdrawer.data.ahoraMs
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
@@ -437,6 +440,9 @@ class CashDrawerViewModel @Inject constructor(
     /** De una en una (Codex r1 #5): la última en empezar es la última en pintar, y una lectura vieja no tapa a la nueva. Antes del `init`, que ya relee. */
     private val candadoDeLaRelectura = Mutex()
 
+    /** Lo que se le preguntó al SERVIDOR en la última entrada; termina aunque no conteste. Antes del `init`, que ya pregunta. */
+    private var consultaAlEntrar: Job? = null
+
     init {
         alEntrar()
     }
@@ -509,7 +515,7 @@ class CashDrawerViewModel @Inject constructor(
         _avisoDelRetiro.value = null
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
-        viewModelScope.launch {
+        consultaAlEntrar = viewModelScope.launch {
             sincronizarOUsarLaQueVa()
             // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
             // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
@@ -523,22 +529,24 @@ class CashDrawerViewModel @Inject constructor(
 
     /**
      * hz:ddb06eb6:D3: la espera de UNA visita a «Caja», que entró a las [entroA] ([ahoraMs]). Regresa cuando ya se puede decir «No hay
-     * caja abierta»: el SERVIDOR contestó algo que se le preguntó desde entonces, no contestó, se fue la red o pasaron 5 s. Vive en la
-     * pantalla y aquí no guarda nada: este ViewModel lo comparten «Cierre del día» y todas las visitas, y ésas no pueden terminarla.
+     * caja abierta»: el SERVIDOR contestó algo que se le preguntó desde entonces, ya nadie está preguntando, se fue la red o pasaron
+     * 5 s. Vive en la pantalla y aquí no guarda nada: este ViewModel lo comparten «Cierre del día» y todas las visitas, y ésas no pueden
+     * terminarla.
      */
     suspend fun esperarSiHayCaja(entroA: Long) {
         // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
         withContext(Dispatchers.Default) {
             withTimeoutOrNull(entroA + TOPE_PREGUNTANDO_POR_LA_CAJA_MS - ahoraMs()) {
-                val contesto = merge(
-                    repository.respuestaDeLaCaja.filterNotNull().filter { r ->
-                        repository.esDeEstaCaja(r) &&
-                            (r.preguntadaA >= entroA - MARGEN_AL_ENTRAR_MS || (!r.supo && r.contestadaA >= entroA))
-                    }.map { true },
-                    conectividad.isConnected.filter { !it },
+                val yaNoHayQueEsperar = merge(
+                    repository.respuestaDeLaCaja.filterNotNull()
+                        .filter { repository.esDeEstaCaja(it) && it.preguntadaA >= entroA - MARGEN_AL_ENTRAR_MS }.map { },
+                    flow { consultaAlEntrar?.join(); emit(Unit) }, // no contestó, o ya nadie está preguntando
+                )
+                merge(
+                    // Antes de decir que no hay se relee: la caja que llegó ya está guardada. Si a media lectura se va la red, no se espera.
+                    yaNoHayQueEsperar.take(1).map { releerSinTronar(sinPonerAviso = true) },
+                    conectividad.isConnected.filter { !it }.map { },
                 ).first()
-                // Antes de decir que no hay: la caja que llegó ya está guardada. Si se fue la red no llegó nada que leer.
-                if (contesto) releerSinTronar(sinPonerAviso = true)
             }
         }
     }

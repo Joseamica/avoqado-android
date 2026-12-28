@@ -1695,7 +1695,8 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    private fun claveDelSync(): String = "$venueId|" + if (enNinguna()) CAJA_NINGUNA else (cajaActual() ?: CAJA_PRINCIPAL)
+    private fun claveDelSync(caja: String? = cajaActual(), ninguna: Boolean = enNinguna(), sucursal: String = venueId): String =
+        "$sucursal|" + if (ninguna) CAJA_NINGUNA else (caja ?: CAJA_PRINCIPAL)
 
     private val candadoDelSync = Mutex()
 
@@ -1704,11 +1705,11 @@ class CashDrawerRepository @Inject constructor(
     private var ultimoVuelo: Pair<String, Boolean>? = null
 
     /**
-     * hz:ddb06eb6:D3: lo último que se supo al preguntar por la caja abierta, con la hora en que SALIÓ la pregunta ([ahoraMs]). Es de
-     * todo el aparato: cada pantalla que espera decide si la respuesta es de su visita. [supo] = el SERVIDOR lo dijo; si no, no hubo
-     * respuesta o no se entendió. Se anota antes de pedir el historial, y con la caja ya guardada. [clave] = de qué sucursal y caja.
+     * hz:ddb06eb6:D3: la última vez que el SERVIDOR contestó por la caja abierta: a qué hora SALIÓ la pregunta ([ahoraMs]) y de qué
+     * sucursal y caja era ([clave]). Es de todo el aparato: cada pantalla que espera decide si es de su visita. Se anota antes de pedir
+     * el historial, y con la caja ya guardada.
      */
-    data class RespuestaDeLaCaja(val clave: String, val preguntadaA: Long, val contestadaA: Long, val supo: Boolean)
+    data class RespuestaDeLaCaja(val clave: String, val preguntadaA: Long)
 
     /** Una respuesta de otra sucursal, o de la caja que este aparato tenía antes, no dice nada de la de ahora. */
     fun esDeEstaCaja(respuesta: RespuestaDeLaCaja): Boolean = respuesta.clave == claveDelSync()
@@ -1717,9 +1718,6 @@ class CashDrawerRepository @Inject constructor(
     val respuestaDeLaCaja: StateFlow<RespuestaDeLaCaja?> = _respuestaDeLaCaja.asStateFlow()
 
     private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
-        val clave = claveDelSync()
-        var preguntadaA = ahoraMs()
-        var supo = false
         return try {
             reproducirCierresPendientes()
             // «Ninguna» no tiene caja abierta que preguntar (`/current` no la acepta): sólo el historial.
@@ -1732,11 +1730,11 @@ class CashDrawerRepository @Inject constructor(
             // «ninguna» de esa caja nunca cierra la sesión de otra.
             val sucursal = venueId
             val candidatas = cajasQuePudoCerrarOtroAparato(cajaPedida)
-            preguntadaA = ahoraMs()
+            val preguntadaA = ahoraMs()
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
-            supo = caja !is CajaDelServidor.NoSeSupo && caja !is CajaDelServidor.NoExiste
-            _respuestaDeLaCaja.value = RespuestaDeLaCaja(clave, preguntadaA, ahoraMs(), supo)
+            // La clave, de lo que se preguntó: el sondeo pudo cambiar la caja del aparato mientras tanto.
+            _respuestaDeLaCaja.value = RespuestaDeLaCaja(claveDelSync(cajaPedida, sinCaja, sucursal), preguntadaA)
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
@@ -1746,13 +1744,11 @@ class CashDrawerRepository @Inject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "⚠️ Historial sin respuesta: ${e.message}")
             }
-            supo
+            caja !is CajaDelServidor.NoSeSupo && caja !is CajaDelServidor.NoExiste
         } catch (e: Exception) {
             Log.e(TAG, "❌ Sync from API error: ${e.message}")
             false
         } finally {
-            // Otra vez al terminar: quien entró mientras tanto espera esta pregunta, y sin respuesta no se repite.
-            if (!supo) _respuestaDeLaCaja.value = RespuestaDeLaCaja(clave, preguntadaA, ahoraMs(), supo = false)
             avisarCambio()
         }
     }

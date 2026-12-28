@@ -319,6 +319,21 @@ class CajaCargandoMientrasPreguntaTest {
         hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
     }
 
+    /** Codex r5 #3: contestó, se empezó a leer lo guardado, la lectura se atoró y entonces se fue la red. */
+    @Test
+    fun `si se va la red mientras lee lo guardado tampoco espera`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        pasan(300)
+        lecturaAtorada = CompletableDeferred()
+        cajas[0].respuesta.complete("esto no es una respuesta")
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        diceCargando("leyendo lo guardado")
+        red.value = false
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
     // MARK: - Dos ventanas de la app (Codex r2 #3): la segunda espera la pregunta de la primera
 
     @Test
@@ -364,6 +379,22 @@ class CajaCargandoMientrasPreguntaTest {
         conCaja(cajas[1])
         hasta("salga la caja que otro abrió", tope = 2_000) { cuantos("Caja abierta") > 0 }
         otra.viewModelScope.cancel()
+    }
+
+    /** Codex r5 #2B: a la otra ventana le contestaron que no hay, y se cerró antes de bajar el historial. */
+    @Test
+    fun `si la otra ventana se cierra a medio historial no espera hasta el tope`() {
+        val otra = ventana()
+        hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        pasan(MARGEN_AL_ENTRAR_MS + 100)
+        app()
+        entra()
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        diceCargando("con la respuesta de la otra")
+        otra.viewModelScope.cancel()
+        historiales[0].respuesta.complete(null)
+        hasta("ofrezca abrir la caja", tope = 2_000) { cajas.drop(1).forEach(::sinCaja); ofreceAbrir() }
     }
 
     // MARK: - Otra visita
@@ -422,6 +453,22 @@ class CajaCargandoMientrasPreguntaTest {
         historiales[0].respuesta.complete(null)
         hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
         assertEquals("no preguntó otra vez", 1, cajas.size)
+    }
+
+    /** Codex r5 #2A: con el mismo ViewModel, la pregunta de antes era de otra caja, falló y no se repite. */
+    @Test
+    fun `si ya nadie esta preguntando no espera hasta el tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sale()
+        every { almacen.venueId } returns "venue-2"
+        entra()
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        historiales[0].respuesta.complete(null)
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+        assertEquals("nadie preguntó otra vez", 1, cajas.size)
     }
 
     /** Codex r1 #1. */
