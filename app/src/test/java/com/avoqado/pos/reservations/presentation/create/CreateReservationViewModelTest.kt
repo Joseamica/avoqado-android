@@ -1076,11 +1076,11 @@ class CreateReservationViewModelTest {
         assertEquals(listOf(45, 45, 45), guardado)
     }
 
-    private fun TestScope.alQueRechazan(correcta: Int, repo: ReservationRepository, servicio: Product, llegan: CompletableDeferred<Unit> = CompletableDeferred(Unit)): CreateReservationViewModel {
+    private fun TestScope.alQueRechazan(correcta: Int, repo: ReservationRepository, servicio: Product, llegan: CompletableDeferred<Unit> = CompletableDeferred(Unit), cupo: String = "per_staff"): CreateReservationViewModel {
         coEvery { repo.productStaff(any()) } returns Result.success(
             ProductStaffContract("p1", listOf("sv1"), listOf(ProductStaffMemberContract("sv1", "ana")), explicit = true),
         )
-        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90, "per_staff"), catalogo = listOf(servicio), lleganLosAjustes = llegan)
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90, cupo), catalogo = listOf(servicio), lleganLosAjustes = llegan)
         coEvery { repo.createReservation(any(), any()) } returns Result.failure(
             ReservationApiException(409, "La duración del servicio cambió.", code = "APPOINTMENT_WINDOW_CHANGED", duracionCorrecta = correcta),
         )
@@ -1127,6 +1127,33 @@ class CreateReservationViewModelTest {
         assertNull(vm.draft.value.durationMinutes)
         relee.complete(Unit); advanceUntilIdle()
         assertEquals(120, vm.draft.value.durationMinutes)
+    }
+
+    @Test
+    fun `c4dc D3 - tras el rechazo no se puede tocar nada hasta releer, y a los 5 s se suelta aunque no contesten`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val vm = alQueRechazan(120, repo, sinDuracion)
+        val relee = CompletableDeferred<Unit>()
+        coEvery { repo.reservationSettings() } coAnswers { runCatching { relee.await(); ajustesDe(120, "per_staff").getOrThrow() } }
+        vm.submit(); testScheduler.runCurrent()
+        assertEquals("sigue «Guardando…»: con la lista a medias no se elige", listOf(true, null), listOf(vm.isSubmitting.value, vm.result.value))
+        testScheduler.advanceTimeBy(5_001)
+        assertEquals(listOf(false, true), listOf(vm.isSubmitting.value, vm.result.value?.isFailure))
+    }
+
+    @Test
+    fun `c4dc D3 - unos Ajustes pedidos antes del rechazo ya no cuentan`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val losDeAntes = CompletableDeferred<Unit>()
+        val vm = alQueRechazan(90, repo, sinDuracion.copy(duration = 60), losDeAntes, cupo = "pacing")
+        coEvery { repo.reservationSettings() } returns Result.failure<ReservationSettingsContract>(ReservationApiException(500, ""))
+        vm.submit(); advanceUntilIdle()
+        losDeAntes.complete(Unit); advanceUntilIdle()
+        val guardado = repo.anotaLoQueSeGuarda()
+        vm.submit(); advanceUntilIdle()
+        assertEquals("sigue pidiendo la hora", emptyList<Int>(), guardado)
+        vm.selectTime(java.time.LocalTime.of(13, 0)); vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(90), guardado)
     }
 
     @Test

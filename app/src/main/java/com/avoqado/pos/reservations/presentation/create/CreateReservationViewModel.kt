@@ -309,7 +309,7 @@ class CreateReservationViewModel @Inject constructor(
     private suspend fun leerAjustes(): Result<*> {
         val turno = ++ajustesPedidos
         return repository.reservationSettings().onSuccess { settings ->
-            if (turno < ajustesPuestos) return@onSuccess
+            if (turno <= ajustesPuestos) return@onSuccess
             ajustesPuestos = turno
             _staffAware.value = settings.isStaffAware
             _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
@@ -717,14 +717,16 @@ class CreateReservationViewModel @Inject constructor(
                 // Lo que dura ESTA cita. No dice si cambió el servicio o los Ajustes: la lista no enseña un número hasta releer los dos.
                 if (!_isEditing.value) _draft.update { it.copy(durationMinutes = apiError.duracionCorrecta) }
                 _minutosDeLosAjustes.value = null
-                _staffAware.value = true // el SERVIDOR sólo rechaza así con agenda por personal; los Ajustes pueden venir en camino
-                viewModelScope.launch {
+                _staffAware.value = true // el SERVIDOR sólo rechaza así con agenda por personal
+                ajustesPuestos = ajustesPedidos // los que se pidieron antes del rechazo ya no cuentan
+                _requiresSlotReselection.value = true
+                loadSlots()
+                val releer = viewModelScope.launch {
                     productsRepository.fetchProducts()
                     reconcileSelectedProduct()
                     leerAjustes()
                 }
-                _requiresSlotReselection.value = true
-                loadSlots()
+                withTimeoutOrNull(5_000) { releer.join() } // con la lista a medias no se elige otro servicio
                 _result.value = Result.failure(
                     Exception("La duración del servicio cambió. Elige un horario disponible nuevamente."),
                 )
