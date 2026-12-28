@@ -2604,8 +2604,10 @@ fun CheckoutScreen(
                     //
                     // En mesa NO: ese camino ya re-siembra su orden desde la sesión
                     // (`TableSession` en PAYING) y funciona; es el modelo a igualar.
+                    // Y manda de quién era ESTE cobro, no si hay una mesa cobrándose ahora (hz:f240839f:D15): la de otra cuenta, pegada, le quitaba
+                    // su orden a esta venta y el resto salía como venta aparte.
                     val ordenQueSigueViva = completion.orderId
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                     // 🔴 DINERO. Las tres ramas —y la decisión de si la venta
                     // terminó, que es la que suelta al cliente— viven en el
                     // `CartViewModel`: es lógica de negocio, y aquí arriba no había
@@ -2632,7 +2634,7 @@ fun CheckoutScreen(
                             // TABLE_SERVICE (PAYING): the session's charge target
                             // becomes the remainder so a re-entry never re-seeds
                             // the original (already partially paid) total.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.updateTableSessionRemaining(completion.remainingBalanceCents)
                             }
                         }
@@ -2645,7 +2647,7 @@ fun CheckoutScreen(
                             cartViewModel.consumePendingPackGrant()?.venta?.let(creditsViewModel::entregarCobradas)
                             // TABLE_SERVICE (PAYING): the table's order was just
                             // fully paid through the normal flow — release it.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
                             }
                         }
@@ -2660,7 +2662,7 @@ fun CheckoutScreen(
                     // se cobra contra la orden que le dé el servidor (una sola venta). Aunque ya hubiera orden (falló sólo el
                     // pago, Codex r2 #3): mientras su dinero no suba, el saldo del servidor no lo cuenta. Mesas: su sesión.
                     completion.parteEnCola
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                         ?.let(cartViewModel::esperarParteEnCola)
                     // Referral is real now: capture on actual payment success
                     // (a cancelled payment no longer leaves a dangling referral).
@@ -2759,7 +2761,7 @@ fun CheckoutScreen(
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
                     if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
+                    if (!paymentFlowViewModel.cobroDeMesa && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
