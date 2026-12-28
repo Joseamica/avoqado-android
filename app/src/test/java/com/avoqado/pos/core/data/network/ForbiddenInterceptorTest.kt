@@ -318,6 +318,20 @@ class ForbiddenInterceptorTest {
         )
     }
 
+    // Esa marca también la llevan tareas de fondo: con ventana, saldría encima de un cobro o a la persona siguiente.
+    @Test
+    fun `quien ya no tiene acceso no abre la ventana si la peticion ensena su propio error`() {
+        val cuerpo = """{"error":"Forbidden","message":"No access to this venue"}"""
+        server.enqueue(MockResponse().setResponseCode(403).setBody(cuerpo))
+
+        val respuesta = client.newCall(
+            Request.Builder().url(server.url("/")).header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build(),
+        ).execute()
+
+        assertNull(errorNotifier.forbiddenError.value)
+        assertEquals(cuerpo, respuesta.body?.string())
+    }
+
     @Test
     fun `los demas rechazos de acceso conservan su texto y su titulo`() {
         val texto = "No tienes acceso a este establecimiento"
