@@ -185,7 +185,7 @@ class CrearClienteCierraLaListaTest {
     @Test fun `una reserva sin cliente ni nombre pide el nombre`() {
         montar(guardada(customerId = null, guestName = null))
         rule.onNodeWithText("Escribe el nombre para poder guardar.").assertIsDisplayed()
-        rule.onNodeWithText("Seleccionar cliente").performClick()
+        rule.onNodeWithText("Sin nombre").performClick()
         rule.waitForIdle()
         rule.onAllNodes(hasSetTextAction())[0].performTextInput("Rosa")
         rule.runOnIdle { assertEquals(true to "Rosa", vm.draft.value.let { it.isGuest to it.guestName }) }

@@ -223,7 +223,7 @@ fun CreateReservationScreen(
                     sectionLabel = "Cliente",
                     icon = Icons.Filled.Person,
                     primaryText = customerSummary(draft),
-                    placeholder = "Seleccionar cliente",
+                    placeholder = if (isEditing) "Sin nombre" else "Seleccionar cliente",
                     secondaryText = customerSubtitle(draft),
                     // hz:01434b10:D5: como en Square, el cliente de una reserva guardada no se cambia: de él son su paquete, su anticipo y la
                     // liga que ya le llegó. Los datos de un invitado sí se corrigen.
