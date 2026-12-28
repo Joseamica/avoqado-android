@@ -5,7 +5,7 @@
 ### Fixed
 - **En una clase, picar de más en «Agregar asistente» o «Editar» ya no elige nada solo (ANDROID y WINDOWS, hz:01434b10:D2).** La hoja salía debajo del
   dedo y esos toques apagaban «Usar su paquete», subían «Lugares» o cerraban la hoja; en «Editar» guardaban y cerraban sin cambios. Ahora se abren
-  cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, aceptan todo desde el primer toque.
+  cuando pasan 0.4 segundos sin toques (el botón gira o se pone gris mientras tanto) y, ya abiertas, «Usar su paquete» y «Lugares» cuentan desde el primer toque.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano, un toque de más ya no aparta otro lugar ni gasta otra clase del paquete (ANDROID y WINDOWS, hz:0e9fdf20:D22).** Con la red lenta,
   si seguían picando «+», la ventana «… ya estaba en esta clase» salía debajo del dedo: en un teléfono se tocaba sola en «Agregar otro lugar» y en una
