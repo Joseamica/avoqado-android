@@ -61,6 +61,12 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import io.mockk.coVerify
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import kotlinx.coroutines.awaitCancellation
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -78,6 +84,7 @@ class PaqueteAlInscribirTest {
     private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
+    private val reservas = mockk<ReservationRepository>()
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
@@ -112,7 +119,7 @@ class PaqueteAlInscribirTest {
             secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
             classCheckoutSeed = porCobrar,
             savedStateHandle = SavedStateHandle(mapOf("sessionId" to "s1")),
-            reservationRepository = mockk(),
+            reservationRepository = reservas,
             capabilityProvider = { ReservationsCapability(true, true, true, true) },
             connectivity = mockk<ConnectivityMonitor>(relaxed = true).also {
                 every { it.isConnected } returns MutableStateFlow(true)
@@ -644,5 +651,60 @@ class PaqueteAlInscribirTest {
         bote.performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         seLee("¿Quitar a Eva Ruiz de la clase?")
+    }
+
+    /** Un dedo en la lista y el otro en la ventana: levantar el de la ventana no empieza el segundo mientras el de antes siga puesto. */
+    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 con el dedo de antes puesto, tocar con el otro no adelanta el segundo`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { if (pedidas.size == 1) { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) } else Result.success(ClassSessionAttendee(id = "r2")) }
+        soloInscribir()
+        val lista = compose.onAllNodes(isRoot()).onFirst()
+        lista.performTouchInput { down(center) }
+        llega.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        conCalma()
+        lista.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(1, pedidas.size)
+        conCalma()
+        compose.onNodeWithText("Agregar otro lugar").performClick()
+        compose.waitForIdle()
+        assertEquals(2, pedidas.size)
+    }
+
+    /** «Sí llegó» de otra persona vuelve a descontarle su clase: ni se abre mientras se inscribe, ni la confirma una ráfaga. */
+    @Test fun `P1 una rafaga no corrige la llegada de otra clienta`() {
+        clase = clase.copy(noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)))
+        coEvery { reservas.previewUndoNoShow("r9", any()) } returns Result.success(UndoNoShowPlan(creditToReconsume = 1))
+        coEvery { reservas.undoNoShow("r9", any(), any()) } coAnswers { awaitCancellation() }
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.failure(YaSeConto("Ya tiene lugar en esta clase.", aMano = false)) }
+        soloInscribir()
+        fun siLlego() {
+            compose.onNodeWithText(UndoNoShowTexts.BUTTON).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
+        siLlego()
+        llega.complete(Unit)
+        compose.waitForIdle()
+        siLlego()
+        coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+        conCalma()
+        compose.onNodeWithText("Entendido").performClick()
+        compose.waitForIdle()
+
+        siLlego()
+        repeat(6) {
+            compose.onNodeWithText("Sí, llegó").performClick()
+            compose.mainClock.advanceTimeBy(300)
+        }
+        coVerify(exactly = 0) { reservas.undoNoShow(any(), any(), any()) }
+        conCalma()
+        compose.onNodeWithText("Sí, llegó").performClick()
+        compose.waitForIdle()
+        coVerify(exactly = 1) { reservas.undoNoShow("r9", any(), any()) }
     }
 }

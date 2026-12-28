@@ -78,7 +78,7 @@ import kotlinx.coroutines.ensureActive
  * Prefer this over Material3 [androidx.compose.material3.AlertDialog] — it enforces
  * brand consistency across the app.
  *
- * @param enLaVentana para oír (o tragarse) los toques de la ventana entera: la tarjeta con su ✕ y lo de afuera (en WINDOWS, sólo si trae `fillMaxSize`).
+ * @param enLaVentana para oír (o tragarse) los toques de la ventana entera: la tarjeta con su ✕ y lo de afuera (en WINDOWS, sólo si trae `fillMaxSize`, y entonces ahí ya no se cierra).
  */
 @Composable
 fun AvoqadoDialog(

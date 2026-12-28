@@ -146,6 +146,7 @@ class ClassSessionDetailViewModel @Inject constructor(
     fun undoNoShow(noShow: ClassSessionAttendee) {
         val s = _session.value ?: return
         if (!canUndo(noShow)) return
+        if (_isSubmitting.value || _alInscribir.value != null) return // un toque de más al inscribir a otra (hz:0e9fdf20:D22)
         val time = UndoNoShowTexts.hhmm(s.startsAt, secureStorage.venueTimezone) ?: "--:--"
         undo.start(noShow.id, UndoNoShowTexts.title(UndoNoShowTexts.shortName(noShow.customer, noShow.guestName), s.title, time))
     }

@@ -314,7 +314,7 @@ fun ClassSessionDetailScreen(
                 VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, hayDedo = hayDedo, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
         }
     }
-    UndoNoShowOverlays(viewModel.undo)
+    UndoNoShowOverlays(viewModel.undo, hayDedo)
 }
 
 /**
@@ -341,7 +341,8 @@ private fun QuitarDeLaClase(
     }
     val r = lectura?.getOrNull()
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
-    val calma = rememberCalmaDeLaVentana(r?.depositDecision, hayDedo) // toda la ventana, no sólo el botón (hz:0e9fdf20:D22)
+    val sePuede = !hayDinero || r != null // al acabar de revisar, «Quitar» sube a donde estaba «Reintentar»
+    val calma = rememberCalmaDeLaVentana(sePuede to r?.depositDecision, hayDedo) // toda la ventana, no sólo el botón (hz:0e9fdf20:D22)
     AvoqadoDialog(
         title = "¿Quitar a ${attendee.displayName} de la clase?",
         description = if (dinero.opciones.isEmpty()) "Se cancelará su reservación." else "Se cancela su reservación y no se puede deshacer.",
@@ -349,7 +350,7 @@ private fun QuitarDeLaClase(
         enLaVentana = calma.modifier,
         actionButton = {
             PrimaryButton(
-                "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = calma.quieta && (!hayDinero || r != null) && !dinero.falta, fullWidth = true,
+                "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = calma.quieta && sePuede && !dinero.falta, fullWidth = true,
             )
         },
     ) {
@@ -418,7 +419,7 @@ private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean
         description = aviso.texto,
         onDismiss = onCerrar,
         dismissOnClickOutside = false,
-        enLaVentana = calma.modifier,
+        enLaVentana = Modifier.fillMaxSize().then(calma.modifier), // en WINDOWS, también lo de afuera
         actionButton = {
             Column(Modifier.fillMaxWidth()) {
                 PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = calma.quieta, fullWidth = true)
@@ -569,7 +570,7 @@ private fun AttendeesTab(
                     } else if (canUndo(noShow)) {
                         OutlinedButton(
                             onClick = { onUndo(noShow) },
-                            enabled = online && undoBusyId == null,
+                            enabled = online && undoBusyId == null && !ocupada,
                             shape = RoundedCornerShape(50),
                         ) { Text(if (undoBusyId == noShow.id) "…" else UndoNoShowTexts.BUTTON) }
                     }

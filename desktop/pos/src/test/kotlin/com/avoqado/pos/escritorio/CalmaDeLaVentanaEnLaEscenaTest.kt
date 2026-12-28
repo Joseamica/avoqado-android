@@ -1,18 +1,22 @@
 package com.avoqado.pos.escritorio
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
@@ -46,11 +50,12 @@ class CalmaDeLaVentanaEnLaEscenaTest {
     private var elegidas = 0
     private var cierres = 0
 
-    private fun ComposeUiTest.abrir() = setContent {
+    /** [todo]: también oye lo de afuera, y ahí no se cierra (inscribir). Sin eso, como «Quitar»: un clic afuera la cierra. */
+    private fun ComposeUiTest.abrir(todo: Boolean = true) = setContent {
         CompositionLocalProvider(LocalEsEscritorio provides true, LocalConfiguration provides configuracionDeAndroid(1024.dp, 768.dp, 1f)) {
             MaterialTheme {
                 val calma = rememberCalmaDeLaVentana("Ana ya estaba", remember { mutableStateOf(false) })
-                AvoqadoDialog("Ana ya estaba", { cierres++ }, dismissOnClickOutside = false, enLaVentana = calma.modifier, actionButton = {
+                AvoqadoDialog("Ana ya estaba", { cierres++ }, dismissOnClickOutside = !todo, enLaVentana = if (todo) Modifier.fillMaxSize().then(calma.modifier) else calma.modifier, actionButton = {
                     Column { TextButton({ elegidas++ }, enabled = calma.quieta) { Text("Agregar otro lugar") } }
                 }) {}
             }
@@ -81,6 +86,15 @@ class CalmaDeLaVentanaEnLaEscenaTest {
     @Test fun `P1 clics de afuera con el raton`() = runComposeUiTest { rafagaDeAfuera { donde -> onNode(isDialog()).performMouseInput { click(donde) } } }
 
     @Test fun `P1 toques de afuera en pantalla tactil`() = runComposeUiTest { rafagaDeAfuera { donde -> onNode(isDialog()).performTouchInput { click(donde) } } }
+
+    @Test fun `un clic afuera de Quitar la cierra como antes`() = runComposeUiTest {
+        abrir(todo = false)
+        espera(1_100)
+        onNodeWithText("Agregar otro lugar").assertExists()
+        onAllNodes(isRoot()).onLast().performMouseInput { click(Offset(5f, 5f)) }
+        waitForIdle()
+        assertEquals(0 to 1, elegidas to cierres)
+    }
 
     @Test fun `P1 la X espera y luego cierra`() = runComposeUiTest {
         abrir()

@@ -222,6 +222,20 @@ class QuitarConDepositoTest {
         assertEquals(listOf("Ana López" to "REFUND"), quitadas)
     }
 
+    /** Al acabar de revisar, la ventana se encoge y «Quitar» sube a donde estaba «Reintentar»: el segundo toque era para repetir la consulta. */
+    @Test fun `P1 dos toques en Reintentar no quitan a nadie`() {
+        coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
+        abrir(clase(devoluciones(1, "300"))) // lo que se pagó es de otra
+        abrirQuitar()
+        lee("Ana López", null)
+        tocar("Reintentar")
+        sale(LA_DE_HOY)
+        enVentana("Quitar").assertIsNotEnabled().performClick()
+        assertTrue(quitadas.isEmpty())
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+    }
+
     @Test fun `sin internet la ventana dice por que no se puede revisar`() {
         coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
         abrir(clase(devoluciones(1, "300")))

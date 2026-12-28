@@ -1,7 +1,6 @@
 package com.avoqado.pos.designsystem.components
 
 import android.os.SystemClock
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +35,8 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     private var descarta by mutableStateOf(false)
     private var hayDedos = false
 
-    /** Para `enLaVentana` de [AvoqadoDialog]: a todo lo que da, porque en WINDOWS lo de afuera de la tarjeta no contaba. */
-    val modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+    /** Para `enLaVentana` de [AvoqadoDialog]. En WINDOWS sólo oye la tarjeta: con `fillMaxSize` antes, también lo de afuera (y ya no se cierra ahí). */
+    val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) oye(awaitPointerEvent(PointerEventPass.Initial).changes) }
     }
 
@@ -49,7 +48,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
         if (descarta) cambios.forEach { it.consume() }
         hayDedos = cambios.any { it.pressed }
         if (descarta && !hayDedos) {
-            hasta = ahora + CALMA_MS
+            if (hasta != Long.MAX_VALUE) hasta = ahora + CALMA_MS // si no ha empezado (falta que se levante el dedo de antes), éste no la empieza
             descarta = false
         }
     }
