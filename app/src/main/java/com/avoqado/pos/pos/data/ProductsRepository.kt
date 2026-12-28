@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data
 import com.avoqado.pos.core.data.network.EnvioConLlave
 import kotlin.coroutines.cancellation.CancellationException
 import android.util.Log
+import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
+import com.avoqado.pos.cashdrawer.data.instanteMonotonicoAhora
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
@@ -10,6 +12,7 @@ import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.customers.domain.sinAcentos
+import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
 import com.avoqado.pos.pos.data.model.CreateProductResponse
@@ -48,6 +51,19 @@ class ProductsRepository @Inject constructor(
 
     private val _categories = MutableStateFlow<List<ProductCategory>>(emptyList())
     val categories: StateFlow<List<ProductCategory>> = _categories.asStateFlow()
+
+    private val _automaticos = MutableStateFlow<AutomaticosGuardados?>(null)
+
+    /** hz:3d4be3d8:D3: los descuentos que la caja pone sola en ESTA sucursal, con la hora del SERVIDOR. null = todavía no se saben. */
+    val automaticos: StateFlow<AutomaticosGuardados?> = _automaticos.asStateFlow()
+
+    /** De qué sucursal son: entrar por correo en otra no pasa por [clearCache] (D16) y la firma de otro negocio no sale de esta caja. */
+    @Volatile
+    private var sucursalDeLosAutomaticos: String? = null
+
+    /** Seams de prueba: el reloj monótono con su arranque, y la hora de pared. */
+    internal var instante: () -> InstanteMonotonico = ::instanteMonotonicoAhora
+    internal var horaDePared: () -> Long = System::currentTimeMillis
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -144,6 +160,8 @@ class ProductsRepository @Inject constructor(
     suspend fun hidratarDelDisco(venue: String) = hydrateFromCache(venue)
 
     private suspend fun hydrateFromCache(venue: String) {
+        // Antes que los productos: ninguno se puede agregar sin que la caja ya sepa su descuento.
+        hidratarAutomaticos(venue)
         if (_products.value.isNotEmpty()) return
         val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_PRODUCTS, venue) ?: return
         runCatching {
@@ -157,6 +175,31 @@ class ProductsRepository @Inject constructor(
                 Log.d("📦", "🗂️ Catálogo hidratado del cache: ${products.size} productos (hace ${cached.ageMinutes} min)")
             }
         }.onFailure { Log.e("📦", "❌ Cache de productos corrupto: ${it.message}") }
+    }
+
+    private suspend fun hidratarAutomaticos(venue: String) {
+        if (sucursalDeLosAutomaticos != venue && sigueSiendo(venue)) _automaticos.value = null
+        if (_automaticos.value != null) return
+        val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS, venue) ?: return
+        runCatching {
+            val guardados = json.decodeFromString<AutomaticosGuardados>(cached.json)
+            if (sigueSiendo(venue)) {
+                sucursalDeLosAutomaticos = venue
+                _automaticos.compareAndSet(null, guardados) // lo que bajó mientras se leía el disco es más nuevo
+            }
+        }.onFailure { Log.e("📦", "❌ Descuentos automáticos guardados ilegibles: ${it.message}") }
+    }
+
+    /**
+     * Las reglas de [result] con sus relojes. `null` = no vinieron (un SERVIDOR anterior) y se queda lo que había; una lista vacía sí se
+     * publica y se guarda: borra las de antes. La pareja de `catalogAt` es el instante en que SALIÓ la petición ([salio]): con el de
+     * llegada, una respuesta lenta atrasaría la hora.
+     */
+    private fun automaticosDe(result: ProductsResponse, salio: Long): AutomaticosGuardados? {
+        val reglas = result.automaticos ?: return null
+        val catalogAt = result.catalogAt ?: return null
+        val ahora = instante()
+        return AutomaticosGuardados(reglas, catalogAt, ahora.arranque, ahora.ms - (horaDePared() - salio), salio)
     }
 
     /**
@@ -218,6 +261,7 @@ class ProductsRepository @Inject constructor(
             }
             if (response.isSuccessful) {
                 val result = json.decodeFromString<ProductsResponse>(body)
+                val bajaron = automaticosDe(result, response.sentRequestAtMillis)
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
                 val cats = activeProducts
@@ -230,6 +274,10 @@ class ProductsRepository @Inject constructor(
                 if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
                     Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
                     return
+                }
+                if (bajaron != null) {
+                    sucursalDeLosAutomaticos = venue
+                    _automaticos.value = bajaron
                 }
                 _products.value = activeProducts
                 _categories.value = cats
@@ -244,6 +292,13 @@ class ProductsRepository @Inject constructor(
                         activeProducts,
                     ),
                 )
+                if (bajaron != null) {
+                    payloadCache.save(
+                        com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS,
+                        venue,
+                        json.encodeToString(AutomaticosGuardados.serializer(), bajaron),
+                    )
+                }
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {
@@ -407,6 +462,7 @@ class ProductsRepository @Inject constructor(
     fun clearCache() {
         _products.value = emptyList()
         _categories.value = emptyList()
+        _automaticos.value = null
         // Una petición del negocio anterior ya no apaga el indicador (ver `sigueSiendo`): se reinicia aquí.
         synchronized(candadoDeCarga) {
             cargasEnCurso.clear()

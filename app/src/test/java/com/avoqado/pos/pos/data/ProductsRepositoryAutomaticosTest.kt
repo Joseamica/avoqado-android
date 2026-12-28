@@ -1,0 +1,286 @@
+package com.avoqado.pos.pos.data
+
+import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
+import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
+import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
+import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import java.io.IOException
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * hz:3d4be3d8:D3: los descuentos que la caja pone sola bajan en la respuesta del catálogo y se guardan aparte, por sucursal, con la hora
+ * del SERVIDOR. Sin internet y tras reiniciar siguen ahí; los de otra sucursal nunca se usan aquí.
+ */
+class ProductsRepositoryAutomaticosTest {
+
+    private val servidor = MockWebServer()
+    private var sucursal = "venue-a"
+    private var sesion = 0L
+    private var sinRed = false
+
+    /** Lo que pasa en el aparato mientras la petición va en camino. */
+    private var enCamino: () -> Unit = {}
+    private var respuesta: Response? = null
+
+    private val almacen = mockk<SecureStorage> {
+        every { venueId } answers { sucursal }
+        every { accessToken } returns "token"
+        every { generacion } answers { sesion }
+        every { siSigueLaGeneracion(any(), any()) } answers { (firstArg<Long>() == sesion).also { if (it) secondArg<() -> Unit>()() } }
+    }
+
+    /** El disco del aparato: sobrevive a [reiniciar]. */
+    private val disco = mutableMapOf<String, CachedPayloadEntity>()
+    private val dao = mockk<CachedPayloadDao> {
+        coEvery { this@mockk.get(any()) } answers { disco[firstArg<String>()] }
+        coEvery { upsert(any()) } answers { firstArg<CachedPayloadEntity>().let { disco[it.cacheKey] = it } }
+    }
+    private val enDisco get() = disco["${PayloadCache.TYPE_AUTOMATICOS}:venue-a"]?.json
+
+    private val cliente = OkHttpClient.Builder().addInterceptor { cadena ->
+        if (sinRed) throw IOException("sin red")
+        val pedida = cadena.request()
+        cadena.proceed(pedida.newBuilder().url(servidor.url(pedida.url.encodedPath)).build()).also {
+            respuesta = it
+            enCamino()
+        }
+    }.build()
+
+    private fun reiniciar() = ProductsRepository(almacen, cliente, PayloadCache(dao))
+
+    @Before
+    fun prender() = servidor.start()
+
+    @After
+    fun apagar() = servidor.shutdown()
+
+    private val hora = "2026-12-28T18:00:00.000Z"
+    private val panes = """{"id":"r1","name":"Hora feliz","value":20,"priority":3,"scope":"ITEM","productIds":["pa"],"categoryIds":[],
+        "validFrom":"2026-12-01T06:00:00.000Z","validUntil":null,"daysOfWeek":[1,2],"timeFrom":"17:00","timeUntil":"19:00","firma":"f1"}"""
+    private val cafes = """{"id":"r2","name":"Martes de café","value":12.5,"scope":"CATEGORY","categoryIds":["cat-a"],"firma":"f2"}"""
+
+    /** [automaticos] null = un SERVIDOR anterior, que no manda el campo. */
+    private fun contesta(automaticos: String?, catalogAt: String = hora) {
+        val campo = automaticos?.let { ""","automaticos":$it""" }.orEmpty()
+        servidor.enqueue(MockResponse().setBody("""{"catalogAt":"$catalogAt","data":[{"id":"pa","name":"Pan","price":10,"trackInventory":true,"availableQuantity":5}]$campo}"""))
+    }
+
+    private fun ProductsRepository.reglas() = automaticos.value?.reglas.orEmpty().map { it.id }
+
+    /** Una caja que ya bajó las dos reglas. */
+    private suspend fun conDosReglas(): ProductsRepository {
+        contesta("[$panes,$cafes]")
+        return reiniciar().also { it.fetchProducts() }
+    }
+
+    @Test
+    fun `las reglas bajan con el catalogo y quedan guardadas aparte de los productos`() = runBlocking {
+        val repo = conDosReglas()
+
+        val bajaron = repo.automaticos.value!!
+        assertEquals(hora, bajaron.catalogAt)
+        assertEquals(
+            listOf(
+                ReglaAutomatica(
+                    id = "r1", name = "Hora feliz", value = 20.0, priority = 3, scope = "ITEM", productIds = listOf("pa"),
+                    validFrom = "2026-12-01T06:00:00.000Z", daysOfWeek = listOf(1, 2), timeFrom = "17:00", timeUntil = "19:00", firma = "f1",
+                ),
+                ReglaAutomatica(id = "r2", name = "Martes de café", value = 12.5, scope = "CATEGORY", categoryIds = listOf("cat-a"), firma = "f2"),
+            ),
+            bajaron.reglas,
+        )
+        assertNotNull(enDisco)
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+    }
+
+    @Test
+    fun `sin internet y con la app recien abierta siguen las mismas reglas y la misma hora`() = runBlocking {
+        val antes = conDosReglas().automaticos.value
+
+        sinRed = true
+        val reiniciada = reiniciar()
+        reiniciada.fetchProducts()
+
+        assertNotNull(antes)
+        assertEquals(antes, reiniciada.automaticos.value)
+    }
+
+    @Test
+    fun `se leen del disco aunque los productos ya esten en pantalla`() = runBlocking {
+        conDosReglas()
+        val guardadas = disco.remove("${PayloadCache.TYPE_AUTOMATICOS}:venue-a")!!
+        sinRed = true
+        val repo = reiniciar()
+        repo.fetchProducts()
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertNull(repo.automaticos.value)
+
+        disco[guardadas.cacheKey] = guardadas
+        repo.fetchProducts()
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+    }
+
+    @Test
+    fun `un SERVIDOR anterior que no manda el campo no las toca`() = runBlocking {
+        val repo = conDosReglas()
+        val antes = repo.automaticos.value to enDisco
+
+        contesta(automaticos = null, catalogAt = "2026-12-28T18:05:00.000Z")
+        repo.fetchProducts()
+
+        assertEquals("2026-12-28T18:05:00.000Z", repo.products.value.single().catalogAt)
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(antes, repo.automaticos.value to enDisco)
+    }
+
+    @Test
+    fun `una lista vacia las borra, tambien del disco`() = runBlocking {
+        val repo = conDosReglas()
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+
+        contesta("[]")
+        repo.fetchProducts()
+        assertEquals(emptyList<String>(), repo.reglas())
+
+        sinRed = true
+        val reiniciada = reiniciar()
+        reiniciada.fetchProducts()
+        assertEquals(emptyList<String>(), reiniciada.reglas())
+    }
+
+    @Test
+    fun `un 500 o quedarse sin internet no las toca`() = runBlocking {
+        val repo = conDosReglas()
+        val antes = repo.automaticos.value to enDisco
+
+        servidor.enqueue(MockResponse().setResponseCode(500))
+        repo.fetchProducts()
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(antes, repo.automaticos.value to enDisco)
+
+        sinRed = true
+        repo.fetchProducts()
+        assertEquals(antes, repo.automaticos.value to enDisco)
+    }
+
+    @Test
+    fun `si cambia la sucursal o la persona mientras bajan, no se publican ni se guardan`() = runBlocking {
+        enCamino = { sucursal = "venue-b" }
+        assertNull(conDosReglas().automaticos.value)
+        assertEquals(emptyMap<String, CachedPayloadEntity>(), disco)
+
+        sucursal = "venue-a"
+        enCamino = { sesion++ }
+        assertNull(conDosReglas().automaticos.value)
+        assertEquals(emptyMap<String, CachedPayloadEntity>(), disco)
+
+        // Control: sin cambios, las mismas respuestas sí se publican.
+        enCamino = {}
+        assertEquals(listOf("r1", "r2"), conDosReglas().reglas())
+    }
+
+    @Test
+    fun `al cambiar de sucursal se vacian y al volver son las suyas`() = runBlocking {
+        val repo = conDosReglas()
+
+        sucursal = "venue-b"
+        repo.clearCache()
+        assertNull(repo.automaticos.value)
+        repo.hidratarDelDisco("venue-b")
+        assertNull(repo.automaticos.value)
+
+        sucursal = "venue-a"
+        repo.clearCache()
+        repo.hidratarDelDisco("venue-a")
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+    }
+
+    /** Cerrar sesión y entrar por correo en otra sucursal no pasa por `clearCache()`: las reglas de la anterior tampoco se quedan. */
+    @Test
+    fun `entrar en otra sucursal sin limpiar tampoco deja las de la anterior`() = runBlocking {
+        val repo = conDosReglas()
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+
+        sucursal = "venue-b"
+        sesion++
+        sinRed = true
+        repo.fetchProducts()
+        assertNull(repo.automaticos.value)
+
+        sinRed = false
+        contesta(automaticos = null)
+        repo.fetchProducts()
+        assertNull(repo.automaticos.value)
+    }
+
+    @Test
+    fun `una venta sin internet que reescribe los productos no las pierde`() = runBlocking {
+        val repo = conDosReglas()
+
+        sinRed = true
+        repo.applyLocalSale(listOf("pa" to 2))
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+
+        val reiniciada = reiniciar()
+        reiniciada.fetchProducts()
+        assertEquals(3, reiniciada.products.value.single().availableQuantity)
+        assertEquals(listOf("r1", "r2"), reiniciada.reglas())
+    }
+
+    @Test
+    fun `una regla ilegible se salta y las demas y el catalogo entran`() = runBlocking {
+        val otroTipo = """{"id":"r3","name":"x","value":"mucho","scope":"ITEM","firma":"f3"}"""
+        val sinFirma = """{"id":"r4","name":"x","value":10,"scope":"ITEM"}"""
+        contesta("""[$otroTipo,$panes,null,7,$sinFirma,$cafes]""")
+        val repo = reiniciar()
+        repo.fetchProducts()
+
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertNull(repo.error.value)
+
+        // Algo que ni siquiera es una lista cuenta como que no vino.
+        contesta("""{"r1":true}""")
+        repo.fetchProducts()
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertNull(repo.error.value)
+    }
+
+    /**
+     * El SERVIDOR toma `catalogAt` al recibir la petición. Si la respuesta tarda 5 s, la pareja es con el instante en que SALIÓ: con el de
+     * llegada, la caja iría 5 s atrasada. Lo que tardó se prueba con el `sentRequestAtMillis` que pone OkHttp y los relojes inyectados.
+     */
+    @Test
+    fun `una respuesta que tarda 5 segundos no atrasa la hora`() = runBlocking {
+        val repo = reiniciar()
+        val llegada = 900_000L
+        repo.instante = { InstanteMonotonico("arranque-1", llegada) }
+        repo.horaDePared = { respuesta!!.sentRequestAtMillis + 5_000 }
+
+        contesta("[$panes]")
+        repo.fetchProducts()
+
+        val g = repo.automaticos.value!!
+        assertEquals("arranque-1", g.arranque)
+        assertEquals(llegada - 5_000, g.transcurridoAlBajar)
+        assertEquals(respuesta!!.sentRequestAtMillis, g.relojDelAparatoAlBajar)
+        // Al llegar, en el SERVIDOR ya pasaron esos 5 s.
+        assertEquals(Instant.parse("2026-12-28T18:00:05Z"), Instant.parse(g.catalogAt).plusMillis(llegada - g.transcurridoAlBajar))
+    }
+}

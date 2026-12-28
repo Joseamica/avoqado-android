@@ -70,6 +70,9 @@ class PayloadCache @Inject constructor(
 
         // Tipos conocidos (Corte A)
         const val TYPE_PRODUCTS = "products"
+
+        /** hz:3d4be3d8:D3: los descuentos que la caja pone sola; aparte de los productos, que se reescriben con cada venta sin red. */
+        const val TYPE_AUTOMATICOS = "automaticos_de_caja"
         const val TYPE_TABLES = "tables"
         const val TYPE_MENUS = "menus"
         const val TYPE_PRINT_CONFIG = "print_config"
