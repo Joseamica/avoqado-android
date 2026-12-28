@@ -30,6 +30,9 @@ object ServerErrorText {
      */
     const val CUENTA_YA_PAGADA = "Esta cuenta ya está pagada. Este cobro no se registró: revisa la cuenta y no la cobres otra vez."
 
+    /** hz:4c6cc82a:D14: igual que arriba, el inglés se queda en el servidor: hay código que lo compara ([RespuestaProhibida]). */
+    const val SIN_ACCESO_A_LA_SUCURSAL = "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta."
+
     /**
      * Versión para una excepción, que es lo que llega a la mayoría de los `catch`.
      *
@@ -243,6 +246,8 @@ object ServerErrorText {
 
         // D59: cobrar una cuenta que otro aparato (o la cola sin red) ya pagó.
         if (text.equals("Order is already paid", ignoreCase = true)) return CUENTA_YA_PAGADA
+
+        if (text == "No access to this venue") return SIN_ACCESO_A_LA_SUCURSAL
 
         // Otros errores que el server manda en inglés y no significan nada para quien
         // está en el piso.

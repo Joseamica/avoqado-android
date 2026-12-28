@@ -300,6 +300,35 @@ class ForbiddenInterceptorTest {
         assertEquals(ErrorNotifier.TITULO_SIN_PERMISO, errorNotifier.forbiddenError.value?.titulo)
     }
 
+    // hz:4c6cc82a:D14: el SERVIDOR lo dice en inglés y no se traduce allá; a la persona se le dice en español qué pasa y qué hacer.
+    @Test
+    fun `403 de quien ya no tiene acceso a la sucursal lo dice en espanol y con su titulo`() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"No access to this venue"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals("Sin acceso", errorNotifier.forbiddenError.value?.titulo)
+        assertEquals(
+            "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta.",
+            errorNotifier.forbiddenError.value?.mensaje,
+        )
+    }
+
+    @Test
+    fun `los demas rechazos de acceso conservan su texto y su titulo`() {
+        val texto = "No tienes acceso a este establecimiento"
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"$texto"}"""))
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(ErrorNotifier.TITULO_SIN_PERMISO, errorNotifier.forbiddenError.value?.titulo)
+        assertEquals(texto, errorNotifier.forbiddenError.value?.mensaje)
+    }
+
     // MARK: - PIN de autorización de gerente
     //
     // El 403 `overridable` es el ÚNICO que abre el teclado. El de plan y el del
