@@ -4924,6 +4924,19 @@ class PaymentFlowViewModel @Inject constructor(
                 if (volvio && eligiendo && _terminalAvailability.value != TerminalAvailability.CHECKING) probeTerminalAvailability()
             }
         }
+        // hz:9934d7f6:D2: la terminal que se prende (o que vuelve tras publicar el SERVIDOR) con «No hay terminales conectadas» a la
+        // vista se ofrece sola. Se pregunta callado cada 5 s y a los 5 min se deja: ahí queda «Reintentar», que lo vuelve a empezar.
+        viewModelScope.launch {
+            combine(_state, _terminalAvailability) { fase, disponibilidad ->
+                disponibilidad == TerminalAvailability.NONE && (fase is PaymentFlowState.SelectingPaymentMethod ||
+                    fase is PaymentFlowState.SelectingTerminal && fase.sinLista != null)
+            }.distinctUntilChanged().collectLatest { sinTerminalALaVista ->
+                if (sinTerminalALaVista) repeat(60) {
+                    delay(5_000)
+                    ofrecerLaTerminalQueVolvio()
+                }
+            }
+        }
         // El «Sin conexión» de un intento fallido deja de ser cierto al volver la red. Un rechazo del servidor se queda.
         viewModelScope.launch {
             combine(conexionDelSaldo, servidorDelSaldo) { conectado, servidor -> conectado && servidor }.collect { enLinea ->
@@ -6327,6 +6340,15 @@ class PaymentFlowViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Sin pasar por CHECKING (la fila no parpadea) y sin contar como consulta: nunca le quita el turno a una que pidió el cajero. */
+    private suspend fun ofrecerLaTerminalQueVolvio() {
+        val consulta = consultaDeTerminales
+        val terminales = (terminalPaymentService.fetchOnlineTerminals(background = true) as? TerminalListResult.Success)?.terminals
+        if (terminales.isNullOrEmpty() || consulta != consultaDeTerminales) return
+        publicarTerminales(terminales)
+        (_state.value as? PaymentFlowState.SelectingTerminal)?.let { _state.value = it.copy(sinLista = null) }
     }
 
     private fun publicarTerminales(terminales: List<OnlineTerminal>) {
