@@ -109,6 +109,8 @@ class CajonSinVenta @Inject constructor(
     suspend fun abrir(impresora: SavedPrinter): AvisoDelCajon? {
         if (!_abriendo.compareAndSet(expect = false, update = true)) return AvisoDelCajon(EN_CAMINO, error = false)
         val localId = UUID.randomUUID().toString()
+        // La del toque, no la del PIN: el gerente puede tardar dos minutos en llegar (Codex r4 #1).
+        val ocurrioAt = System.currentTimeMillis()
         val llave = "cajon:$localId"
         var mandada = false
         try {
@@ -119,7 +121,7 @@ class CajonSinVenta @Inject constructor(
             }
             val venueId = almacen.venueId ?: return null
             val staffId = almacen.userId ?: return null
-            val fila = AperturaSinVentaEntity(localId, venueId, staffId, System.currentTimeMillis())
+            val fila = AperturaSinVentaEntity(localId, venueId, staffId, ocurrioAt)
             // Desde aquí lo suelta la orden, no la pantalla: salir de la mesa con la impresora lenta no deja mandar otra (Codex r1 #2).
             mandada = true
             return alcance.async { try { mandar(impresora, fila) } finally { _abriendo.value = false } }.await()
