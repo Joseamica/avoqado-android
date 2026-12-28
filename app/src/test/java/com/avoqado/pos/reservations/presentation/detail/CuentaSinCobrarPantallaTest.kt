@@ -3,6 +3,7 @@ package com.avoqado.pos.reservations.presentation.detail
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -127,6 +128,22 @@ class CuentaSinCobrarPantallaTest {
         rule.waitForIdle()
         rule.onNodeWithText("VENTANA o1 20050").assertExists()
         coVerify(exactly = 2) { vm.sePuedeCobrar(cuenta) }
+    }
+
+    /** Codex ventanas r2 #5: se encimaban, y al salir del cobro la pregunta estaba lista debajo del dedo: cancelaba la cuenta sin cobrar. */
+    @Test
+    fun `P1 mientras se consulta la cuenta no se abre Deshacer llegada, ni al reves`() {
+        val deshacer = "↩︎ Deshacer llegada"
+        val lectura = CompletableDeferred<Boolean>()
+        coEvery { vm.sePuedeCobrar(cuenta) } coAnswers { lectura.await() }
+        pintar()
+        rule.onNodeWithText("Cobrar $200.50").performScrollTo().performClick()
+        rule.onNodeWithText(deshacer).assertIsNotEnabled().performClick()
+        rule.onNodeWithText("¿Deshacer la llegada de Ana López?").assertDoesNotExist()
+        lectura.complete(true)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA o1 20050").assertExists().performClick()
+        rule.onNodeWithText(deshacer).assertIsEnabled()
     }
 
     @Test

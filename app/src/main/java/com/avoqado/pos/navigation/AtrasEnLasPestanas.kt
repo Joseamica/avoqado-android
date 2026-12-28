@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
@@ -18,6 +19,14 @@ private val SOLO_CONSULTA = setOf("waitlist", "my-class-now", "activate-reservat
  * (hz:dcc82294:D6). Al volver a «Mesas», la mesa que ya no está abierta se cierra sola.
  */
 internal fun NavController.cerrarLaMesa() { popBackStack("table-order", inclusive = true) }
+
+/**
+ * Abrir o cerrar, sólo si [desde] sigue siendo la pantalla de encima: mientras una sale o se cierra, sus botones siguen tomando toques. En la CPAD,
+ * picando «Cancelar» en la ficha de una cita se encimaban cuatro hojas y a veces la caja quedaba en blanco (hz:0e9fdf20:D4).
+ */
+internal fun NavController.abreDesde(desde: NavBackStackEntry, ruta: String) { if (estaEncima(desde)) navigate(ruta) }
+internal fun NavController.cierraDesde(desde: NavBackStackEntry) { if (estaEncima(desde)) popBackStack() }
+internal fun NavController.estaEncima(pantalla: NavBackStackEntry) = currentBackStackEntry?.id == pantalla.id
 
 /**
  * Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. Con [aSuRaiz] se quita la pantalla de consulta que
