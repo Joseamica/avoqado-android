@@ -4788,7 +4788,7 @@ class PaymentFlowViewModelTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns respuesta
         sesionDeMesa.start(mesa)
-        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
