@@ -5,9 +5,6 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -87,8 +84,6 @@ class PaqueteAlInscribirTest {
     private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
-    private var guardadas = 0
-    private var leeLaClase: suspend () -> Unit = {}
     private val reservas = mockk<ReservationRepository>()
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
@@ -124,8 +119,7 @@ class PaqueteAlInscribirTest {
     private fun modelo() = ClassSessionDetailViewModel(
             repository = mockk<ClassSessionRepository>().also {
                 every { it.changes } returns MutableSharedFlow()
-                coEvery { it.fetchOne("s1", any()) } coAnswers { lecturas++; leeLaClase(); Result.success(clase) }
-                coEvery { it.update("s1", any()) } coAnswers { guardadas++; Result.success(clase) }
+                coEvery { it.fetchOne("s1", any()) } answers { lecturas++; Result.success(clase) }
                 coEvery { it.addAttendee("s1", capture(pedidas)) } coAnswers { contesta() }
             },
             customersRepository = mockk<CustomersRepository>().also {
@@ -760,66 +754,4 @@ class PaqueteAlInscribirTest {
     }
 
     private fun SemanticsNodeInteraction.alTocar(): () -> Boolean = fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-
-    /** Lo que trae la hoja, sin la hoja: ahí adentro no llega aquí un toque de verdad. */
-    private fun abrirContenido() {
-        contesta = { awaitCancellation() }
-        clase = clase.copy(acceptsPackages = true)
-        val vm = modelo()
-        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
-        compose.setContent { AvoqadoTheme { AddAttendeeSheet(vm, buscador, puedeCobrar = true, hayDedo = remember { mutableStateOf(false) }, onDone = {}) } }
-        compose.waitForIdle()
-    }
-    private fun toca(texto: String) = compose.onNodeWithText(texto).performClick().also { compose.waitForIdle() }
-    private fun pasan(ms: Long) = compose.mainClock.advanceTimeBy(ms).also { compose.waitForIdle() }
-
-    /** Los que ya venían de «Agregar asistente», caigan donde caigan: el interruptor, «+», el margen o la primera clienta. */
-    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 picar de mas Agregar asistente no cambia nada ni inscribe`() {
-        abrirContenido()
-        val mas = compose.onNodeWithContentDescription("Solo inscribir").fetchSemanticsNode().boundsInRoot.center
-        val paquete = compose.onNodeWithText("Usar su paquete").fetchSemanticsNode().boundsInRoot
-        val margen = Offset(paquete.center.x, paquete.bottom + 4f)
-        listOf(paquete.center, margen, margen, margen, paquete.center, mas, margen, mas).forEach { donde ->
-            compose.onRoot().performTouchInput { click(donde) }
-            pasan(300)
-        }
-        toca("+")
-        compose.onNodeWithText("Usar su paquete").assertIsOn()
-        compose.onNodeWithText("1").assertExists()
-        assertTrue(pedidas.isEmpty())
-        // Medio segundo sin tocar y todo sirve.
-        pasan(600)
-        toca("Usar su paquete")
-        toca("+")
-        compose.onNodeWithContentDescription("Solo inscribir").performClick()
-        compose.waitForIdle()
-        assertEquals(null to 2, pedidas.single().usePackage to pedidas.single().partySize)
-    }
-
-    /** Codex r6 #1: si el toque que apagaba el paquete se descartó, el siguiente no puede inscribir con él prendido. */
-    @Test @Config(qualifiers = "w411dp-h891dp") fun `P1 un toque perdido en el paquete no deja inscribir con el prendido`() {
-        abrirContenido()
-        pasan(300)
-        toca("Usar su paquete")
-        pasan(300)
-        compose.onNodeWithContentDescription("Solo inscribir").performClick()
-        compose.waitForIdle()
-        assertTrue(pedidas.isEmpty())
-    }
-
-    @Test fun `P1 los toques de Editar no guardan, y despues Guardar si`() {
-        contesta = { awaitCancellation() }
-        val llega = CompletableDeferred<Unit>()
-        leeLaClase = { llega.await() }
-        val vm = modelo()
-        compose.setContent { AvoqadoTheme { ClassSessionEditScreen({}, vm) } }
-        pasan(2_000)
-        llega.complete(Unit) // «Guardar» se activa al llegar la clase, con el dedo todavía picando
-        compose.waitForIdle()
-        repeat(5) { toca("Guardar"); pasan(300) }
-        assertEquals(0, guardadas)
-        pasan(600)
-        toca("Guardar")
-        assertEquals(1, guardadas)
-    }
 }

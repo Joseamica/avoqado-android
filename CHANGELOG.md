@@ -8,7 +8,7 @@
   tableta se cerraba sin leerse. Ahora no hace caso a ningún toque hasta que pasa un segundo quieta, y ya no se cierra tocando afuera. Tampoco
   quita a otra persona: «Inscribir y cobrar» queda encima del bote de basura de la lista, y «¿Quitar a…?» se confirmaba sola. Ni marca
   que otra persona sí llegó: «Sí, llegó» también espera un segundo. Ni
-  cancela la clase, ni apaga «Usar su paquete», ni pide otro lugar, ni guarda una edición sin cambios; y sólo hay una pregunta abierta a la vez. iOS: ficha en
+  cancela la clase; y sólo hay una pregunta abierta a la vez. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **«Cancelar reserva» dice por qué ya no se puede (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Si el cliente ya llegó, o alguien ya la canceló, el botón
   salía apagado sin explicación. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

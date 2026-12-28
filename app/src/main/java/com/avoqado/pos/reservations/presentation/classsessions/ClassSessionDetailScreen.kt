@@ -265,7 +265,6 @@ fun ClassSessionDetailScreen(
                 viewModel = viewModel,
                 buscador = buscador,
                 puedeCobrar = puedeCobrar,
-                hayDedo = hayDedo,
                 onDone = { showAdd = false },
             )
         }
@@ -384,9 +383,6 @@ private fun QuitarDeLaClase(
 }
 
 private const val CANCELADA = "Sesión cancelada"
-
-/** Una hoja o una pantalla que se abre a propósito: lo mismo que ya esperaba su lista, y alcanza para una ráfaga porque cada toque lo renueva. */
-private const val AL_ABRIR_MS = 500L
 
 /** [monto] null: no se pudo leer. */
 private fun DevolucionesDeLaClase.deCuales(monto: String?): String {
@@ -639,11 +635,10 @@ private fun ConQueEntro(persona: ClassSessionAttendee) {
 }
 
 @Composable
-internal fun AddAttendeeSheet(
+private fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
     buscador: CustomersViewModel,
     puedeCobrar: Boolean,
-    hayDedo: State<Boolean>,
     onDone: () -> Unit,
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
@@ -669,10 +664,7 @@ internal fun AddAttendeeSheet(
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
     // a su ventana, asi que el ajuste va en el contenido. Se desliza: con el teclado abierto en una tablet acostada, el buscador quedaba atrás.
-    // Sale debajo del dedo que tocó «Agregar asistente»: esos toques apagaban «Usar su paquete», pedían otro lugar o elegían a la primera
-    // (hz:0e9fdf20:D22). La hoja entera, con una sola espera: con una por control, un toque se perdía y el siguiente ya inscribía.
-    val calma = rememberCalmaDeLaVentana(Unit, hayDedo, AL_ABRIR_MS)
-    Column(calma.modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
         Text(
             "Agregar asistente",
             style = MaterialTheme.typography.titleLarge,
@@ -794,10 +786,7 @@ fun ClassSessionEditScreen(
         message?.onSuccess { success = it }
     }
 
-    // «Guardar» sale donde estaba «Editar» y sirve en cuanto llega la clase: el segundo toque guardaba y cerraba la edición (hz:0e9fdf20:D22).
-    val calma = rememberCalmaDeLaVentana(session != null, remember { mutableStateOf(false) }, AL_ABRIR_MS)
     Scaffold(
-        modifier = calma.modifier,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(

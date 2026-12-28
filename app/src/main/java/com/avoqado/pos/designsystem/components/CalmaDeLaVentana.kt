@@ -28,14 +28,14 @@ private const val CALMA_MS = 1_000L
  *
  * Decide la hora del propio toque ([hasta]), nunca lo que ya se alcanzó a pintar: entre un toque y su cuadro cabía otro. [quieta] sólo pinta de gris.
  */
-internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val calmaMs: Long) {
+internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     var quieta by mutableStateOf(false)
         private set
     private var hasta by mutableLongStateOf(Long.MAX_VALUE)
     private var descarta by mutableStateOf(false)
     private var hayDedos = false
 
-    /** Para `enLaVentana` de [AvoqadoDialog], o para el contenido de una hoja o una pantalla. */
+    /** Para `enLaVentana` de [AvoqadoDialog]. */
     val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) oye(awaitPointerEvent(PointerEventPass.Initial).changes) }
     }
@@ -48,7 +48,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val c
         if (descarta) cambios.forEach { it.consume() }
         hayDedos = cambios.any { it.pressed }
         if (descarta && !hayDedos) {
-            if (hasta != Long.MAX_VALUE) hasta = ahora + calmaMs // si no ha empezado (falta que se levante el dedo de antes), éste no la empieza
+            if (hasta != Long.MAX_VALUE) hasta = ahora + CALMA_MS // si no ha empezado (falta que se levante el dedo de antes), éste no la empieza
             descarta = false
         }
     }
@@ -68,12 +68,12 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val c
         LaunchedEffect(loQueDice) {
             snapshotFlow { dedoDeAntes.value }.first { !it }
             val salio = withFrameMillis { if (enEscritorio) SystemClock.uptimeMillis() else it }
-            if (hasta == Long.MAX_VALUE) hasta = salio + calmaMs
+            if (hasta == Long.MAX_VALUE) hasta = salio + CALMA_MS
         }
         LaunchedEffect(hasta, descarta) {
             quieta = false
             if (descarta || hasta == Long.MAX_VALUE) return@LaunchedEffect
-            delay(calmaMs)
+            delay(CALMA_MS)
             quieta = true
         }
     }
@@ -81,12 +81,12 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean, private val c
 
 /**
  * [loQueDice]: si cambia sin cerrarse la ventana, la espera empieza otra vez. [dedoDeAntes]: el que ya estaba en la pantalla al salir la ventana, que
- * a ella no le llega; lo dice [avisaSiHayDedo]. [calmaMs]: un segundo para lo que sale solo y hay que leer; menos para lo que alguien abrió.
+ * a ella no le llega; lo dice [avisaSiHayDedo].
  */
 @Composable
-internal fun rememberCalmaDeLaVentana(loQueDice: Any?, dedoDeAntes: State<Boolean>, calmaMs: Long = CALMA_MS): CalmaDeLaVentana {
+internal fun rememberCalmaDeLaVentana(loQueDice: Any?, dedoDeAntes: State<Boolean>): CalmaDeLaVentana {
     val enEscritorio = LocalEsEscritorio.current
-    return remember { CalmaDeLaVentana(enEscritorio, calmaMs) }.also { it.Vigila(loQueDice, dedoDeAntes) }
+    return remember { CalmaDeLaVentana(enEscritorio) }.also { it.Vigila(loQueDice, dedoDeAntes) }
 }
 
 /** Para la pantalla de abajo: sólo mira, no se queda con ningún toque. */
