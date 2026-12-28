@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.pos.presentation.checkout.palabraDelAnticipo
@@ -178,17 +180,22 @@ internal fun NoSePresentoDialog(
     formatter: VenueDateTimeFormatter,
     puedeCancelar: Boolean,
     isOnline: Boolean,
+    hayDedo: State<Boolean>,
     onDismiss: () -> Unit,
     onMarcar: (DestinoDelDeposito?) -> Unit,
 ) {
     var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
     val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
+    val calma = rememberCalmaDeLaVentana(r.depositDecision to r.startsAt, hayDedo)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,
         onDismiss = onDismiss,
+        enLaVentana = calma.modifier,
         actionButton = {
-            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = isOnline && !dinero.falta, fullWidth = true)
+            PrimaryButton(
+                text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = calma.quieta && isOnline && !dinero.falta, fullWidth = true,
+            )
         },
     ) {
         // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.

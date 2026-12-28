@@ -2,20 +2,28 @@ package com.avoqado.pos.reservations.presentation.detail
 
 import android.app.Application
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -104,7 +112,7 @@ class PreguntaDelAnticipoPanelTest {
     private val SI_LE_COBRARON_TODO = "Si ya le cobraron todo, pide a un gerente que conteste."
     /** La ventana sale un segundo en gris. */
     private fun enLaVentana(texto: String): SemanticsNodeInteraction {
-        rule.mainClock.advanceTimeBy(1_100)
+        rule.ventanaQuieta()
         return deLaVentana(texto)
     }
     private fun deLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
@@ -267,7 +275,7 @@ class PreguntaDelAnticipoPanelTest {
         val contestadas = mutableListOf<RespuestaDelAnticipo>()
         rule.setContent {
             AvoqadoTheme {
-                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, formatter = VenueDateTimeFormatter(reloj), ahora = { ahora.toEpochMilli() }) { contestadas += it }
+                PreguntaDelAnticipoPanel(estado.collectAsState().value, isOnline = true, ocupada = false, formatter = VenueDateTimeFormatter(reloj), hayDedo = mutableStateOf(false), ahora = { ahora.toEpochMilli() }) { contestadas += it }
             }
         }
         rule.mainClock.advanceTimeBy(1_100)
@@ -456,6 +464,16 @@ class PreguntaDelAnticipoPanelTest {
         verify(exactly = 1) { vm.contestarAnticipo(TODO) }
     }
 
+    /** Antes sólo contaban los toques que caían en el botón: los de al lado dejaban pasar el segundo y el último la confirmaba. */
+    @Test fun `P1 una rafaga junto al boton de la ventana tampoco la confirma`() {
+        pintar()
+        boton(TODO.texto).performScrollTo().performClick()
+        rule.rafagaQueAcabaEn(deLaVentana(TODO.texto))
+        verify(exactly = 0) { vm.contestarAnticipo(any(), any(), any()) }
+        enLaVentana(TODO.texto).performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODO, any(), any()) }
+    }
+
     /** hz:0e9fdf20:D5: una respuesta con aviso conserva la pregunta de antes, y su banco ya retiró ese dinero. */
     @Test fun `P1 lo que ya decidio su banco no se contesta aqui, aunque siga la pregunta de antes`() {
         pintar()
@@ -509,4 +527,24 @@ class PreguntaDelAnticipoPanelTest {
         termina(TODO, contestada.copy(refundStatus = "PENDING"), "Devolución en proceso")
         termina(TODO, contestada.copy(refundStatus = "SUCCEEDED"), "Devuelto")
     }
+}
+
+/** Un segundo sin toques. Adelantar el reloj no le avisa a la pantalla del último toque: por eso espera antes y después. */
+internal fun ComposeTestRule.ventanaQuieta() {
+    waitForIdle()
+    mainClock.advanceTimeBy(1_100)
+    waitForIdle()
+}
+
+/** Pica junto a [boton], sin parar, y el último toque cae en él. En la ventana o la hoja donde esté. */
+internal fun ComposeTestRule.rafagaQueAcabaEn(boton: SemanticsNodeInteraction) {
+    val nodo = boton.fetchSemanticsNode()
+    val donde = nodo.boundsInRoot
+    val pantalla = onNode(isRoot() and hasAnyDescendant(SemanticsMatcher("el botón") { it.id == nodo.id }))
+    repeat(8) {
+        pantalla.performTouchInput { click(Offset(donde.left - 4f, donde.center.y)) }
+        mainClock.advanceTimeBy(300)
+    }
+    pantalla.performTouchInput { click(donde.center) }
+    waitForIdle()
 }

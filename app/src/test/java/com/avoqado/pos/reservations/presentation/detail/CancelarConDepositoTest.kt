@@ -143,12 +143,12 @@ class CancelarConDepositoTest {
             mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) },
     )
 
-    private fun pintarLaHoja(): ReservationDetailViewModel {
+    private fun pintarLaHoja(asentada: Boolean = true): ReservationDetailViewModel {
         coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
         val vm = modelo()
         rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet({ abierta = false }, VenueDateTimeFormatter(reloj), vm) } }
         rule.waitForIdle()
-        rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
+        if (asentada) rule.mainClock.advanceTimeBy(1_100) // al salir, un segundo en gris
         return vm
     }
 
@@ -317,6 +317,17 @@ class CancelarConDepositoTest {
     }
 
     /** Se cae la red justo después del rechazo: no se queda con la hora vieja y el botón prendido. */
+    @Test fun `P1 una rafaga junto al boton de la hoja no la confirma, y lo que ya se eligio no se pierde`() {
+        coEvery { api.releer("r1") } returns Result.success(pregunta)
+        coEvery { api.cancel("r1", capture(mandados), any()) } returns Result.success(cancelada)
+        pintarLaHoja(asentada = false)
+        boton(QUEDARSELOS).performScrollTo().performClick() // en la hoja se elige: ese toque sí cuenta
+        rule.rafagaQueAcabaEn(boton(CONFIRMAR))
+        assertTrue(mandados.isEmpty())
+        confirmar()
+        assertEquals(listOf(CancelReservationRequest(null, "KEEP", cita.startsAt)), mandados)
+    }
+
     @Test fun `P1 le dicen que cambio de hora y la relectura no llega - se cierra igual y la ficha lo dice`() {
         hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
         coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
@@ -512,6 +523,7 @@ class CancelarConDepositoTest {
         rule.onNode(enVentana(A_LAS_DIEZ)).assertExists()
         rule.onNode(enVentana(queHacemos)).assertExists()
         nadaMarcado(2)
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
 
         botonDeLaVentana(QUEDARSELOS).performClick()
@@ -519,6 +531,16 @@ class CancelarConDepositoTest {
         rule.waitForIdle()
         sinVentana()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false, cita.startsAt)) }
+    }
+
+    @Test fun `P1 una rafaga en la ventana de No se presento no la marca`() {
+        ficha(alNoVenir, todo.copy(canCancel = false))
+        boton(NO_SE_PRESENTO).performClick() // sin permiso de devolver no hay nada que elegir: un toque la confirma
+        rule.rafagaQueAcabaEn(botonDeLaVentana(NO_SE_PRESENTO))
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_SE_PRESENTO).performClick()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, any()) }
     }
 
     @Test fun `en la ventana la fecha va separada de la pregunta, como en la hoja de cancelar`() {
@@ -532,6 +554,7 @@ class CancelarConDepositoTest {
     @Test fun `P1 la reagendan con la ventana abierta - dice la hora nueva, borra lo elegido y manda esa`() {
         ficha(alNoVenir)
         boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(QUEDARSELOS).performClick()
         cambia(alNoVenir.aLasDoce())
         rule.onNode(enVentana(A_LAS_DOCE)).assertExists()
@@ -556,6 +579,7 @@ class CancelarConDepositoTest {
 
         boton(NO_VINO.texto).performScrollTo().performClick()
         rule.onNode(enVentana(A_LAS_DOCE)).assertExists()
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).assertIsNotEnabled()
         botonDeLaVentana(DEVOLVER).performClick()
         botonDeLaVentana(NO_VINO.texto).performClick()
@@ -566,7 +590,7 @@ class CancelarConDepositoTest {
         cambia(alNoVenir.copy(depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
         boton(NO_VINO.texto).performScrollTo().performClick()
         rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
-        rule.mainClock.advanceTimeBy(1_100)
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
     }
@@ -577,6 +601,7 @@ class CancelarConDepositoTest {
         rule.onNode(enVentana("Sus \$300.00 quedan sin decidir: pide a un gerente que conteste en la reserva.")).assertExists()
         rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
         rule.onAllNodes(isSelectable()).assertCountEquals(0)
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento(null, contestaElAnticipo = false, cita.startsAt)) }
     }
@@ -585,6 +610,7 @@ class CancelarConDepositoTest {
         ficha(alNoVenir, todo.copy(canCancel = false))
         rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
         boton(NO_VINO.texto).performScrollTo().performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
     }
@@ -601,11 +627,13 @@ class CancelarConDepositoTest {
     @Test fun `P1 abrir, marcar, cerrar y abrir - nada marcado`() {
         ficha(alNoVenir)
         boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
         botonDeLaVentana(DEVOLVER).performClick()
         rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick() // la ficha tiene la suya
         rule.waitForIdle()
         sinVentana()
         boton(NO_SE_PRESENTO).performClick()
+        rule.ventanaQuieta()
         nadaMarcado(2)
         botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
         verify(exactly = 0) { vm.runAction(any(), any()) }

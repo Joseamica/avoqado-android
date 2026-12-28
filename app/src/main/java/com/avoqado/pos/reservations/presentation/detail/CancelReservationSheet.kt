@@ -63,13 +63,15 @@ fun CancelReservationSheet(
     }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
-    // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían.
+    // El botón rojo sale donde estaba «Cancelar», y si se devuelve sin preguntar ya mueve dinero: no toma los toques que ya venían. Cuentan los de
+    // toda la hoja, pero ninguno se descarta (como sí en las ventanas): aquí se vino a elegir, y perder una elección no se nota.
     val toques = remember { mutableIntStateOf(0) }
     val asentada = yaSeAsentaron(listOf(r == null), guardando = false, toques.intValue)
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
         Column(
             modifier = Modifier
+                .cuenta(toques)
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
@@ -131,7 +133,7 @@ fun CancelReservationSheet(
                     )
                 },
                 enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio && asentada,
-                modifier = Modifier.fillMaxWidth().cuenta(toques),
+                modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
             ) {

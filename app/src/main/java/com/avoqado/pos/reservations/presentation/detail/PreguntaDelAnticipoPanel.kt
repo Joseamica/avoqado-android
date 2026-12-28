@@ -8,6 +8,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.reservations.data.ReservationRepository
@@ -83,6 +85,8 @@ internal fun PreguntaDelAnticipoPanel(
     /** Otra cosa de esta cita va en camino fuera de [ReservationDetailUiState.pendingAction] («Sí llegó»). */
     ocupada: Boolean,
     formatter: VenueDateTimeFormatter,
+    /** Ver [rememberCalmaDeLaVentana]. */
+    hayDedo: State<Boolean>,
     cosa: String = "cita",
     conMesas: Boolean = false,
     ahora: () -> Long = System::currentTimeMillis,
@@ -209,15 +213,17 @@ internal fun PreguntaDelAnticipoPanel(
 
     porConfirmar?.let { (cual, antes) ->
         if (cual == RespuestaDelAnticipo.NO_VINO && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
-            NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
+            NoSePresentoDialog(r, cual.texto, formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { porConfirmar = null }, onMarcar = onNoVino)
         } else {
+            val calma = rememberCalmaDeLaVentana(cual, hayDedo)
             AvoqadoDialog(
                 title = cual.texto,
                 description = antes,
                 onDismiss = { porConfirmar = null },
+                enLaVentana = calma.modifier,
                 actionButton = {
                     // Se cierra al tocar, como «Deshacer llegada»: lo que sigue se ve en la ficha.
-                    BotonYaQuieto(cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, dice = cual, enabled = isOnline)
+                    PrimaryButton(cual.texto, onClick = { porConfirmar = null; onContestar(cual) }, enabled = calma.quieta && isOnline, fullWidth = true)
                 },
             ) {}
         }

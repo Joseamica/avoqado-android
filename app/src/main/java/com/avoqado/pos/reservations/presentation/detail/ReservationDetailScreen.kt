@@ -55,6 +55,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.avisaSiHayDedo
+import com.avoqado.pos.designsystem.components.rememberCalmaDeLaVentana
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
@@ -139,7 +141,10 @@ fun ReservationDetailScreen(
     val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
     LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
 
+    val hayDedo = remember { mutableStateOf(false) }
+
     Scaffold(
+        modifier = Modifier.avisaSiHayDedo(hayDedo),
         topBar = {
             AvoqadoFullscreenHeader(
                 title = state.reservation?.confirmationCode ?: "",
@@ -221,7 +226,7 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null, formatter, cosa = viewModel.cosa,
+                            state, isOnline, ocupada = undoUi.busyId != null, formatter, hayDedo, cosa = viewModel.cosa,
                             conMesas = viewModel.conMesas,
                             onDecidir = viewModel::decidirDeposito,
                             onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
@@ -302,20 +307,22 @@ fun ReservationDetailScreen(
     }
 
     porDeshacer?.let { vista ->
+        val calma = rememberCalmaDeLaVentana(vista, hayDedo)
         AvoqadoDialog(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
                 if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
+            enLaVentana = calma.modifier,
             actionButton = {
                 // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
-                PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, fullWidth = true)
+                PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, enabled = calma.quieta, fullWidth = true)
             },
         ) {}
     }
     state.reservation?.takeIf { marcandoQueNoVino }?.let { r ->
-        NoSePresentoDialog(r, "No se presentó", formatter, state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit ->
+        NoSePresentoDialog(r, "No se presentó", formatter, state.capability.canCancel, isOnline, hayDedo, onDismiss = { marcandoQueNoVino = false }) { deposit ->
             viewModel.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento(deposit?.name, contestaElAnticipo = false, r.startsAt))
         }
     }
@@ -335,7 +342,7 @@ fun ReservationDetailScreen(
     }
     state.notice?.let { AvoqadoSuccessToast(message = it, onDismiss = viewModel::consumeNotice) }
     state.resolveNotice?.let { NoticeToast(it, viewModel::consumeResolveNotice) }
-    UndoNoShowOverlays(viewModel.undo)
+    UndoNoShowOverlays(viewModel.undo, hayDedo)
 }
 
 internal fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
@@ -395,14 +402,6 @@ internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: In
 /** Los toques que caen aquí, aunque el botón esté en gris: para [yaSeAsentaron]. */
 internal fun Modifier.cuenta(toques: MutableIntState) = pointerInput(toques) {
     awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques.intValue++ }
-}
-
-/** El botón de una ventana que mueve dinero: ver [yaSeAsentaron]. Si cambia lo que [dice] que va a pasar, espera otra vez. */
-@Composable
-internal fun BotonYaQuieto(texto: String, onClick: () -> Unit, dice: Any?, enabled: Boolean = true) {
-    val toques = remember { mutableIntStateOf(0) }
-    val quieto = yaSeAsentaron(listOf(dice), guardando = false, toques.intValue)
-    PrimaryButton(text = texto, onClick = onClick, modifier = Modifier.cuenta(toques), enabled = quieto && enabled, fullWidth = true)
 }
 
 /**
