@@ -234,17 +234,25 @@ class ReservationDetailViewModel @Inject constructor(
 
     private suspend fun repasar() {
         if (_state.value.pendingAction != null) return
+        val antes = escrituras
         repository.releer(reservationId).onSuccess { nueva ->
-            _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
+            _state.update { if (antes != escrituras || it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
         }
     }
 
+    /**
+     * Cuántos cambios se han mandado. Una consulta que salió antes de uno y contesta después trae lo de antes, a veces con la misma fecha
+     * (mandar la liga no regresa la cita): ya no se usa.
+     */
+    private var escrituras = 0
+
     private fun silentRefresh() {
+        val antes = escrituras
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
             val aviso = repository.tomarAviso(reservationId)
             _state.update { it.conAviso(aviso) }
-            repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { it.conLaMasNueva(nueva) } }
+            repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { if (antes == escrituras) it.conLaMasNueva(nueva) else it } }
         }
     }
 
@@ -317,15 +325,16 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
-    fun mandarLiga() {
-        if (_state.value.esperaQueLoPague && _state.value.capability.canUpdate) ejecutar(ReservationAction.DEPOSIT_SEND, deEseAnticipo())
+    /** [pedidoEl]: `depositRequestedAt` del que estaba pintado al tocar, no del que acaba de llegar. */
+    fun mandarLiga(pedidoEl: String?) {
+        if (_state.value.esperaQueLoPague && _state.value.capability.canUpdate)
+            ejecutar(ReservationAction.DEPOSIT_SEND, ReservationRepository.ActionPayload.DeEseAnticipo(pedidoEl))
     }
 
-    fun quitarAnticipo() {
-        if (_state.value.puedeQuitarAnticipo) ejecutar(ReservationAction.DEPOSIT_REMOVE, deEseAnticipo())
+    /** [pedidoEl], como en [mandarLiga]. */
+    fun quitarAnticipo(pedidoEl: String?) {
+        if (_state.value.puedeQuitarAnticipo) ejecutar(ReservationAction.DEPOSIT_REMOVE, ReservationRepository.ActionPayload.DeEseAnticipo(pedidoEl))
     }
-
-    private fun deEseAnticipo() = _state.value.reservation.let { ReservationRepository.ActionPayload.DeEseAnticipo(it?.depositRequestedAt, it?.updatedAt) }
 
     fun ligaCopiada() = _state.update { it.copy(notice = "Liga copiada") }
     fun yaSePidioAlAbrir() = _state.update { it.copy(abrePedirAnticipo = false) }
@@ -335,6 +344,7 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
+        escrituras++
         _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, yaLaMovieron = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
@@ -451,8 +461,7 @@ class ReservationDetailViewModel @Inject constructor(
                 }
             }
             // hz:97e5caff:D1: la cuenta que abrió la llegada no viene en esta respuesta; se relee para decir cuánto falta cobrar.
-            // hz:0e9fdf20:D23: la hora en que se mandó la liga, tampoco.
-            if ((action == ReservationAction.CHECK_IN && !sinCuenta || action == ReservationAction.DEPOSIT_SEND) && r.isSuccess && !cerrado) silentRefresh()
+            if (action == ReservationAction.CHECK_IN && r.isSuccess && !sinCuenta && !cerrado) silentRefresh()
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.

@@ -145,8 +145,11 @@ class ReservationRepository @Inject constructor(
         // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Igual «No se
         // presentó» de quien no puede decidirlo: la repetida no dice si cambió de hora. Menos «Todavía no le cobramos»: esa ruta siempre
         // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
+        // hz:0e9fdf20:D23: también mandar la liga. El SERVIDOR ya no la manda dos veces en el mismo minuto; con la llave de antes, pasado ese
+        // minuto repetía «enviada» sin mandarla.
         val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
-            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED
+            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED ||
+            action == ReservationAction.DEPOSIT_SEND
         val llave = if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
         val r = conLlave(toque.takeUnless { porSuDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
@@ -453,13 +456,15 @@ class ReservationRepository @Inject constructor(
 
         /**
          * hz:0e9fdf20:D23. [amount] en pesos, ya revisado. [vista]: `updatedAt` de la cita que enseñaba la ficha. El mismo toque sobre la misma
-         * lectura lleva la misma llave (no se supo si quedó: no pide dos ni manda dos mensajes); si ya se leyó otra cosa, es otro toque. Sin eso,
-         * quitar $100 sin respuesta, pedir $200 y quitarlos repetía el «listo» de los $100 y los $200 seguían.
+         * lectura lleva la misma llave: no se supo si quedó, y no pide dos. Si ya se leyó otra cosa, es otro toque.
          */
         data class PedirAnticipo(val amount: String, val porWhatsApp: Boolean, val vista: String?) : ActionPayload
 
-        /** Mandar su liga o quitarlo. [pedidoEl]: `depositRequestedAt` del que se vio. [vista], como arriba. */
-        data class DeEseAnticipo(val pedidoEl: String?, val vista: String?) : ActionPayload
+        /**
+         * Mandar su liga o quitarlo. [pedidoEl]: `depositRequestedAt` del que se vio. Es también lo que distingue un toque de otro: sin él, quitar
+         * $100 sin respuesta, pedir $200 y quitarlos repetía el «listo» de los $100 y los $200 seguían.
+         */
+        data class DeEseAnticipo(val pedidoEl: String?) : ActionPayload
 
         data class Reschedule(
             val startsAt: String,

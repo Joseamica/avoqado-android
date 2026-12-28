@@ -199,30 +199,30 @@ class PedirAnticipoTest {
             coEvery { api.get("r1", any(), any()) } returns Result.success(pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z"))
             Result.success("SENT")
         }
-        vm.mandarLiga()
+        vm.mandarLiga(pedida.depositRequestedAt)
         assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
         assertEquals("ya dice a qué hora salió", "2026-04-28T16:02:00.000Z", vm.state.value.reservation?.depositLinkSentAt)
         assertEquals("la ficha no se borra", "100", vm.state.value.reservation?.depositAmount)
 
         val otra = abrir(pedida)
         coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("FAILED")
-        otra.mandarLiga()
+        otra.mandarLiga(pedida.depositRequestedAt)
         assertEquals(ReservationRepository.NO_SE_PUDO_MANDAR, otra.state.value.error)
         assertNull(otra.state.value.justCompletedAction)
     }
 
-    @Test fun `P1 mandar sin respuesta y otro toque lleva la misma llave, y ya mandada, otra`() {
+    /** El minuto lo cuida el SERVIDOR. Con la llave de antes, pasado ese minuto repetía «enviada» sin mandarla. */
+    @Test fun `P1 cada vez que se manda la liga lleva otra llave, tambien sin respuesta`() {
         val vm = abrir(pedida)
         val llaves = mutableListOf<String?>()
         coEvery { api.releer("r1") } returns Result.success(pedida)
         coEvery { api.sendDepositLink("r1", captureNullable(llaves), any()) } returnsMany
             listOf(Result.failure(SocketTimeoutException()), Result.success("SENT"), Result.success("SENT"))
-        vm.mandarLiga()
+        vm.mandarLiga(pedida.depositRequestedAt)
         assertTrue(vm.state.value.error!!.startsWith("Sin conexión: no sabemos si se mandó"))
-        vm.mandarLiga()
-        vm.mandarLiga()
-        assertEquals(llaves[0], llaves[1])
-        assertNotEquals(llaves[1], llaves[2])
+        vm.mandarLiga(pedida.depositRequestedAt)
+        vm.mandarLiga(pedida.depositRequestedAt)
+        assertEquals(3, llaves.filterNotNull().toSet().size)
     }
 
     @Test fun `quitar lo deja como antes y se puede volver a pedir`() {
@@ -232,7 +232,7 @@ class PedirAnticipoTest {
             coEvery { api.get("r1", any(), any()) } returns Result.success(sinEl)
             Result.success(sinEl)
         }
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(pedida.depositRequestedAt)
         assertEquals(ReservationAction.DEPOSIT_REMOVE, vm.state.value.justCompletedAction)
         assertTrue(vm.ofreceAnticipo(vm.state.value))
     }
@@ -244,7 +244,7 @@ class PedirAnticipoTest {
             coEvery { api.get("r1", any(), any()) } returns Result.success(pagada)
             Result.failure(ReservationApiException(409, "El cliente ya lo pagó.", "DEPOSIT_ALREADY_PAID"))
         }
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(pedida.depositRequestedAt)
         assertEquals("El cliente ya lo pagó.", vm.state.value.error)
         assertFalse(vm.state.value.puedeQuitarAnticipo)
         assertEquals(DepositStatus.PAID, vm.state.value.reservation?.depositStatus)
@@ -252,7 +252,7 @@ class PedirAnticipoTest {
 
     @Test fun `mandar y quitar solo donde aplican`() {
         fun prueba(r: Reservation, c: ReservationsCapability = ReservationsCapability(true, true, true, true)) = abrir(r, c).run {
-            mandarLiga(); quitarAnticipo(); state.value.esperaQueLoPague to state.value.puedeQuitarAnticipo
+            mandarLiga(pedida.depositRequestedAt); quitarAnticipo(pedida.depositRequestedAt); state.value.esperaQueLoPague to state.value.puedeQuitarAnticipo
         }
         val puede = ReservationsCapability(true, true, true, true)
         assertEquals("pagado", false to false, prueba(pedida.copy(depositStatus = DepositStatus.PAID)))
@@ -276,17 +276,17 @@ class PedirAnticipoTest {
         val quitadas = mutableListOf<Pair<String?, String?>>()
         coEvery { api.removeDepositRequest("r1", any(), any()) } answers { quitadas += secondArg<String?>() to thirdArg<String?>(); Result.failure(SocketTimeoutException()) }
         coEvery { api.releer("r1") } returns Result.success(pedida)
-        vm.quitarAnticipo()
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(pedida.depositRequestedAt)
+        vm.quitarAnticipo(pedida.depositRequestedAt)
         assertEquals("sin saber y sin leer nada nuevo, es el mismo toque", quitadas[0], quitadas[1])
 
         coEvery { api.releer("r1") } returns Result.success(cita.copy(updatedAt = "2026-04-28T16:05:00.000Z"))
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(pedida.depositRequestedAt)
         assertTrue("la relectura ya dice que se quitó", vm.ofreceAnticipo(vm.state.value))
         val otro = pedida.copy(depositAmount = "200", depositRequestedAt = "2026-04-28T16:06:00.000Z", updatedAt = "2026-04-28T16:06:00.000Z")
         coEvery { api.requestDeposit("r1", "200", true, any()) } returns Result.success(AnticipoPedido(otro, "SENT"))
         vm.pedirAnticipo("200", true)
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(otro.depositRequestedAt)
         assertNotEquals(quitadas[2].first, quitadas[3].first)
         assertEquals(listOf(pedida.depositRequestedAt, otro.depositRequestedAt), quitadas.takeLast(2).map { it.second })
     }
@@ -295,19 +295,21 @@ class PedirAnticipoTest {
         val vm = abrir(pedida)
         coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
         coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
-        vm.mandarLiga()
+        vm.mandarLiga(pedida.depositRequestedAt)
         assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
         assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
     }
 
-    @Test fun `P1 ya se leyo que salio, y mandarla otra vez a proposito es otro mensaje`() {
+    @Test fun `P1 una lectura que salio antes de mandar no regresa la ficha a Sin enviar`() {
         val vm = abrir(pedida)
-        val llaves = mutableListOf<String?>()
-        coEvery { api.sendDepositLink("r1", captureNullable(llaves), pedida.depositRequestedAt) } returns Result.failure(SocketTimeoutException())
-        coEvery { api.releer("r1") } returns Result.success(pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z", updatedAt = "2026-04-28T16:02:00.000Z"))
-        vm.mandarLiga()
-        vm.mandarLiga()
-        assertNotEquals(llaves[0], llaves[1])
+        val tarda = CompletableDeferred<Result<Reservation>>()
+        coEvery { api.get("r1", any(), any()) } coAnswers { tarda.await() }
+        vm.refrescar()
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
+        vm.mandarLiga(pedida.depositRequestedAt)
+        tarda.complete(Result.success(pedida))
+        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
     }
 
     @Test fun `alguien pidio otro mientras se decidia - el SERVIDOR no lo toca, se dice y ya se ve el nuevo`() {
@@ -317,7 +319,7 @@ class PedirAnticipoTest {
             coEvery { api.get("r1", any(), any()) } returns Result.success(otro)
             Result.failure(ReservationApiException(409, "El anticipo cambió. Revísalo antes de seguir.", "DEPOSIT_REQUEST_CHANGED"))
         }
-        vm.quitarAnticipo()
+        vm.quitarAnticipo(pedida.depositRequestedAt)
         assertEquals("El anticipo cambió. Revísalo antes de seguir.", vm.state.value.error)
         assertEquals("200", vm.state.value.reservation?.depositAmount)
     }

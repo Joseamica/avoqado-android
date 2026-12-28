@@ -75,8 +75,9 @@ internal fun AnticipoDeLaCita(
     /** Al abrir una ventana se relee la cita: el teléfono, el precio o el anticipo pudieron cambiar desde que se abrió la ficha. */
     onAbrir: () -> Unit,
     onPedir: (amount: String, porWhatsApp: Boolean) -> Unit,
-    onMandar: () -> Unit,
-    onQuitar: () -> Unit,
+    /** Los dos, con el `depositRequestedAt` del que está pintado. */
+    onMandar: (pedidoEl: String?) -> Unit,
+    onQuitar: (pedidoEl: String?) -> Unit,
     onCopiada: () -> Unit,
 ) {
     val r = state.reservation ?: return
@@ -87,9 +88,10 @@ internal fun AnticipoDeLaCita(
     val sePuedeMandar = state.esperaQueLoPague && state.capability.canUpdate && conTelefono
     val liga = r.depositPayUrl
     val toques = remember { mutableIntStateOf(0) }
-    // Al pedirlo, «Volver a mandar» sale donde estaba «Pedir anticipo»: quien sigue picando mandaría otro mensaje.
+    // Al pedirlo, «Volver a mandar» sale donde estaba «Pedir anticipo»: quien sigue picando mandaría otro mensaje. Y si alguien pidió otro,
+    // los botones son los mismos y el importe no.
     val quieto = yaSeAsentaron(
-        listOf(sePuedePedir, sePuedeMandar, liga != null, state.puedeQuitarAnticipo), state.pendingAction != null, toques.intValue, alSalir = false,
+        listOf(sePuedePedir, sePuedeMandar, liga != null, state.puedeQuitarAnticipo, r.depositRequestedAt), state.pendingAction != null, toques.intValue, alSalir = false,
     )
     val libre = quieto && isOnline && !ocupada
     val portapapeles = LocalClipboardManager.current
@@ -125,7 +127,7 @@ internal fun AnticipoDeLaCita(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 if (sePuedeMandar) {
-                    OutlinedButton(onClick = { if (puedeAbrir()) onMandar() }, enabled = libre, shape = RoundedCornerShape(50)) {
+                    OutlinedButton(onClick = { if (puedeAbrir()) onMandar(r.depositRequestedAt) }, enabled = libre, shape = RoundedCornerShape(50)) {
                         Text(
                             when {
                                 state.pendingAction == ReservationAction.DEPOSIT_SEND -> "Mandando…"
@@ -178,7 +180,7 @@ internal fun AnticipoDeLaCita(
                 enLaVentana = calma.modifier,
                 actionButton = {
                     PrimaryButton(
-                        QUITAR_ANTICIPO, onClick = { ventana.value = null; onQuitar() }, modifier = calma.delBoton,
+                        QUITAR_ANTICIPO, onClick = { ventana.value = null; onQuitar(r.depositRequestedAt) }, modifier = calma.delBoton,
                         enabled = calma.quieta && isOnline, fullWidth = true,
                     )
                 },

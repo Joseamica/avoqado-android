@@ -172,7 +172,7 @@ class AnticipoDeLaCitaPantallaTest {
         rule.onNodeWithText("Sin enviar").assertExists()
         boton("Pedir anticipo").assertDoesNotExist()
         boton("Mandar por WhatsApp").performClick()
-        verify(exactly = 1) { vm.mandarLiga() }
+        verify(exactly = 1) { vm.mandarLiga(pedida.depositRequestedAt) }
         boton("Copiar liga").performClick()
         verify(exactly = 1) { vm.ligaCopiada() }
 
@@ -185,7 +185,20 @@ class AnticipoDeLaCitaPantallaTest {
         rule.onNodeWithText("La liga deja de servir. La cita no cambia.").assertIsDisplayed()
         rule.ventanaQuieta()
         enLaVentana("Quitar anticipo").performClick()
-        verify(exactly = 1) { vm.quitarAnticipo() }
+        verify(exactly = 1) { vm.quitarAnticipo(pedida.depositRequestedAt) }
+    }
+
+    @Test fun `P1 alguien pide otro importe - los mismos botones esperan un segundo y mandan el que se ve`() {
+        pintar(pedida)
+        val otro = pedida.copy(depositAmount = "200", depositRequestedAt = "2026-04-28T16:06:00.000Z")
+        estado.update { it.copy(reservation = otro) }
+        rule.waitForIdle()
+        boton("Mandar por WhatsApp").assertIsNotEnabled()
+        boton("Quitar anticipo").assertIsNotEnabled()
+        rule.ventanaQuieta()
+        boton("Mandar por WhatsApp").performClick()
+        verify(exactly = 1) { vm.mandarLiga(otro.depositRequestedAt) }
+        verify(exactly = 0) { vm.mandarLiga(pedida.depositRequestedAt) }
     }
 
     /** Al quedar pedido, «Mandar por WhatsApp» sale donde iba el dedo: cada toque de más sería otro mensaje al cliente. */
@@ -200,10 +213,10 @@ class AnticipoDeLaCitaPantallaTest {
             boton("Volver a mandar").performTouchInput { click() }
             rule.mainClock.advanceTimeBy(300)
         }
-        verify(exactly = 0) { vm.mandarLiga() }
+        verify(exactly = 0) { vm.mandarLiga(any()) }
         rule.ventanaQuieta()
         boton("Volver a mandar").performClick()
-        verify(exactly = 1) { vm.mandarLiga() }
+        verify(exactly = 1) { vm.mandarLiga(pedida.depositRequestedAt) }
     }
 
     @Test fun `con la ventana abierta lo paga o alguien mas lo pide - se cierra`() {
