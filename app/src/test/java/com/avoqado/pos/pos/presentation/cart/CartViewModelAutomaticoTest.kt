@@ -62,6 +62,9 @@ class CartViewModelAutomaticoTest {
     /** Lo que lleva encendido el aparato: a las 0 h son las 18:30 del negocio, a media hora feliz. */
     private var transcurrido = 0L
 
+    /** Lo que pasa en otro hilo justo cuando la caja mira la hora. */
+    private var alVerLaHora: () -> Unit = {}
+
     private val limonada = Product(id = "limonada", name = "Limonada", priceValue = 100.0)
     private val jamon = Product(id = "jamon", name = "Jamón", priceValue = 420.0, soldByWeight = true, unit = "KILOGRAM")
 
@@ -112,7 +115,7 @@ class CartViewModelAutomaticoTest {
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
         ponAutomaticos = PonAutomaticos(productsRepository, secureStorage, areaTicketRepository, tpvSettingsRepository).apply {
-            instante = { InstanteMonotonico("arranque-a", transcurrido) }
+            instante = { alVerLaHora(); InstanteMonotonico("arranque-a", transcurrido) }
             reloj = { transcurrido }
         }.takeIf { conAutomaticos },
     )
@@ -213,7 +216,7 @@ class CartViewModelAutomaticoTest {
         terminaLaHora()
 
         // La casilla avisa «1», «13», «135» y a veces repite el mismo número.
-        vm.tocarCantidad()
+        vm.abrirDetalle()
         listOf(1, 13, 135, 135).forEach { vm.teclearCantidad(id, it) }
         assertEquals("los 2 de la hora y 133 aparte", listOf(2, 133), vm.items.map { it.quantity })
 
@@ -223,15 +226,31 @@ class CartViewModelAutomaticoTest {
     }
 
     @Test
-    fun `al volver a tocar la casilla se cuenta desde lo que ya hay`() {
+    fun `P1 teclear 13, soltar la casilla y teclear 13 otra vez deja 13 piezas`() {
         val vm = createViewModel()
         vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
         val id = vm.unico.id
         terminaLaHora()
-        vm.tocarCantidad()
+
+        vm.abrirDetalle()
+        repeat(2) {
+            assertNull("«1» no manda nada aparte", vm.teclearCantidad(id, 1))
+            assertEquals("11 más van aparte, a precio completo: «Hora feliz» ya no aplica.", vm.teclearCantidad(id, 13)?.texto)
+        }
+
+        assertEquals(listOf(2, 11), vm.items.map { it.quantity })
+    }
+
+    @Test
+    fun `al abrir otra vez el detalle, o tras otro cambio, se cuenta desde lo que ya hay`() {
+        val vm = createViewModel()
+        vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+        val id = vm.unico.id
+        terminaLaHora()
+        vm.abrirDetalle()
         vm.teclearCantidad(id, 5)
 
-        vm.tocarCantidad()
+        vm.abrirDetalle()
         vm.teclearCantidad(id, 1)
         assertEquals("bajar ese renglon no toca las que ya iban aparte", listOf(1, 3), vm.items.map { it.quantity })
 
@@ -240,6 +259,38 @@ class CartViewModelAutomaticoTest {
         vm.teclearCantidad(id, 2)
         assertEquals(listOf("Limonada", "Limonada", "Jamón"), vm.items.map { it.name })
         assertEquals(listOf(1, 4, 1), vm.items.map { it.quantity })
+    }
+
+    @Test
+    fun `P1 un producto que entra justo al teclear no se pierde`() {
+        val vm = createViewModel()
+        vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
+        val id = vm.unico.id
+        terminaLaHora()
+        vm.abrirDetalle()
+        vm.teclearCantidad(id, 1)
+
+        // Otro hilo lo agrega entre que se revisa la hora y se cambia la venta.
+        alVerLaHora = { alVerLaHora = {}; vm.addProductByWeight(jamon, 0.5) }
+        vm.teclearCantidad(id, 13)
+
+        assertEquals(listOf("Limonada" to 1, "Jamón" to 1, "Limonada" to 12), vm.items.map { it.name to it.quantity })
+    }
+
+    @Test
+    fun `el mas dice lo que fue aparte, y nada si se queda o no se puede`() {
+        val vm = createViewModel()
+        vm.addProduct(limonada)
+        val id = vm.unico.id
+        assertNull("sigue la hora", vm.updateQuantity(id, 2))
+
+        bajan(regla("Tarde", 20.0))
+        assertEquals("1 más va aparte, con «Tarde (20 %)».", vm.updateQuantity(id, 3)?.texto)
+        assertNull("bajar se queda en el renglón", vm.updateQuantity(id, 1))
+
+        vm.abrirCobro()
+        assertNull(vm.updateQuantity(id, 2))
+        assertEquals(listOf(1, 1), vm.items.map { it.quantity })
     }
 
     @Test

@@ -63,6 +63,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -98,14 +101,17 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.Promotion
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.PiezasAparte
 import com.avoqado.pos.pos.presentation.cart.TipoDeLaVenta
 import com.avoqado.pos.pos.presentation.cart.ResultadoPagarDespues
 import com.avoqado.pos.pos.presentation.cart.ScannedBarcodeResult
 import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
 import com.avoqado.pos.pos.presentation.cart.quedarCon
+import com.avoqado.pos.pos.presentation.cart.sumando
 import com.avoqado.pos.pos.presentation.product.CreateProductView
 import com.avoqado.pos.pos.presentation.product.NoteSubView
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
@@ -1783,27 +1789,38 @@ fun CheckoutScreen(
     // Cart item detail overlay (matching iOS: side panel on tablet, sheet on phone)
     // 🔴 Va DESPUÉS del carrito de teléfono, que es opaco: antes del carrito se dibujaba debajo y tocar un renglón no hacía nada (hz:94a235df:D8).
     selectedCartItem?.let { item ->
+        // hz:3d4be3d8:D3: lo que el último cambio de cantidad mandó a otro renglón. Se va al cerrar el panel o con otro cambio.
+        var piezasAparte by remember(item.id) { mutableStateOf<PiezasAparte?>(null) }
         // La barrera la pone el propio panel (HojaConAtajo): Esc lo cierra (D20) y F12/F3 esperan.
         CartItemDetailPanel(
             item = item,
             isTablet = isTablet,
             tipoDeLaVenta = cartState.orderType.takeIf { vendeComida },
             onUpdateQuantity = { newQty ->
-                cartViewModel.updateQuantity(item.id, newQty)
+                piezasAparte = piezasAparte.sumando(cartViewModel.updateQuantity(item.id, newQty))
                 // Refresh state
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
-            onTocarCantidad = cartViewModel::tocarCantidad,
+            onAbrir = cartViewModel::abrirDetalle,
             onTeclearCantidad = { cantidad ->
-                cartViewModel.teclearCantidad(item.id, cantidad)
+                piezasAparte = cartViewModel.teclearCantidad(item.id, cantidad)
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
+            piezasAparte = piezasAparte,
+            // Con el cobro abierto o una parte ya cobrada el precio no se mueve: sin botón, como el premio y el descuento del cliente.
+            onCambiarAutomatico = { quitar: Boolean ->
+                if (quitar) cartViewModel.quitarAutomatico(item.id) else cartViewModel.volverAPonerAutomatico(item.id)
+                piezasAparte = null
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            }.takeIf { !cartViewModel.cobroAbierto && !cartViewModel.precioYaDecidido() },
             onUpdateNote = { note ->
                 cartViewModel.updateItemNote(item.id, note)
+                piezasAparte = null
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
             onToggleCortesia = { isCortesia, reason ->
                 cartViewModel.updateItemCortesia(item.id, isCortesia, reason)
+                piezasAparte = null
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
             onUpdatePriceAdjustment = { priceCents ->
@@ -3392,9 +3409,13 @@ internal fun CartItemDetailPanel(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
-    /** hz:3d4be3d8:D3: la casilla se tocó o se soltó, y cada número que se teclea en ella ([CartViewModel.teclearCantidad]). */
-    onTocarCantidad: () -> Unit = {},
+    /** hz:3d4be3d8:D3: el detalle se abrió para este renglón, y cada número que se teclea en su casilla ([CartViewModel.teclearCantidad]). */
+    onAbrir: () -> Unit = {},
     onTeclearCantidad: (Int) -> Unit = onUpdateQuantity,
+    /** Lo que el último cambio de cantidad mandó a otro renglón: se dice bajo el contador. */
+    piezasAparte: PiezasAparte? = null,
+    /** Quitar el descuento que se puso solo (true) o volverlo a poner; null = el precio ya no se puede mover: sin botón. */
+    onCambiarAutomatico: ((quitar: Boolean) -> Unit)? = null,
 ) {
     // Ni el panel de tablet ni el de teléfono son una hoja: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2).
     BackHandler(onBack = onDismiss)
@@ -3432,8 +3453,10 @@ internal fun CartItemDetailPanel(
                     onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                     onDelete = onDelete,
                     onDismiss = onDismiss,
-                    onTocarCantidad = onTocarCantidad,
+                    onAbrir = onAbrir,
                     onTeclearCantidad = onTeclearCantidad,
+                    piezasAparte = piezasAparte,
+                    onCambiarAutomatico = onCambiarAutomatico,
                 )
             }
         }
@@ -3460,8 +3483,10 @@ internal fun CartItemDetailPanel(
                 onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
-                onTocarCantidad = onTocarCantidad,
+                onAbrir = onAbrir,
                 onTeclearCantidad = onTeclearCantidad,
+                piezasAparte = piezasAparte,
+                onCambiarAutomatico = onCambiarAutomatico,
             )
         }
     }
@@ -3477,9 +3502,13 @@ private fun CartItemDetailContent(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
-    onTocarCantidad: () -> Unit,
+    onAbrir: () -> Unit,
     onTeclearCantidad: (Int) -> Unit,
+    piezasAparte: PiezasAparte?,
+    onCambiarAutomatico: ((quitar: Boolean) -> Unit)?,
 ) {
+    // Al abrirse y no cada vez que se toca la casilla: teclear «13» dos veces son 13 piezas (hz:3d4be3d8:D3).
+    LaunchedEffect(item.id) { onAbrir() }
     // Mientras se teclea, la casilla enseña ese número aunque las piezas de más hayan ido a otro renglón (hz:3d4be3d8:D3).
     var tecleada by remember(item.id) { mutableStateOf<Int?>(null) }
     // Se reinicia al cambiar de articulo: sin la llave, tocar otra linea del
@@ -3563,6 +3592,8 @@ private fun CartItemDetailContent(
 
         HorizontalDivider()
 
+        AutomaticoEnElDetalle(item, onCambiarAutomatico)
+
         // Quantity selector — oculto en líneas por peso (D9: cada pesada es 1 línea con cantidad 1)
         // y en líneas de promoción (la cantidad es parte del combo: un 2x1 ES
         // una línea de 2, y `quantity ≠ 1` junto a `promotionRef` lo rechaza el
@@ -3608,7 +3639,7 @@ private fun CartItemDetailContent(
                 CantidadTecleable(
                     cantidad = tecleada ?: item.quantity,
                     onCantidad = { tecleada = it; onTeclearCantidad(it) },
-                    modifier = Modifier.onFocusChanged { tecleada = null; onTocarCantidad() },
+                    modifier = Modifier.onFocusChanged { tecleada = null },
                 )
                 Box(
                     modifier = Modifier
@@ -3623,6 +3654,17 @@ private fun CartItemDetailContent(
                     )
                 }
             }
+        }
+
+        piezasAparte?.let { aparte ->
+            Text(
+                text = aparte.texto,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = AvoqadoTheme.spacing.xl, end = AvoqadoTheme.spacing.xl, bottom = AvoqadoTheme.spacing.lg)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
 
         HorizontalDivider()

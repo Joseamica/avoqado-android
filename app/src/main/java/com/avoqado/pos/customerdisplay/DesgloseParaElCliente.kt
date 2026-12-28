@@ -64,7 +64,7 @@ internal fun detalleDeLinea(item: CartItem): String? = listOfNotNull(
     item.weightSummary,
     item.modifiersSummary,
     "Cortesía".takeIf { item.isCortesia },
-    item.itemDiscountCents.takeIf { it > 0 }?.let { "${item.itemDiscountName ?: "Descuento"} −${money(it)}" },
+    item.itemDiscountCents.takeIf { it > 0 }?.let { "${item.nombreDelDescuento ?: "Descuento"} −${money(it)}" },
     item.itemNote?.takeIf { it.isNotBlank() }?.let { "Nota: $it" },
 ).joinToString(" · ").ifEmpty { null }
 

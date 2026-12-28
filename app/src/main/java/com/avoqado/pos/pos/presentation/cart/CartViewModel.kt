@@ -2934,37 +2934,42 @@ class CartViewModel @Inject constructor(
      * `quantity ≠ 1` junto a `weightQuantity`. Dos pesadas = dos renglones ([addProductByWeight]). La pantalla ya oculta el
      * selector; esto lo cierra para cualquier otro camino. **iOS** pone la misma regla en su `CartViewModel.items`.
      */
-    fun updateQuantity(itemId: String, newQuantity: Int) = ponerCantidad(itemId, newQuantity, desde = null)
+    fun updateQuantity(itemId: String, newQuantity: Int): PiezasAparte? = ponerCantidad(itemId, newQuantity, tecleada = false)
 
-    /** El número que se está tecleando: en qué renglón, los renglones de antes de tocar la casilla y cómo quedaron con el último dígito. */
+    /** El número que se está tecleando: en qué renglón, los renglones desde los que cuenta y cómo quedaron con el último dígito. */
     private class Tecleo(val itemId: String, val antes: List<CartItem>, val despues: List<CartItem>)
     private var tecleo: Tecleo? = null
 
-    /** La casilla de la cantidad se tocó o se soltó: lo que se teclee después cuenta desde la venta de ese momento. */
-    fun tocarCantidad() { tecleo = null }
+    /** Se abrió el detalle de un renglón: lo que se teclee en él cuenta desde la venta de este momento. */
+    fun abrirDetalle() { tecleo = null }
 
     /**
-     * 🔴 DINERO. La cantidad que se TECLEA. La casilla avisa cada dígito («2», «25») y a veces repite el mismo: todos cuentan desde la venta
-     * de antes de tocarla. Si no, al ir aparte las piezas de más (hz:3d4be3d8:D3), «25» sobre un renglón de 1 cobraba 26, y un código leído
-     * en la casilla dejaba sus piezas.
+     * 🔴 DINERO. La cantidad que se TECLEA. La casilla avisa cada dígito («1», «13»), a veces repite el mismo, y al soltarla enseña otra vez
+     * las piezas de ese renglón: quien cree que no entró teclea «13» de nuevo. Mientras el detalle siga abierto, todo cuenta desde la venta
+     * de cuando se abrió, o del último cambio que no se tecleó. Si no, al ir aparte las piezas de más (hz:3d4be3d8:D3), cada vez se sumaban.
      */
-    fun teclearCantidad(itemId: String, cantidad: Int) {
-        val actuales = _cartState.value.items
-        val antes = tecleo?.takeIf { it.itemId == itemId && it.despues == actuales }?.antes ?: actuales
-        ponerCantidad(itemId, cantidad, desde = antes)
-        tecleo = Tecleo(itemId, antes, _cartState.value.items)
-    }
+    fun teclearCantidad(itemId: String, cantidad: Int): PiezasAparte? = ponerCantidad(itemId, cantidad, tecleada = true)
 
-    private fun ponerCantidad(itemId: String, newQuantity: Int, desde: List<CartItem>?) {
-        if (cobroLoImpide()) return
-        if (esLineaFija(itemId)) return
+    /** Regresa lo que fue a otro renglón, para decirlo en el detalle; null si todo se quedó en éste o no se pudo cambiar. */
+    private fun ponerCantidad(itemId: String, newQuantity: Int, tecleada: Boolean): PiezasAparte? {
+        if (cobroLoImpide()) return null
+        if (esLineaFija(itemId)) return null
         if (newQuantity <= 0) {
             quitarPorElCajero(itemId)
-            return
+            return null
         }
-        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
+        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return null
         val ahora = automaticoDeOtraPieza(itemId)
-        _cartState.update { it.copy(items = (desde ?: it.items).conCantidad(itemId, newQuantity, ahora)) }
+        val previo = tecleo?.takeIf { tecleada && it.itemId == itemId }
+        lateinit var cambio: Tecleo
+        _cartState.update { state ->
+            // Se compara aquí adentro: lo que otro hilo haya cambiado mientras tanto no se pisa.
+            val antes = previo?.takeIf { it.despues == state.items }?.antes ?: state.items
+            cambio = Tecleo(itemId, antes, antes.conCantidad(itemId, newQuantity, ahora))
+            state.copy(items = cambio.despues)
+        }
+        if (tecleada) tecleo = cambio
+        return piezasAparte(cambio.antes, cambio.despues, itemId, ahora)
     }
 
     /** hz:3d4be3d8:D3: el descuento automático que le toca en este momento a otra pieza de ese renglón. */
