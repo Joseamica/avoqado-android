@@ -227,12 +227,13 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
     }
 
     @Test fun `P1 el disco no acepta la entrada - sigue Ana tal cual`() {
-        val antes = valores.toMap()
+        fun loGuardado() = valores.filterValues { it != "false" } // un permiso apagado es lo mismo escrito que sin escribir
+        val antes = loGuardado()
         val generacion = almacen.generacion
         fallaElDisco = true
         assertFalse(almacen.entrarSinRed(generacion, persona("beto"), "credencial-beto", null))
         fallaElDisco = false
-        assertEquals(antes, valores.toMap())
+        assertEquals(antes, loGuardado())
         assertEquals(generacion, almacen.generacion)
         assertEquals(200, pedir("/ana-1"))
     }

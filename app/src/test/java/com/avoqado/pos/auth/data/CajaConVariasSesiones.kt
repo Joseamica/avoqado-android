@@ -145,7 +145,7 @@ abstract class CajaConVariasSesiones {
             }
         }
         server.start()
-        val (s, v) = VerificadorDePinTest.AlmacenDePrueba.nuevo(fallaElCommit = { fallaElDisco })
+        val (s, v) = VerificadorDePinTest.AlmacenDePrueba.nuevo(fallaElCommit = { fallaElDisco }, comoAndroid = true)
         almacen = s
         valores = v
         val (access, refresh) = servidor.abrir("ana")

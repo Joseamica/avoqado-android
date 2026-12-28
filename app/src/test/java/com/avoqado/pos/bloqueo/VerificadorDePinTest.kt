@@ -237,11 +237,12 @@ class VerificadorDePinTest {
     object AlmacenDePrueba {
         /**
          * [escrituras]: cada escritura que llegaría al disco, en orden (un corte de corriente deja cualquiera de ellas). [fallaElCommit]: el
-         * disco no aceptó un `commit` (devuelve false).
+         * disco no aceptó un `commit` (devuelve false). [comoAndroid]: ahí la memoria ya cambió aunque el disco falle; en WINDOWS no cambia nada.
          */
         fun nuevo(
             escrituras: MutableList<Map<String, String?>>? = null,
             fallaElCommit: () -> Boolean = { false },
+            comoAndroid: Boolean = false,
         ): Pair<SecureStorage, MutableMap<String, String?>> {
             val values = mutableMapOf<String, String?>()
             fun preferencias(): SharedPreferences {
@@ -256,8 +257,10 @@ class VerificadorDePinTest {
                     every { editor.putBoolean(any(), any()) } answers { cambios[firstArg()] = secondArg<Boolean>().toString(); editor }
                     every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
                     every { editor.commit() } answers {
-                        if (fallaElCommit()) return@answers false
-                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap()); true
+                        val guardo = !fallaElCommit()
+                        if (guardo || comoAndroid) { values.putAll(cambios); values.entries.removeIf { it.value == null } }
+                        if (guardo) escrituras?.add(values.toMap())
+                        guardo
                     }
                     every { editor.apply() } answers {
                         values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
@@ -282,7 +285,8 @@ class VerificadorDePinTest {
             every { editorPlano.apply() } answers { guardarPlanos() }
             every { editorPlano.commit() } answers {
                 val guardo = !fallaElCommit()
-                if (guardo) { escrituras?.add(cambiosPlanos.toMap()); guardarPlanos() }
+                if (guardo) escrituras?.add(cambiosPlanos.toMap())
+                if (guardo || comoAndroid) guardarPlanos()
                 cambiosPlanos.clear()
                 guardo
             }
