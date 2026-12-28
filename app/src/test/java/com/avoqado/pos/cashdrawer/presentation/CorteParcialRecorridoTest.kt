@@ -93,7 +93,7 @@ class CorteParcialRecorridoTest {
     @Test
     fun `corte parcial tocado mientras se pregunta al entrar usa esa respuesta y no pregunta otra vez`() {
         val alEntrar = CompletableDeferred<Boolean>()
-        coEvery { repo.syncFromApi(any()) } coAnswers { alEntrar.await() }
+        coEvery { repo.syncFromApi() } coAnswers { alEntrar.await() }
         val vm = vm() // al abrir Caja ya se le pregunta al SERVIDOR
 
         vm.printPartialCorte(abierta, emptyList())
@@ -103,13 +103,13 @@ class CorteParcialRecorridoTest {
 
         assertEquals("un papel", 1, papeles.size)
         assertTrue("el papel dice que no se pudo confirmar", papeles[0].contains("SIN CONEXI"))
-        coVerify(exactly = 1) { repo.syncFromApi(any()) }
+        coVerify(exactly = 1) { repo.syncFromApi() }
     }
 
     @Test
     fun `entrar a Caja, abrir el parcial e imprimir con el servidor colgado es una sola pregunta`() {
         val alEntrar = CompletableDeferred<Boolean>()
-        coEvery { repo.syncFromApi(any()) } coAnswers { alEntrar.await() }
+        coEvery { repo.syncFromApi() } coAnswers { alEntrar.await() }
         val vm = vm() // entrar a Caja
 
         vm.alEntrar() // abrir «Corte parcial»
@@ -118,13 +118,13 @@ class CorteParcialRecorridoTest {
 
         assertEquals("un papel", 1, papeles.size)
         assertTrue(papeles[0].contains("SIN CONEXI"))
-        coVerify(exactly = 1) { repo.syncFromApi(any()) }
+        coVerify(exactly = 1) { repo.syncFromApi() }
     }
 
     @Test
     fun `si la pregunta en camino si contesto, imprimir pregunta otra vez para traer lo que entro mientras`() {
         val alEntrar = CompletableDeferred<Boolean>()
-        coEvery { repo.syncFromApi(any()) } coAnswers { alEntrar.await() }
+        coEvery { repo.syncFromApi() } coAnswers { alEntrar.await() }
         val vm = vm()
 
         vm.printPartialCorte(abierta, emptyList())
@@ -132,18 +132,18 @@ class CorteParcialRecorridoTest {
 
         assertEquals("un papel", 1, papeles.size)
         assertFalse(papeles[0].contains("SIN CONEXI"))
-        coVerify(exactly = 2) { repo.syncFromApi(any()) }
+        coVerify(exactly = 2) { repo.syncFromApi() }
     }
 
     @Test
     fun `corte parcial tocado con la caja ya cargada pregunta otra vez y con respuesta no dice sin conexion`() {
-        coEvery { repo.syncFromApi(any()) } returns true
+        coEvery { repo.syncFromApi() } returns true
         val vm = vm()
 
         vm.printPartialCorte(abierta, emptyList())
 
         assertEquals("un papel", 1, papeles.size)
         assertFalse("con respuesta del SERVIDOR no se marca sin conexión", papeles[0].contains("SIN CONEXI"))
-        coVerify(exactly = 2) { repo.syncFromApi(any()) }
+        coVerify(exactly = 2) { repo.syncFromApi() }
     }
 }

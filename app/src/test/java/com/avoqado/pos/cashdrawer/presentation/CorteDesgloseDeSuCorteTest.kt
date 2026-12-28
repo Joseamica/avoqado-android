@@ -97,7 +97,7 @@ class CorteDesgloseDeSuCorteTest {
         val historico = caja("caja-B", 30L, 40L)
         val espera = CompletableDeferred<Boolean>()
         coEvery { repo.getSession("caja-A") } returns parcial
-        coEvery { repo.syncFromApi(any()) } coAnswers { espera.await() }
+        coEvery { repo.syncFromApi() } coAnswers { espera.await() }
         coEvery { repo.getTenderBreakdown(10L, any(), any()) } returns deA
         coEvery { repo.getTenderBreakdown(30L, 40L, any()) } returns deB
         val vm = pantalla(repo)

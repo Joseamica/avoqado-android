@@ -57,8 +57,7 @@ import java.io.IOException
 internal fun ViewModel.esperarSuTrabajo() = runBlocking {
     withTimeout(10_000) {
         val trabajo = viewModelScope.coroutineContext.job
-        // Sin mirar `isActive`: uno cancelado todavía tiene que regresar a `Main` (el tope de «Cargando la caja…», hz:ddb06eb6:D3).
-        while (trabajo.children.any()) trabajo.children.forEach { it.join() }
+        while (trabajo.children.any { it.isActive }) trabajo.children.forEach { it.join() }
     }
 }
 

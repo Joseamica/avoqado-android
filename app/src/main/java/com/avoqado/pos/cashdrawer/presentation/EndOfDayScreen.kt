@@ -29,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,7 +46,6 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.core.util.Plurales
-import com.avoqado.pos.core.util.findActivity
 import java.util.Locale
 
 private val WarnColor = Color(0xFFE8A33D)
@@ -102,9 +99,6 @@ fun EndOfDayScreen(
     val cierreLocal by viewModel.cierreLocal.collectAsState()
 
     LaunchedEffect(Unit) { viewModel.loadEndOfDay() }
-    // Es el mismo ViewModel de «Caja»: al salir, lo que éste preguntó no cuenta para esa pantalla (hz:ddb06eb6:D3).
-    val actividad = LocalContext.current.findActivity()
-    DisposableEffect(viewModel) { onDispose { viewModel.cajaSeVa(gira = actividad?.isChangingConfigurations == true) } }
 
     Column(
         modifier = Modifier

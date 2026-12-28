@@ -1,5 +1,8 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -161,7 +164,8 @@ class CajaCargandoMientrasPreguntaTest {
     }
 
     private fun entra() = rule.runOnIdle { enCaja = true }.also { rule.waitForIdle() }
-    private fun sale() = rule.runOnIdle { enCaja = false }.also { rule.waitForIdle() }
+    /** Con lo que tarda una persona en volver: lo preguntado en el último cuarto de segundo todavía vale para quien entra. */
+    private fun sale() = rule.runOnIdle { enCaja = false }.also { pasan(MARGEN_AL_ENTRAR_MS + 100) }
     private fun pasan(ms: Long) { Thread.sleep(ms); rule.waitForIdle() }
 
     /** Lo que tarda en ofrecer abrir, con el reloj de verdad, desde que se llama. */
@@ -286,15 +290,44 @@ class CajaCargandoMientrasPreguntaTest {
         assertTrue("la petición seguía en camino", cajas.none { it.respuesta.isDone })
     }
 
+    /** Codex r3 #6: la primera lectura no lo pone, y la que hace la pantalla al aparecer tampoco: el envío sigue en camino. */
+    @Test
+    fun `una apertura que va en camino no dice sin conexion al entrar`() {
+        guardaLaCaja.complete(Unit)
+        val cobro = CoroutineScope(Dispatchers.IO).launch { repo.openSession(50_000) }
+        hasta("la apertura salga hacia el SERVIDOR") { pedidos.any { it.ruta.endsWith("/open") } }
+        app()
+        entra()
+        hasta("salga la caja") { cuantos("Caja abierta") > 0 }
+        pasan(500)
+        assertEquals(0, cuantos("Caja abierta sin conexión: se sincronizará al recuperar la red"))
+        cobro.cancel()
+    }
+
     // MARK: - Dos ventanas de la app (Codex r2 #3): la segunda espera la pregunta de la primera
 
     @Test
     fun `la caja que le contestaron a otra ventana sale sin esperar al historial`() {
         val otra = ventana()
         hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        pasan(MARGEN_AL_ENTRAR_MS + 100)
         app()
         entra()
         diceCargando("mientras la otra pregunta")
+        conCaja(cajas[0])
+        hasta("salga la caja", tope = 2_000) { cuantos("Caja abierta") > 0 }
+        assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
+        otra.viewModelScope.cancel()
+    }
+
+    /** Codex r3 #3. */
+    @Test
+    fun `la caja que le contestaron tarde a otra ventana tambien sale sin esperar al historial`() {
+        val otra = ventana()
+        hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        app()
+        entra()
+        tardaEnOfrecerAbrir()
         conCaja(cajas[0])
         hasta("salga la caja", tope = 2_000) { cuantos("Caja abierta") > 0 }
         assertTrue("el historial no había contestado", historiales.none { it.respuesta.isDone })
@@ -305,6 +338,7 @@ class CajaCargandoMientrasPreguntaTest {
     fun `lo que le contestaron a otra ventana antes de entrar no dice que no hay caja`() {
         val otra = ventana()
         hasta("la otra ventana pregunte") { cajas.isNotEmpty() }
+        pasan(MARGEN_AL_ENTRAR_MS + 100)
         app()
         entra()
         sinCaja(cajas[0])
@@ -326,9 +360,9 @@ class CajaCargandoMientrasPreguntaTest {
         rule.runOnIdle { enCierreDelDia = true }
         hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
         sinCaja(cajas[0])
-        hasta("pida el historial") { historiales.isNotEmpty() && !vm.preguntandoPorLaCaja.value }
+        hasta("pida el historial") { historiales.isNotEmpty() }
         rule.runOnIdle { enCierreDelDia = false }
-        rule.waitForIdle()
+        pasan(MARGEN_AL_ENTRAR_MS + 100)
         primerCuadro { assertEquals("No hay caja abierta", 0, cuantos("No hay caja abierta")) }
         diceCargando("al entrar a Caja")
         historiales[0].respuesta.complete(null)
@@ -426,6 +460,7 @@ class CajaCargandoMientrasPreguntaTest {
         sale()
         historiales[0].respuesta.complete(null)
         hasta("la visita anterior termine de leer") { cajas.size > 1 && vm.cajaLeida.value }
+        pasan(MARGEN_AL_ENTRAR_MS + 100)
         primerCuadro { assertEquals("No hay caja abierta", 0, cuantos("No hay caja abierta")) }
         sinCaja(cajas[1])
         hasta("conteste lo que se preguntó con la pantalla cerrada") { historiales.size > 1 }
@@ -456,6 +491,19 @@ class CajaCargandoMientrasPreguntaTest {
         lecturaAtorada = CompletableDeferred()
         entra()
         hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
+    /** Codex r3 #4: se volvió sin red, regresó la red y se supo que no hay; girar no quita «Abrir caja». */
+    @Test
+    fun `girar despues de haber vuelto sin conexion no vuelve a Cargando`() {
+        red.value = false
+        rule.caja(vm)
+        hasta("ofrezca abrir la caja") { ofreceAbrir() }
+        red.value = true
+        rule.girar(vm)
+        hasta("pregunte") { cajas.isNotEmpty() }
+        assertTrue("se quitó «Abrir caja»", ofreceAbrir())
+        assertEquals(0, cuantos("Cargando la caja…"))
     }
 
     /** Codex r1 #6. */

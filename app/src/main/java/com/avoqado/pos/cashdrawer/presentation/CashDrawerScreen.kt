@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import com.avoqado.pos.cashdrawer.data.ahoraMs
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.flow.collectLatest
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
@@ -119,6 +120,19 @@ fun CashDrawerScreen(
         }
     }
 
+    // hz:ddb06eb6:D3: la caja pudo abrirla otro aparato. Mientras se pregunta dice «Cargando la caja…» y no «No hay caja abierta». Lo sabe
+    // ESTA pantalla y no el ViewModel: así ni «Cierre del día», ni otra ventana, ni la visita anterior le terminan su espera.
+    var entroA by rememberSaveable { mutableStateOf(0L) }
+    var yaSeSabeSiHayCaja by rememberSaveable { mutableStateOf(false) }
+    val otraVisita = remember {
+        (entroA == 0L || !viewModel.acabaDeGirar()).also {
+            if (it) {
+                entroA = ahoraMs()
+                yaSeSabeSiHayCaja = !viewModel.hayAQuienPreguntarPorLaCaja()
+            }
+        }
+    }
+
     // Lo tecleado y las hojas abiertas sobreviven al giro, no a la muerte del proceso: con otro ViewModel la llave cambia y
     // «Entrada» o «Cerrar» no reviven sobre lo que podría ser OTRA caja.
     key(viewModel.instancia) {
@@ -134,6 +148,7 @@ fun CashDrawerScreen(
                 corteALaVista = corte,
                 onVerCorte = viewModel::verCorte,
                 onCerrarCaja = abrirCierre,
+                preguntandoPorLaCaja = !yaSeSabeSiHayCaja,
             )
         } else {
             PhoneCashDrawerLayout(
@@ -142,6 +157,7 @@ fun CashDrawerScreen(
                 corteALaVista = corte,
                 onVerCorte = viewModel::verCorte,
                 onCerrarCaja = abrirCierre,
+                preguntandoPorLaCaja = !yaSeSabeSiHayCaja,
             )
         }
         viewModel.hojaDeCierre.collectAsState().value?.let { apertura -> key(apertura) { CerrarCajaDesdeCaja(viewModel) } }
@@ -160,8 +176,12 @@ fun CashDrawerScreen(
     }
     LaunchedEffect(Unit) {
         // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
-        if (!yaEntro || viewModel.puedePonerseAlDia(alVolver = true)) viewModel.alEntrar() else viewModel.alVolverSinPreguntar()
+        val pregunta = !yaEntro || viewModel.puedePonerseAlDia(alVolver = otraVisita)
+        if (pregunta) viewModel.alEntrar() else launch { viewModel.releerSinTronar() }
         yaEntro = true
+        if (!pregunta && otraVisita) yaSeSabeSiHayCaja = true // no se le preguntó a nadie
+        if (!yaSeSabeSiHayCaja) viewModel.esperarSiHayCaja(entroA)
+        yaSeSabeSiHayCaja = true
     }
 }
 
@@ -174,6 +194,7 @@ private fun TabletCashDrawerLayout(
     corteALaVista: CorteALaVista?,
     onVerCorte: (CorteALaVista?) -> Unit,
     onCerrarCaja: () -> Unit,
+    preguntandoPorLaCaja: Boolean,
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
 
@@ -241,6 +262,7 @@ private fun TabletCashDrawerLayout(
                 .fillMaxHeight(),
         ) {
             SectionContent(
+                preguntandoPorLaCaja = preguntandoPorLaCaja,
                 section = selectedSection,
                 viewModel = viewModel,
                 onOpenDrawer = { showOpenSheet = true },
@@ -544,6 +566,7 @@ private fun PhoneCashDrawerLayout(
     corteALaVista: CorteALaVista?,
     onVerCorte: (CorteALaVista?) -> Unit,
     onCerrarCaja: () -> Unit,
+    preguntandoPorLaCaja: Boolean,
 ) {
     var showingSection by remember { mutableStateOf<CashDrawerSection?>(null) }
     BackHandler(enabled = showingSection != null) { showingSection = null }   // como su flecha (hz:94a235df:D12)
@@ -585,6 +608,7 @@ private fun PhoneCashDrawerLayout(
 
             Box(modifier = Modifier.weight(1f)) {
                 SectionContent(
+                    preguntandoPorLaCaja = preguntandoPorLaCaja,
                     section = section,
                     viewModel = viewModel,
                     onOpenDrawer = { showOpenSheet = true },
@@ -728,9 +752,11 @@ private fun SectionContent(
     onPayOut: () -> Unit,
     onCloseDrawer: () -> Unit,
     onSessionTap: (CashDrawerSessionEntity) -> Unit = {},
+    preguntandoPorLaCaja: Boolean,
 ) {
     when (section) {
         CashDrawerSection.CURRENT -> CurrentDrawerContent(
+            preguntandoPorLaCaja = preguntandoPorLaCaja,
             viewModel = viewModel,
             onOpenDrawer = onOpenDrawer,
             onPayIn = onPayIn,
@@ -753,10 +779,10 @@ private fun CurrentDrawerContent(
     onPayIn: () -> Unit,
     onPayOut: () -> Unit,
     onCloseDrawer: () -> Unit,
+    preguntandoPorLaCaja: Boolean,
 ) {
     val session by viewModel.currentSession.collectAsState()
     val cajaLeida by viewModel.cajaLeida.collectAsState()
-    val preguntandoPorLaCaja by viewModel.preguntandoPorLaCaja.collectAsState()
     val events by viewModel.events.collectAsState()
     val expectedCents by viewModel.expectedAmountCents.collectAsState()
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
