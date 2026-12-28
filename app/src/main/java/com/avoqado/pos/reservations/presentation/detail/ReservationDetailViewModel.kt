@@ -126,10 +126,17 @@ class ReservationDetailViewModel @Inject constructor(
      */
     private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
         if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) {
-            copy(reservation = nueva, cambioDeHora = cambioDeHora || nueva.startsAt != (reservation?.startsAt ?: horaDeLaFicha ?: nueva.startsAt))
+            copy(reservation = nueva.copy(depositLinkSentAt = laLigaQueYaSalio(nueva)), cambioDeHora = cambioDeHora || nueva.startsAt != (reservation?.startsAt ?: horaDeLaFicha ?: nueva.startsAt))
         } else {
             this
         }
+
+    /**
+     * hz:0e9fdf20:D23: mandar la liga no regresa la cita, y su hora se pone aquí. Una lectura con la misma fecha salió antes y no la trae. Si es
+     * otro teléfono sí manda la lectura: a ése no se le ha mandado, y corregirlo en la ficha del cliente no mueve la fecha de la cita.
+     */
+    private fun ReservationDetailUiState.laLigaQueYaSalio(nueva: Reservation) =
+        reservation?.takeIf { it.updatedAt == nueva.updatedAt && it.displayPhone == nueva.displayPhone }?.depositLinkSentAt ?: nueva.depositLinkSentAt
 
     /**
      * Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. Su copia sólo entra si es posterior: con la
@@ -234,25 +241,17 @@ class ReservationDetailViewModel @Inject constructor(
 
     private suspend fun repasar() {
         if (_state.value.pendingAction != null) return
-        val antes = escrituras
         repository.releer(reservationId).onSuccess { nueva ->
-            _state.update { if (antes != escrituras || it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
+            _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
         }
     }
 
-    /**
-     * Cuántos cambios se han mandado. Una consulta que salió antes de uno y contesta después trae lo de antes, a veces con la misma fecha
-     * (mandar la liga no regresa la cita): ya no se usa.
-     */
-    private var escrituras = 0
-
     private fun silentRefresh() {
-        val antes = escrituras
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
             val aviso = repository.tomarAviso(reservationId)
             _state.update { it.conAviso(aviso) }
-            repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { if (antes == escrituras) it.conLaMasNueva(nueva) else it } }
+            repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { it.conLaMasNueva(nueva) } }
         }
     }
 
@@ -344,7 +343,6 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        escrituras++
         _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, yaLaMovieron = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.

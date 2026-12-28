@@ -11,6 +11,7 @@ import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.ProductLite
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -33,6 +34,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 
 /** hz:0e9fdf20:D23 · pedir, volver a mandar y quitar el anticipo desde la ficha: qué se manda y qué se dice. Con el repositorio de verdad. */
@@ -310,6 +312,32 @@ class PedirAnticipoTest {
         vm.mandarLiga(pedida.depositRequestedAt)
         tarda.complete(Result.success(pedida))
         assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
+    }
+
+    /** Codex r3 #3: la cajera de junto ya cobró la cuenta (eso no mueve la fecha de la cita) y aquí un toque ni salió, por falta de internet. */
+    @Test fun `una lectura buena no se tira porque despues hubo un toque que no salio`() {
+        val vm = abrir(pedida.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-ANA", 35050)))
+        val tarda = CompletableDeferred<Result<Reservation>>()
+        coEvery { api.get("r1", any(), any()) } coAnswers { tarda.await() }
+        vm.refrescar()
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(ConnectException())
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.failure(ConnectException())
+        vm.mandarLiga(pedida.depositRequestedAt)
+        assertTrue(vm.state.value.errorSinRed)
+        tarda.complete(Result.success(pedida))
+        assertNull(vm.state.value.reservation?.unpaidOrder)
+    }
+
+    /** Corregir el teléfono en la ficha del cliente tampoco mueve la fecha de la cita: «Enviada» hablaba del número de antes. */
+    @Test fun `con otro telefono, la lectura manda - a ese no se le ha mandado`() {
+        val vm = abrir(pedida.copy(guestPhone = "5512340001"))
+        coEvery { api.sendDepositLink("r1", any(), any()) } returns Result.success("SENT")
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException())
+        vm.mandarLiga(pedida.depositRequestedAt)
+        assertNotNull(vm.state.value.reservation?.depositLinkSentAt)
+        coEvery { api.get("r1", any(), any()) } returns Result.success(pedida.copy(guestPhone = "5512340002"))
+        vm.refrescar()
+        assertNull(vm.state.value.reservation?.depositLinkSentAt)
     }
 
     @Test fun `alguien pidio otro mientras se decidia - el SERVIDOR no lo toca, se dice y ya se ve el nuevo`() {
