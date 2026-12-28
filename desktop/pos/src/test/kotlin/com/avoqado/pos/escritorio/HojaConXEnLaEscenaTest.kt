@@ -793,6 +793,13 @@ class HojaConXEnLaEscenaTest {
                 igual("con $1,000")
                 teclas(Key.Backspace, Key.Backspace, Key.Backspace, Key.One, Key.Nine, Key.Nine, Key.Nine)
                 igual("con $19,990")
+                // El importe más largo se lee completo, nunca cortado.
+                onNodeWithContentDescription("Billetes de $1,000").performScrollTo().performTouchInput { click() }
+                teclas(Key.Nine, Key.Nine, Key.Nine, Key.Nine)
+                assertEquals(barra.top, onNodeWithText("Usar este total").getUnclippedBoundsInRoot().top, "la barra con diez millones en $ancho x $alto, letra $letra")
+                val hojas = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                onNodeWithText("$10,018,990.00").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(hojas) }
+                assertEquals(false, hojas.single().hasVisualOverflow, "el total se corta en $ancho x $alto, letra $letra")
             }
         }
     }

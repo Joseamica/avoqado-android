@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -224,7 +225,7 @@ internal fun ColumnScope.ContarEfectivo(
                 onTecla = { teclear(it); if (!juntos) aLaVista() },
             )
         }
-        val titulo: @Composable () -> Unit = { Titulo(onVolver) }
+        val titulo: @Composable () -> Unit = { Titulo(onVolver, compacto = !aUnLado) }
         val total: @Composable () -> Unit = { BarraDelTotal(conteo.totalCents, Modifier.focusRequester(boton).onFocusChanged { enElBoton = it.isFocused }, onUsar) }
         Column(modifier = Modifier.focusRequester(raiz).onPreviewKeyEvent { delTecladoFisico(it) }.focusable()) {
             // Aquí adentro: afuera corría antes de que existiera a quién dárselo, y al girar la tableta cerraba la app.
@@ -255,7 +256,7 @@ internal fun ColumnScope.ContarEfectivo(
 }
 
 @Composable
-private fun Titulo(onVolver: () -> Unit) {
+private fun Titulo(onVolver: () -> Unit, compacto: Boolean) {
     // En WINDOWS, contando no hay barrita ni X arriba: el título necesita su propio aire.
     val aire = if (LocalEsEscritorio.current) AvoqadoTheme.spacing.md else 0.dp
     Box(modifier = Modifier.fillMaxWidth().padding(top = aire).padding(horizontal = AvoqadoTheme.spacing.sm), contentAlignment = Alignment.Center) {
@@ -264,7 +265,8 @@ private fun Titulo(onVolver: () -> Unit) {
         }
         Text(
             text = CONTAR_BILLETES,
-            style = MaterialTheme.typography.titleLarge,
+            // En un teléfono, en un renglón: cada renglón de más es un billete menos a la vista.
+            style = if (compacto) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
@@ -514,12 +516,18 @@ private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Uni
     ) {
         val letra = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val holgada = maxWidth >= 400.dp * letra
+        val importe = ConteoSospechoso.pesos(totalCents)
         val total: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier = modifier) {
                 Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
                 Text(
-                    text = ConteoSospechoso.pesos(totalCents),
-                    style = if (holgada) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                    text = importe,
+                    style = when {
+                        holgada -> MaterialTheme.typography.displaySmall
+                        // En un teléfono, desde $100,000.00 se achica la letra en vez de cortarse; el alto lo pone el botón.
+                        importe.length > 10 -> MaterialTheme.typography.titleSmall
+                        else -> MaterialTheme.typography.headlineMedium
+                    },
                     fontWeight = FontWeight.Bold,
                     color = tinta,
                     maxLines = 1,
@@ -531,6 +539,7 @@ private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Uni
                 onClick = onUsar,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = tinta, contentColor = fondo),
+                contentPadding = PaddingValues(horizontal = if (holgada) spacing.xxl else spacing.lg),
                 modifier = modifier.heightIn(min = 48.dp).then(delBoton),
             ) {
                 Text(USAR_ESTE_TOTAL, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -538,7 +547,7 @@ private fun BarraDelTotal(totalCents: Int, delBoton: Modifier, onUsar: () -> Uni
         }
         // 🔴 Lado a lado o en dos renglones lo deciden el ancho y la letra, nunca el importe: al pasar de $990 a $1,000 cambiaba de alto y la
         // lista se movía bajo el dedo (Codex r11 #3).
-        if (maxWidth >= 330.dp * letra) {
+        if (maxWidth >= 280.dp * letra) {
             Row(verticalAlignment = Alignment.CenterVertically) { total(Modifier.weight(1f)); usar(Modifier) }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) { total(Modifier); usar(Modifier.fillMaxWidth().padding(end = spacing.sm)) }
