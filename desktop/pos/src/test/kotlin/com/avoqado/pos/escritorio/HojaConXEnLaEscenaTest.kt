@@ -786,6 +786,46 @@ class HojaConXEnLaEscenaTest {
         assertEquals(primero, mas())
     }
 
+    /**
+     * Codex r11 #3 y #4: el importe no mueve nada. La barra cambiaba de alto al pasar de $990 a $1,000, y con letra grande el subtotal bajaba de
+     * renglón y la hoja crecía: el segundo toque caía en otra pieza.
+     */
+    @Test
+    fun `sumar piezas no mueve ningun boton con ningun ancho ni letra`() {
+        for ((ancho, alto, letra) in listOf(Triple(340, 740, 1f), Triple(360, 740, 1f), Triple(380, 740, 1.2f), Triple(1280, 800, 1.4f), Triple(1280, 800, 1.8f), Triple(960, 1000, 1.8f))) {
+            runDesktopComposeUiTest(ancho, alto) {
+                setContent {
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra)) {
+                        com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                            com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {})
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+                waitForIdle()
+                mainClock.advanceTimeBy(700)
+                val mas = { onNodeWithContentDescription("Agregar uno: Monedas de $10") }
+                mas().performScrollTo()
+                val lista = mas().getUnclippedBoundsInRoot()
+                val barra = onNodeWithText("Usar este total").getUnclippedBoundsInRoot()
+                fun igual(cuando: String) {
+                    waitForIdle()
+                    assertEquals(lista, mas().getUnclippedBoundsInRoot(), "«+» $cuando en $ancho x $alto, letra $letra")
+                    assertEquals(barra.top, onNodeWithText("Usar este total").getUnclippedBoundsInRoot().top, "la barra $cuando en $ancho x $alto, letra $letra")
+                }
+                mas().performTouchInput { click() }
+                igual("con la primera moneda")
+                onNodeWithContentDescription("Monedas de $10").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("99")) }
+                igual("con $990")
+                mas().performTouchInput { click() }
+                igual("con $1,000")
+                onNodeWithContentDescription("Monedas de $10").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("1999")) }
+                igual("con $19,990")
+            }
+        }
+    }
+
     /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */
     private fun quitarElAviso(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
         var salidas = 0

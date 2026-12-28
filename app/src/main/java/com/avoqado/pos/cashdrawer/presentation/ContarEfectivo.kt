@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -290,7 +291,9 @@ private fun Renglones(
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.End,
                 maxLines = 1,
-                modifier = Modifier.align(Alignment.CenterVertically).weight(1f),
+                // Su lugar se aparta desde antes: al aparecer bajaba de renglón, la hoja crecía y el «+» se movía bajo el dedo (Codex r11 #4).
+                modifier = Modifier.align(Alignment.CenterVertically).weight(1f)
+                    .widthIn(min = 64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
             )
         }
     }
@@ -438,14 +441,12 @@ private fun EnElCampo(enfocado: Boolean, ejemplo: String?, alineado: Alignment, 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> Unit) {
     val spacing = AvoqadoTheme.spacing
     val fondo = MaterialTheme.colorScheme.inverseSurface
     val tinta = MaterialTheme.colorScheme.inverseOnSurface
-    // Si no caben lado a lado (letra grande en un teléfono), el botón pasa abajo: el total nunca se corta.
-    FlowRow(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.lg)
@@ -453,26 +454,35 @@ private fun BarraDelTotal(totalCents: Int, foco: FocusRequester, onUsar: () -> U
             .clip(RoundedCornerShape(24.dp))
             .background(fondo)
             .padding(start = spacing.xl, end = spacing.md, top = spacing.md, bottom = spacing.md),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(spacing.sm),
     ) {
-        Column(modifier = Modifier.align(Alignment.CenterVertically).padding(end = spacing.md)) {
-            Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
-            Text(
-                text = ConteoSospechoso.pesos(totalCents),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = tinta,
-                maxLines = 1,
-            )
+        val total: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier = modifier) {
+                Text("Total contado", style = MaterialTheme.typography.bodySmall, color = tinta.copy(alpha = 0.8f))
+                Text(
+                    text = ConteoSospechoso.pesos(totalCents),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tinta,
+                    maxLines = 1,
+                )
+            }
         }
-        Button(
-            onClick = onUsar,
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = tinta, contentColor = fondo),
-            modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).focusRequester(foco),
-        ) {
-            Text(USAR_ESTE_TOTAL, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        val usar: @Composable (Modifier) -> Unit = { modifier ->
+            Button(
+                onClick = onUsar,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = tinta, contentColor = fondo),
+                modifier = modifier.heightIn(min = 48.dp).focusRequester(foco),
+            ) {
+                Text(USAR_ESTE_TOTAL, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        // 🔴 Lado a lado o en dos renglones lo deciden el ancho y la letra, nunca el importe: al pasar de $990 a $1,000 cambiaba de alto y la
+        // lista se movía bajo el dedo (Codex r11 #3).
+        if (maxWidth >= 400.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) { total(Modifier.weight(1f)); usar(Modifier) }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) { total(Modifier); usar(Modifier.fillMaxWidth().padding(end = spacing.sm)) }
         }
     }
 }
