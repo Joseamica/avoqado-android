@@ -30,6 +30,8 @@ data class ReservationDetailUiState(
      */
     val noSeDeshace: String? = null,
     val justCompletedAction: ReservationAction? = null,
+    /** hz:0e9fdf20:D23: se acaba de crear con «Pedir anticipo» prendido: en cuanto se lea, sale esa ventana. */
+    val abrePedirAnticipo: Boolean = false,
     /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
     val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
@@ -45,6 +47,20 @@ data class ReservationDetailUiState(
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
 ) {
 
+    /** hz:0e9fdf20:D23: se ofrece. Si esta cita no lo admite, el botón sale en gris con su motivo ([Reservation.depositRequestable]). */
+    val ofrecePedirAnticipo: Boolean
+        get() = reservation?.let { it.depositRequestable?.offered == true && it.depositAmount == null && it.porLlegar } == true && capability.canUpdate
+
+    /** Pedido por el personal, sin pagar y todavía se puede pagar en línea. */
+    val esperaQueLoPague: Boolean
+        get() = reservation?.let { it.anticipoSinPagar && it.porLlegar && it.depositPayable?.ok != false } == true
+
+    /** También si ya llegó y no lo pagó; terminada, el SERVIDOR ya no deja. */
+    val puedeQuitarAnticipo: Boolean
+        get() = reservation?.let {
+            it.anticipoSinPagar && (it.porLlegar || it.status == ReservationStatus.CHECKED_IN) && it.depositPayable?.motivo != "ENDED"
+        } == true && capability.canUpdate
+
     /** hz:0e9fdf20:D1: la respuesta que va en camino. */
     val contestando: RespuestaDelAnticipo? get() = respuestaElegida.takeIf { pendingAction != null }
 
@@ -54,7 +70,7 @@ data class ReservationDetailUiState(
     val esperaDelAnticipo: Boolean
         get() = reservation?.let {
             it.depositQuestion != null || !it.depositDecision?.options.isNullOrEmpty() || it.refundStatus == "PENDING" ||
-                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar) ||
+                (it.anticipoSinPagar && it.porLlegar) ||
                 // Recién cancelada o marcada: lo que contestó esa escritura no trae la pregunta, y la relectura pudo fallar.
                 ((it.status == ReservationStatus.NO_SHOW || it.status == ReservationStatus.CANCELLED) &&
                     it.dineroSinDecidir)

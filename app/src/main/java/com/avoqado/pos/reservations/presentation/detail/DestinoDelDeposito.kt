@@ -49,6 +49,9 @@ internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDepos
 internal val Reservation.dineroSinDecidir: Boolean
     get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
 
+/** Lo pidió el personal y el cliente todavía no lo paga. */
+internal val Reservation.anticipoSinPagar: Boolean get() = depositRequestedAt != null && depositStatus == DepositStatus.PENDING
+
 /**
  * hz:0e9fdf20:D5 · su banco manda sobre este pago, o null. En la ficha va primero: con [Reservation.depositSettledAt] diría «Ya se descontó en
  * la caja». «Reembolsado» sin devolución nuestra es que se lo regresó su banco. Los textos son los del panel.

@@ -896,8 +896,10 @@ class CreateReservationViewModelTest {
         llegaElCatalogo: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         lleganLosAjustes: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         catalogoVivo: MutableStateFlow<List<Product>> = MutableStateFlow(catalogo),
+        permisos: List<String> = emptyList(),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
+        every { almacen.venuePermissions } returns permisos
         every { almacen.venueType } returns giro
         every { almacen.venueTimezone } returns "America/Mexico_City"
         val productos: ProductsRepository = mockk(relaxed = true)
@@ -951,6 +953,59 @@ class CreateReservationViewModelTest {
             Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 120)))
         vm.submit(); advanceUntilIdle()
         assertEquals(listOf(120), pedidos)
+    }
+
+    // MARK: - hz:0e9fdf20:D23: «Pedir anticipo» al crear
+
+    private fun TestScope.vmConAnticipo(
+        repo: ReservationRepository, seOfrece: Boolean = true, precio: Double = 350.0, permisos: List<String> = listOf("reservations:*"),
+        estado: Map<String, String> = viernes,
+    ): CreateReservationViewModel {
+        val corte = Product(id = "p1", name = "Corte", type = "SERVICE", duration = 60, priceValue = precio)
+        val vm = vmDelGiro(
+            "SALON", repo, estado = estado, catalogo = listOf(corte), permisos = permisos,
+            ajustes = Result.success(ReservationSettingsContract(depositRequestsOffered = seOfrece)),
+        )
+        vm.selectProduct(corte)
+        vm.update { it.copy(customerId = "c1") }
+        advanceUntilIdle()
+        return vm
+    }
+
+    @Test
+    fun `D23 - el interruptor sale solo si se ofrece, con un servicio con precio y con permiso`() = runTest(dispatcher) {
+        fun repo() = repoConMesas { Result.success(emptySet()) }
+        assertEquals(true, vmConAnticipo(repo()).ofreceAnticipo.value)
+        assertEquals(false, vmConAnticipo(repo(), seOfrece = false).ofreceAnticipo.value)
+        assertEquals(false, vmConAnticipo(repo(), precio = 0.0).ofreceAnticipo.value)
+        assertEquals(false, vmConAnticipo(repo(), permisos = listOf("reservations:create")).ofreceAnticipo.value)
+        assertEquals(false, vmConAnticipo(repo()).also { it.update { d -> d.copy(productId = null) }; advanceUntilIdle() }.ofreceAnticipo.value)
+    }
+
+    @Test
+    fun `D23 - creada con el interruptor abre su ficha para pedirlo, y sin el, nada`() = runTest(dispatcher) {
+        for (prendido in listOf(true, false)) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            coEvery { repo.createReservation(any(), any()) } returns Result.success(reservaParaEditar)
+            val vm = vmConAnticipo(repo)
+            vm.ponerPedirAnticipo(prendido)
+            assertNull("todavía no se crea", vm.fichaParaPedirAnticipo())
+            vm.submit(); advanceUntilIdle()
+            assertEquals("r1".takeIf { prendido }, vm.fichaParaPedirAnticipo())
+            io.mockk.verify(exactly = if (prendido) 1 else 0) { repo.pedirAnticipoAlAbrir("r1") }
+        }
+    }
+
+    @Test
+    fun `D23 - si la cita no se creo, o no se sabe, no se abre ninguna ficha`() = runTest(dispatcher) {
+        for (falla in listOf(ReservationApiException(409, "Ocupado"), ReservationRepository.UnknownOutcomeException("no sabemos"))) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            coEvery { repo.createReservation(any(), any()) } returns Result.failure(falla)
+            val vm = vmConAnticipo(repo)
+            vm.ponerPedirAnticipo(true)
+            vm.submit(); advanceUntilIdle()
+            assertNull(vm.fichaParaPedirAnticipo())
+        }
     }
 
     // MARK: - hz:c4dc4b15:D3: un servicio sin duración propia dura lo que dicen los Ajustes
