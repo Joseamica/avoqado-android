@@ -126,7 +126,7 @@ class AnticipoDeLaCitaPantallaTest {
     @Test fun `D24 devolver sin respuesta - lo dice hasta arriba, en lugar de la pregunta que ya contesto`() {
         val dejado = cita.copy(
             status = ReservationStatus.CANCELLED, depositAmount = "300", depositStatus = DepositStatus.PAID, depositPaidWith = "CASH",
-            depositDecision = DecisionDelDeposito(options = listOf("KEEP")), depositRequestable = null,
+            depositDecision = DecisionDelDeposito(amount = "300", options = listOf("KEEP")), depositRequestable = null,
             depositAtRegister = AnticipoEnLaCaja("CASH", "Lupita", "2026-04-28T16:02:00.000Z", canPayBack = true),
         )
         pintar(dejado)
@@ -144,6 +144,17 @@ class AnticipoDeLaCitaPantallaTest {
         enLinea.value = false
         rule.waitForIdle()
         boton("Revisar").assertIsNotEnabled()
+
+        // Codex código r2: otra ficha lo mandó y va en camino; o ya quedó, y cerraron la ventana sin entregárselos.
+        estado.update { it.copy(enLaCaja = devolver.copy(enDuda = false)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Se está registrando: \$300.00 en efectivo. Espera a que termine.").assertIsDisplayed()
+        boton("Revisar").assertDoesNotExist()
+        estado.update { it.copy(enLaCaja = devolver.copy(enDuda = false, porEntregar = true)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Falta entregarle \$300.00 en efectivo. La devolución ya quedó registrada.").assertIsDisplayed()
+        boton("Entregar").performClick()
+        verify(exactly = 1) { vm.entregarlo() }
     }
 
     @Test fun `D24 ya registrada la devolucion - dice cuanto y de quien, hasta tocar Listo, y solo en su sucursal`() {

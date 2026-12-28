@@ -118,6 +118,7 @@ class ReservationDetailViewModelTest {
         every { repo.avisosDeHojas } returns avisosDeHojas
         every { repo.tocaPedirAnticipo(any()) } returns false
         every { repo.yaLaMovieron } returns kotlinx.coroutines.flow.MutableSharedFlow()
+        every { repo.enLaCaja } returns com.avoqado.pos.reservations.data.ToquesEnLaCaja(guardado = null) { true }
     }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { capability },

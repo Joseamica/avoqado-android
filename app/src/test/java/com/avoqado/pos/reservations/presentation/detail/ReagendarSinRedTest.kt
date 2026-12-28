@@ -42,6 +42,7 @@ class ReagendarSinRedTest {
         io.mockk.every { repo.tomarAviso(any()) } returns null
         io.mockk.every { repo.avisosDeHojas } returns MutableSharedFlow()
         io.mockk.every { repo.yaLaMovieron } returns yaLaMovieron
+        io.mockk.every { repo.enLaCaja } returns com.avoqado.pos.reservations.data.ToquesEnLaCaja(guardado = null) { true }
     }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { ReservationsCapability(true, true, true, true) },
