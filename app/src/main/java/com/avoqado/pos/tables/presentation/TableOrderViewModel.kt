@@ -3815,7 +3815,8 @@ class TableOrderViewModel @Inject constructor(
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
         fusionar(vId, tableSession.current() ?: return, s.orderId, s.tableId, deshacer) { ok, msg ->
-            if (ok) mostrarResultado(true, msg) else fallo = msg
+            // Ya juntas no regresa a ninguna: «Pagar» no espera a que se relea el plano.
+            if (ok) { _cambiaraDeCuenta.value = false; mostrarResultado(true, msg) } else fallo = msg
         }
         val motivo = fallo ?: return
         val regreso = tarjetaEnElPlano(vId, s, s.orderId)

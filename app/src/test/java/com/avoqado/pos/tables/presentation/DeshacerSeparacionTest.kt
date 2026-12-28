@@ -180,6 +180,21 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertNull(pantalla.cambioDeCuenta.value)
     }
 
+    /** Codex r9: ya deshecha no va a regresar; con la red lenta «Pagar» seguía apagado hasta releer el plano. */
+    @Test fun `ya deshecha se puede cobrar aunque el plano tarde`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta()
+        val releyendo = CompletableDeferred<Unit>()
+        val sigue = CompletableDeferred<Unit>()
+        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
+        val toque = pantalla.deshacerSeparacion()
+        esperarHasta("releer el plano") { releyendo.isCompleted }
+        assertFalse(pantalla.cambiaraDeCuenta.value)
+        assertTrue(pantalla.esLaCuentaALaVista(tablet.sesion.current()))
+        sigue.complete(Unit)
+        esperarHasta("terminar") { toque.isCompleted }
+    }
+
     /** hz:dcc82294:D6 (auditoría r1 #1): releer el plano puede tardar 30 s; el motivo no se pierde con la pantalla. */
     @Test fun `si sale de la mesa mientras se relee el plano, el motivo lo dice el plano`() = runTest {
         val pantalla = leidaDelServidor()
