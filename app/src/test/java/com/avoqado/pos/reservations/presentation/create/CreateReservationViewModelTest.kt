@@ -893,6 +893,7 @@ class CreateReservationViewModelTest {
         clientes: Result<List<com.avoqado.pos.customers.data.model.Customer>> = Result.success(emptyList()),
         horas: (persona: String?) -> Result<List<com.avoqado.pos.reservations.data.ReservationTimeSlot>> = { Result.success(emptyList()) },
         llegaElCatalogo: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        lleganLosAjustes: CompletableDeferred<Unit> = CompletableDeferred(Unit),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
@@ -905,7 +906,8 @@ class CreateReservationViewModelTest {
         coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
         val staff: StaffRepository = mockk(relaxed = true)
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
-        coEvery { repo.reservationSettings() } returns ajustes
+        // `runCatching`: MockK no envuelve un `Result` ya hecho cuando la respuesta es suspendida.
+        coEvery { repo.reservationSettings() } coAnswers { runCatching { lleganLosAjustes.await(); ajustes.getOrThrow() } }
         coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } answers { horas(arg(4)) }
         return CreateReservationViewModel(repo, repoDeClientes, productos, repoDeMesas, staff, mockk(relaxed = true), almacen, SavedStateHandle(estado))
             .also { advanceUntilIdle() }
@@ -947,6 +949,106 @@ class CreateReservationViewModelTest {
             Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 120)))
         vm.submit(); advanceUntilIdle()
         assertEquals(listOf(120), pedidos)
+    }
+
+    // MARK: - hz:c4dc4b15:D3: un servicio sin duración propia dura lo que dicen los Ajustes
+
+    private val sinDuracion = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE")
+    private fun ajustesDe(minutos: Int, cupo: String? = null) =
+        Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = cupo, defaultDurationMin = minutos)))
+    private fun ReservationRepository.anotaLoQueSeGuarda() = mutableListOf<Int>().also { pedidos ->
+        coEvery { createReservation(any(), any()) } answers {
+            pedidos += firstArg<com.avoqado.pos.reservations.data.model.CreateReservationRequest>().duration
+            Result.success(reservaParaEditar)
+        }
+    }
+
+    @Test
+    fun `c4dc D3 - un servicio sin duración dura lo de los Ajustes en la consulta y en lo que se guarda, también sin cita y desde la espera`() = runTest(dispatcher) {
+        for (camino in listOf(emptyMap(), mapOf("walkin" to "true"), mapOf("promoteWaitlistId" to "w1", "prefillGuestName" to "Ana"))) {
+            val repo = repoConMesas { Result.success(emptySet()) }
+            val guardado = repo.anotaLoQueSeGuarda()
+            val vm = vmDelGiro("SALON", repo, estado = enero15 + camino, ajustes = ajustesDe(90))
+            vm.selectProduct(sinDuracion); advanceUntilIdle()
+            assertEquals(90, vm.draft.value.durationMinutes)
+            coVerify { repo.availableSlots(any(), 90, any(), "p1", any(), any(), any()) }
+            vm.update { it.copy(customerId = "c1") }
+            vm.submit(); advanceUntilIdle()
+            assertEquals("$camino", listOf(90), guardado)
+        }
+    }
+
+    @Test
+    fun `c4dc D3 - si los Ajustes llegan después de elegir el servicio, no se quedan los 60`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val llegan = CompletableDeferred<Unit>()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), lleganLosAjustes = llegan)
+        vm.selectProduct(sinDuracion); advanceUntilIdle()
+        assertNull("todavía no se sabe: no se inventa un número", vm.draft.value.durationMinutes)
+        coVerify(exactly = 0) { repo.availableSlots(any(), 60, any(), any(), any(), any(), any()) }
+        llegan.complete(Unit); advanceUntilIdle()
+        assertEquals(90, vm.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 90, any(), "p1", any(), any(), any()) }
+    }
+
+    @Test
+    fun `c4dc D3 - si el dueño le quitó la duración, el catálogo nuevo la cambia por la de los Ajustes`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val llega = CompletableDeferred<Unit>()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogo = listOf(sinDuracion), llegaElCatalogo = llega)
+        vm.selectProduct(sinDuracion.copy(duration = 60)); advanceUntilIdle()
+        assertEquals(60, vm.draft.value.durationMinutes)
+        llega.complete(Unit); advanceUntilIdle()
+        assertEquals(90, vm.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 90, any(), "p1", any(), any(), any()) }
+    }
+
+    @Test
+    fun `c4dc D3 - la duración propia manda, y una clase sin duración sigue en 60 como en el panel`() = runTest(dispatcher) {
+        val vm = vmDelGiro("SALON", estado = enero15, ajustes = ajustesDe(90))
+        vm.selectProduct(sinDuracion.copy(duration = 30))
+        assertEquals(30, vm.draft.value.durationMinutes)
+        vm.selectProduct(sinDuracion.copy(type = "CLASS"))
+        assertEquals(60, vm.draft.value.durationMinutes)
+    }
+
+    @Test
+    fun `c4dc D3 - sin los Ajustes no se guarda un servicio sin duración, y uno con duración sí`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val guardado = repo.anotaLoQueSeGuarda()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(sinDuracion); vm.submit(); advanceUntilIdle()
+        assertEquals(emptyList<Int>(), guardado)
+        assertEquals("No pudimos ver cuánto tiempo apartar. Toca «Crear» otra vez.", vm.result.value?.exceptionOrNull()?.message)
+        assertEquals(false, vm.isSubmitting.value)
+
+        coEvery { repo.reservationSettings() } returns ajustesDe(90)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(90), guardado)
+
+        val otro = vmDelGiro("SALON", repo, estado = enero15, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        otro.update { it.copy(customerId = "c1") }
+        otro.selectProduct(sinDuracion.copy(duration = 45)); otro.submit(); advanceUntilIdle()
+        assertEquals(listOf(90, 45), guardado)
+    }
+
+    @Test
+    fun `c4dc D3 - por personal, si el dueño cambió los Ajustes con el formulario abierto, el siguiente intento lleva la nueva`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.productStaff(any()) } returns Result.success(
+            ProductStaffContract("p1", listOf("sv1"), listOf(ProductStaffMemberContract("sv1", "ana")), explicit = true),
+        )
+        coEvery { repo.createReservation(any(), any()) } returns
+            Result.failure(ReservationApiException(409, "La duración del servicio cambió.", code = "APPOINTMENT_WINDOW_CHANGED"))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90, "per_staff"), catalogo = listOf(sinDuracion))
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(sinDuracion); advanceUntilIdle()
+        vm.selectTime(java.time.LocalTime.of(12, 0))
+        coEvery { repo.reservationSettings() } returns ajustesDe(120, "per_staff")
+        vm.submit(); advanceUntilIdle()
+        assertEquals(120, vm.draft.value.durationMinutes)
+        assertEquals(true, vm.requiresSlotReselection.value)
     }
 
     @Test

@@ -227,7 +227,7 @@ fun CreateReservationScreen(
                     icon = Icons.Filled.Inventory2,
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",
-                    secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
+                    secondaryText = draft.durationMinutes?.takeIf { draft.productName != null }?.let { "$it min" },
                     enabled = !editandoClase && !isSubmitting,
                     onClick = { activeSheet = CreateSheet.SERVICE },
                 )

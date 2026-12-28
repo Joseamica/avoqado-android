@@ -23,6 +23,7 @@ import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
+import com.avoqado.pos.reservations.domain.minutosAlReservar
 import com.avoqado.pos.reservations.domain.seReserva
 import com.avoqado.pos.reservations.domain.reservaMesas
 import com.avoqado.pos.reservations.presentation.components.displayLabel
@@ -168,8 +169,13 @@ class CreateReservationViewModel @Inject constructor(
     /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
     private var leida: CreateReservationDraft? = null
     private var cargaAlEditar: kotlinx.coroutines.Job? = null
-    /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
-    private var duracionSinServicio: Int? = null
+    /** Lo que se aparta sin servicio o con uno sin duración propia. `null`: todavía no se leen los Ajustes, y no se adivina. */
+    private val _minutosDeLosAjustes = MutableStateFlow<Int?>(null)
+    val minutosDeLosAjustes: StateFlow<Int?> = _minutosDeLosAjustes.asStateFlow()
+    /** Al crear: el servicio elegido, como lo trae el catálogo. */
+    private var servicio: Product? = null
+
+    private fun minutosAlCrear(): Int? = minutosAlReservar(servicio, _minutosDeLosAjustes.value)
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -302,9 +308,8 @@ class CreateReservationViewModel @Inject constructor(
 
     private suspend fun leerAjustes(): Result<*> = repository.reservationSettings().onSuccess { settings ->
         _staffAware.value = settings.isStaffAware
-        val minutos = settings.scheduling.defaultDurationMin ?: 60
-        duracionSinServicio = minutos
-        if (editingId == null) _draft.update { if (it.productId == null) it.copy(durationMinutes = minutos) else it }
+        _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
+        if (editingId == null) _draft.update { it.copy(durationMinutes = minutosAlCrear()) }
         refreshStaffForCurrentProduct()
         loadSlots()
     }
@@ -403,12 +408,13 @@ class CreateReservationViewModel @Inject constructor(
 
     /** `null` = «Sin servicio»: sólo donde es opcional. */
     fun selectProduct(product: Product?) {
+        servicio = product
         _draft.update {
             val conServicio = it.copy(productId = product?.id, productName = product?.name, productType = product?.type)
             val guardada = leida
             when {
                 guardada == null -> conServicio.copy(
-                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
+                    durationMinutes = minutosAlCrear(),
                     assignedStaffId = null,
                     assignedStaffName = null,
                 )
@@ -453,11 +459,12 @@ class CreateReservationViewModel @Inject constructor(
     private fun reconcileSelectedProduct() {
         val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
         val antes = _draft.value.durationMinutes
+        servicio = fresh
         _draft.update {
             it.copy(
                 productName = fresh.name,
                 productType = fresh.type,
-                durationMinutes = fresh.duration?.takeIf { !_isEditing.value } ?: it.durationMinutes,
+                durationMinutes = if (_isEditing.value) it.durationMinutes else minutosAlCrear(),
             )
         }
         refreshStaffForCurrentProduct()
@@ -638,10 +645,9 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             _isSubmitting.value = true
             // Con red lenta se puede tocar «Crear» antes de saber cuánto aparta el negocio: no se guarda con otra duración.
-            val sinServicio = !_isEditing.value && d.productId == null
-            if (sinServicio && duracionSinServicio == null) {
+            if (!_isEditing.value && minutosAlCrear() == null) {
                 val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
-                if (duracionSinServicio == null) {
+                if (minutosAlCrear() == null) {
                     val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
                     val texto = ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.CREATE)
                     _result.value = Result.failure(
@@ -652,7 +658,7 @@ class CreateReservationViewModel @Inject constructor(
                     return@launch
                 }
             }
-            val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
+            val requestDraft = if (_isEditing.value) d else d.copy(durationMinutes = minutosAlCrear())
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
             val r = if (_isEditing.value && editingId != null) {
@@ -701,6 +707,7 @@ class CreateReservationViewModel @Inject constructor(
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
                 productsRepository.fetchProducts()
+                withTimeoutOrNull(5_000) { leerAjustes() } // un servicio sin duración propia cambia cuando cambian los Ajustes
                 reconcileSelectedProduct()
                 _requiresSlotReselection.value = true
                 loadSlots()
