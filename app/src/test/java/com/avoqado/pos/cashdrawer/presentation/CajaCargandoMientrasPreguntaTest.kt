@@ -131,6 +131,19 @@ class CajaCargandoMientrasPreguntaTest {
         assertEquals(0, cuantos("Cargando la caja…"))
     }
 
+    /** Visto en la CPAD, 28-dic: el ViewModel vive días, y de la segunda visita en adelante el primer cuadro decía «No hay caja abierta». */
+    @Test
+    fun `al volver a entrar tampoco parpadea No hay caja abierta`() {
+        val vm = pantalla()
+        entraYEspera(vm)
+        contestaLaCaja.countDown()
+        hasta("ofrezca abrir la caja") { cuantos("No hay caja abierta") > 0 }
+        vm.cajaSeVa(gira = false)
+        assertEquals("la siguiente visita empieza sin saber", false, vm.cajaLeida.value)
+        rule.runOnIdle { vm.alEntrar() }
+        hasta("vuelva a decir si hay caja") { vm.cajaLeida.value && cuantos("No hay caja abierta") > 0 }
+    }
+
     private companion object {
         const val SIN_CAJA = """{"success":true,"data":null}"""
     }

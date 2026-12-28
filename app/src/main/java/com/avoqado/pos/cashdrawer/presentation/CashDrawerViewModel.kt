@@ -1107,7 +1107,15 @@ class CashDrawerViewModel @Inject constructor(
     private var seGiroA = 0L
 
     /** La pantalla se va: al [gira]r, la que nace enseguida encuentra todo; si no, se olvida. */
-    fun cajaSeVa(gira: Boolean) { if (gira) seGiroA = SystemClock.elapsedRealtime() else olvidarElCierre() }
+    fun cajaSeVa(gira: Boolean) {
+        if (gira) {
+            seGiroA = SystemClock.elapsedRealtime()
+            return
+        }
+        olvidarElCierre()
+        // La próxima visita vuelve a preguntar: sin esto, su primer cuadro decía «No hay caja abierta» (hz:ddb06eb6:D3).
+        if (_currentSession.value == null) _cajaLeida.value = false
+    }
 
     /**
      * La pantalla nace; [restaurada] = con lo que otra guardó. 🔴 Un teléfono acostado no enseña «Caja» y al enderezarlo, quizá horas
