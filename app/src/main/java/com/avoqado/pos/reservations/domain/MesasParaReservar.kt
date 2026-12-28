@@ -64,3 +64,6 @@ fun reservaMesas(giro: String?): Boolean = giro?.trim()?.uppercase() in setOf(
 /** Cómo se le dice en pantalla, según el giro: «reserva» o «cita» (las dos, femeninas). */
 fun cosaQueSeReserva(giro: String?): String = if (reservaMesas(giro)) "reserva" else "cita"
 
+/** El lugar de una clase es «reserva» en cualquier giro; lo demás se llama como diga el giro. Las dos son femeninas. */
+fun cosaDe(r: com.avoqado.pos.reservations.data.model.Reservation?, delGiro: String): String =
+    if (r?.noEsDeClase == false) "reserva" else delGiro

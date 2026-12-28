@@ -498,9 +498,9 @@ class ReservationRepository @Inject constructor(
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
-        const val REAGENDADA_PERO_CANCELADA = "La reserva ya está cancelada."
-        const val NO_QUEDO_EN_ESE_HORARIO = "La reserva no quedó en ese horario: así está ahora."
-        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
+        const val REAGENDADA_PERO_CANCELADA = "Ya está cancelada."
+        const val NO_QUEDO_EN_ESE_HORARIO = "No quedó en ese horario: así está ahora."
+        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa cómo quedó."
         /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */
         const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende."
 
@@ -510,7 +510,7 @@ class ReservationRepository @Inject constructor(
             "Sin conexión: no sabemos si se creó. Toca «Crear» otra vez cuando regrese el internet: no se duplica."
         const val YA_SE_MANDO_CON_OTROS_DATOS = "Ya se había mandado con otros datos: revisa la agenda antes de crearla otra vez."
         const val REVISAR_VERSION_ANTERIOR =
-            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta."
+            "Se guardó sin internet en una versión anterior: revisa cómo quedó y repítelo si hace falta."
 
         /** [palabra]: «anticipo» o «depósito», como se le dice en esa reserva. */
         fun mensajeSinRed(action: ReservationAction, palabra: String = "anticipo"): String {

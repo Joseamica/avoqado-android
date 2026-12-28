@@ -94,7 +94,7 @@ class DecidirElDepositoTest {
     /** «No se presentó» de quien no puede cancelar: sin decidir su dinero, pero con la hora que vio. */
     private val sinDecidir = ActionPayload.NoSePresento(null, contestaElAnticipo = false, viva.startsAt)
 
-    private val SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
+    private val SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa cómo quedó."
 
     // MARK: - A dónde va cada una
 
@@ -309,7 +309,7 @@ class DecidirElDepositoTest {
             llaves.clear()
             val vm = abrir(r)
             repeat(2) {
-                vm.apply(toque).dice("Sin conexión: no sabemos si se guardó. Revisa la reserva.")
+                vm.apply(toque).dice("Sin conexión: no sabemos si se guardó. Revisa cómo quedó.")
                 assertTrue("en gris, no en rojo", vm.state.value.errorSinRed)
                 assertEquals("nada se reenvía solo", it + 1, llaves.size)
             }

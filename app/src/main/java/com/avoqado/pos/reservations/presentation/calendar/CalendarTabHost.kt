@@ -222,7 +222,7 @@ fun CalendarTabHost(
                     if (success) {
                         pendingReschedule = null
                         rescheduleAviso = null
-                        rescheduleSuccessLabel = "¡Reserva reagendada!"
+                        rescheduleSuccessLabel = "¡${com.avoqado.pos.reservations.domain.cosaDe(reservation, viewModel.cosa).replaceFirstChar(Char::uppercase)} reagendada!"
                     } else if (error is ReservationRepository.YaLaMovieronException) {
                         // hz:4088e050:D6: el calendario ya se está releyendo; desde ahí se vuelve a mover.
                         pendingReschedule = null
