@@ -170,7 +170,8 @@ class LoDeCadaQuienSubeConSuSesionTest : CajaConVariasSesiones() {
         val llego = Collections.synchronizedMap(mutableMapOf<String, String>())
         servidor.respuesta = { ruta, quien, cuerpo ->
             if (ruta.endsWith("/fast")) guardados.first { it.id in cuerpo }.let { llego[it.id] = quien; guardados.remove(it) }
-            MockResponse().setBody("{}")
+            // Sin una respuesta que lo confirme, la cola se detiene ahí a propósito y no manda el siguiente.
+            MockResponse().setBody("""{"success":true,"data":{"id":"pago-1","orderId":"orden-1","venueId":"v1","status":"COMPLETED","amount":"100.00","tipAmount":"0.00","method":"CASH"}}""")
         }
         val cajon = mockk<CashDrawerRepository>(relaxed = true)
         coEvery { cajon.sincronizarCajonPrimero() } returns true
@@ -178,6 +179,7 @@ class LoDeCadaQuienSubeConSuSesionTest : CajaConVariasSesiones() {
         coEvery { mesas.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
         coEvery { dao.getUnsyncedPayments() } answers { guardados.toList() }
         coEvery { dao.enVueloDelVenue(any()) } returns emptyList()
+        coEvery { dao.registrarResultadoQ15(any(), any(), any(), any(), any(), any()) } returns 1
         val cola = PaymentSyncService(dao, almacen, cliente, conRed, cajon, mesas, cobros)
         assertEquals("La mesera no cobró: a ella no se le espera", listOf(true, true, false), listOf("ana", "beto", "mesera").map { cola.faltaSubirDe("staff-$it") })
         try {
