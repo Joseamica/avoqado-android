@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.waste.data.BloqueoDeMermaPorPlan
@@ -120,10 +121,8 @@ class WasteSyncCoordinatorTest {
     ): WasteSyncCoordinator {
         val almacen = mockk<SecureStorage> {
             every { userId } answers { sesion }
-            every { sesionesGuardadas } returns emptyList()
-            every { tieneSesion(any()) } answers { firstArg<String>() == sesion }
-            every { selloDe(any(), any()) } returns 1L
-        }
+            every { generacion } returns 1L
+        }.conUnaSolaSesion()
         val red = mockk<ConnectivityMonitor> {
             every { isConnected } returns MutableStateFlow(true)
             every { isServerReachable } returns MutableStateFlow(true)

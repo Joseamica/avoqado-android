@@ -153,6 +153,7 @@ abstract class CajaConVariasSesiones {
         valores["venueId"] = "v1"
         valores["accessToken"] = access
         valores["refreshToken"] = refresh
+        almacen.venuesList = persona("ana").venues.map { it.toStoredVenue() }
         cliente = clienteDe(almacen)
     }
 

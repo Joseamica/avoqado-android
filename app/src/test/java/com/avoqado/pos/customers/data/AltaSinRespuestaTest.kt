@@ -1,6 +1,7 @@
 package com.avoqado.pos.customers.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ErrorNotifier
@@ -35,7 +36,7 @@ import java.util.Collections
 class AltaSinRespuestaTest {
     private lateinit var server: MockWebServer
     private lateinit var repo: CustomersRepository
-    private val storage = mockk<SecureStorage>(relaxed = true)
+    private val storage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
     @Volatile private var generacion = 7L
 
     /** Teclados de PIN que abrió el interceptor (sin candado y sin el permiso), y si el SERVIDOR pide PIN. */

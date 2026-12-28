@@ -273,17 +273,24 @@ class VerificadorDePinTest {
             campo("prefs", preferencias())
             // hz:66afeac5:D6: el archivo sin cifrar (sucursales, «Vendiendo») está en el mismo disco: su commit falla igual.
             // Sus escrituras van a la misma lista [escrituras], para ver en qué orden llega cada archivo al disco.
+            val planos = mutableMapOf<String, String>()
             val cambiosPlanos = mutableMapOf<String, String?>()
+            fun guardarPlanos() { cambiosPlanos.forEach { (llave, valor) -> if (valor == null) planos -= llave else planos[llave] = valor }; cambiosPlanos.clear() }
             val editorPlano = mockk<SharedPreferences.Editor>(relaxed = true)
             every { editorPlano.putString(any(), any()) } answers { cambiosPlanos[firstArg()] = secondArg(); editorPlano }
-            every { editorPlano.remove(any()) } returns editorPlano
+            every { editorPlano.remove(any()) } answers { cambiosPlanos[firstArg()] = null; editorPlano }
+            every { editorPlano.apply() } answers { guardarPlanos() }
             every { editorPlano.commit() } answers {
                 val guardo = !fallaElCommit()
-                if (guardo) escrituras?.add(cambiosPlanos.toMap())
+                if (guardo) { escrituras?.add(cambiosPlanos.toMap()); guardarPlanos() }
                 cambiosPlanos.clear()
                 guardo
             }
-            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true) { every { edit() } returns editorPlano })
+            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true) {
+                every { edit() } returns editorPlano
+                every { getString(any(), any()) } answers { planos[firstArg()] ?: secondArg() }
+                every { all } answers { planos.toMap() }
+            })
             campo("json", kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
             campo("_sessionInvalidated", kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1))
             return s to values

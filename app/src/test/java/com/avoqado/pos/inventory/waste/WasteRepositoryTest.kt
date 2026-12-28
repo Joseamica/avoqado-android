@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.SelloDePeticion
@@ -397,7 +398,7 @@ class WasteRepositoryTest {
     @Test
     fun `si entra otra persona a media descarga con PIN, la pagina siguiente no sale y el catalogo anterior sigue`() = runTest {
         var generacion = 7L
-        val almacen = mockk<SecureStorage> { every { selloYAccess() } answers { generacion to "access-$generacion" } }
+        val almacen = mockk<SecureStorage> { every { selloYAccess() } answers { generacion to "access-$generacion" } }.conUnaSolaSesion()
         val cliente = OkHttpClient.Builder()
             .addInterceptor(AuthInterceptor(almacen))
             .addInterceptor { chain -> chain.proceed(chain.request()).also { generacion = 8L } }
