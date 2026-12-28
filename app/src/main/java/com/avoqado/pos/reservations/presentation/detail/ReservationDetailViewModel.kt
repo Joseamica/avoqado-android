@@ -234,7 +234,9 @@ class ReservationDetailViewModel @Inject constructor(
 
     private suspend fun repasar() {
         if (_state.value.pendingAction != null) return
-        repository.releer(reservationId).onSuccess { nueva -> _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva) } }
+        repository.releer(reservationId).onSuccess { nueva ->
+            _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva).copy(sinRespuesta = false) }
+        }
     }
 
     private fun silentRefresh() {
@@ -398,6 +400,7 @@ class ReservationDetailViewModel @Inject constructor(
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
                         justCompletedAction = action,
+                        sinRespuesta = false,
                         cuentaCancelada = r.getOrNull()?.cuentaCancelada,
                     )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
@@ -408,6 +411,7 @@ class ReservationDetailViewModel @Inject constructor(
                     ).copy(
                         pendingAction = null,
                         errorSinRed = true,
+                        sinRespuesta = current.sinRespuesta || aviso is ReservationRepository.UnknownOutcomeException,
                         // Sin red sale de aquí: el repositorio no sabe si en esta reserva se dice «anticipo» o «depósito».
                         error = current.reservation?.takeIf { aviso is ReservationRepository.OfflineRequiredException && action in DECIDEN_SU_DINERO }
                             ?.let { ReservationRepository.mensajeSinRed(action, it.palabra) } ?: aviso.message,
@@ -441,7 +445,8 @@ class ReservationDetailViewModel @Inject constructor(
                 }
             }
             // hz:97e5caff:D1: la cuenta que abrió la llegada no viene en esta respuesta; se relee para decir cuánto falta cobrar.
-            if (action == ReservationAction.CHECK_IN && r.isSuccess && !sinCuenta && !cerrado) silentRefresh()
+            // hz:0e9fdf20:D23: la hora en que se mandó la liga, tampoco.
+            if ((action == ReservationAction.CHECK_IN && !sinCuenta || action == ReservationAction.DEPOSIT_SEND) && r.isSuccess && !cerrado) silentRefresh()
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.

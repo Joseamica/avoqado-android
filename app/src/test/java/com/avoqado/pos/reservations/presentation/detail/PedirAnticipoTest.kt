@@ -194,9 +194,13 @@ class PedirAnticipoTest {
 
     @Test fun `volver a mandar - si salio lo dice, y si no, hay que copiar la liga`() {
         val vm = abrir(pedida)
-        coEvery { api.sendDepositLink("r1", any()) } returns Result.success("SENT")
+        coEvery { api.sendDepositLink("r1", any()) } coAnswers {
+            coEvery { api.get("r1", any(), any()) } returns Result.success(pedida.copy(depositLinkSentAt = "2026-04-28T16:02:00.000Z"))
+            Result.success("SENT")
+        }
         vm.mandarLiga()
         assertEquals(ReservationAction.DEPOSIT_SEND, vm.state.value.justCompletedAction)
+        assertEquals("ya dice a qué hora salió", "2026-04-28T16:02:00.000Z", vm.state.value.reservation?.depositLinkSentAt)
         assertEquals("la ficha no se borra", "100", vm.state.value.reservation?.depositAmount)
 
         val otra = abrir(pedida)

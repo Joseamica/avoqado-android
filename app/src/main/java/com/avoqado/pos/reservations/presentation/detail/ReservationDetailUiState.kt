@@ -32,6 +32,11 @@ data class ReservationDetailUiState(
     val justCompletedAction: ReservationAction? = null,
     /** hz:0e9fdf20:D23: se acaba de crear con «Pedir anticipo» prendido: en cuanto se lea, sale esa ventana. */
     val abrePedirAnticipo: Boolean = false,
+    /**
+     * hz:0e9fdf20:D23: lo último que se mandó se quedó sin respuesta, y pudo guardarse después de releerla. En la CPAD el anticipo quedó pedido
+     * y la ficha seguía ofreciendo pedirlo al volver el internet: se relee sola ([esperaDelAnticipo]).
+     */
+    val sinRespuesta: Boolean = false,
     /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
     val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
@@ -68,7 +73,7 @@ data class ReservationDetailUiState(
 
     /** hz:0e9fdf20:D1: falta que el cliente pague, que alguien conteste o que llegue la devolución: puede cambiar sin tocar esta caja. */
     val esperaDelAnticipo: Boolean
-        get() = reservation?.let {
+        get() = sinRespuesta || reservation?.let {
             it.depositQuestion != null || !it.depositDecision?.options.isNullOrEmpty() || it.refundStatus == "PENDING" ||
                 (it.anticipoSinPagar && it.porLlegar) ||
                 // Recién cancelada o marcada: lo que contestó esa escritura no trae la pregunta, y la relectura pudo fallar.
