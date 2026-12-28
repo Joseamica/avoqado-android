@@ -5341,6 +5341,11 @@ class PaymentFlowViewModel @Inject constructor(
         habilitarPagoMixtoDeMesa: Boolean = false,
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
+        /**
+         * 🔴 DINERO (hz:f240839f:D15): la cajera eligió ESTA cuenta ([resumeOrderId]) en «Más › Cuentas», en una cita o en Ventas. Una mesa que
+         * sigue «cobrando» (su «liberar» va por la red o se rechazó) no la reemplaza, salvo que la cuenta elegida sea la de esa mesa.
+         */
+        desdeCuentasAbiertas: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
         PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
