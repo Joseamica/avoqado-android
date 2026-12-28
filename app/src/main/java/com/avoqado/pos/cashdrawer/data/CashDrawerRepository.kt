@@ -2236,10 +2236,12 @@ class CashDrawerRepository @Inject constructor(
             // 🔴 Codex POS r4 #1: una certeza de llave nunca se degrada. Si la fila (la mía adoptada o la de una lectura anterior) ya sabía
             // de qué cobro es, y esta lectura viene SIN el campo (al SERVIDOR le falló la consulta de llaves), se conserva lo sabido; sólo
             // un campo presente (con llave o `null`) la cambia.
-            val anterior = if (event.paymentKeyKnown) null else dao.getEvent(event.id)?.takeIf { it.paymentKeyKnown }
-            dao.insertEvent(
-                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true, horaDelCobro = it.horaDelCobro) } ?: event,
-            )
+            // hz:ddb06eb6:D2 (Codex r1 #3): igual con la hora, por su propio campo: un SERVIDOR anterior manda la llave y no la hora. Un `null`
+            // sí manda: el SERVIDOR conoce el cobro y descartó la hora del aparato (o no la tiene), así que sale la de llegada.
+            val anterior = dao.getEvent(event.id)
+            val conSuLlave = if (event.paymentKeyKnown || anterior?.paymentKeyKnown != true) event
+            else event.copy(paymentIdempotencyKey = anterior.paymentIdempotencyKey, paymentKeyKnown = true)
+            dao.insertEvent(if (obj.containsKey("horaDelCobro")) conSuLlave else conSuLlave.copy(horaDelCobro = anterior?.horaDelCobro))
             event.id
         }
 
@@ -3445,6 +3447,17 @@ class CashDrawerRepository @Inject constructor(
             staffName = capturedStaffName,
             orderId = orderId,
             createdAt = System.currentTimeMillis(),
+            // hz:ddb06eb6:D2: la hora que viaja con este cobro, para que no cambie al subir. Es un adorno: si no se puede leer, la venta entra igual.
+            horaDelCobro = llaveDelCobro?.takeIf { it.isNotBlank() }?.let { llave ->
+                try {
+                    pendingCashSales.horaDeLaCola(capturedVenueId, llave)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo leer la hora del cobro $llave: ${e.message}")
+                    null
+                }
+            },
             roundingCents = roundingCents,
             // Codex POS r3 #2: la venta de un cobro lleva su llave en la fila (sin llave, como antes: no se sabe).
             paymentIdempotencyKey = llaveDelCobro?.takeIf { it.isNotBlank() },
