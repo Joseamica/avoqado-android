@@ -273,8 +273,8 @@ fun CheckoutScreen(
     /**
      * 🔴 COBRAR UNA MESA NO OFRECE UPSELL — todavía. No es un olvido, es un candado.
      *
-     * Al cobrar una mesa, `consumePendingTableCobrar` limpia el carrito y siembra UNA
-     * línea de monto libre ("Cuenta Mesa 5" = el saldo). El pago se registra contra la
+     * Las mesas se cobran en su pantalla (`TableOrderScreen`), con UNA línea de monto
+     * libre; aquí no llegan. El pago se registra contra la
      * ORDEN que ya vive en el server, no contra este carrito. Si el upsell metiera un
      * postre aquí, el cliente lo PAGARÍA y la orden real nunca lo tendría: sin
      * descuento de inventario, fuera de ventas por producto, y con $0 atribuido en el

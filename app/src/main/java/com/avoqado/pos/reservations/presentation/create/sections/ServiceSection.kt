@@ -42,6 +42,7 @@ import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.reservations.domain.minutosAlReservar
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
 
 /**
@@ -59,6 +60,7 @@ fun ServiceSection(
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
     val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
+    val minutosDeLosAjustes by viewModel.minutosDeLosAjustes.collectAsStateWithLifecycle()
 
     var query by remember { mutableStateOf("") }
     var selectedCategoryId: String? by remember { mutableStateOf(null) }
@@ -160,6 +162,7 @@ fun ServiceSection(
             else -> items(visibleProducts, key = { it.id }) { product ->
                 ProductRow(
                     product = product,
+                    minutos = minutosAlReservar(product, minutosDeLosAjustes),
                     isSelected = draft.productId == product.id,
                     onClick = {
                         viewModel.selectProduct(product)
@@ -182,6 +185,7 @@ fun ServiceSection(
 @Composable
 private fun ProductRow(
     product: Product,
+    minutos: Int?,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -224,7 +228,8 @@ private fun ProductRow(
                 maxLines = 1,
             )
             Text(
-                text = "${product.duration ?: 60} min · ${product.displayPrice}",
+                // Sin los Ajustes todavía no se sabe cuánto dura uno sin duración propia: no se inventa.
+                text = listOfNotNull(minutos?.let { "$it min" }, product.displayPrice).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

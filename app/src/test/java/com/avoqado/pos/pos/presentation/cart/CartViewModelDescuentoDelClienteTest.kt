@@ -609,7 +609,7 @@ class CartViewModelDescuentoDelClienteTest {
     fun `R1 con una mesa cobrandose el descuento del cliente no se pone ni se avisa`() {
         mesa.start(TableSession.Active("t", "1", null, "o", "ORD", 1, 10000, TableSession.Mode.PAYING))
         val vm = carrito()
-        vm.consumePendingTableCobrar()
+        vm.addCustomAmount("Otro importe", 10000)
         vm.setSelectedCustomer(cecilia)
 
         assertNull(vm.cartState.value.orderDiscount)
@@ -1273,17 +1273,14 @@ class CartViewModelDescuentoDelClienteTest {
     }
 
     @Test
-    fun `D1 la cuenta de una mesa no queda a nombre de la clienta de una clase`() {
-        fun cobrarLaMesa() = mesa.start(TableSession.Active("t", "1", null, "o", "ORD", 1, 10000, TableSession.Mode.PAYING))
-        // La clase estaba en el mostrador y la caja pasó a cobrar una mesa.
-        val antes = mostradorCon(claseDe(cecilia))
-        cobrarLaMesa()
-        antes.consumePendingTableCobrar()
-        assertNull(antes.selectedCustomer.value)
+    fun `D1 la mesa que se quedo cobrando no se lleva a la clienta de la clase`() {
+        val vm = mostradorCon(claseDe(cecilia))
+        mesa.start(TableSession.Active("t", "1", null, "o", "ORD", 1, 10000, TableSession.Mode.PAYING))
 
-        // O la mesa ya se estaba cobrando cuando se inscribió.
-        val despues = mostradorCon(claseDe(cecilia)) { consumePendingTableCobrar() }
-        assertNull(despues.selectedCustomer.value)
+        vm.consumePendingTableCobrar()
+
+        assertEquals("la clase sigue a su nombre", "c-cecilia", vm.selectedCustomer.value?.id)
+        assertNull(mesa.current())
     }
 
     // ── hz:427d8cf9:D1: con una parte cobrada, el descuento ya no se mueve ───────────────────────

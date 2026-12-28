@@ -746,7 +746,7 @@ class OrderRequestPromotionTest {
             ),
         )
 
-        // Así siembra el cobro de mesa el carrito: UN renglón con el saldo, cargo adentro (CartViewModel.consumePendingTableCobrar).
+        // Así arma el cobro de mesa su carrito: UN renglón con el saldo, cargo adentro.
         paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 11500, quantity = 1))))
         paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
         paymentViewModel.processCashPayment(11500)
@@ -1010,12 +1010,10 @@ class OrderRequestPromotionTest {
             com.avoqado.pos.tables.data.TableSession.Mode.PAYING, serviceChargeCents = cargo,
         )
 
-    private fun carritoT4(): CartState {
-        val subject = createCartViewModel(tableContext = tableSession)
-        return try {
-            subject.consumePendingTableCobrar()
-            subject.cartState.value
-        } finally { subject.viewModelScope.cancel() }
+    /** El carrito con que la pantalla de la mesa abre su cobro: un renglón con el saldo. */
+    private fun carritoT4(): CartState = tableSession.current()!!.let { mesa ->
+        CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta ${mesa.etiqueta}", unitPrice = mesa.totalCents, quantity = 1)),
+            selectedStaffId = secureStorage.selectedStaffIdForCurrentVenue.orEmpty())
     }
 
     private suspend fun TestScope.cobrarMesaT4(

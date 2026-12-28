@@ -129,7 +129,7 @@ fun CreateReservationScreen(
             } else {
                 submitError = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
                     error.message,
-                    "No se pudo guardar la reserva. Intenta de nuevo.",
+                    "No se pudo guardar la ${viewModel.cosa}. Intenta de nuevo.",
                 )
             }
         }
@@ -137,7 +137,7 @@ fun CreateReservationScreen(
 
     var activeSheet by remember { mutableStateOf<CreateSheet?>(null) }
 
-    val title = if (isEditing) "Editar reserva" else "Crear ${viewModel.cosa}"
+    val title = "${if (isEditing) "Editar" else "Crear"} ${viewModel.cosa}"
     val actionLabel = when {
         isSubmitting -> com.avoqado.pos.reservations.presentation.detail.GUARDANDO
         isEditing -> "Guardar"
@@ -146,7 +146,7 @@ fun CreateReservationScreen(
     val staffAwareAppointment = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
     val falta = draft.loQueFalta(servicioOpcional, viewModel.cosa)
     val canSubmit = falta == null && (
-        isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
+        isEditing || (!requiresSlotReselection && (!staffAwareAppointment || eligibleStaffAvailable))
     )
 
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
@@ -199,7 +199,7 @@ fun CreateReservationScreen(
             // D6 · A: al editar, sin la reserva leída no se pintan renglones vacíos (el D6 original): se dice por qué.
             if (!editLoaded) {
                 Text(
-                    text = editLoadError ?: "Cargando la reserva…",
+                    text = editLoadError ?: "Cargando la ${viewModel.cosa}…",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
@@ -227,7 +227,7 @@ fun CreateReservationScreen(
                     icon = Icons.Filled.Inventory2,
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",
-                    secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
+                    secondaryText = draft.durationMinutes?.takeIf { draft.productName != null }?.let { "$it min" },
                     enabled = !editandoClase && !isSubmitting,
                     onClick = { activeSheet = CreateSheet.SERVICE },
                 )
@@ -361,7 +361,7 @@ fun CreateReservationScreen(
 
     if (showSuccess) {
         AvoqadoSuccessToast(
-            message = if (isEditing) "¡Reserva actualizada!" else "¡Reserva creada!",
+            message = "¡${viewModel.cosa.replaceFirstChar { it.uppercase() }} ${if (isEditing) "actualizada" else "creada"}!",
             onDismiss = {
                 showSuccess = false
                 onClose()

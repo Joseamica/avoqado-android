@@ -23,6 +23,7 @@ import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
+import com.avoqado.pos.reservations.domain.minutosAlReservar
 import com.avoqado.pos.reservations.domain.seReserva
 import com.avoqado.pos.reservations.domain.reservaMesas
 import com.avoqado.pos.reservations.presentation.components.displayLabel
@@ -168,8 +169,12 @@ class CreateReservationViewModel @Inject constructor(
     /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
     private var leida: CreateReservationDraft? = null
     private var cargaAlEditar: kotlinx.coroutines.Job? = null
-    /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
-    private var duracionSinServicio: Int? = null
+    /** Lo que se aparta sin servicio o con uno sin duración propia. `null`: todavía no se leen los Ajustes, y no se adivina. */
+    private val _minutosDeLosAjustes = MutableStateFlow<Int?>(null)
+    val minutosDeLosAjustes: StateFlow<Int?> = _minutosDeLosAjustes.asStateFlow()
+    /** En qué orden se pidieron los Ajustes, para que una respuesta vieja no pise a la nueva. */
+    private var ajustesPedidos = 0
+    private var ajustesPuestos = 0
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -288,6 +293,7 @@ class CreateReservationViewModel @Inject constructor(
             productsRepository.fetchProducts()
             reconcileSelectedProduct()
         }
+        viewModelScope.launch { productsRepository.products.collect { if (ponerMinutosSiFaltan()) loadSlots() } }
         viewModelScope.launch {
             leerAjustes().onFailure { loadSlots() } // si no, la lista no se pide y se quedaría «Revisando…»
         }
@@ -300,13 +306,30 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
-    private suspend fun leerAjustes(): Result<*> = repository.reservationSettings().onSuccess { settings ->
-        _staffAware.value = settings.isStaffAware
-        val minutos = settings.scheduling.defaultDurationMin ?: 60
-        duracionSinServicio = minutos
-        if (editingId == null) _draft.update { if (it.productId == null) it.copy(durationMinutes = minutos) else it }
-        refreshStaffForCurrentProduct()
-        loadSlots()
+    private suspend fun leerAjustes(): Result<*> {
+        val turno = ++ajustesPedidos
+        return repository.reservationSettings().onSuccess { settings ->
+            if (turno <= ajustesPuestos) return@onSuccess
+            ajustesPuestos = turno
+            _staffAware.value = settings.isStaffAware
+            _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
+            ponerMinutosSiFaltan()
+            refreshStaffForCurrentProduct()
+            loadSlots()
+        }
+    }
+
+    /**
+     * hz:c4dc4b15:D3: la duración se toma al elegir el servicio y no se mueve sola, como en Square: se guarda la que se ve. Cambia si se
+     * vuelve a elegir o si el SERVIDOR la rechaza. Aquí sólo se llena si al elegirlo todavía no se sabía.
+     * @return si la llenó: los horarios se pidieron sin ella.
+     */
+    private fun ponerMinutosSiFaltan(): Boolean {
+        val d = _draft.value
+        if (_isEditing.value || d.durationMinutes != null) return false
+        val minutos = minutosAlReservar(d.productId?.let { productsRepository.getProduct(it) }, _minutosDeLosAjustes.value) ?: return false
+        _draft.update { it.copy(durationMinutes = minutos) }
+        return true
     }
 
     private fun seedFromNavArgs(handle: SavedStateHandle) {
@@ -408,7 +431,7 @@ class CreateReservationViewModel @Inject constructor(
             val guardada = leida
             when {
                 guardada == null -> conServicio.copy(
-                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
+                    durationMinutes = minutosAlReservar(product, _minutosDeLosAjustes.value),
                     assignedStaffId = null,
                     assignedStaffName = null,
                 )
@@ -452,16 +475,8 @@ class CreateReservationViewModel @Inject constructor(
 
     private fun reconcileSelectedProduct() {
         val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
-        val antes = _draft.value.durationMinutes
-        _draft.update {
-            it.copy(
-                productName = fresh.name,
-                productType = fresh.type,
-                durationMinutes = fresh.duration?.takeIf { !_isEditing.value } ?: it.durationMinutes,
-            )
-        }
+        _draft.update { it.copy(productName = fresh.name, productType = fresh.type) }
         refreshStaffForCurrentProduct()
-        if (_draft.value.durationMinutes != antes) loadSlots() // la lista era de la duración vieja
     }
 
     private fun refreshStaffForCurrentProduct() {
@@ -582,7 +597,7 @@ class CreateReservationViewModel @Inject constructor(
                     _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
                         ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
                     } else {
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la reserva. Reintenta.")
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la $cosa. Reintenta.")
                     }
                 }
         }
@@ -615,7 +630,7 @@ class CreateReservationViewModel @Inject constructor(
         // definición (y con gracia de 5 min para que los segundos que corren
         // entre abrir el form y picar Crear no conviertan "ahora" en "pasado").
         val d = _draft.value
-        if (!_isEditing.value && usesStaffAwareAppointment(d) && _requiresSlotReselection.value) {
+        if (!_isEditing.value && _requiresSlotReselection.value) {
             _result.value = Result.failure(Exception("Selecciona nuevamente un horario disponible."))
             return
         }
@@ -638,10 +653,9 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             _isSubmitting.value = true
             // Con red lenta se puede tocar «Crear» antes de saber cuánto aparta el negocio: no se guarda con otra duración.
-            val sinServicio = !_isEditing.value && d.productId == null
-            if (sinServicio && duracionSinServicio == null) {
+            if (!_isEditing.value && d.durationMinutes == null) {
                 val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
-                if (duracionSinServicio == null) {
+                if (_draft.value.durationMinutes == null) {
                     val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
                     val texto = ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.CREATE)
                     _result.value = Result.failure(
@@ -652,7 +666,7 @@ class CreateReservationViewModel @Inject constructor(
                     return@launch
                 }
             }
-            val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
+            val requestDraft = d.copy(durationMinutes = d.durationMinutes ?: _draft.value.durationMinutes)
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
             val r = if (_isEditing.value && editingId != null) {
@@ -700,10 +714,19 @@ class CreateReservationViewModel @Inject constructor(
                 return@launch
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
-                productsRepository.fetchProducts()
-                reconcileSelectedProduct()
+                // Lo que dura ESTA cita. No dice si cambió el servicio o los Ajustes: la lista no enseña un número hasta releer los dos.
+                if (!_isEditing.value) _draft.update { it.copy(durationMinutes = apiError.duracionCorrecta) }
+                _minutosDeLosAjustes.value = null
+                _staffAware.value = true // el SERVIDOR sólo rechaza así con agenda por personal
+                ajustesPuestos = ajustesPedidos // los que se pidieron antes del rechazo ya no cuentan
                 _requiresSlotReselection.value = true
                 loadSlots()
+                val releer = viewModelScope.launch {
+                    productsRepository.fetchProducts()
+                    reconcileSelectedProduct()
+                    leerAjustes()
+                }
+                withTimeoutOrNull(5_000) { releer.join() } // con la lista a medias no se elige otro servicio
                 _result.value = Result.failure(
                     Exception("La duración del servicio cambió. Elige un horario disponible nuevamente."),
                 )
@@ -719,7 +742,7 @@ class CreateReservationViewModel @Inject constructor(
                     // the stuck entry instead of re-promoting blindly.
                     waitlistRepository.promoteEntry(pid, created.id).onFailure {
                         _result.value = Result.failure(
-                            Exception("Reserva creada, pero la entrada de lista de espera no se marcó como promovida. NO la vuelvas a promover: revisa la lista de espera."),
+                            Exception("${cosa.replaceFirstChar { it.uppercase() }} creada, pero la entrada de lista de espera no se marcó como promovida. NO la vuelvas a promover: revisa la lista de espera."),
                         )
                     }
                 }
