@@ -141,6 +141,19 @@ class CableadoDelCobroAbiertoTest {
         assertTrue(delCobro.contains("takeIf{!paymentFlowViewModel.cobroDeMesa&&completion.remainingBalanceCents>0}"))
     }
 
+    /** hz:f240839f:D18 (Codex r2 #2): al cambiar de pestaña, F12 todavía entraba en la «Cobrar» que se va y soltaba la mesa que se cobra en «Mesas». */
+    @Test fun `F12 solo cobra con Cobrar al frente`() {
+        val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
+        val f12 = pantalla.substringAfter("AtajoDeTeclado(Key.F12,").substringBefore("AtajoDeTeclado(")
+        assertTrue(f12.contains("if(ciclo.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))runPrimaryAction(closePhoneCart=true)"))
+    }
+
+    /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */
+    @Test fun `la cuenta cerrada se avisa en el telefono, pero no al salir de la mesa`() {
+        val mesa = fuente("app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt")
+        assertTrue(mesa.contains("if(activa==null&&!showPayment&&!exited){showPhoneCheck=true;viewModel.showBlockedReason(CUENTA_CERRADA)}"))
+    }
+
     /** hz:f240839f:D18: sin su mesa, el cobro abierto en «Mesas» entraba como venta suelta. Una sola lectura decide. */
     @Test fun `el cobro de una mesa no arranca sin ella`() {
         val flujo = fuente("app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt")

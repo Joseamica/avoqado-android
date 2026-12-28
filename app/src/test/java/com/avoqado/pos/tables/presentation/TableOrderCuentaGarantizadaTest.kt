@@ -79,6 +79,28 @@ class TableOrderCuentaGarantizadaTest {
             mockk(relaxed = true), connectivity, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), draftStore = drafts)
     }
 
+    /** hz:f240839f:D18 (Codex r2 #1): su efectivo sube y la cierra mientras «Pagar» se prepara: lo dice, y no la vuelve a poner cobrándose. */
+    @Test fun `D18 la mesa que se cierra mientras Pagar se prepara no revive`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+                session.finalizar("v-cuenta-garantizada", setOf("o1")); empty
+            }
+            assertFalse(subject.preparePagar())
+            assertNull(session.current())
+            assertEquals(CUENTA_CERRADA, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** …y si se cierra después de esa revisión (otro hilo), la escritura misma la compara: `start` a secas la revivía. */
+    @Test fun `D18 Pagar pone la mesa a cobrar solo si sigue siendo la misma`() {
+        val preparar = File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt").readText()
+            .substringAfter("private suspend fun prepararElCobro(").substringBefore("fun exitToFloor()")
+        assertFalse(preparar.contains(" tableSession.start("))
+    }
+
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {
         val subject = vm()
         val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
