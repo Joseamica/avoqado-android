@@ -196,8 +196,10 @@ class ContarEfectivoTest {
                 )
             }
         }
+        assertTrue("la hoja dice cuánto", hay("cuenta el fondo sin esos $1,461.00"))
         tocar(CONTAR_BILLETES)
-        assertTrue(hay("cuenta el fondo sin esos $1,461.00"))
+        // Sin el importe: llega después o cambia, y al crecer el renglón los «+» se movían bajo el dedo (Codex r10 #2).
+        assertTrue(hay("sin lo que ya se cobró hoy"))
         repeat(5) { mas("Billetes de $100") }
         tocar(USAR_ESTE_TOTAL)
         assertTrue("la hoja sigue diciendo con cuánto empieza", hay("la caja empieza con $1,961.00"))
