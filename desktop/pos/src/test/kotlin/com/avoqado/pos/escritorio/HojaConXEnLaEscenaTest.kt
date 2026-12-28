@@ -27,6 +27,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -683,7 +684,7 @@ class HojaConXEnLaEscenaTest {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 com.avoqado.pos.designsystem.theme.AvoqadoTheme {
                     // `ya = false`: el medio segundo no se acaba, y todo lo que sigue pasa «recién entrando».
-                    val filtro = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = contando.value)
+                    val filtro = com.avoqado.pos.designsystem.components.sinElSegundoToque(ya = false, soloAhiMismo = contando.value) {}
                     Column {
                         if (contando.value) ContarEfectivo(
                             conteo.value, "", onCambiar = { conteo.value = it(conteo.value) }, onVolver = {}, onUsar = {}, modifier = filtro,
@@ -739,6 +740,50 @@ class HojaConXEnLaEscenaTest {
         }
         waitForIdle()
         onNodeWithText("$%,d.00".format(java.util.Locale.US, piezas[otro] + piezas[cerca])).assertExists("${piezas[otro]} y ${piezas[cerca]}")
+    }
+
+    /** Codex r10 #1: con el dedo salía el teclado en pantalla encima, y el segundo toque de un doble toque caía en su «5»: $5,000 sin contar nada. */
+    @Test
+    fun `entrar a contar con el dedo no abre el teclado y con el mouse si se puede teclear`() = runDesktopComposeUiTest(1280, 800) {
+        hojaDeCaja(abrir = false, enWindows = true) {}
+        waitForIdle()
+        val mil = { onNodeWithContentDescription("Billetes de $1,000") }
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+        waitForIdle()
+        mil().assertIsNotFocused()
+        onNodeWithContentDescription("Agregar uno: Billetes de $1,000").performTouchInput { click() }
+        waitForIdle()
+        onNodeWithText("Usar este total").performTouchInput { click() }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        onNodeWithText("Editar").performScrollTo().performTouchInput { click() }
+        waitForIdle()
+        mil().assertIsNotFocused()
+        onNodeWithText("Usar este total").performTouchInput { click() }
+        waitForIdle()
+        mainClock.advanceTimeBy(700)
+        onNodeWithText("Editar").performScrollTo().performMouseInput { click() }
+        waitForIdle()
+        mil().assertIsFocused()
+    }
+
+    /** Codex r10 #2: al llegar lo ya cobrado crecía el renglón de arriba y el segundo «+» de $50 caía en el de $100. */
+    @Test
+    fun `lo ya cobrado llega a media cuenta y ningun renglon se mueve`() = runDesktopComposeUiTest(360, 740) {
+        val antes = mutableStateOf<com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?>(null)
+        setContent {
+            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = antes.value, revisando = antes.value == null)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Contar billetes y monedas").performScrollTo().performTouchInput { click() }
+        waitForIdle()
+        val mas = { onNodeWithContentDescription("Agregar uno: Billetes de $50").getUnclippedBoundsInRoot() }
+        val primero = mas()
+        antes.value = com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(146_100, 1_798_300_000_000, 1_798_330_000_000)
+        waitForIdle()
+        assertEquals(primero, mas())
     }
 
     /** Codex r7 #3: quitar el aviso con dos toques fuera caía en «Cancelar» y tiraba lo contado; en WINDOWS, con dos Esc. */

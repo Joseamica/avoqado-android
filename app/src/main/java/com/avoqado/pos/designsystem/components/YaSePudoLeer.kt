@@ -15,6 +15,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -81,9 +82,11 @@ internal class ElQueAbrio(private val ahiMismo: Float) {
  * Se traga un toque desde que empieza, entero: contesta al soltar, y soltarlo tarde no lo salva.
  * - Con [soloAhiMismo], sólo el segundo del que abrió esta pantalla ([ElQueAbrio]).
  * - Sin él, cualquiera mientras no [ya] (ver [yaSePudoLeerTrasCambiar]).
+ *
+ * [conDedo] recibe con qué se está usando la hoja: true con el dedo; false con mouse o teclado.
  */
 @Composable
-internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
+internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean, conDedo: (Boolean) -> Unit): Modifier {
     val densidad = LocalDensity.current
     val abrio = remember { ElQueAbrio(with(densidad) { AHI_MISMO.toPx() }) }
     remember(soloAhiMismo) { abrio.cambioLaPantalla() }
@@ -94,6 +97,7 @@ internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
         .onGloballyPositioned { aqui = it }
         .onPreviewKeyEvent {
             abrio.tecla()
+            conDedo(false)
             !yaAhora && (it.key == Key.Enter || it.key == Key.NumPadEnter) // el segundo Enter tampoco
         }
         .pointerInput(Unit) {
@@ -104,6 +108,7 @@ internal fun sinElSegundoToque(ya: Boolean, soloAhiMismo: Boolean): Modifier {
                     val evento = awaitPointerEvent(PointerEventPass.Initial)
                     if (evento.type == PointerEventType.Press) {
                         val dedo = evento.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: evento.changes.first()
+                        conDedo(dedo.type == PointerType.Touch)
                         donde = aqui?.takeIf { it.isAttached }?.localToRoot(dedo.position)
                         tragar = if (soloAhi) abrio.esElSegundo(donde, dedo.uptimeMillis) else !yaAhora
                     }

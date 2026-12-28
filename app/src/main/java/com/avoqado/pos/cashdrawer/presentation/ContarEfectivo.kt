@@ -153,6 +153,7 @@ internal fun ColumnScope.ContarEfectivo(
     onVolver: () -> Unit,
     onUsar: () -> Unit,
     modifier: Modifier = Modifier,
+    conDedo: Boolean = false,
 ) {
     val spacing = AvoqadoTheme.spacing
     val foco = LocalFocusManager.current
@@ -218,10 +219,11 @@ internal fun ColumnScope.ContarEfectivo(
                             billetes(); monedas(); otro()
                         }
                     }
-                    // Con teclado de computadora se empieza a teclear de inmediato; en la tableta abriría el teclado encima de la lista.
+                    // Con teclado de computadora se empieza a teclear de inmediato. Con el dedo no, tampoco en WINDOWS: saldría el teclado en
+                    // pantalla encima de la lista, y el segundo toque de un doble toque caía en una tecla: 5 de $1,000 (Codex r10 #1).
                     LaunchedEffect(Unit) {
                         withFrameNanos { } // ya acomodada: antes no hay a dónde deslizar para enseñar el campo
-                        if (esEscritorio) campos.first().requestFocus()
+                        if (esEscritorio && !conDedo) campos.first().requestFocus()
                     }
                 }
                 if (baja) BarraDelTotal(conteo.totalCents, boton, onUsar)

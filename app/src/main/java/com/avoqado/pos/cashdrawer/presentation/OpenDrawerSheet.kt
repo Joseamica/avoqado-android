@@ -74,7 +74,8 @@ fun OpenDrawerSheet(
     // cierra; al entrar a contar no cae en otra pieza. Una sola regla para todas: botón por botón siempre faltaba uno (Codex r5, r6 y r7).
     val sinRebote = yaSePudoLeerTrasCambiar(contando)
     val sinReboteAhora by rememberUpdatedState(sinRebote)
-    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando)
+    var conDedo by remember { mutableStateOf(false) }
+    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando) { conDedo = it }
     val quitar = { if (contandoAhora) contando = false else if (sinReboteAhora) onDismiss() }
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
@@ -89,10 +90,9 @@ fun OpenDrawerSheet(
         if (contando) {
             ContarEfectivo(
                 conteo = conteo,
-                // Lo ya cobrado se suma solo: contarlo también aquí firmaría un faltante que no existe. Con su hora, como en la hoja.
-                instruccion = PuertaDeLaCaja.lineaAntesDeAbrir(antes)
-                    // También mientras se pregunta o si no contestaron: no se sabe si hubo ventas antes.
-                    ?: "Cuenta sólo el fondo con el que empieza la caja, sin lo que ya se cobró hoy.",
+                // Lo ya cobrado se suma solo: contarlo también aquí firmaría un faltante que no existe. Texto fijo, sin el importe: ése llega
+                // después o cambia, y al crecer el renglón los «+» se movían bajo el dedo (Codex r10 #2). El importe está en la hoja.
+                instruccion = "Cuenta sólo el fondo con el que empieza la caja, sin lo que ya se cobró hoy.",
                 onCambiar = { cambio -> conteo = cambio(conteo) },
                 onVolver = { contando = false },
                 onUsar = {
@@ -100,6 +100,7 @@ fun OpenDrawerSheet(
                     contando = false
                 },
                 modifier = filtro,
+                conDedo = conDedo,
             )
             return@AvoqadoModalBottomSheet
         }

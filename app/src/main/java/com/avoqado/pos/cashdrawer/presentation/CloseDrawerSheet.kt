@@ -121,7 +121,8 @@ fun CloseDrawerSheet(
     // cierra; al entrar a contar no cae en otra pieza. Una sola regla para todas: botón por botón siempre faltaba uno (Codex r5, r6 y r7).
     val sinRebote = yaSePudoLeerTrasCambiar(contando to (sospechaPendiente != null))
     val sinReboteAhora by rememberUpdatedState(sinRebote)
-    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando)
+    var conDedo by remember { mutableStateOf(false) }
+    val filtro = sinElSegundoToque(ya = sinRebote, soloAhiMismo = contando) { conDedo = it }
     // Contando, «atrás» y Esc regresan a la hoja. Contando o con algo contado, arrastrar o tocar fuera no la bajan: se perdería la cuenta.
     val quitar = { if (contandoAhora) contando = false else if (!cerrandoAhora && sinReboteAhora) onDismiss() }
     val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !(cerrandoAhora || contandoAhora || !conteo.vacio || !sinReboteAhora) }
@@ -149,6 +150,7 @@ fun CloseDrawerSheet(
                     contando = false
                 },
                 modifier = filtro,
+                conDedo = conDedo,
             )
             return@AvoqadoModalBottomSheet
         }
