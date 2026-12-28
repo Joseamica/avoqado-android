@@ -46,6 +46,7 @@ import androidx.fragment.app.FragmentActivity
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.components.LocalPantallaPrincipal
 import com.avoqado.pos.designsystem.components.PantallaPrincipal
+import com.avoqado.pos.designsystem.components.ToquesDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.presentation.enterParaUnBoton
 import com.avoqado.pos.navigation.AvoqadoNavGraph
@@ -240,7 +241,7 @@ class MainActivity : FragmentActivity() {
                 // ventana. Las hojas llevan `imePadding()` en su contenido (ver
                 // `ImmersiveWindow`); los dialogos lo llevan en `AvoqadoDialog`.
                 // El fondo es para la franja de la cámara: el de la ventana sigue al sistema, no al Aspecto elegido.
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(ToquesDelPos.modifier)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
