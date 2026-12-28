@@ -5,6 +5,11 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -104,9 +109,19 @@ class PaqueteAlInscribirTest {
 
     private fun abrir(respuesta: PackageUse?, cobra: Boolean = true) = abrir(cobra) { Result.success(ClassSessionAttendee(id = "r1", packageUse = respuesta)) }
 
-    private fun abrir(cobra: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
+    private fun abrir(cobra: Boolean = true, hoja: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
         contesta = respuesta
-        val vm = ClassSessionDetailViewModel(
+        val vm = modelo()
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        compose.setContent {
+            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
+        }
+        compose.onNodeWithText("Asistentes (0/10)").tocar()
+        if (hoja) abrirHoja()
+    }
+
+    private fun modelo() = ClassSessionDetailViewModel(
             repository = mockk<ClassSessionRepository>().also {
                 every { it.changes } returns MutableSharedFlow()
                 coEvery { it.fetchOne("s1", any()) } answers { lecturas++; Result.success(clase) }
@@ -127,14 +142,6 @@ class PaqueteAlInscribirTest {
                 every { it.isFullyConnected } returns true
             },
         )
-        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
-        compose.setContent {
-            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
-        }
-        compose.onNodeWithText("Asistentes (0/10)").tocar()
-        abrirHoja()
-    }
 
     @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
@@ -309,6 +316,7 @@ class PaqueteAlInscribirTest {
     @Test fun `con Usar su paquete apagado se inscribe como antes`() {
         clase = clase.copy(acceptsPackages = true)
         abrir(null)
+        conCalma()
         compose.onNodeWithText("Usar su paquete").assertIsOn().tocar() // tocar el texto también lo apaga
         soloInscribir()
         assertEquals(null, pedidas.single().usePackage)
@@ -706,5 +714,93 @@ class PaqueteAlInscribirTest {
         compose.onNodeWithText("Sí, llegó").performClick()
         compose.waitForIdle()
         coVerify(exactly = 1) { reservas.undoNoShow("r9", any(), any()) }
+    }
+
+    /** Al revés que la de arriba: «Sí llegó» empezó primero y su respuesta llega cuando ya inscriben a otra. */
+    @Test fun `P1 mientras se revisa Si llego no se abre otra pregunta, y al cerrarla si`() {
+        clase = clase.copy(
+            reservations = listOf(ClassSessionAttendee(id = "r8", guestName = "Luz Paz")),
+            noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)),
+        )
+        val revisa = CompletableDeferred<Unit>()
+        coEvery { reservas.previewUndoNoShow("r9", any()) } coAnswers { revisa.await(); Result.success(UndoNoShowPlan(creditToReconsume = 1)) }
+        abrir(hoja = false) { awaitCancellation() }
+        // Los tres toques antes de que la pantalla se pinte otra vez, como en una ráfaga.
+        val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
+        val bote = compose.onNodeWithContentDescription("Eliminar").alTocar()
+        val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
+        compose.runOnUiThread { siLlego(); agregar(); bote() }
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        noSeLee("¿Quitar a Luz Paz de la clase?")
+        revisa.complete(Unit)
+        compose.waitForIdle()
+        seLee("Sí, llegó")
+        compose.runOnUiThread { agregar(); bote() }
+        compose.waitForIdle()
+        noSeLee("Buscar cliente")
+        noSeLee("¿Quitar a Luz Paz de la clase?")
+        conCalma()
+        compose.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitForIdle()
+        abrirHoja()
+        seLee("Buscar cliente")
+    }
+
+    @Test fun `P1 con la hoja de agregar ya pedida, Si llego no empieza`() {
+        clase = clase.copy(noShows = listOf(ClassSessionAttendee(id = "r9", guestName = "Eva Ruiz", status = ReservationStatus.NO_SHOW)))
+        coEvery { reservas.previewUndoNoShow("r9", any()) } returns Result.success(UndoNoShowPlan(creditToReconsume = 1))
+        abrir(hoja = false) { awaitCancellation() }
+        val agregar = compose.onNodeWithText("Agregar asistente").alTocar()
+        val siLlego = compose.onNodeWithText(UndoNoShowTexts.BUTTON).alTocar()
+        compose.runOnUiThread { agregar(); siLlego() }
+        compose.waitForIdle()
+        seLee("Buscar cliente")
+        coVerify(exactly = 0) { reservas.previewUndoNoShow(any(), any()) }
+    }
+
+    private fun SemanticsNodeInteraction.alTocar(): () -> Boolean = fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+
+    /** «Usar su paquete» y «Lugares» salen donde estaba «Agregar asistente». Solos, sin la hoja: ahí adentro no llega un toque de verdad. */
+    @Test fun `P1 picar de mas Agregar asistente no apaga su paquete ni pide otro lugar`() {
+        var lugares by mutableIntStateOf(1)
+        var paquete by mutableStateOf(true)
+        compose.setContent {
+            AvoqadoTheme { LugaresYPaquete(lugares, 10, { lugares = it }, paquete, { paquete = it }, remember { mutableStateOf(false) }) }
+        }
+        fun picar() {
+            compose.onNodeWithText("Usar su paquete").performClick()
+            compose.onNodeWithText("+").performClick()
+            compose.waitForIdle()
+        }
+        repeat(5) {
+            picar()
+            compose.mainClock.advanceTimeBy(300)
+        }
+        assertEquals(true to 1, paquete to lugares)
+        conCalma()
+        picar()
+        assertEquals(false to 2, paquete to lugares)
+    }
+
+    /** Sólo esperan esas dos: elegir a la clienta, no. */
+    @Test fun `la hoja abre con su paquete prendido y en gris, y se puede inscribir de una vez`() {
+        clase = clase.copy(acceptsPackages = true)
+        abrir(null)
+        compose.onNodeWithText("Usar su paquete").assertIsOn().assertIsNotEnabled()
+        soloInscribir()
+        assertEquals(true to 1, pedidas.single().usePackage to pedidas.single().partySize)
+    }
+
+    @Test fun `P1 Guardar de Editar clase espera a que cambien algo`() {
+        contesta = { awaitCancellation() }
+        val vm = modelo()
+        compose.setContent { AvoqadoTheme { ClassSessionEditScreen({}, vm) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Guardar").assertIsNotEnabled()
+        compose.onNodeWithText("+").tocar()
+        compose.onNodeWithText("Guardar").assertIsEnabled()
+        compose.onNodeWithText("-").tocar()
+        compose.onNodeWithText("Guardar").assertIsNotEnabled()
     }
 }

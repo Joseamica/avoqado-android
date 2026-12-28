@@ -444,6 +444,9 @@ class QuitarConDepositoTest {
         abrirCancelar()
         picar("Cancelar sesión")
         coVerify(exactly = 0) { api.cancel("s1") }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_100) // la ✕ también espera
+        rule.waitForIdle()
         rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
 

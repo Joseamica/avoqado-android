@@ -182,6 +182,11 @@ fun ClassSessionDetailScreen(
         onDispose { PantallaDelPos.guardandoAlta.value = false }
     }
 
+    // Una pregunta a la vez (hz:0e9fdf20:D22): si no, la de «Sí llegó» que tardó en revisarse sale sobre la inscripción de otra, y la que queda atrás
+    // cumple su segundo sin que nadie la lea. Se mira al tocar, no lo que ya se pintó.
+    fun sinOtraPregunta() = !showAdd && !showCancelConfirm && attendeeToRemove == null && !viewModel.undo.ui.value.enCurso &&
+        viewModel.alInscribir.value !is AlInscribir.Pregunta
+    val ocupada = isSubmitting || undoUi.busyId != null
     val hayDedo = remember { mutableStateOf(false) }
     Scaffold(
         modifier = Modifier.avisaSiHayDedo(hayDedo),
@@ -218,30 +223,32 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, ocupada = isSubmitting, cancelando = cancelando, onCancel = {
-                        showCancelConfirm = true
-                        // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
-                        if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                    DetailsTab(s, viewModel.zone, ocupada = ocupada, cancelando = cancelando, onCancel = {
+                        if (sinOtraPregunta()) {
+                            showCancelConfirm = true
+                            // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
+                            if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                        }
                     })
                 } else {
                     AttendeesTab(
                         s,
                         zone = viewModel.zone,
                         listaVieja = listaVieja,
-                        onAdd = { showAdd = true },
+                        onAdd = { if (sinOtraPregunta()) showAdd = true },
                         onRemove = {
                             // El aviso de inscribir ya llegó y su ventana va saliendo: ese toque no era para el bote (hz:0e9fdf20:D22).
-                            if (viewModel.alInscribir.value == null) {
+                            if (viewModel.alInscribir.value == null && sinOtraPregunta()) {
                                 attendeeToRemove = it
                                 // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
                                 if (s.cancelRefunds != null) viewModel.refresh(background = true)
                             }
                         },
                         canUndo = viewModel::canUndo,
-                        onUndo = viewModel::undoNoShow,
+                        onUndo = { if (sinOtraPregunta()) viewModel.undoNoShow(it) },
                         online = isOnline,
                         undoBusyId = undoUi.busyId,
-                        ocupada = isSubmitting,
+                        ocupada = ocupada,
                     )
                 }
             }
@@ -258,6 +265,7 @@ fun ClassSessionDetailScreen(
                 viewModel = viewModel,
                 buscador = buscador,
                 puedeCobrar = puedeCobrar,
+                hayDedo = hayDedo,
                 onDone = { showAdd = false },
             )
         }
@@ -420,7 +428,7 @@ private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean
         description = aviso.texto,
         onDismiss = onCerrar,
         dismissOnClickOutside = false,
-        enLaVentana = Modifier.fillMaxSize().then(calma.modifier), // en WINDOWS, también lo de afuera
+        enLaVentana = calma.modifier,
         actionButton = {
             Column(Modifier.fillMaxWidth()) {
                 PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, enabled = calma.quieta, fullWidth = true)
@@ -632,6 +640,7 @@ private fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
     buscador: CustomersViewModel,
     puedeCobrar: Boolean,
+    hayDedo: State<Boolean>,
     onDone: () -> Unit,
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
@@ -669,38 +678,13 @@ private fun AddAttendeeSheet(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Invitado") })
         }
 
-        // Shared "Lugares" stepper — applies to whichever attendee is added.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Lugares", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            FilterChip(selected = false, onClick = { if (partySize > 1) partySize-- }, label = { Text("–") })
-            Text(
-                "$partySize",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.md),
-            )
-            FilterChip(selected = false, onClick = { if (partySize < available) partySize++ }, label = { Text("+") })
-        }
+        LugaresYPaquete(
+            lugares = partySize, disponibles = available, onLugares = { partySize = it },
+            usarPaquete = usarPaquete.takeIf { tab == 0 && session?.acceptsPackages == true }, onUsarPaquete = { usarPaquete = it },
+            hayDedo = hayDedo,
+        )
 
         if (tab == 0) {
-            // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
-            if (session?.acceptsPackages == true) {
-                Row(
-                    // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
-                    modifier = Modifier.fillMaxWidth()
-                        .toggleable(usarPaquete, role = Role.Switch) { usarPaquete = it }
-                        .padding(horizontal = AvoqadoTheme.spacing.lg),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Switch(checked = usarPaquete, onCheckedChange = null)
-                }
-            }
             Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
                 SearchPillField(query = query, onQueryChange = { query = it; buscador.buscarEnSelector(it) }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
                 EstadoDeLaBusqueda(buscador, query, Modifier.padding(top = AvoqadoTheme.spacing.xs))
@@ -760,6 +744,54 @@ private fun AddAttendeeSheet(
     }
 }
 
+/**
+ * Salen donde estaba «Agregar asistente»: el segundo toque apagaba «Usar su paquete» o pedía otro lugar sin que se notara (hz:0e9fdf20:D22). Sólo
+ * ellos esperan: elegir a la clienta sigue igual de rápido. [usarPaquete] null: no se ofrece.
+ */
+@Composable
+internal fun LugaresYPaquete(
+    lugares: Int,
+    disponibles: Int,
+    onLugares: (Int) -> Unit,
+    usarPaquete: Boolean?,
+    onUsarPaquete: (Boolean) -> Unit,
+    hayDedo: State<Boolean>,
+) {
+    val calma = rememberCalmaDeLaVentana(Unit, hayDedo)
+    Column(calma.modifier) {
+        // Shared "Lugares" stepper — applies to whichever attendee is added.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Lugares", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            FilterChip(selected = false, onClick = { if (lugares > 1) onLugares(lugares - 1) }, enabled = calma.quieta, label = { Text("–") })
+            Text(
+                "$lugares",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.md),
+            )
+            FilterChip(selected = false, onClick = { if (lugares < disponibles) onLugares(lugares + 1) }, enabled = calma.quieta, label = { Text("+") })
+        }
+        // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
+        if (usarPaquete != null) {
+            Row(
+                // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
+                modifier = Modifier.fillMaxWidth()
+                    .toggleable(usarPaquete, enabled = calma.quieta, role = Role.Switch, onValueChange = onUsarPaquete)
+                    .padding(horizontal = AvoqadoTheme.spacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = usarPaquete, onCheckedChange = null, enabled = calma.quieta)
+            }
+        }
+    }
+}
+
 @Composable
 fun ClassSessionEditScreen(
     onClose: () -> Unit,
@@ -779,6 +811,8 @@ fun ClassSessionEditScreen(
         message?.onSuccess { success = it }
     }
 
+    // «Guardar» sale donde estaba «Editar»: sin nada cambiado, el segundo toque guardaba y cerraba la edición (hz:0e9fdf20:D22).
+    val cambio = session?.let { capacity != it.capacity || selectedStaffId != it.assignedStaffId || notes != it.internalNotes.orEmpty() } == true
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -787,7 +821,7 @@ fun ClassSessionEditScreen(
                 onNav = onClose,
                 primaryActionText = "Guardar",
                 onPrimaryAction = { viewModel.update(capacity, selectedStaffId, notes) },
-                primaryActionEnabled = session != null,
+                primaryActionEnabled = cambio,
                 showDivider = true,
             )
         },

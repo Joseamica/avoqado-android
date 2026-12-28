@@ -35,7 +35,7 @@ internal class CalmaDeLaVentana(private val enEscritorio: Boolean) {
     private var descarta by mutableStateOf(false)
     private var hayDedos = false
 
-    /** Para `enLaVentana` de [AvoqadoDialog]. En WINDOWS sólo oye la tarjeta: con `fillMaxSize` antes, también lo de afuera (y ya no se cierra ahí). */
+    /** Para `enLaVentana` de [AvoqadoDialog], o para el pedazo de una hoja que no debe tomar los toques que ya venían. */
     val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) oye(awaitPointerEvent(PointerEventPass.Initial).changes) }
     }

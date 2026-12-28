@@ -78,7 +78,7 @@ import kotlinx.coroutines.ensureActive
  * Prefer this over Material3 [androidx.compose.material3.AlertDialog] — it enforces
  * brand consistency across the app.
  *
- * @param enLaVentana para oír (o tragarse) los toques de la ventana entera: la tarjeta con su ✕ y lo de afuera (en WINDOWS, sólo si trae `fillMaxSize`, y entonces ahí ya no se cierra).
+ * @param enLaVentana para oír (o tragarse) los toques de la ventana entera: la tarjeta con su ✕ y lo de afuera.
  */
 @Composable
 fun AvoqadoDialog(
@@ -110,14 +110,16 @@ fun AvoqadoDialog(
         // hz:d5513640:D3: en un teléfono el teclado tapaba «Agregar». Una ventana del tamaño de la tarjeta no sabe cuánto le tapa el
         // teclado (cada versión de Android la mueve distinto); a pantalla completa sí, y la tarjeta se acomoda en lo que queda libre.
         // En WINDOWS no hay teclado de Android: la ventana se queda como estaba.
-        val aPantallaCompleta = !LocalEsEscritorio.current
+        val enEscritorio = LocalEsEscritorio.current
+        // En WINDOWS sólo si alguien oye la ventana ([enLaVentana]): al tamaño de la tarjeta, un clic afuera la cerraba sin pasar por él (hz:0e9fdf20:D22).
+        val aPantallaCompleta = !enEscritorio || enLaVentana !== Modifier
         val ventana = LocalView.current
         // El teclado de atrás se mide desde la orilla de la pantalla y este contenido no siempre acaba ahí: puede quedar arriba (las barras del
         // sistema) o pasarse (SAMSUNG con Android 16: 20 px, y la tarjeta quedaba esos 20 px debajo del teclado).
         var libreAbajo by remember { mutableIntStateOf(0) }
         val tapado = maxOf(WindowInsets.ime.getBottom(LocalDensity.current), if (tecladoAtras > 0) tecladoAtras - libreAbajo else 0)
         Box(
-            modifier = if (!aPantallaCompleta) enLaVentana else enLaVentana.fillMaxSize().onGloballyPositioned {
+            modifier = if (!aPantallaCompleta) Modifier else if (enEscritorio) enLaVentana.fillMaxSize() else enLaVentana.fillMaxSize().onGloballyPositioned {
                 val atras = pantallaDeAtras.rootView
                 libreAbajo = arribaEnLaPantalla(atras) + atras.height - arribaEnLaPantalla(ventana) - (it.positionInRoot().y.roundToInt() + it.size.height)
             },
