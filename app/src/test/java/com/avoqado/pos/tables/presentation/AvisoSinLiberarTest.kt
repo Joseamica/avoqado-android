@@ -104,8 +104,8 @@ class AvisoSinLiberarTest {
         every { repository.ownership } returns MutableStateFlow(mockk<TableServiceRepository.TableOwnership>(relaxed = true).also {
             every { it.isLockedForMe(any()) } returns ajena
         })
-        coEvery { repository.getOrderDetail("sucursal", "cuenta") } answers { Result.success(OrderDetail(
-            id = "cuenta", total = 1000.0, orderType = tipo, preBillBalance = PreBillBalance(100_000, 0, 100_000),
+        coEvery { repository.getOrderDetail("sucursal", any()) } answers { Result.success(OrderDetail(
+            id = secondArg(), total = 1000.0, orderType = tipo, preBillBalance = PreBillBalance(100_000, 0, 100_000),
             items = enLaCuenta.map { it.copy(serviceCourse = tiempo.takeUnless { sinTiempo }) })) }
         every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)

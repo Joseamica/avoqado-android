@@ -70,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -2151,20 +2152,23 @@ internal fun TableCheckPanel(
                 val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
                     ?: motivoCobradaAqui
                     ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
-                BlockedTapOverlay(
-                    reason = motivoParaNoPagar,
-                    onBlocked = onBlocked,
-                    // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
-                    modifier = Modifier.weight(if (angosta) 1f else 0.5f),
-                ) {
-                    PrimaryButton(
-                        text = textoDePagar(motivoCobradaAqui,
-                            conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
-                        onClick = onPagar,
-                        enabled = motivoParaNoPagar == null,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
-                    )
+                // `key`: tras cambiar de cuenta es otro botón. Apagarlo y prenderlo no cancelaba el toque que ya había empezado, y cobraba la otra.
+                key(cambiandoDeCuenta) {
+                    BlockedTapOverlay(
+                        reason = motivoParaNoPagar,
+                        onBlocked = onBlocked,
+                        // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
+                        modifier = Modifier.weight(if (angosta) 1f else 0.5f),
+                    ) {
+                        PrimaryButton(
+                            text = textoDePagar(motivoCobradaAqui,
+                                conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
+                            onClick = onPagar,
+                            enabled = motivoParaNoPagar == null,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = onGuardar,
