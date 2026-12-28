@@ -7084,6 +7084,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val preparandoUltimo = (_state.value as? PaymentFlowState.Processing)?.takeIf { it.registrandoUltimoDeMesa }
                 if (preparandoUltimo == null) _state.value = PaymentFlowState.SentToTerminal(total)
                 val generation = paymentGeneration
+                val venta = ventaEnCurso
                 cobroConservado = null // D1: el cobro nuevo es ahora el dueño de la venta
                 // El servicio entrega la llave de ESTE envío bajo el candado antes de tocar la red.
                 if (envioMixto != null || pendingGrantQueue != null) {
@@ -7135,7 +7136,8 @@ class PaymentFlowViewModel @Inject constructor(
                     posHandlesReview = (soloPaquetes() || estaVentaSeCalifica() && customerDisplay.customerCapturesInput.value &&
                         !esParteMixta(total - tipCapturado)).takeIf { it },
                 )
-                if (generation == paymentGeneration || aperturaMixta == null) recordarIntentoDeCobro(terminalResult)
+                // hz:f240839f:D15: la respuesta tardía de otra venta no es «el último intento» de ésta (al cancelarla, la pagaría con ese dinero).
+                if (generation == paymentGeneration || aperturaMixta == null && !otraVenta(venta)) recordarIntentoDeCobro(terminalResult)
                 if (terminalResult is TerminalPaymentResult.Success && terminalResult.alreadyRecovered) return
                 if (generation != paymentGeneration) {
                     // El cajero canceló mientras el envío seguía en vuelo (hasta 330 s): no se

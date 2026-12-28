@@ -643,6 +643,39 @@ class PaymentFlowCancelacionDurableTest {
         io.mockk.verify { terminalPaymentService.aplicarDesenlaceTardio("req-1", any(), any()) }
     }
 
+    // hz:f240839f:D15 (Codex r1 #1): la tarjeta de la cuenta A se confirma cuando la cajera ya cobra la B. Su solicitud no es «la última» de B:
+    // al cancelar B antes de mandarla no se pregunta por A, y B nunca sale pagada con ese dinero.
+    @Test
+    fun `D15 cancelar una cuenta antes de mandarla no toma la tarjeta tardia de la cuenta anterior`() = runTest {
+        cobroEnVuelo(TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1"))
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        every { terminalPaymentService.aplicarDesenlaceTardio(any(), any(), any()) } returns true
+
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        viewModel.salirDejandoPendiente()
+        viewModel.startPaymentFlow(
+            CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 900))),
+            resumeOrderId = "cuenta-b", desdeCuentasAbiertas = true,
+        )
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        advanceTimeBy(600_000) // contesta la terminal: A sí se cobró
+        runCurrent()
+        io.mockk.verify { terminalPaymentService.aplicarDesenlaceTardio("req-1", any(), any()) }
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertFalse("la cuenta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        assertNull(viewModel.consumeCompletion())
+        assertTrue("no se cancela el cobro de A desde B", store.todas().isEmpty())
+        assertTrue(viewModel.debeSalir.value)
+    }
+
     // MARK: - Pendiente: ámbar, con salida
 
     @Test

@@ -6,6 +6,9 @@
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, el pago iba a la de la mesa y la
   elegida seguía debiendo. Ahora siempre se cobra la cuenta que se eligió. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta ya no sale pagada con la tarjeta de otra (ANDROID y WINDOWS, hz:f240839f:D15).** Si se salía de un cobro con tarjeta sin esperar
+  a la terminal y ésta lo confirmaba con otra cuenta en pantalla, al cancelar la segunda antes de mandarla la caja la daba por pagada con el
+  dinero de la primera. El dinero siempre quedó en la primera; ahora la pantalla también lo respeta.
 - **Una cita de un servicio sin duración propia dura lo que dicen los Ajustes (ANDROID y WINDOWS, hz:c4dc4b15:D3 y D4).** «Crear cita» la apartaba
   de 60 minutos aunque «Duración predeterminada» dijera otra cosa. Ahora se ve y se guarda con la de los Ajustes. Se toma al elegir el servicio: si el
   dueño la cambia con la cita abierta, se elige otra vez el servicio. Con mala conexión, la pantalla ya no se congela mientras baja la lista de
