@@ -60,6 +60,8 @@ import androidx.compose.runtime.setValue
 import com.avoqado.pos.pos.domain.VigenciaDelDescuento
 import com.avoqado.pos.pos.domain.paraOfrecer
 import com.avoqado.pos.pos.domain.vigencia
+import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
+import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -614,11 +616,10 @@ internal fun OrderDiscountsContent(
     // hz:3f9045b4:D2: la lista se vuelve a pedir al abrir, para que un cupón puesto en el panel en pleno turno ya no salga aquí
     // (lo que ya está en el carrito se queda, como Square). Sin red sigue la guardada.
     LaunchedEffect(Unit) { discountsRepository.fetchDiscounts(enFondo = true) }
-    // hz:2eb4740a:D2: el momento con que se ofrecen; se vuelve a mirar en cada toque.
-    var ahora by remember(discounts) { mutableStateOf(cartViewModel.ahoraDelNegocio()) }
+    var ahora by rememberAhoraDelNegocio(cartViewModel::ahoraDelNegocio)
     // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
-    val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
-        .paraOfrecer(ahora, setOfNotNull(cartState.orderDiscount?.id))
+    val deCuenta = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    val orderDiscounts = remember(deCuenta) { deCuenta.paraOfrecer(ahora, setOfNotNull(cartState.orderDiscount?.id)) }
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }
@@ -784,7 +785,7 @@ internal fun OrderDiscountsContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No hay descuentos predefinidos",
+                        text = if (deCuenta.isEmpty()) "No hay descuentos predefinidos" else NINGUN_DESCUENTO_AHORA,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

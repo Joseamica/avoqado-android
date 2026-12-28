@@ -95,6 +95,7 @@ class VigenciaDelDescuentoTest {
         assertEquals("se da", promo.dice(lunes("00:00").plusDays(1)))
         assertEquals("se da", promo.dice(ZonedDateTime.parse("2027-01-02T23:59:59.999-06:00[$zona]")))
         assertEquals("terminado", promo.dice(ZonedDateTime.parse("2027-01-03T00:00:00-06:00[$zona]")))
+        assertEquals("Ya terminó", VigenciaDelDescuento.Terminado.razon)
         assertEquals("Empieza el sáb 2 de enero", casa.copy(validFrom = "2027-01-02T06:00:00.000Z").dice(lunes("12:00")))
     }
 

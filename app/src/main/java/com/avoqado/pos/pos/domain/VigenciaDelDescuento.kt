@@ -17,7 +17,7 @@ sealed class VigenciaDelDescuento(val razon: String? = null) {
     data object Disponible : VigenciaDelDescuento()
     class FueraDeHorario(horario: String) : VigenciaDelDescuento("Fuera de horario · $horario")
     class NoEmpieza(fecha: String) : VigenciaDelDescuento("Empieza el $fecha")
-    data object Terminado : VigenciaDelDescuento()
+    data object Terminado : VigenciaDelDescuento("Ya terminó")
 }
 
 /** [ahora]: el momento en la zona del negocio ([PonAutomaticos.ahora]). Un dato que no se entiende no cuenta: nunca estorba para darlo. */
@@ -41,7 +41,8 @@ fun Discount.vigencia(ahora: ZonedDateTime): VigenciaDelDescuento {
 
 /**
  * La lista como se ofrece [ahora]: sin los que ya terminaron y con los que no tocan al final. Los de [puestos] (ya dados, elegidos o en
- * camino) se quedan en su lugar aunque su hora haya pasado: se cobran igual y se pueden quitar.
+ * camino) se quedan en su lugar aunque su hora haya pasado: se cobran igual y se pueden quitar. Se ordena al abrir la lista y no cada vez
+ * que cambia la hora: una fila que se mueve queda debajo del dedo.
  */
 fun List<Discount>.paraOfrecer(ahora: ZonedDateTime, puestos: Set<String> = emptySet()): List<Discount> =
     filter { it.id in puestos || it.vigencia(ahora) != Terminado }.sortedBy { it.id !in puestos && it.vigencia(ahora) != Disponible }

@@ -112,6 +112,18 @@ class UpsellViewModelTest {
         io.mockk.verify { display.show(match { it is CustomerContent.Upsell && it.cards.size == 1 }) }
     }
 
+    /** hz:2eb4740a:D2: como el SERVIDOR con uno vencido: se sugiere al precio de lista, sin prometer lo que no va a entrar. */
+    @Test
+    fun `fuera del horario del descuento se sugiere sin el`() {
+        val regla = rule().copy(linkedDiscount = com.avoqado.pos.pos.data.model.LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))
+        val feliz = com.avoqado.pos.pos.data.model.Discount(id = "d1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "17:00", timeUntil = "19:00")
+        fun ofrecida(hora: String) = viewModel(rules = listOf(regla), descuentos = listOf(feliz))
+            .offer(cart("cafe"), UpsellContext.COUNTER) { java.time.ZonedDateTime.parse("2026-12-28T$hora:00-06:00[America/Mexico_City]") }!!.cards.single()
+
+        assertEquals("-20%" to 2800, ofrecida("18:00").let { it.badge to it.displayPriceCents })
+        assertEquals(null to 3500, ofrecida("20:00").let { it.badge to it.displayPriceCents })
+    }
+
     // ── todo lo que hace que el cobro siga de largo ───────────────────────────
 
     @Test

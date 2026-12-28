@@ -104,6 +104,8 @@ import com.avoqado.pos.pos.domain.AccesoAlAjuste
 import com.avoqado.pos.pos.domain.ajusteDePrecioPermitido
 import com.avoqado.pos.pos.domain.avisoDeLaFilaDeAjuste
 import com.avoqado.pos.pos.domain.vigencia
+import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
+import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import com.avoqado.pos.tables.presentation.ChipElegible
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.PARA_LLEVAR
@@ -1404,9 +1406,8 @@ private fun DiscountsSubView(
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    // hz:2eb4740a:D2: el momento con que se ofrecen; se vuelve a mirar en cada toque.
-    var momento by remember(discounts) { mutableStateOf(ahora()) }
-    val ofrecidos = discounts.paraOfrecer(momento, setOfNotNull(selectedDiscountId))
+    var momento by rememberAhoraDelNegocio(ahora)
+    val ofrecidos = remember(discounts) { discounts.paraOfrecer(momento, setOfNotNull(selectedDiscountId)) }
     Column(modifier = Modifier.fillMaxSize()) {
         SubViewHeader(
             title = "Descuentos",
@@ -1427,7 +1428,7 @@ private fun DiscountsSubView(
                 // no servían. Se dice dónde SÍ se aplican.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Este producto no tiene descuentos propios",
+                        text = if (discounts.isEmpty()) "Este producto no tiene descuentos propios" else NINGUN_DESCUENTO_AHORA,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

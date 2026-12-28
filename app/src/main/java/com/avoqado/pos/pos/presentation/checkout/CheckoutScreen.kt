@@ -909,7 +909,7 @@ fun CheckoutScreen(
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
         // `!isTablePaying`: ver la nota del candado arriba — en una mesa se cobraría
         // un producto que la orden del server nunca registra.
-        if (!isTablePaying && upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
+        if (!isTablePaying && upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::ahoraDelNegocio) != null) return
 
         proceedToPayment()
     }

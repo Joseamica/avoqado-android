@@ -6,6 +6,8 @@ import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.domain.VigenciaDelDescuento
 import com.avoqado.pos.pos.domain.paraOfrecer
 import com.avoqado.pos.pos.domain.vigencia
+import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
+import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
@@ -3564,15 +3566,17 @@ internal fun DescuentosDeLaCuenta(
         val botonEnCurso by viewModel.botonEnCurso.collectAsState()
         val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
-        // hz:2eb4740a:D2: el momento con que se ofrecen; se vuelve a mirar en cada toque. Los que van en camino no dicen su horario.
-        var ahora by remember(allDiscounts) { mutableStateOf(catalogViewModel.ahoraDelNegocio()) }
+        var ahora by rememberAhoraDelNegocio(catalogViewModel::ahoraDelNegocio)
+        // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
+        val deCuenta = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja }
+        // hz:2eb4740a:D2: los que van en camino no dicen su horario. La lista se vuelve a armar al saberse qué hay en la cola, y no en cada toque.
         val enCamino = descuentosEnLaCola?.values.orEmpty().toSet() + setOfNotNull(botonEnCurso)
         OrderDiscountsDialog(
             enCurso = botonEnCurso,
             enLaCola = descuentosEnLaCola?.values?.toSet(),
             quitados = botonesQuitados,
-            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
-            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja }.paraOfrecer(ahora, enCamino),
+            available = remember(deCuenta, descuentosEnLaCola == null) { deCuenta.paraOfrecer(ahora, enCamino) },
+            configurados = deCuenta.size,
             fueraDeHora = { if (it.id in enCamino) null else it.vigencia(ahora).razon },
             applied = aplicados,
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
@@ -3635,6 +3639,8 @@ private data class DescuentoManualPendiente(val type: String, val value: Double,
 @Composable
 private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
+    /** hz:2eb4740a:D2: cuántos hay, con los que ya terminaron y no salen en [available]. */
+    configurados: Int,
     /** hz:2eb4740a:D2: por qué no toca ahora, o null. */
     fueraDeHora: (com.avoqado.pos.pos.data.model.Discount) -> String?,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
@@ -3769,7 +3775,11 @@ private fun OrderDiscountsDialog(
                 val disponibles = descuentosSinAplicar(available, applied, quitados)
                 if (disponibles.isEmpty()) {
                     Text(
-                        if (available.isEmpty()) "No hay descuentos de orden configurados." else "Todos los descuentos ya están en la cuenta.",
+                        when {
+                            configurados == 0 -> "No hay descuentos de orden configurados."
+                            available.size < configurados -> NINGUN_DESCUENTO_AHORA
+                            else -> "Todos los descuentos ya están en la cuenta."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

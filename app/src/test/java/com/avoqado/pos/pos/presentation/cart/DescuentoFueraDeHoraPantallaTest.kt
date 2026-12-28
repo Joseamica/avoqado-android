@@ -135,6 +135,8 @@ private val EMPLEADOS = Discount(id = "empleados", name = "Empleados", value = 1
 private val FELIZ = Discount(id = "feliz", name = "Hora feliz", value = 20.0, daysOfWeek = listOf(1, 2, 3, 4, 5), timeFrom = "17:00", timeUntil = "19:00")
 private val ENERO = Discount(id = "enero", name = "Año nuevo", value = 15.0, validFrom = "2027-01-01T06:00:00.000Z")
 private val VIEJO = Discount(id = "viejo", name = "Navidad", value = 25.0, validUntil = "2026-12-26T05:59:59.999Z")
+private val NOCHE = FELIZ.copy(id = "noche", name = "Noche", timeFrom = "19:00", timeUntil = "21:00")
+private val HOY = Discount(id = "hoy", name = "Sólo hoy", value = 5.0, validUntil = "2026-12-29T05:59:59.999Z")
 private const val FUERA = "Fuera de horario · lun a vie, de 5:00 pm a 7:00 pm"
 
 /**
@@ -151,6 +153,12 @@ class DescuentoFueraDeHoraPantallaTest(private val lista: Lista) {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun listas() = Lista.entries.map { arrayOf<Any>(it) }
+
+        private val SIN_NINGUNO = mapOf(
+            Lista.COBRAR to "No hay descuentos predefinidos",
+            Lista.PRODUCTO to "Este producto no tiene descuentos propios",
+            Lista.MESA to "No hay descuentos de orden configurados.",
+        )
     }
 
     @get:Rule val compose = createComposeRule()
@@ -243,6 +251,9 @@ class DescuentoFueraDeHoraPantallaTest(private val lista: Lista) {
         compose.waitForIdle()
     }
 
+    /** Lo que tarda la lista abierta en volver a mirar la hora. */
+    private fun esperar() { compose.mainClock.advanceTimeBy(16_000); compose.waitForIdle() }
+
     private fun fila(nombre: String) = compose.onNode(hasText(nombre) and hasClickAction())
     private fun tocar(nombre: String) { fila(nombre).performScrollTo().performClick(); compose.waitForIdle() }
     private fun leer(texto: String) = compose.onNodeWithText(texto, useUnmergedTree = true)
@@ -325,10 +336,66 @@ class DescuentoFueraDeHoraPantallaTest(private val lista: Lista) {
 
         tocar("Hora feliz")
 
-        orden("Empleados", "Hora feliz")
+        orden("Hora feliz", "Empleados") // en gris, sin moverse
         leer(FUERA).assertExists()
         fila("Hora feliz").assertIsNotEnabled()
         assertEquals(if (lista == Lista.PRODUCTO) listOf("ninguno") else emptyList<String>(), dados())
+    }
+
+    @Test fun `si llega su hora con la lista abierta, la fila se prende sola y se puede tocar`() {
+        abrir(NOCHE, EMPLEADOS)
+        orden("Empleados", "Noche")
+        fila("Noche").assertIsNotEnabled()
+
+        sucursal.pasan(horas = 0.6)
+        esperar()
+
+        noSeLee("Fuera de horario")
+        orden("Empleados", "Noche") // no se mueve debajo del dedo
+        tocar("Noche")
+        assertEquals(listOf("noche"), dados())
+    }
+
+    @Test fun `si su hora termina con la lista abierta, la fila se apaga sola y no se mueve`() {
+        abrir(FELIZ, EMPLEADOS)
+        sucursal.pasan(horas = 2.5)
+        esperar()
+        fila("Hora feliz").assertIsNotEnabled()
+        leer(FUERA).assertExists()
+        orden("Hora feliz", "Empleados")
+    }
+
+    @Test fun `el que termina con la lista abierta se queda en gris, y al volver a abrirla ya no sale`() {
+        abrir(HOY, EMPLEADOS)
+        sucursal.pasan(horas = 6.0)
+        esperar()
+        compose.onNode(hasText("Sólo hoy") and hasText("Ya terminó") and hasClickAction()).assertIsNotEnabled()
+        orden("Sólo hoy", "Empleados")
+
+        reabrir()
+        if (lista == Lista.PRODUCTO) aLosDescuentosDelProducto()
+        noSeLee("Sólo hoy")
+        fila("Empleados").assertIsEnabled()
+    }
+
+    @Test fun `con todos terminados no dice que no existen`() {
+        abrir(VIEJO)
+        leer("No hay descuentos disponibles ahora.").assertExists()
+        noSeLee(SIN_NINGUNO.getValue(lista))
+    }
+
+    @Test fun `sin ninguno dice lo de siempre`() {
+        abrir()
+        leer(SIN_NINGUNO.getValue(lista)).assertExists()
+        noSeLee("No hay descuentos disponibles ahora.")
+    }
+
+    @Test fun `con uno puesto y otro terminado no dice que todos estan en la cuenta`() {
+        assumeTrue(lista == Lista.MESA)
+        enLaCuenta = listOf(AppliedOrderDiscount(id = "e1", name = "Empleados", amount = 10.0, discountId = "empleados"))
+        abrir(EMPLEADOS, VIEJO)
+        leer("No hay descuentos disponibles ahora.").assertExists()
+        noSeLee("Todos los descuentos ya están en la cuenta.")
     }
 
     @Test fun `el que ya se puso se queda, y se puede quitar fuera de su hora`() {
@@ -357,8 +424,8 @@ class DescuentoFueraDeHoraPantallaTest(private val lista: Lista) {
                 compose.waitForIdle()
             }
         }
-        // Ya sin él, se ofrece como cualquier otro: fuera de su hora.
-        orden("Empleados", "Hora feliz")
+        // Ya sin él, sale fuera de su hora. En la mesa es una fila que no estaba: va al final. En Cobrar es la misma: no se mueve.
+        if (lista == Lista.MESA) orden("Empleados", "Hora feliz") else orden("Hora feliz", "Empleados")
         fila("Hora feliz").assertIsNotEnabled()
         leer(FUERA).assertExists()
     }
