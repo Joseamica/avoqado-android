@@ -894,13 +894,14 @@ class CreateReservationViewModelTest {
         horas: (persona: String?) -> Result<List<com.avoqado.pos.reservations.data.ReservationTimeSlot>> = { Result.success(emptyList()) },
         llegaElCatalogo: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         lleganLosAjustes: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        catalogoVivo: MutableStateFlow<List<Product>> = MutableStateFlow(catalogo),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
         every { almacen.venueTimezone } returns "America/Mexico_City"
         val productos: ProductsRepository = mockk(relaxed = true)
-        every { productos.products } returns MutableStateFlow(catalogo)
-        every { productos.getProduct(any()) } answers { catalogo.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
+        every { productos.products } returns catalogoVivo
+        every { productos.getProduct(any()) } answers { catalogoVivo.value.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
         coEvery { productos.fetchProducts(any()) } coAnswers { llegaElCatalogo.await() }
         coEvery { repoDeClientes.fetchCustomers() } returns clientes
         coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
@@ -1035,21 +1036,111 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `c4dc D3 - por personal, si el dueño cambió los Ajustes con el formulario abierto, el siguiente intento lleva la nueva`() = runTest(dispatcher) {
+    fun `c4dc D3 - por personal, el rechazo ya dice cuánto dura y el siguiente intento lleva eso, aunque los Ajustes no contesten`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         coEvery { repo.productStaff(any()) } returns Result.success(
             ProductStaffContract("p1", listOf("sv1"), listOf(ProductStaffMemberContract("sv1", "ana")), explicit = true),
         )
-        coEvery { repo.createReservation(any(), any()) } returns
-            Result.failure(ReservationApiException(409, "La duración del servicio cambió.", code = "APPOINTMENT_WINDOW_CHANGED"))
         val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90, "per_staff"), catalogo = listOf(sinDuracion))
+        coEvery { repo.createReservation(any(), any()) } returns Result.failure(
+            ReservationApiException(409, "La duración del servicio cambió.", code = "APPOINTMENT_WINDOW_CHANGED", duracionCorrecta = 120),
+        )
+        coEvery { repo.reservationSettings() } returns Result.failure<ReservationSettingsContract>(ReservationApiException(500, ""))
         vm.update { it.copy(customerId = "c1") }
         vm.selectProduct(sinDuracion); advanceUntilIdle()
         vm.selectTime(java.time.LocalTime.of(12, 0))
-        coEvery { repo.reservationSettings() } returns ajustesDe(120, "per_staff")
         vm.submit(); advanceUntilIdle()
         assertEquals(120, vm.draft.value.durationMinutes)
+        assertEquals("la lista dice lo mismo", 120, vm.minutosDeLosAjustes.value)
         assertEquals(true, vm.requiresSlotReselection.value)
+
+        val guardado = repo.anotaLoQueSeGuarda()
+        vm.selectTime(java.time.LocalTime.of(13, 0))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(120), guardado)
+    }
+
+    @Test
+    fun `c4dc D3 - el catálogo que llega mientras se guarda no cambia el formulario, y el reintento de un alta en duda lleva los mismos minutos`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val de60 = sinDuracion.copy(duration = 60)
+        val catalogo = MutableStateFlow(listOf(de60))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogoVivo = catalogo)
+        val contesta = CompletableDeferred<Unit>()
+        val pedidos = mutableListOf<Int>()
+        coEvery { repo.createReservation(any(), any()) } coAnswers {
+            pedidos += firstArg<com.avoqado.pos.reservations.data.model.CreateReservationRequest>().duration
+            contesta.await()
+            runCatching { throw ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO) }
+        }
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(de60); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+        catalogo.value = listOf(sinDuracion); advanceUntilIdle()
+        assertEquals("se guarda lo que se veía", 60, vm.draft.value.durationMinutes)
+        contesta.complete(Unit); advanceUntilIdle()
+        assertEquals("en duda: la misma llave lleva los mismos datos", 60, vm.draft.value.durationMinutes)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(60, 60), pedidos)
+    }
+
+    @Test
+    fun `c4dc D3 - lo que cambió mientras se guardaba entra si el SERVIDOR dijo que no`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val de60 = sinDuracion.copy(duration = 60)
+        val catalogo = MutableStateFlow(listOf(de60))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogoVivo = catalogo)
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { repo.createReservation(any(), any()) } coAnswers { contesta.await(); runCatching { throw ReservationApiException(409, "Ocupado") } }
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(de60); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+        catalogo.value = listOf(sinDuracion); advanceUntilIdle()
+        contesta.complete(Unit); advanceUntilIdle()
+        assertEquals(90, vm.draft.value.durationMinutes)
+    }
+
+    @Test
+    fun `c4dc D3 - el catálogo que se refresca solo cambia también el formulario, no sólo la lista`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val guardado = repo.anotaLoQueSeGuarda()
+        val de60 = sinDuracion.copy(duration = 60)
+        val catalogo = MutableStateFlow(listOf(de60))
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), catalogoVivo = catalogo)
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(de60); advanceUntilIdle()
+        catalogo.value = listOf(sinDuracion); advanceUntilIdle()
+        assertEquals(90, vm.draft.value.durationMinutes)
+        coVerify { repo.availableSlots(any(), 90, any(), "p1", any(), any(), any()) }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(90), guardado)
+
+        // Al revés: ahora sí tiene duración, y ya no hacen falta unos Ajustes que no contestan.
+        val otroCatalogo = MutableStateFlow(listOf(sinDuracion))
+        val sinAjustes = Result.failure<ReservationSettingsContract>(ReservationApiException(500, ""))
+        val otro = vmDelGiro("SALON", repo, estado = enero15, ajustes = sinAjustes, catalogoVivo = otroCatalogo)
+        otro.update { it.copy(customerId = "c1") }
+        otro.selectProduct(sinDuracion); advanceUntilIdle()
+        otroCatalogo.value = listOf(sinDuracion.copy(duration = 45)); advanceUntilIdle()
+        otro.submit(); advanceUntilIdle()
+        assertEquals(listOf(90, 45), guardado)
+    }
+
+    @Test
+    fun `c4dc D3 - una lectura vieja de los Ajustes que llega tarde no pisa la nueva`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val llegaLaVieja = CompletableDeferred<Unit>()
+        val vm = vmDelGiro("SALON", repo, estado = enero15, ajustes = ajustesDe(90), lleganLosAjustes = llegaLaVieja)
+        coEvery { repo.reservationSettings() } returns ajustesDe(60)
+        coEvery { repo.createReservation(any(), any()) } returns Result.failure(ReservationApiException(409, "Ocupado"))
+        vm.update { it.copy(customerId = "c1") }
+        vm.selectProduct(sinDuracion); vm.submit(); advanceUntilIdle()
+        assertEquals(60, vm.draft.value.durationMinutes)
+        llegaLaVieja.complete(Unit); advanceUntilIdle()
+        assertEquals(60, vm.draft.value.durationMinutes)
+        val guardado = repo.anotaLoQueSeGuarda()
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(60), guardado)
     }
 
     @Test
