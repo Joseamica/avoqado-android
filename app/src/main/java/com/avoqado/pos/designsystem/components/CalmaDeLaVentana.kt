@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -98,35 +99,42 @@ internal fun Modifier.avisaSiHayDedo(hayDedo: MutableState<Boolean>) = pointerIn
     awaitPointerEventScope { while (true) hayDedo.value = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
 }
 
-private const val SIN_TOQUES_MS = 400L
-
-/**
- * hz:01434b10:D2: lo que alguien abre para ELEGIR (una hoja, un formulario) no puede descartar toques: el descartado podía ser su elección. Aquí espera
- * la apertura: sale cuando pasan [SIN_TOQUES_MS] sin toques, así que los de más caen en el botón que la pidió, y ya abierta acepta todo.
- *
- * [modifier] va en la pantalla de abajo. Cuenta toques, no horas: en WINDOWS el ratón y la pantalla táctil traen cada uno la suya.
- */
-internal class AperturaSinToques {
-    private var abre by mutableStateOf<(() -> Unit)?>(null)
-    private var toques by mutableIntStateOf(0)
-    private var dedos = emptySet<PointerId>()
-    private var deAntes = emptySet<PointerId>()
-
-    val enCamino get() = abre != null
+/** Los toques de TODA la ventana del POS: también los de las franjas y la barra de abajo. [modifier] va en su raíz. */
+internal object ToquesDelPos {
+    var cuantos by mutableIntStateOf(0)
+        private set
+    var dedos = emptySet<PointerId>()
+        private set
 
     val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val cambios = awaitPointerEvent(PointerEventPass.Initial).changes
-                if (cambios.any { it.pressed != it.previousPressed }) toques++
+                if (cambios.any { it.pressed != it.previousPressed }) cuantos++
                 dedos = cambios.filter { it.pressed }.map { it.id }.toSet()
             }
         }
     }
+}
+
+private const val SIN_TOQUES_MS = 400L
+
+/**
+ * hz:01434b10:D2: lo que alguien abre para ELEGIR (una hoja, un formulario) no puede descartar toques: el descartado podía ser su elección. Aquí espera
+ * la apertura: sale cuando pasan [SIN_TOQUES_MS] sin toques, así que los de más caen en el botón que la pidió, y ya abierta acepta todo.
+ * Cuenta toques ([ToquesDelPos]), no horas: en WINDOWS el ratón y la pantalla táctil traen cada uno la suya.
+ */
+internal class AperturaSinToques {
+    private var abre by mutableStateOf<(() -> Unit)?>(null)
+    private var deAntes = emptySet<PointerId>()
+    private var ventanas = 0
+
+    val enCamino get() = abre != null
 
     /** El dedo que ya estaba puesto (el pulgar que detiene la tableta, la mano que desliza la lista) no la hace esperar. */
     fun pide(que: () -> Unit) {
-        deAntes = dedos
+        deAntes = ToquesDelPos.dedos
+        ventanas = PantallaDelPos.ventanasAbiertas.value
         abre = que
     }
 
@@ -137,14 +145,14 @@ internal class AperturaSinToques {
     @Composable
     fun Vigila() {
         val pantalla = LocalLifecycleOwner.current.lifecycle
-        val vistos = toques
+        val vistos = ToquesDelPos.cuantos
         LaunchedEffect(abre, vistos) {
             val que = abre ?: return@LaunchedEffect
             delay(SIN_TOQUES_MS)
-            if (toques != vistos || (dedos - deAntes).isNotEmpty()) return@LaunchedEffect // el siguiente cambio la empieza otra vez
+            if (ToquesDelPos.cuantos != vistos || (ToquesDelPos.dedos - deAntes).isNotEmpty()) return@LaunchedEffect // el siguiente cambio la empieza otra vez
             olvida()
-            // Al salir, la pantalla se sigue pintando mientras se desvanece: ahí ya no se abre nada.
-            if (pantalla.currentState.isAtLeast(Lifecycle.State.STARTED)) que()
+            // Se abrió otra ventana encima («Reloj checador», «Cambiar usuario»), o ya van saliendo y la pantalla se sigue pintando mientras se desvanece.
+            if (PantallaDelPos.ventanasAbiertas.value <= ventanas && pantalla.currentState.isAtLeast(Lifecycle.State.STARTED)) que()
         }
     }
 }

@@ -158,7 +158,6 @@ fun ClassSessionDetailScreen(
     // La clase se canceló con la pantalla abierta: lo que estaba abierto para cambiarla se cierra (hz:3306cf47:D1).
     LaunchedEffect(session?.status) {
         if (session?.status == ClassSessionStatus.CANCELLED) {
-            apertura.olvida()
             showAdd = false
             showCancelConfirm = false
             attendeeToRemove = null
@@ -191,10 +190,14 @@ fun ClassSessionDetailScreen(
     // cumple su segundo sin que nadie la lea. Se mira al tocar, no lo que ya se pintó.
     fun sinOtraPregunta() = !apertura.enCamino && !showAdd && !showCancelConfirm && attendeeToRemove == null && !viewModel.undo.ui.value.enCurso &&
         viewModel.alInscribir.value !is AlInscribir.Pregunta
+    // Al abrir se le pregunta otra vez al ViewModel: la pantalla se entera de una cancelación un cuadro después.
+    fun abreSinToques(que: () -> Unit) {
+        if (sinOtraPregunta()) apertura.pide { if ((viewModel.session.value?.status ?: ClassSessionStatus.CANCELLED) != ClassSessionStatus.CANCELLED) que() }
+    }
     val ocupada = isSubmitting || undoUi.busyId != null || apertura.enCamino
     val hayDedo = remember { mutableStateOf(false) }
     Scaffold(
-        modifier = Modifier.avisaSiHayDedo(hayDedo).then(apertura.modifier),
+        modifier = Modifier.avisaSiHayDedo(hayDedo),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
@@ -202,7 +205,7 @@ fun ClassSessionDetailScreen(
                 onNav = onClose,
                 navEnabled = !isSubmitting,
                 primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
-                onPrimaryAction = { if (sinOtraPregunta()) apertura.pide(onEdit) },
+                onPrimaryAction = { abreSinToques(onEdit) },
                 primaryActionEnabled = session != null && !ocupada,
                 showDivider = true,
             )
@@ -240,7 +243,7 @@ fun ClassSessionDetailScreen(
                         s,
                         zone = viewModel.zone,
                         listaVieja = listaVieja,
-                        onAdd = { if (sinOtraPregunta()) apertura.pide { showAdd = true } },
+                        onAdd = { abreSinToques { showAdd = true } },
                         onRemove = {
                             // El aviso de inscribir ya llegó y su ventana va saliendo: ese toque no era para el bote (hz:0e9fdf20:D22).
                             if (viewModel.alInscribir.value == null && sinOtraPregunta()) {

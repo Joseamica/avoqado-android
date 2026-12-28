@@ -190,7 +190,8 @@ fun AvoqadoNavGraph(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .cuentaComoUso(candado),
+            .cuentaComoUso(candado)
+            .then(com.avoqado.pos.designsystem.components.ToquesDelPos.modifier),
     ) {
         if (isLoggedIn) {
             if (noSeDuerme) PantallaPrendida()

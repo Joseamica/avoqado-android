@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,7 +14,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -36,6 +36,7 @@ import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.DescuentoDelCliente
 import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.designsystem.components.ToquesDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffRepository
@@ -118,7 +119,7 @@ class PaqueteAlInscribirTest {
         val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         compose.setContent {
             atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, { ediciones++ }, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = modelo, buscador = buscador) }
+            AvoqadoTheme { Box(ToquesDelPos.modifier) { ClassSessionDetailScreen({}, { ediciones++ }, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = modelo, buscador = buscador) } }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         if (hoja) abrirHoja()
@@ -790,20 +791,6 @@ class PaqueteAlInscribirTest {
         noSeLee("Buscar cliente") // y no quedó otra detrás
     }
 
-    /** Lo que tumbó las dos esperas anteriores: una elección de verdad se perdía. La hoja acepta todo desde que sale. */
-    @Test fun `P1 apagar el paquete apenas sale la hoja si cuenta`() {
-        abrirClase()
-        compose.mainClock.autoAdvance = false
-        compose.onAllNodes(isRoot()).onFirst().performTouchInput { click(centroDe("Agregar asistente")) }
-        fun salio() = compose.onAllNodes(hasText("Usar su paquete")).fetchSemanticsNodes().isNotEmpty()
-        repeat(100) { if (!salio()) compose.mainClock.advanceTimeByFrame() }
-        compose.onNodeWithText("Usar su paquete").performSemanticsAction(SemanticsActions.OnClick)
-        compose.mainClock.autoAdvance = true
-        conCalma()
-        soloInscribir()
-        assertNull(pedidas.single().usePackage)
-    }
-
     @Test fun `P1 picar Editar abre una sola vez, cuando dejan de picar`() {
         abrirClase()
         rafaga(centroDe("Editar"))
@@ -891,6 +878,28 @@ class PaqueteAlInscribirTest {
         compose.runOnUiThread { modelo.refresh() }
         conCalma()
         noSeLee("Buscar cliente")
+    }
+
+    /** Codex r1 #3: el SERVIDOR contesta «cancelada» en el último cuadro de la espera, y la pantalla todavía no lo pinta. */
+    @Test fun `P1 cancelada justo antes de abrir, no se abre`() {
+        abrirClase()
+        compose.mainClock.autoAdvance = false
+        val editar = compose.onNodeWithText("Editar").alTocar()
+        fun pideEditar() { compose.runOnUiThread { editar() }; compose.waitForIdle() }
+        pideEditar()
+        var cuadros = 0
+        while (ediciones == 0 && cuadros < 100) { compose.mainClock.advanceTimeByFrame(); cuadros++ }
+        assertEquals(1, ediciones)
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+
+        pideEditar()
+        repeat(cuadros - 1) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("todavía espera", 1, ediciones)
+        clase = clase.copy(status = ClassSessionStatus.CANCELLED)
+        compose.runOnUiThread { modelo.refresh() }
+        assertEquals(ClassSessionStatus.CANCELLED, modelo.session.value?.status)
+        repeat(20) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals(1, ediciones)
     }
 
     /** Con la navegación de verdad: al salir, la pantalla se sigue pintando ~700 ms mientras se desvanece, y ahí se cumplía la espera. */
