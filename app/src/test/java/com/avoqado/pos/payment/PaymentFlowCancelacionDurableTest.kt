@@ -114,6 +114,10 @@ class PaymentFlowCancelacionDurableTest {
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns emptyList()
         every { terminalPaymentService.intentoEnVuelo() } returns null
+        // Como el servicio real: el envío le dice a su venta con qué solicitud salió (hz:f240839f:D15).
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers {
+            terminalPaymentService.intentoEnVuelo()?.requestId?.let { firstArg<((String) -> Boolean)?>()?.invoke(it) }
+        }
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
@@ -715,7 +719,36 @@ class PaymentFlowCancelacionDurableTest {
         assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
         assertNull(viewModel.consumeCompletion())
         io.mockk.verify(exactly = 0) { terminalPaymentService.marcarCancelacionPedida("req-1") }
+        advanceTimeBy(70_000) // vuelve la creación de B: sólo se cancela B
+        runCurrent()
+        assertEquals(listOf("DELETE:order-b"), transporte.llamadas.filter { it.startsWith("DELETE") || it.startsWith("CANCEL") })
         assertTrue(viewModel.debeSalir.value)
+    }
+
+    // Codex r3: B ya estaba abierta (otra pestaña) cuando salió la tarjeta de A. Ser distinta de la que había no prueba que sea suya.
+    @Test
+    fun `D15 cancelar una venta abierta antes no toma la tarjeta que otra venta mando despues`() = runTest {
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+            kotlinx.coroutines.delay(60_000)
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-b")))
+        }
+
+        viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1") // la mandó otra pestaña
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        assertTrue("B todavía no se manda", viewModel.state.value is PaymentFlowState.Processing)
+        viewModel.cancelarVenta()
+        advanceTimeBy(70_000)
+        runCurrent()
+
+        assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        io.mockk.verify(exactly = 0) { terminalPaymentService.marcarCancelacionPedida("req-1") }
+        assertEquals(listOf("DELETE:order-b"), transporte.llamadas.filter { it.startsWith("DELETE") || it.startsWith("CANCEL") })
     }
 
     // MARK: - Pendiente: ámbar, con salida

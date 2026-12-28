@@ -460,6 +460,8 @@ class PaymentFlowViewModelTest {
         // devuelve desde antes del POST y hasta que el intento termina.
         every { terminalPaymentService.intentoEnVuelo() } returns
             com.avoqado.pos.payment.data.IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        // Y el envío le dice a su venta con qué solicitud salió (hz:f240839f:D15).
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers { firstArg<((String) -> Boolean)?>()?.invoke("req-1") }
     }
 
     @Test
@@ -779,6 +781,7 @@ class PaymentFlowViewModelTest {
         every { terminalPaymentService.reconocerCobro(any()) } answers { realService.reconocerCobro(firstArg()) }
         // El cobro en vuelo lo conoce el servicio REAL: es a quien apunta «Cancelar».
         every { terminalPaymentService.intentoEnVuelo() } answers { realService.intentoEnVuelo() }
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers { realService.antesDelProximoEnvio = firstArg() }
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } coAnswers {
             realService.sendPaymentToTerminal("t1", 1500)
         }
