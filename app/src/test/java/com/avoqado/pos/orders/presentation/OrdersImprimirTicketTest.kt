@@ -54,7 +54,7 @@ class OrdersImprimirTicketTest {
     private val printer = mockk<PrinterService>()
     private val printConfigRepository = mockk<PrintConfigRepository>()
     private val roleManager = mockk<RoleManager>()
-    private val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>()
+    private val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository> { coEvery { alPedirLaCuenta(any()) } returns null }
 
     private val guardadas = MutableStateFlow<List<SavedPrinter>>(emptyList())
     private val config = MutableStateFlow(PrintConfig())

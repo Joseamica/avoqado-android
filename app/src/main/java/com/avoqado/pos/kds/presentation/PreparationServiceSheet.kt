@@ -24,11 +24,13 @@ import com.avoqado.pos.kds.domain.*
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.designsystem.components.panelEncima
@@ -232,13 +234,14 @@ class PreparationServiceViewModel @Inject constructor(
         }
     }
     fun act(row: PreparationLine, action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?,
-        etiqueta: String? = null) {
+        etiqueta: suspend () -> String? = { null }) {
         val venueId = storage.venueId ?: return
         val selected = selection(row).filter { !action.priority || it.preparation.available(action) > 0 }
         val generation = epoch
         viewModelScope.launch {
             try {
-                val updated = repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta).associateBy { it.stableKey }
+                // Salirse de la mesa mientras se lee su letrero no la corta (hz:0dc01bdd:D1).
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta()) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }
                 localRows = localRows.map { updated[it.stableKey] ?: it }
@@ -249,7 +252,7 @@ class PreparationServiceViewModel @Inject constructor(
             catch (e: Exception) { if (generation == epoch) _state.value = _state.value.copy(message = textoDeCocina(e, "No se pudo guardar la acción")) }
         }
     }
-    fun sendUrgent(keys: Set<String>, etiqueta: String? = null, onSuccess: () -> Unit) {
+    fun sendUrgent(keys: Set<String>, etiqueta: suspend () -> String? = { null }, onSuccess: () -> Unit) {
         val venueId = storage.venueId ?: return
         if (_state.value.sendingUrgent) return
         val generation = epoch
@@ -257,7 +260,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val selected = selectUrgentProducts(_state.value.items, keys)
-                val updated = repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta).associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta()) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }; localRows = localRows.map { updated[it.stableKey] ?: it }
                 _state.value = _state.value.copy(items = _state.value.items.map { updated[it.stableKey] ?: it },
@@ -292,7 +295,7 @@ internal fun ComoLoPidieron(row: PreparationLine) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, etiqueta: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
+fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, etiqueta: suspend () -> String? = { null }, onDismiss: () -> Unit, urgentSelection: Boolean = false,
     viewModel: PreparationServiceViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     var urgentKeys by remember { mutableStateOf(emptySet<String>()) }

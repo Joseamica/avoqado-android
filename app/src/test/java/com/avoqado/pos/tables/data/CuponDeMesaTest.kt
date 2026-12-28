@@ -75,7 +75,7 @@ class CuponDeMesaTest {
     private fun revisionDelCupon(): String {
         val cupon = cupon().replace(Regex("""\s+"""), " ")
         val revisa = cupon.indexOf("if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR, " +
-            "CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch")
+            "CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@gesto")
         assertTrue("el cupón sale sin revisar la cuenta", revisa in 0 until cupon.indexOf("repository.applyOrderCoupon("))
         return fuente("TableOrderViewModel.kt").substringAfter("private suspend fun cuentaSinPendientes(").substringBefore("\n    }\n")
     }
@@ -153,9 +153,10 @@ class CuponDeMesaTest {
         assertEquals(3, Regex("pasaConCupon = true").findAll(vm).count())
         assertEquals(2, Regex("""mutarCuenta\(vId, session, revisarSaldo = false, pasaConCupon = true\) \{ mutar \{ repository\.addRound\(""").findAll(vm).count())
         // Los cambios de la cuenta de esta pantalla (cortesía de renglón, separar, descuentos…) entran por mutarCuenta: un `mutar {` suelto
-        // sólo existe dentro de un mutarCuenta.
-        val mutaciones = Regex("""mutar \{""").findAll(vm).count()
-        val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?mutar \{""").findAll(vm).count()
+        // sólo existe dentro de un mutarCuenta. Los comentarios de en medio no cuentan, y cambiar SÓLO el tipo no es un `mutar` (hz:0dc01bdd:D1).
+        val codigo = vm.lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        val mutaciones = Regex("""mutar \{""").findAll(codigo).count()
+        val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?(?:if \(soloElTipo\) guardar\(\) else )?mutar \{""").findAll(codigo).count()
         assertEquals(mutaciones, dentroDePuerta)
     }
 

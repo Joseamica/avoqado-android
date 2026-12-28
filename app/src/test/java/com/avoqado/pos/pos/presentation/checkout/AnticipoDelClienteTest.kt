@@ -67,7 +67,7 @@ class AnticipoDelClienteTest {
     }
 
     private fun vm(api: ReservationApi = this.api, permisos: ReservationsCapability = puede) =
-        AnticipoDelClienteViewModel(api, red, { permisos }, VenueDateTimeFormatter(almacen), aparato)
+        AnticipoDelClienteViewModel(api, red, { permisos }, VenueDateTimeFormatter(almacen), aparato, almacen)
 
     /** El cliente HTTP de verdad, con el interceptor que abriría «No tienes permiso» o el PIN de gerente. */
     private fun apiReal() = ReservationApi(
@@ -91,8 +91,8 @@ class AnticipoDelClienteTest {
         CartState(items = listOf(renglon("clase", lugares)) + mas).conLaCita("cita-9", ClassCheckoutSeed.Seed("clase", inscritos))
 
     /** Lo que no es de una mesa se dice igual en cualquier aparato. */
-    private fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean) = textoDelAnticipo(a, hora, puedeAbrir, conMesas = true)
-    private fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String) = textoDeLaCuenta(c, hora, conMesas = true)
+    private fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean) = textoDelAnticipo(a, hora, puedeAbrir, conMesas = true, cosa = "cita")
+    private fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String) = textoDeLaCuenta(c, hora, conMesas = true, cosa = "cita")
 
     private fun deHoy(vararg sinUsar: AnticipoSinUsar) = Result.success(AnticiposDeHoy(sinUsar.toList()))
     private val AnticipoDelClienteViewModel.citas get() = deHoy.value.sinUsar.map { it.reservationId }
@@ -140,6 +140,30 @@ class AnticipoDelClienteTest {
         modo.value = PosMode.RESTAURANT
         assertTrue("cóbrale en Mesas, ya con" in vm.texto(anticipo))
         assertTrue("Cóbrala en Mesas. Si" in vm.texto(cuenta))
+    }
+
+    /** hz:b0318b41:D9: en un restaurante se reserva una mesa: ni «cita» ni «servicio». */
+    @Test fun `en un restaurante dice reserva`() {
+        every { almacen.venueType } returns "RESTAURANT"
+        assertEquals("reserva", vm().cosa)
+        assertEquals(
+            "Ana trae $300.00 de anticipo de su reserva de hoy a las 4:00 p. m. Cóbrale desde su reserva y quita de esta venta lo que vayas a cobrarle ahí.",
+            vm().texto(anticipo()),
+        )
+        val sinPermiso = vm(permisos = puede.copy(canRead = false))
+        assertEquals(
+            "Ana trae $300.00 de anticipo de su reserva de hoy a las 4:00 p. m. No le cobres aquí lo de su reserva: quítalo de esta venta, " +
+                "pide que marquen su llegada y cóbrale en Mesas, ya con el anticipo descontado.",
+            sinPermiso.texto(anticipo().copy(isTableOrder = true)),
+        )
+        assertEquals(
+            "La cuenta de la reserva de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. " +
+                "Cóbrala en Mesas. Si algo de esa cuenta está en esta venta, quítalo.",
+            vm().texto(cuenta().copy(isTableOrder = true)),
+        )
+        assertTrue(vm().texto(cuenta(faltan = "0")).startsWith("La reserva de Ana de hoy a las 10:00 a. m. ya se cobró. "))
+        every { almacen.venueType } returns "SPA"
+        assertEquals("cita", vm().cosa)
     }
 
     @Test fun `con permiso el texto es el mismo aunque la cita tenga mesa`() = assertEquals(
@@ -465,5 +489,32 @@ class AnticipoDelClienteTest {
         assertEquals(1, server.requestCount)
         val segundos = (System.nanoTime() - desde) / 1_000_000_000.0
         assertTrue("tardó $segundos s", segundos < 7)
+    }
+
+    // MARK: - hz:0e9fdf20:D4 · lo que pagó al reservar en línea es un «depósito»
+
+    @Test fun `lo que pago al reservar se llama deposito en todos los textos, y si el SERVIDOR no lo dice sigue siendo anticipo`() = runTest {
+        for ((campo, palabra) in listOf(""","paidWhenBooking":true""" to "depósito", ""","paidWhenBooking":false""" to "anticipo", "" to "anticipo")) {
+            server.enqueue(MockResponse().setBody(
+                """{"deposits":[{"reservationId":"cita-1","guestName":"Ana","startsAt":"2026-12-28T22:00:00.000Z","amount":"300"$campo}],
+                  "accounts":[{"reservationId":"cita-2","orderId":"orden-2","orderNumber":"RES-77","guestName":"Ana",
+                    "startsAt":"2026-12-28T16:00:00.000Z","productIds":["corte"],"amount":"300","remaining":"500"$campo}]}""",
+            ))
+            val leidos = apiReal().unusedDeposits("ana").getOrThrow()
+            assertEquals(
+                "Ana trae $300.00 de $palabra de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.",
+                textoDelAnticipo(leidos.sinUsar.single(), "4:00 p. m.", puedeAbrir = true),
+            )
+            assertEquals(
+                "Ana trae $300.00 de $palabra de su cita de hoy a las 4:00 p. m. No le cobres aquí ese servicio: quítalo de esta venta, " +
+                    "pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el $palabra descontado.",
+                textoDelAnticipo(leidos.sinUsar.single(), "4:00 p. m.", puedeAbrir = false),
+            )
+            assertEquals(
+                "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su $palabra descontado: faltan $500.00. " +
+                    "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo.",
+                textoDeLaCuenta(leidos.cuentas.single(), "10:00 a. m."),
+            )
+        }
     }
 }

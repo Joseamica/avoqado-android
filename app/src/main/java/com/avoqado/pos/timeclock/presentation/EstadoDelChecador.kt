@@ -8,7 +8,10 @@ import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
+import com.avoqado.pos.timeclock.data.DESCANSO_PIDE_INTERNET
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
+import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.PideInternet
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
@@ -25,6 +28,9 @@ import kotlinx.coroutines.flow.collectLatest
  *   cajita.
  * - `HUELLA_PIN_VIEJO` en CUALQUIER paso (también en la foto): la hoja vuelve al teclado con el texto del SERVIDOR y olvida el PIN y
  *   la huella, así nada se reintenta con el PIN anterior. Cualquier otro error (401, 403, 429, sin red…) se dice y no toca la cajita.
+ *
+ * - Sin internet (hz:45c542ef:D4) la reconoce la caja ([StaffData.sinInternet]) y lo que checa se guarda aquí. Si el SERVIDOR lo rechaza con
+ *   la persona todavía enfrente, la hoja se lo dice como siempre y lo quita de la fila; si ya es de otra persona, sigue su curso.
  *
  * [alcance] debe vivir más que la hoja: ahí corre el olvido del PIN viejo.
  */
@@ -78,7 +84,11 @@ internal class EstadoDelChecador(
 
     suspend fun identificar(confirmado: String, dedo: DelDedo?) {
         error = null
-        val r = ocupado { repository.identifyStaff(confirmado, dedo.huellaDelPin()) }
+        val r = ocupado { repository.identifyStaff(confirmado, dedo.huellaDelPin()) }.let { r ->
+            // Sin internet nadie más comprueba que ese PIN siga siendo del dedo.
+            val ajeno = dedo is DelDedo.MandarPin && r.getOrNull()?.let { it.sinInternet && it.id != dedo.huella.staffId } == true
+            if (ajeno) Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET)) else r
+        }
         r.onSuccess {
             staffData = it
             sinConfirmar = false
@@ -88,9 +98,10 @@ internal class EstadoDelChecador(
             pantalla = TimeClockScreen.IDENTIFIED
         }.onFailure {
             error = it.message ?: "PIN incorrecto"
+            neutro = it is SinRespuesta
             pin = ""
         }
-        alContestar(dedo, confirmado, r.getOrNull()?.let { QuienEntro.Staff(it.id) }, r)
+        alContestar(dedo, confirmado, r.getOrNull()?.takeUnless { it.sinInternet }?.let { QuienEntro.Staff(it.id) }, r)
     }
 
     /**
@@ -131,21 +142,58 @@ internal class EstadoDelChecador(
      * («Tu último turno se cerró a las HH:mm.», o la hora del 409), nunca «Salida registrada» (W3').
      */
     suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<T> =
-        checar("tu salida", accion) { antes, ahora, cierreDelTurno ->
+        checar("tu salida", accion) { antes, ahora, rechazo ->
             if (ahora.clockedIn && esElTurno(antes, ahora.entryId, ahora.clockInTime)) return@checar null   // sigue abierto: no pasó nada
             val ultimo = ahora.lastEntry?.takeIf { !ahora.clockedIn && esElTurno(antes, it.id, it.clockInTime) }?.clockOutTime?.let(horaDelNegocio)
-            val delRechazo = cierreDelTurno?.let(horaDelNegocio)
+            val delRechazo = rechazo?.clockOutTime?.let(horaDelNegocio)
             when {
                 ultimo != null -> "Tu último turno se cerró a las $ultimo."
                 delRechazo != null -> "Ese turno ya se cerró a las $delRechazo."
+                rechazo?.code == ENTRADA_NO_ENCONTRADA -> null   // no se cerró: no existe
                 else -> "Ese turno ya se cerró."
             }
         }
 
+    /** El toque de «Iniciar descanso»: reintentarlo sin respuesta manda la misma, y el SERVIDOR no abre otro (Codex c5 #5). */
+    var llaveDelDescanso = ""
+        private set
+
     /**
-     * [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe el `clockOutTime` del 409.
+     * «Iniciar descanso», lo único que pide internet. A quien reconoció la caja sin él se le vuelve a preguntar al SERVIDOR: si ya volvió,
+     * la hoja se pone al día y sigue; si no, lo dice antes de hacerla elegir cuál.
+     */
+    suspend fun elegirDescanso() {
+        error = null
+        val antes = staffData ?: return
+        if (antes.sinInternet) {
+            val esteIntento = intento
+            val r = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }
+            if (intento != esteIntento) return
+            val ahora = r.getOrNull()?.takeIf { it.id == antes.id }
+            if (ahora == null || ahora.sinInternet) {
+                val rechazo = r.exceptionOrNull() as? ErrorDelServidor
+                error = rechazo?.message ?: DESCANSO_PIDE_INTERNET
+                neutro = rechazo == null
+                return
+            }
+            staffData = ahora
+            if (!ahora.clockedIn || ahora.onBreak) return   // el botón ya dice lo que le toca
+        }
+        llaveDelDescanso = java.util.UUID.randomUUID().toString()
+        pantalla = TimeClockScreen.BREAK_SELECTION
+    }
+
+    /** Empezar (pide internet: [PideInternet]) o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
+    suspend fun <T> checarDescanso(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
+        checar("tu descanso", { pin, huella, _ -> accion(pin, huella) }) { antes, ahora, _ ->
+            if (!antes.onBreak && ahora.onBreak) "Ya estás en descanso." else null
+        }
+
+    /**
+     * [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe su rechazo.
      *
-     * W9 (hz:45c542ef:D1): sólo relee tras un rechazo CON respuesta del SERVIDOR (400 sin código o `TURNO_YA_CERRADO`). Tras silencio o
+     * W9 (hz:45c542ef:D1): sólo relee tras un rechazo CON respuesta del SERVIDOR (400 sin código, `TURNO_YA_CERRADO` o lo que se había
+     * guardado en la caja). Tras silencio o
      * 5xx se dice el aviso de siempre y no sale otra petición (otra espera y otro intento del límite de PIN); el siguiente toque, si
      * trae su 400/409, relee. W8: la respuesta sólo se aplica si la hoja sigue en el mismo intento (misma persona, sin «Cambiar
      * usuario», sin volver al teclado); si no, se descarta en silencio.
@@ -153,12 +201,16 @@ internal class EstadoDelChecador(
     private suspend fun <T> checar(
         que: String,
         accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>,
-        verdad: (antes: StaffData, ahora: StaffData, cierreDelTurno: String?) -> String?,
+        verdad: (antes: StaffData, ahora: StaffData, rechazo: ErrorDelServidor?) -> String?,
     ): Result<T> {
         val antes = staffData
         val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
         val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
+        if (falla is PideInternet) {
+            neutro = true
+            return r
+        }
         if (falla is SinRespuesta || (rechazo?.status ?: 0) >= 500) {
             val inicio = if (falla is SinRespuesta) "Sin conexión: no" else "No"
             // Sin nombrar un botón (Codex r5): en «Foto de entrada» el que hay es otro. Reintentar no duplica: si ya quedó, sale el 400/409 y se relee.
@@ -167,14 +219,15 @@ internal class EstadoDelChecador(
             sinConfirmar = true
             return r
         }
-        val releer = (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO
+        rechazo?.llave?.let { repository.olvidarChecada(it) }   // ya se le está diciendo; antes de releer, o la hoja la seguiría contando
+        val releer = (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO || rechazo?.llave != null
         if (antes == null || !releer) return r
         val esteIntento = intento
         val ahora = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }.getOrNull()
         if (intento != esteIntento) return r
         if (ahora == null || ahora.id != antes.id) {
             // Sin relectura, el 409 ya trae la hora en que se cerró ese turno.
-            rechazo?.clockOutTime?.takeIf { rechazo?.code == TURNO_YA_CERRADO }?.let(horaDelNegocio)?.let {
+            rechazo?.clockOutTime?.let(horaDelNegocio)?.let {
                 error = "Ese turno ya se cerró a las $it."
                 neutro = true
             }
@@ -182,8 +235,13 @@ internal class EstadoDelChecador(
         }
         sinConfirmar = false
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
-        if (pantalla == TimeClockScreen.SELFIE && ahora.clockedIn) pantalla = TimeClockScreen.IDENTIFIED
-        verdad(antes, ahora, rechazo?.clockOutTime)?.let {
+        val yaNoToca = when (pantalla) {
+            TimeClockScreen.SELFIE -> ahora.clockedIn
+            TimeClockScreen.BREAK_SELECTION -> true   // volver a elegirlo ya es otro toque ([llaveDelDescanso])
+            else -> false
+        }
+        if (yaNoToca) pantalla = TimeClockScreen.IDENTIFIED
+        verdad(antes, ahora, rechazo)?.let {
             error = it
             neutro = true
         }
@@ -260,3 +318,6 @@ internal const val SIN_TOCAR_MS = 60_000L
 
 /** El SERVIDOR no cerró nada: el turno que mandó la hoja ya no es el abierto (W2). */
 internal const val TURNO_YA_CERRADO = "TURNO_YA_CERRADO"
+
+/** El SERVIDOR no tiene el turno del que habla la checada. */
+private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"

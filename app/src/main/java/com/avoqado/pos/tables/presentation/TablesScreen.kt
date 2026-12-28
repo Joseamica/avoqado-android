@@ -163,6 +163,15 @@ internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
 }
 
 /**
+ * D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3). hz:dcc82294:D6: tampoco lo que
+ * el SERVIDOR no aceptó con la mesa ya cerrada, que llega solo y dice de qué mesa es y por qué.
+ */
+internal fun duracionDelRojoEnElPlano(pista: String?, mensaje: String): Long = if (pista != null || mensaje.length > 30) maxOf(6_000L, tiempoDeLeer(mensaje + pista.orEmpty())) else 2_200L
+
+/** hz:dcc82294:D6: en el plano se pueden juntar los avisos de varias cuentas. */
+internal fun tiempoDeLeer(mensaje: String): Long = mensaje.length * 60L
+
+/**
  * TABLE_SERVICE (PRO) — Square-style floor plan. Tapping a table opens the
  * DEDICATED table screen ([onOpenTableOrder] → TableOrderScreen: grid + the
  * two-card check panel). Paying still rides the register's proven PAYING seam
@@ -201,6 +210,7 @@ fun TablesScreen(
     var showBulkMover by remember { mutableStateOf(false) }
     var showBulkUnir by remember { mutableStateOf(false) }
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val numeroDelMensaje by viewModel.numeroDelMensaje.collectAsState()
     // El aviso lo pinta el DESIGN SYSTEM, igual que en la pantalla del cheque:
     // centrado, rojo cuando es un fallo, y con subtítulo para decir qué hacer.
     // El `SnackbarHost` crudo salía gris —igual un éxito que un rechazo— y
@@ -433,29 +443,37 @@ fun TablesScreen(
         // Toast lo dibuja el sistema fuera y en la Sunmi con pantalla de cliente
         // no hay garantía de en cuál de las dos aparece.
         actionMessage?.let { mensaje ->
+            val numero = numeroDelMensaje
             if (actionIsError) {
-                AvoqadoErrorToast(
-                    message = mensaje,
-                    subtitle = actionHint,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    // D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3).
-                    durationMs = if (actionHint != null) 6000L else 2200L,
-                )
+                // Como en la mesa: un rojo que llega encima de otro empieza su propio tiempo, aunque diga lo mismo.
+                androidx.compose.runtime.key(numero, mensaje) {
+                    AvoqadoErrorToast(
+                        message = mensaje,
+                        subtitle = actionHint,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        durationMs = duracionDelRojoEnElPlano(actionHint, mensaje),
+                    )
+                }
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
-                com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = 4000L,
-                    sinRed = true,
-                )
+                androidx.compose.runtime.key(numero, mensaje) {
+                    com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
+                        sinRed = true,
+                    )
+                }
             } else {
-                AvoqadoSuccessToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    // H64: al asignar puede llevar los renglones de las mesas con varias cuentas; 1.6 s no alcanzan para leerlos.
-                    durationMs = if (mensaje.length > 60) 6000L else 1600L,
-                )
+                // Cada uno monta el suyo: con el reloj del anterior, quitaría un mensaje que ya no es el de la pantalla.
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoSuccessToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        // H64: al asignar puede llevar los renglones de las mesas con varias cuentas; 1.6 s no alcanzan para leerlos.
+                        durationMs = if (mensaje.length > 60) 6000L else 1600L,
+                    )
+                }
             }
         }
     }

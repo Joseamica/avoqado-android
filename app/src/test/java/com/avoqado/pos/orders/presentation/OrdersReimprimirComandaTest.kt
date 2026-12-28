@@ -113,10 +113,10 @@ class OrdersReimprimirComandaTest {
         every { repository.listaSinRed } returns kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
-    private fun createViewModel(): OrdersViewModel {
+    private fun createViewModel(cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null): OrdersViewModel {
         val refreshGateFactory = mockk<RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO })
-        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository)
+        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository, cuentas = cuentas)
     }
 
     @Test
@@ -126,6 +126,131 @@ class OrdersReimprimirComandaTest {
         viewModel.reimprimirComanda("orden-1")
         assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
+    }
+
+    /** hz:0dc01bdd:D1: el SERVIDOR abre las ventas con vales de área como TAKEOUT: tampoco lo eligió nadie. */
+    @Test
+    fun `D1 la reimpresion de una venta con vales no dice Para llevar`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        every { repository.orders } returns MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1", esDeVales = true)))
+        createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1: la terminal guarda TAKEOUT en todas sus ventas sin que nadie lo elija (hz:0dc01bdd:D2): de ella no se dice. */
+    @Test
+    fun `D1 la reimpresion dice Para llevar si se eligio en el POS, y no lo inventa en una venta de la terminal`() = runTest {
+        every { repository.orders } returns MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")))
+        listOf("AVOQADO_ANDROID" to "Para llevar · REIMPRESIÓN", "TPV" to "REIMPRESIÓN", null to "REIMPRESIÓN").forEach { (fuente, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = fuente))
+            createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$fuente", esperado, dispatcherFalso.ultimoOrderType)
+        }
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "AVOQADO_ANDROID"))
+        createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /**
+     * hz:0dc01bdd:D1 (Codex r1 #6): una mesa abierta en el POS también nace con `source` TPV. Ahí el tipo sí lo eligió alguien; y «Recoger» o
+     * «Entrega» nadie los pone solo, tenga mesa o no (otra cuenta ya pudo ocupar la suya).
+     */
+    @Test
+    fun `D1 la reimpresion de una mesa cobrada dice el tipo que eligio el mesero`() = runTest {
+        listOf(
+            Triple("TAKEOUT", true, "Para llevar · REIMPRESIÓN"), Triple("DELIVERY", true, "Entrega · REIMPRESIÓN"),
+            Triple("PICKUP", false, "Recoger · REIMPRESIÓN"), Triple("TAKEOUT", false, "REIMPRESIÓN"), Triple("DINE_IN", true, "REIMPRESIÓN"),
+        ).forEach { (tipo, mesa, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = tipo, source = "TPV", esDeMesa = mesa))
+            createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$tipo mesa=$mesa", esperado, dispatcherFalso.ultimoOrderType)
+        }
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r1 #7): la seña de vales viene en la lista, y al cambiar de filtro la lista se vacía con la venta aún abierta. */
+    @Test
+    fun `D1 cambiar el filtro con la venta abierta no inventa ni pierde el tipo`() = runTest {
+        listOf(true to "REIMPRESIÓN", false to "Para llevar · REIMPRESIÓN", null to "Para llevar · REIMPRESIÓN").forEach { (vales, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+            val lista = MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1", esDeVales = vales)))
+            every { repository.orders } returns lista
+            createViewModel().apply { selectOrder("orden-1"); lista.value = emptyList(); reimprimirComanda("orden-1") }
+            assertEquals("vales=$vales", esperado, dispatcherFalso.ultimoOrderType)
+        }
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r3 #6): «Reintentar» vuelve a abrir la misma venta, ya con otro filtro: su fila no está en la lista. */
+    @Test
+    fun `D1 Reintentar con otro filtro no pierde el tipo ni se lo pasa a otra venta`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        val lista = MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")))
+        every { repository.orders } returns lista
+        val cuentas = createViewModel()
+        cuentas.selectOrder("orden-1"); lista.value = emptyList(); cuentas.selectOrder("orden-1"); cuentas.reimprimirComanda("orden-1")
+        assertEquals("Para llevar · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(id = "orden-2", type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        createViewModel().apply { lista.value = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")); selectOrder("orden-1")
+            lista.value = emptyList(); selectOrder("orden-2"); reimprimirComanda("orden-2") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r4 #6): lo eligió el MESERO en este aparato y todavía no sube: la cuenta que ve Cuentas trae el de antes. */
+    @Test
+    fun `D1 la reimpresion dice el tipo que este aparato todavia no sube`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "TPV", esDeMesa = true))
+        for ((porSubir, esperado) in listOf("PICKUP" to "Recoger · REIMPRESIÓN", "TAKEOUT" to "Para llevar · REIMPRESIÓN", null to "REIMPRESIÓN")) {
+            val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) { coEvery { tipoElegidoAqui("venue-1", "orden-1", any()) } returns porSubir }
+            createViewModel(mesas).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$porSubir", esperado, dispatcherFalso.ultimoOrderType)
+        }
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "PICKUP", source = "TPV", esDeMesa = true))
+        createViewModel(mockk(relaxed = true) { coEvery { tipoElegidoAqui(any(), any(), any()) } returns "DINE_IN" }).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r5 #4): se confirma con la cuenta ya abierta. Vale la cola de cuando se pidió ESA cuenta, no la de un intento que falló. */
+    @Test
+    fun `D1 la reimpresion pregunta con la cola de cuando se leyo la cuenta a la vista`() = runTest {
+        val leida = ordenDePrueba.copy(type = "DINE_IN", source = "TPV", esDeMesa = true)
+        every { repository.selectedOrder } returns MutableStateFlow(leida)
+        coEvery { repository.loadOrderDetail("orden-1", any(), any()) } returnsMany listOf(leida, null)
+        val (alLeer, alFallar) = List(2) { com.avoqado.pos.core.data.sync.AlPedirLaCuenta(it.toLong(), emptySet()) }
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
+            coEvery { alPedirLaCuenta("venue-1") } returnsMany listOf(alLeer, alFallar)
+            coEvery { tipoElegidoAqui("venue-1", "orden-1", any()) } answers { "PICKUP".takeIf { thirdArg<Any?>() === alLeer } }
+        }
+        createViewModel(mesas).apply { selectOrder("orden-1"); selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("Recoger · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r6 #6): tocó una cuenta y enseguida otra; la respuesta de la primera llega al final. */
+    @Test
+    fun `D1 la respuesta atrasada de otra cuenta no cambia lo que dice la reimpresion`() = runTest {
+        val dos = ordenDePrueba.copy(id = "orden-2", type = "DELIVERY", source = "TPV", esDeMesa = true)
+        every { repository.selectedOrder } returns MutableStateFlow(dos)
+        val atrasada = kotlinx.coroutines.CompletableDeferred<OrderDetail?>()
+        coEvery { repository.loadOrderDetail("orden-1", any(), any()) } coAnswers { atrasada.await() }
+        coEvery { repository.loadOrderDetail("orden-2", any(), any()) } returns dos
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
+            coEvery { alPedirLaCuenta("venue-1") } returns com.avoqado.pos.core.data.sync.AlPedirLaCuenta(9L, emptySet())
+            coEvery { tipoElegidoAqui("venue-1", "orden-2", any()) } answers { "PICKUP".takeIf { thirdArg<Any?>() == null } }
+        }
+        createViewModel(mesas).apply { selectOrder("orden-1"); selectOrder("orden-2"); atrasada.complete(ordenDePrueba); reimprimirComanda("orden-2") }
+        assertEquals("Entrega · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /**
+     * hz:0dc01bdd:D1 (Codex r2 #9): la cuenta que abre «Usar puntos» encima de Cobrar no sale de la lista de Cuentas. Ésa la acaba de armar la
+     * cajera y nunca es de vales (no se pueden pagar después).
+     */
+    @Test
+    fun `D1 la venta que abre Usar puntos conserva su Para llevar al reimprimir`() = runTest {
+        val propia = mockk<OrdersRepository.LectorDeCuenta>(relaxed = true)
+        every { propia.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        every { repository.lectorPropio() } returns propia
+        createViewModel().apply { usarLibretaPropia(); selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("Para llevar · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
     }
 
     /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber retiró del pedido. */

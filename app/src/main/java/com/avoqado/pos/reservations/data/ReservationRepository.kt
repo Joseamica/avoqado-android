@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,6 +39,8 @@ data class ReservationTimeSlot(
     val time: java.time.LocalTime,
     val available: Boolean,
     val reason: String? = null,
+    /** Ids de quien está libre a esa hora. `null`: el SERVIDOR no lo dijo. */
+    val personalLibre: Set<String>? = null,
 ) {
     val isFull: Boolean get() = !available && reason == "FULL"
 }
@@ -61,6 +65,11 @@ class ReservationRepository @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
+
+    private val _yaLaMovieron = MutableSharedFlow<Pair<String, YaLaMovieronException>>(extraBufferCapacity = 8)
+
+    /** hz:4088e050:D6: el id y el horario de hoy que trajo el «ya la habían movido»: lo enseñan todas las fichas abiertas de esa reserva. */
+    val yaLaMovieron: SharedFlow<Pair<String, YaLaMovieronException>> = _yaLaMovieron.asSharedFlow()
 
     /** Para quien cambia algo del SERVIDOR por fuera de este repositorio (el «Sí llegó» de la cuarentena). */
     fun notifyChanged() {
@@ -91,23 +100,28 @@ class ReservationRepository @Inject constructor(
         dateTo: String,
         background: Boolean = false,
         rafaga: String? = null,
+        todosLosEstados: Boolean = false,
     ): Result<List<Reservation>> =
-        api.calendar(dateFrom, dateTo, background = background, rafaga = rafaga)
+        api.calendar(dateFrom, dateTo, background = background, rafaga = rafaga, todosLosEstados = todosLosEstados)
 
     /** [venueId]: la sucursal de un aviso de la franja (null = la de la sesión). */
     /** [background]: sin el aviso de permisos ni el PIN de gerente en un 403 (D13: la consulta de la clase pendiente es opcional). */
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
         api.get(id, venueId, background)
 
-    /** Un repaso que nadie pidió: callado, con su plazo corto, y uno fallido no prende «Sin conexión» en la caja. */
-    suspend fun releer(id: String): Result<Reservation> = api.releer(id)
+    /**
+     * Un repaso que nadie pidió: callado, con su plazo corto, y uno fallido no prende «Sin conexión» en la caja. El plazo va también aquí: el de
+     * la petición no cuenta lo que tarda en renovarse la sesión.
+     */
+    suspend fun releer(id: String): Result<Reservation> =
+        withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) } ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en 5 s"))
 
     /**
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
      * ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar, y se manda UNA vez con su
      * tope ([PLAZO_DE_ESCRITURA_MS], renovar la sesión incluido). Con una respuesta dudosa: [UnknownOutcomeException] con la
-     * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave y el
-     * SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
+     * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave (menos lo que
+     * contesta por su dinero, abajo) y el SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
      */
     suspend fun runAction(
         reservationId: String,
@@ -121,9 +135,16 @@ class ReservationRepository @Inject constructor(
         // contestaría que ésa ya se deshizo, y habría que tocar dos veces.
         // Vale para las dos llegadas: la de la barra y la de «Todavía no le cobramos».
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
-        val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo
+        val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
-        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
+        // hz:0e9fdf20:D4: lo que contesta por su dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó
+        // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Igual «No se
+        // presentó» de quien no puede decidirlo: la repetida no dice si cambió de hora. Menos «Todavía no le cobramos»: esa ruta siempre
+        // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
+        val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
+            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED
+        val llave = if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
+        val r = conLlave(toque.takeUnless { porSuDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
@@ -132,14 +153,19 @@ class ReservationRepository @Inject constructor(
                     api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
-                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
+                ReservationAction.NO_SHOW -> api.noShow(
+                    reservationId, llave, contestaElAnticipo, payload?.deposit, (payload as? ActionPayload.NoSePresento)?.expectedStartsAt,
+                ).map { it as Reservation? }
                 ReservationAction.DEPOSIT_SETTLED -> api.depositSettled(reservationId, llave).map { it as Reservation? }
-                ReservationAction.DEPOSIT_REFUND -> api.depositRefund(reservationId, llave).map { it as Reservation? }
+                ReservationAction.DEPOSIT_REFUND ->
+                    if (payload == ActionPayload.DevolverAQuienNoVino) api.noShow(reservationId, llave, deposit = payload.deposit).map { it as Reservation? }
+                    else api.depositRefund(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
+                ReservationAction.DEPOSIT_KEEP -> api.depositKeep(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
                     llave,
-                ).map { null }
+                )
                 ReservationAction.RESCHEDULE -> api.reschedule(
                     reservationId,
                     (payload as ActionPayload.Reschedule).toRequest(),
@@ -150,14 +176,17 @@ class ReservationRepository @Inject constructor(
             }
         }
         val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        val rechazo = r.exceptionOrNull() as? ReservationApiException
         return when {
+            action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" ->
+                Result.failure(YaLaMovieronException(rechazo.message, horarioDeHoy = rechazo.horarioDeHoy))
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
             else -> r
-        }
+        }.also { final -> (final.exceptionOrNull() as? YaLaMovieronException)?.let { _yaLaMovieron.tryEmit(reservationId to it) } }
     }
 
     /**
@@ -166,7 +195,7 @@ class ReservationRepository @Inject constructor(
      * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR.
      */
     private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
-        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
+        val releida = runCatching { releer(id) }.getOrNull()?.getOrNull() ?: return r
         // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio). Codex A6 #2: contra lo que
         // GUARDÓ el SERVIDOR (su respuesta), no contra lo pedido: una cita de duración fija puede quedar con otro fin, legítimo.
         val guardada = r.getOrNull()
@@ -177,7 +206,7 @@ class ReservationRepository @Inject constructor(
         return when {
             releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->
                 Result.failure(AvisoConReserva(REAGENDADA_PERO_CANCELADA, releida))
-            !enElNuevoHorario -> Result.failure(AvisoConReserva(NO_QUEDO_EN_ESE_HORARIO, releida))
+            !enElNuevoHorario -> Result.failure(YaLaMovieronException(NO_QUEDO_EN_ESE_HORARIO, releida))
             else -> r
         }
     }
@@ -195,14 +224,16 @@ class ReservationRepository @Inject constructor(
     // la respuesta repetida de entonces; dentro de ese rato, el SERVIDOR responde lo mismo para la misma llave.
     private fun llaveDe(toque: Toque): Pair<String, Long> {
         val ahora = reloj()
+        // Reagendar ya distingue cada decisión con su `intento`: mientras su confirmación siga abierta, es la misma llave (Codex r5 #1).
+        val noVence = (toque.payload as? ActionPayload.Reschedule)?.intento != null
         return llaves.compute(toque) { _, viva ->
-            viva?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
+            viva?.takeIf { noVence || ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
         }!!
     }
 
     /**
      * Manda UNA vez con la llave, con su tope. Corre aunque la pantalla se cierre (`NonCancellable`): el cambio termina de
-     * mandarse y su respuesta llega. [toque] null = la llave es del formulario (crear y editar): la guarda quien la llama.
+     * mandarse y su respuesta llega. [toque] null = aquí no se guarda la llave: es del formulario (crear y editar), o de un solo toque.
      *
      * Codex A3 #2: el primer éxito CONSUME la llave del toque. Otro éxito con la misma llave (dos toques a la vez en esta
      * pantalla) es la respuesta repetida del SERVIDOR: va con `outcome =` [REPETIDA] y no imprime otra comanda.
@@ -238,7 +269,7 @@ class ReservationRepository @Inject constructor(
             esDudosa(e) -> {
                 // No sabemos si quedó. La llave se queda para el siguiente toque. La relectura es sólo para enseñarla, con el
                 // cliente de reservas (Codex A3 #8): no se deduce nada de ella ni se manda a recargar las demás pantallas.
-                val actual = reservationId?.let { id -> withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) }?.getOrNull() }
+                val actual = reservationId?.let { releer(it).getOrNull() }
                 Result.failure(UnknownOutcomeException(sinSaber, actual))
             }
             else -> {
@@ -317,6 +348,7 @@ class ReservationRepository @Inject constructor(
                         time = VenueTimeZone.at(java.time.Instant.parse(slot.startsAt), zone.id).toLocalTime(),
                         available = slot.available,
                         reason = slot.reason,
+                        personalLibre = slot.availableStaff?.mapTo(mutableSetOf()) { it.id },
                     )
                 }.getOrNull()
             }
@@ -365,8 +397,12 @@ class ReservationRepository @Inject constructor(
     }
 
     sealed interface ActionPayload {
-        data class Cancel(val reason: String?) : ActionPayload {
-            fun toRequest() = CancelReservationRequest(reason)
+        /** hz:0e9fdf20:D4: qué se contestó por lo que el cliente ya pagó en línea; null si no se contestó nada. */
+        val deposit: String? get() = null
+
+        /** [expectedStartsAt], aquí y en [NoSePresento]: la hora de la cita que se decidió. Si la movieron, el SERVIDOR lo rechaza. */
+        data class Cancel(val reason: String?, override val deposit: String? = null, val expectedStartsAt: String? = null) : ActionPayload {
+            fun toRequest() = CancelReservationRequest(reason, deposit, expectedStartsAt)
         }
 
         /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
@@ -375,12 +411,31 @@ class ReservationRepository @Inject constructor(
         /** hz:0e9fdf20:D1: contesta «¿Qué pasó en la caja?». Aparte de decírselo al SERVIDOR, su llave no es la del botón de la barra. */
         data object ContestaElAnticipo : ActionPayload
 
+        /**
+         * «No se presentó» con dinero de por medio. [deposit]: qué se hace con él; null si quien la marca no puede decidirlo. [contestaElAnticipo]:
+         * salió de «No vino».
+         */
+        data class NoSePresento(override val deposit: String?, val contestaElAnticipo: Boolean, val expectedStartsAt: String? = null) : ActionPayload
+
+        /**
+         * «Se le devuelven» en una que ya dice «No se presentó». Va por la ruta de marcarla: si en ese rato le pusieron «Sí llegó», contesta
+         * error; la de devolver le cancelaría su cuenta.
+         */
+        data object DevolverAQuienNoVino : ActionPayload {
+            override val deposit: String get() = "REFUND"
+        }
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
             val notificationChannel: com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel? = null,
             val customMessage: String? = null,
             val allowOverCapacity: Boolean? = null,
+            val expectedStartsAt: String? = null,
+            val expectedEndsAt: String? = null,
+            val duration: Int? = null,
+            /** Cuál decisión es: una por cada vez que se abre la confirmación. No se manda: repetirla lleva la misma llave, y otra igual, otra. */
+            val intento: String? = null,
         ) : ActionPayload {
             fun toRequest() = RescheduleRequest(
                 startsAt,
@@ -388,6 +443,9 @@ class ReservationRepository @Inject constructor(
                 notificationChannel,
                 customMessage,
                 allowOverCapacity,
+                expectedStartsAt,
+                expectedEndsAt,
+                duration,
             )
         }
     }
@@ -403,6 +461,18 @@ class ReservationRepository @Inject constructor(
 
     /** El SERVIDOR dijo que ya estaba así (`outcome = already`): no se cambió nada y no se repiten efectos (la comanda). */
     class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
+
+    /**
+     * hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba: se elige otra vez, desde el de hoy. [horarioDeHoy] viene en
+     * el mismo «no» del SERVIDOR, así que se enseña aunque ya no se pueda releer.
+     */
+    class YaLaMovieronException(message: String, current: Reservation? = null, private val horarioDeHoy: HorarioDeHoy? = null) :
+        AvisoConReserva(message, current) {
+        fun comoEsta(enPantalla: Reservation?): Reservation? = current ?: horarioDeHoy?.let { hoy ->
+            val minutos = Duration.between(Instant.parse(hoy.startsAt), Instant.parse(hoy.endsAt)).toMinutes().toInt()
+            enPantalla?.copy(startsAt = hoy.startsAt, endsAt = hoy.endsAt, duration = minutos, updatedAt = hoy.updatedAt)
+        }
+    }
 
     /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
     class UnknownOutcomeException(message: String, current: Reservation? = null) : AvisoConReserva(message, current)
@@ -442,7 +512,8 @@ class ReservationRepository @Inject constructor(
         const val REVISAR_VERSION_ANTERIOR =
             "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta."
 
-        fun mensajeSinRed(action: ReservationAction): String {
+        /** [palabra]: «anticipo» o «depósito», como se le dice en esa reserva. */
+        fun mensajeSinRed(action: ReservationAction, palabra: String = "anticipo"): String {
             val para = when (action) {
                 ReservationAction.CONFIRM -> "confirmar la reserva"
                 ReservationAction.CHECK_IN -> "marcar la llegada"
@@ -453,8 +524,9 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.RESCHEDULE -> "reagendar"
                 ReservationAction.CREATE -> "crear una reserva"
                 ReservationAction.UPDATE -> "editar"
-                ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el anticipo"
-                ReservationAction.DEPOSIT_REFUND -> "devolver el anticipo"
+                ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el $palabra"
+                ReservationAction.DEPOSIT_REFUND -> "devolver el $palabra"
+                ReservationAction.DEPOSIT_KEEP -> "decir qué hacer con su dinero"
             }
             return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
         }

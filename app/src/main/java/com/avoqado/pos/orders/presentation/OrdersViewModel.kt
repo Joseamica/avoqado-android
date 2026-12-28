@@ -30,6 +30,7 @@ import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.lecturaDe
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.payment.data.fuentesDePlataforma
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -175,8 +176,13 @@ class OrdersViewModel @Inject constructor(
 
     private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false): com.avoqado.pos.orders.data.model.OrderDetail? {
         val propia = libretaPropia
-        return if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
+        val alPedir = secureStorage.venueId?.let { cuentas?.alPedirLaCuenta(it) }
+        return (if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento))
+            ?.also { if (it == selectedOrder.value) ultimaLectura = it to alPedir } // una respuesta atrasada de otra cuenta no es la que se ve
     }
+
+    /** hz:0dc01bdd:D1: el último detalle que contestó el SERVIDOR y cómo iba la cola al pedirlo: qué tipo elegido aquí ya trae. */
+    private var ultimaLectura: Pair<com.avoqado.pos.orders.data.model.OrderDetail, com.avoqado.pos.core.data.sync.AlPedirLaCuenta?>? = null
 
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
     val isLoading = repository.isLoading
@@ -378,6 +384,7 @@ class OrdersViewModel @Inject constructor(
 
     fun selectOrder(orderId: String) {
         _selectedOrderId.value = orderId
+        filaAlAbrir = repository.orders.value.firstOrNull { it.id == orderId } ?: filaAlAbrir?.takeIf { it.id == orderId } // «Reintentar» con otro filtro
         // 🔴 Ya NO se borra el mensaje aquí. Era un parche para que el aviso de un pedido no se
         // arrastrara al siguiente, y ahora eso lo garantiza el propio `mensajeDeReimpresion`,
         // que filtra por id. Borrarlo además PERDÍA información: el cajero que abre otro pedido
@@ -462,11 +469,13 @@ class OrdersViewModel @Inject constructor(
                     _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
                     return@launch
                 }
+                // hz:0dc01bdd:D1: el que se eligió en este aparato puede no venir en la cuenta que ve Cuentas, aunque ya haya subido.
+                val tipo = venueId?.let { cuentas?.tipoElegidoAqui(it, order.id, ultimaLectura?.takeIf { leida -> leida.first == alDia }?.second) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
                     lines = lineas,
                     orderNumber = order.orderNumber,
-                    orderType = "REIMPRESIÓN",
+                    orderType = listOfNotNull(tipo?.takeIf { it != EN_EL_LOCAL }, "REIMPRESIÓN").joinToString(" · "),
                     orderId = order.id,
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
@@ -486,6 +495,20 @@ class OrdersViewModel @Inject constructor(
                 _isReimprimiendoComanda.value = false
             }
         }
+    }
+
+    /** hz:0dc01bdd:D1: la fila de la venta abierta, como estaba al abrirla: sólo ella dice si es de vales, y otro filtro la quita de la lista. */
+    private var filaAlAbrir: OrderSummary? = null
+
+    /**
+     * hz:0dc01bdd:D1: el tipo, sólo si alguien lo eligió. TAKEOUT es lo que el SERVIDOR pone solo en una venta con vales de área y en las de la
+     * terminal (hz:0dc01bdd:D2), que comparten `source` con las mesas del POS: vale en una mesa, o en una venta del POS que se sabe sin vales. La de
+     * «Usar puntos» ([libretaPropia]) no está en la lista y nunca los trae: no se pueden pagar después.
+     */
+    private fun tipoElegidoEnElPos(order: com.avoqado.pos.orders.data.model.OrderDetail): String? = order.orderType?.label?.takeIf {
+        order.source in FUENTES_DEL_POS && (order.type != "TAKEOUT" ||
+            if (order.source == "TPV") order.esDeMesa == true
+            else libretaPropia != null || filaAlAbrir?.let { it.id == order.id && it.esDeVales != true } == true)
     }
 
     /** Lo que «Reimprimir comanda» manda a cocina. */

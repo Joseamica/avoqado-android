@@ -57,10 +57,13 @@ import com.avoqado.pos.tables.presentation.CUENTA_SE_ACTUALIZA
 import com.avoqado.pos.tables.presentation.CUPON_CON_CAMBIOS_POR_SUBIR
 import com.avoqado.pos.tables.presentation.CUPON_CON_COBRO_ABIERTO
 import com.avoqado.pos.tables.presentation.CUPON_CON_EFECTIVO_POR_REVISAR
+import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
+import com.avoqado.pos.tables.domain.CARGO_EN_CAMINO
 import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
 import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
 import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
+import com.avoqado.pos.tables.presentation.esperarHasta
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -71,6 +74,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -227,6 +231,10 @@ private class CuentaDelMesero {
         coEvery { assignOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "asignar a ${thirdArg<AssignOrderRequest>().staffId}"; contesta() }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
+    /** Nada guardado de la cuenta: sin esto, preguntar con qué llaves está en la cola falla, y «no se sabe» la manda detrás. */
+    private val borradores = mockk<com.avoqado.pos.tables.data.TableRoundDraftStore>(relaxed = true) {
+        every { loadResolved(any(), any()) } answers { secondArg<String>() to com.avoqado.pos.tables.data.TableRoundDraftStore.Snapshot() }
+    }
     private fun en(cuenta: String) = if (cuenta == CUENTA) "" else " en $cuenta"
     private val disco = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
     private val cola = mockk<SyncOutbox>(relaxed = true) {
@@ -238,6 +246,7 @@ private class CuentaDelMesero {
             TrabajoSinResolver(suyas.size, suyas.count { it.estado == STATUS_REJECTED }, suyas.map { it.tipo }.toSet(), 0)
         }
         coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { de(secondArg()) }
+        coEvery { tiposElegidos(any(), any()) } returns emptyList()
         coEvery { enqueue(any(), any(), any(), any()) } answers { enCola += secondArg<String>(); "intent" }
     }
     private fun de(ids: Set<String>) = (filas ?: throw IOException("no se pudo leer la cola")).takeIf { guardadoCon in ids }.orEmpty()
@@ -266,10 +275,12 @@ private class CuentaDelMesero {
         every { tomarPreautorizado(any(), any()) } answers { "token-${teclados.size}" }
     }
 
+    val repo by lazy { TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), borradores, coloresDeMesaEnMemoria()) }
+
     fun viewModel(mesa: TableSession.Active): TableOrderViewModel {
         sesion.start(mesa, VENUE)
         return TableOrderViewModel(
-            repository = TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()),
+            repository = repo,
             tableSession = sesion,
             printConfigRepository = mockk<PrintConfigRepository>(relaxed = true) { every { getCurrentConfig() } returns PrintConfig() },
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true), secureStorage = almacen, syncOutbox = cola,
@@ -601,6 +612,7 @@ class CortesiaYCargoConPinTest {
     }
 
     /** El sello sólo se compara antes de mandar: un 200 puede volver cuando ya entró otra persona, o con otra cuenta en la pantalla. */
+    /** Desde hz:4df35876:D1 el «no» o el «no se sabe» es de la cuenta: lo lee quien la esté viendo, nunca quien ve otra. El 200, nadie. */
     @Test fun `la respuesta llega con otra persona o con otra cuenta en la pantalla - no se toca la pantalla nueva`() {
         val respuestas = listOf(null, IOException("sin red"), rechazo(400, """{"error":"La cuenta ya tiene un pago"}"""), SesionCambiada())
         val cambios = listOf(caso("otra persona") { sello++ }, caso("otra cuenta") { pasarADeJuan() })
@@ -614,7 +626,11 @@ class CortesiaYCargoConPinTest {
             val planos = m.planos
             llega.complete(Unit)
             advanceUntilIdle()
-            sinAvisos(caso)
+            when {
+                fallo == null || cual == "otra cuenta" -> sinAvisos(caso)
+                fallo is IOException -> avisoGris(caso, "Mesa 5: $NO_SE_PUDO_CONFIRMAR")
+                else -> { assertEquals(caso, "Mesa 5: ${boton.siNo}: La cuenta ya tiene un pago", vm.actionMessage.value); assertTrue(caso, vm.actionIsError.value) }
+            }
             assertEquals("$caso: ni el plano", planos, m.planos)
             assertFalse("$caso: ni relee la otra cuenta", deJuan.id in m.lecturas)
             // De regreso en la cuenta, sólo se repite con el mismo PIN lo que se quedó sin respuesta.
@@ -625,6 +641,30 @@ class CortesiaYCargoConPinTest {
             assertEquals(caso, "${boton.conPin} token-${if (mismo) 1 else 2}", m.conPin.last())
             assertEquals("$caso: aquí sí", planos + 1, m.planos)
         }
+    }
+
+    /**
+     * hz:4df35876:D1 (Codex r1 #4): el primero sigue en camino (salió de la mesa y volvió a entrar) y el gerente autoriza otro. Ese segundo NO salió:
+     * se dice, y no «No se pudo confirmar». Su PIN sirve para cuando el primero termine.
+     */
+    @Test fun `con uno igual todavía en camino - dice que espere, y luego sale con el mismo PIN`() = conLosDos { boton ->
+        val llega = CompletableDeferred<Unit>()
+        m.contesta = { llega.await(); SimpleSuccessResponse() }
+        val deAntes = launch {
+            if (boton == Boton.CORTESIA) m.repo.cortesiaEnLinea(VENUE, CUENTA, "Queja", 3, 45_000, "de-antes", 7)
+            else m.repo.cargoEnLinea(VENUE, CUENTA, "servicio", 5_625, "de-antes", 7)
+        }
+        try { // el envío ya no se deja cancelar: si algo falla aquí, sin soltarlo la prueba no termina nunca
+            advanceUntilIdle()
+            toca(boton)
+            assertEquals("$boton", if (boton == Boton.CORTESIA) CAMBIO_EN_CAMINO else CARGO_EN_CAMINO, vm.actionMessage.value)
+            assertTrue("$boton", vm.actionIsError.value)
+            assertEquals("$boton: sólo el de antes", 1, m.conPin.size)
+        } finally { llega.complete(Unit) }
+        advanceUntilIdle()
+        assertTrue(deAntes.isCompleted)
+        toca(boton)
+        assertEquals("$boton", "${boton.conPin} token-1", m.conPin.last())
     }
 
     // MARK: - Lo que esta tablet todavía no sube
@@ -827,6 +867,7 @@ class CortesiaYCargoConPinTest {
         for (accion in ConPago.entries) for ((_, caso) in conDinero) conTodo(caso.second) {
             val donde = "$accion, ${caso.first}"
             accion.tocar(vm)
+            esperarHasta(donde) { m.sinPin.isNotEmpty() } // el tipo de pedido se guarda en disco antes de salir
             advanceUntilIdle()
             assertEquals(donde, listOf(accion.sale), m.sinPin)
             assertNull(donde, vm.actionHint.value)

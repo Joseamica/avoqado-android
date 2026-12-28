@@ -12,7 +12,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -34,7 +34,7 @@ class AvisosDeQuienSalioTest {
     }
 
     private fun avisos(vararg titulos: String) =
-        """{"success":true,"data":{"notifications":[${titulos.joinToString(",") { """{"id":"$it","title":"$it","message":"m","type":"X","createdAt":"2026-12-02T00:00:00Z"}""" }}],"unreadCount":${titulos.size}}}"""
+        """{"success":true,"data":{"notifications":[${titulos.joinToString(",") { """{"id":"$it","title":"$it","message":"m","type":"X","createdAt":"2026-12-02T00:00:00Z"}""" }}]}}"""
 
     /** Contesta [cuerpo]; [mientrasViaja] corre antes de contestar (p. ej. entra otra persona). */
     private fun cliente(cuerpo: () -> String, mientrasViaja: () -> Unit = {}): OkHttpClient = mockk {
@@ -55,8 +55,7 @@ class AvisosDeQuienSalioTest {
 
         repo.fetchNotifications()
 
-        assertTrue(repo.notifications.value.isEmpty())
-        assertEquals(0, repo.unreadCount)
+        assertNull(repo.avisos.value)
     }
 
     @Test
@@ -64,15 +63,15 @@ class AvisosDeQuienSalioTest {
         var cuerpo = avisos("de-A-1", "de-A-2")
         var vistoAlPedir: Int? = null
         lateinit var repo: NotificationsRepository
-        repo = NotificationsRepository(almacen, cliente({ cuerpo }, mientrasViaja = { vistoAlPedir = repo.notifications.value.size }))
+        repo = NotificationsRepository(almacen, cliente({ cuerpo }, mientrasViaja = { vistoAlPedir = repo.avisos.value?.lista.orEmpty().size }))
         repo.fetchNotifications()
-        assertEquals(2, repo.notifications.value.size)
+        assertEquals(2, repo.avisos.value?.lista?.size)
 
         sesionActual = 2L
         cuerpo = avisos("de-B")
         repo.fetchNotifications()
 
         assertEquals("mientras carga lo de B, no se ve lo de A", 0, vistoAlPedir)
-        assertEquals(listOf("de-B"), repo.notifications.value.map { it.id })
+        assertEquals(listOf("de-B"), repo.avisos.value?.lista?.map { it.id })
     }
 }

@@ -41,11 +41,15 @@ class CreadoresDeCuentaDeMostradorTest {
             "com/avoqado/pos/inventory/presentation/PriceLabelViewModel.kt:imprimirLista:mandar" to "NO_CREA",
             // Y el «Guardar» de un formulario con candado (ajuste de sellos o alta de cliente): no crea cuentas.
             "com/avoqado/pos/core/data/network/AperturaConPin.kt:guardarConCandado:mandar" to "NO_CREA",
+            // Y guardar los datos de una cuenta que ya existe (su tipo, hz:0dc01bdd:D1): no crea cuentas.
+            "com/avoqado/pos/tables/data/TableServiceRepository.kt:updateOrderDetails:mandar" to "NO_CREA",
+            "com/avoqado/pos/tables/data/TableServiceRepository.kt:elegirElTipo:mandar" to "NO_CREA",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:openTable:openTable" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:mergeOrders:mergeOrders" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrderBySeat:splitOrderBySeat" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrder:splitOrder" to "T8",
-            "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:mergeFrom:mergeOrders" to "T8",
+            // `mergeFrom` y `juntarConLaOriginal` pasan por aquí (hz:dcc82294:D6).
+            "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:fusionar:mergeOrders" to "T8",
             "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:splitBySeat:splitOrderBySeat" to "T8",
             "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:separar:splitOrder" to "T8",
             "com/avoqado/pos/tables/presentation/TablesViewModel.kt:openTableAndStartOrdering:openTable" to "T8",

@@ -38,7 +38,7 @@ class CalificacionYaPagadaTest {
     private fun TestScope.nueva() = CalificacionYaPagada(this) { ruta, cuerpo ->
         val ticket = ruta.substringBefore('/')
         if (cuerpo == null) {
-            assertEquals("$ticket/review/status", ruta)
+            assertEquals("$ticket/review/status?pantalla=cliente", ruta)
             preguntas++
             delay(tarda(ticket))
             estados(ticket)
@@ -192,9 +192,9 @@ class CalificacionYaPagadaTest {
             server.enqueue(MockResponse().setResponseCode(201).setBody("{}"))
             server.start()
             val pedir = peticionesDelTicket(cliente, server.url("/api/v1").toString())
-            assertEquals(200 to "{}", pedir("t1/review/status", null))
+            assertEquals(200 to "{}", pedir("t1/review/status?pantalla=cliente", null))
             assertEquals(201 to "{}", pedir("t1/review", nota(5)))
-            server.takeRequest().let { assertEquals("GET /api/v1/public/receipt/t1/review/status", "${it.method} ${it.path}") }
+            server.takeRequest().let { assertEquals("GET /api/v1/public/receipt/t1/review/status?pantalla=cliente", "${it.method} ${it.path}") }
             server.takeRequest().let {
                 assertEquals("POST /api/v1/public/receipt/t1/review", "${it.method} ${it.path}")
                 assertEquals(nota(5), it.body.readUtf8())
@@ -203,5 +203,64 @@ class CalificacionYaPagadaTest {
             assertTrue(runCatching { pedir("t1/review/status", null) }.isFailure)
         }
         verify { monitor wasNot io.mockk.Called }
+    }
+
+    // ── Las preguntas que agrega el dueño (hz:736a17d8:D1) ──
+
+    private fun conExtras() {
+        estados = { 200 to """{"data":{"canSubmit":true,"question":"¿Qué tal tu corte?","googleReviewUrl":"$google","reasons":["Otro"],
+            "extraQuestions":["¿La atención?","¿La puntualidad?"],"asked":"comprobante-$it"}}""" }
+    }
+
+    private fun notas(estrellas: Int, a: Int?, b: Int?, ticket: String = "t1") =
+        ticket to """{"overallRating":$estrellas,"fromDevice":true,"asked":"comprobante-$ticket","answers":[$a,$b]}"""
+
+    @Test
+    fun `con mas preguntas sale un solo envio al contestar todas, en cualquier orden, con el comprobante de lo que leyo`() = runTest {
+        conExtras()
+        val c = nueva()
+        c.preguntar("t1"); advanceUntilIdle()
+        assertEquals(listOf("¿La atención?", "¿La puntualidad?"), c.estado.value!!.extras)
+        c.responder(1, 4); c.calificar(5); runCurrent()
+        assertTrue("todavía falta una", mandadas.isEmpty())
+        assertEquals("Google no espera a las demás", google, c.estado.value!!.aGoogle)
+        c.responder(0, 3); advanceUntilIdle()
+        assertEquals(listOf(notas(5, 3, 4)), mandadas)
+    }
+
+    @Test
+    fun `con mas preguntas no se piden motivos y a los 20 segundos del ultimo toque sale lo que haya`() = runTest {
+        conExtras()
+        val c = nueva()
+        c.preguntar("t1"); advanceUntilIdle()
+        c.calificar(2); advanceTimeBy(15_000); runCurrent()
+        assertFalse(c.estado.value!!.pideMotivo)
+        c.responder(1, 1); advanceTimeBy(15_000); runCurrent()
+        assertTrue("el toque reinicia la espera", mandadas.isEmpty())
+        advanceUntilIdle()
+        assertEquals(listOf(notas(2, null, 1)), mandadas)
+        c.responder(0, 5); c.calificar(5); advanceUntilIdle()
+        assertEquals("ya salió: no se cambia", 1, mandadas.size)
+    }
+
+    @Test
+    fun `sin la principal no se manda nada, y al empezar otro ticket sale lo del anterior`() = runTest {
+        conExtras()
+        val c = nueva()
+        c.preguntar("t1"); advanceUntilIdle()
+        c.responder(0, 5); c.responder(1, 5); advanceUntilIdle()
+        assertTrue(mandadas.isEmpty())
+        c.preguntar("t2"); advanceUntilIdle()
+        assertTrue(mandadas.isEmpty())
+        c.calificar(4); runCurrent(); c.preguntar("t3"); advanceUntilIdle()
+        assertEquals(listOf(notas(4, null, null, "t2")), mandadas)
+    }
+
+    @Test
+    fun `sin mas preguntas el comprobante viaja y no van respuestas`() = runTest {
+        estados = { 200 to """{"data":{"canSubmit":true,"extraQuestions":[],"asked":"x.y"}}""" }
+        val c = nueva()
+        c.preguntar("t1"); advanceUntilIdle(); c.calificar(5); advanceUntilIdle()
+        assertEquals(listOf("t1" to """{"overallRating":5,"fromDevice":true,"asked":"x.y"}"""), mandadas)
     }
 }

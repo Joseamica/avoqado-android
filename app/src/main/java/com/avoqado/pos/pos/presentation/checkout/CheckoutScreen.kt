@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -99,6 +100,7 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.TipoDeLaVenta
 import com.avoqado.pos.pos.presentation.cart.ResultadoPagarDespues
 import com.avoqado.pos.pos.presentation.cart.ScannedBarcodeResult
 import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
@@ -123,6 +125,8 @@ import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.components.tiraEncima
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
+import com.avoqado.pos.tables.presentation.PastillaDelProducto
+import com.avoqado.pos.tables.presentation.giroSinComida
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,6 +227,8 @@ fun CheckoutScreen(
     // «Vendiendo» se quedaba en quien estaba elegido.
     val sesion by cartViewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
+    // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada, o por producto, sólo estorba.
+    val vendeComida = remember(sesion) { !giroSinComida(cartViewModel.giro) }
 
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
@@ -430,6 +436,10 @@ fun CheckoutScreen(
         )
     }
     var amountCents by remember { mutableIntStateOf(0) }
+    DisposableEffect(amountCents > 0) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = amountCents > 0
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = false }
+    }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
@@ -1119,6 +1129,7 @@ fun CheckoutScreen(
                         onUsarPuntos = abrirUsarPuntos,
                         onItemTap = abrirRenglon,
                         onOrderTypeChange = { cartViewModel.setOrderType(it) },
+                        conTipoSinProductos = vendeComida,
                         onCharge = {
                             runPrimaryAction()
                         },
@@ -1242,6 +1253,9 @@ fun CheckoutScreen(
                         onBarcodeScan = { showBarcodeScanner = true },
                     )
 
+                    // hz:0dc01bdd:D3 (Codex r1 #5): en el teléfono el carrito vacío no se puede abrir; se elige aquí.
+                    TipoDeLaVenta(cartState.orderType, vendeComida, Modifier.padding(bottom = AvoqadoTheme.spacing.md)) { cartViewModel.setOrderType(it) }
+
                     // Tab selector
                     TabSelectorView(
                         tabs = pestanasTelefono,
@@ -1360,6 +1374,7 @@ fun CheckoutScreen(
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
+            conNotasRapidas = vendeComida,
             onAddToCart = { quantity, modifiers, note, isCortesia, cortesiaReason, priceAdj, discountId, motivo ->
                 // D8 (Codex r1): si el cobro ya se abrió (el «No, gracias» del cliente ganó por un instante a este toque), lo
                 // de la ficha no entra al carrito ya fotografiado para cobrar: la ficha se cierra y se agrega al terminar.
@@ -1679,6 +1694,7 @@ fun CheckoutScreen(
             } },
             onItemTap = abrirRenglon,
             onOrderTypeChange = { cartViewModel.setOrderType(it) },
+            conTipoSinProductos = vendeComida,
             onCharge = {
                 runPrimaryAction(closePhoneCart = true)
             },
@@ -1774,6 +1790,7 @@ fun CheckoutScreen(
         CartItemDetailPanel(
             item = item,
             isTablet = isTablet,
+            tipoDeLaVenta = cartState.orderType.takeIf { vendeComida },
             onUpdateQuantity = { newQty ->
                 cartViewModel.updateQuantity(item.id, newQty)
                 // Refresh state
@@ -3210,6 +3227,7 @@ internal fun IPhoneCartSheet(
     onItemTap: (CartItem) -> Unit,
     onCharge: () -> Unit,
     onOrderTypeChange: (String) -> Unit = {},
+    conTipoSinProductos: Boolean,
     onClearCart: () -> Unit,
     onSaveCart: () -> Unit,
     onAddCustomAmount: () -> Unit,
@@ -3313,6 +3331,7 @@ internal fun IPhoneCartSheet(
                 onItemTap = onItemTap,
                 onCharge = onCharge,
                 onOrderTypeChange = onOrderTypeChange,
+                conTipoSinProductos = conTipoSinProductos,
                 onClearCart = onClearCart,
                 onSaveCart = onSaveCart,
                 onAddCustomAmount = onAddCustomAmount,
@@ -3363,6 +3382,8 @@ internal fun IPhoneCartSheet(
 internal fun CartItemDetailPanel(
     item: CartItem,
     isTablet: Boolean,
+    /** hz:0dc01bdd:D3: cómo se entrega la venta; null = el giro no vende comida: ni «Para llevar» en el producto ni notas rápidas. */
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,
@@ -3399,6 +3420,7 @@ internal fun CartItemDetailPanel(
             ) {
                 CartItemDetailContent(
                     item = item,
+                    tipoDeLaVenta = tipoDeLaVenta,
                     onUpdateQuantity = onUpdateQuantity,
                     onUpdateNote = onUpdateNote,
                     onToggleCortesia = onToggleCortesia,
@@ -3424,6 +3446,7 @@ internal fun CartItemDetailPanel(
         ) {
             CartItemDetailContent(
                 item = item,
+                tipoDeLaVenta = tipoDeLaVenta,
                 onUpdateQuantity = onUpdateQuantity,
                 onUpdateNote = onUpdateNote,
                 onToggleCortesia = onToggleCortesia,
@@ -3438,6 +3461,7 @@ internal fun CartItemDetailPanel(
 @Composable
 private fun CartItemDetailContent(
     item: CartItem,
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,
@@ -3463,6 +3487,7 @@ private fun CartItemDetailContent(
                 showNote = false
             },
             onBack = { showNote = false },
+            conNotasRapidas = tipoDeLaVenta != null, // null = el giro no vende comida (hz:0dc01bdd:D5)
         )
         return
     }
@@ -3622,6 +3647,8 @@ private fun CartItemDetailContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
+        PastillaDelProducto(item, tipoDeLaVenta, onUpdateNote, Modifier.padding(start = 56.dp, bottom = AvoqadoTheme.spacing.lg))
 
         HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
 

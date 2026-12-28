@@ -48,6 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @HiltViewModel
@@ -138,12 +139,15 @@ class CreateReservationViewModel @Inject constructor(
                 _availableSlots.value = emptyList()
                 return@launch
             }
+            // Al editar sin agenda por personal, la hora es fija y la lista sólo dice quién está libre: con la persona o el servicio,
+            // la propia cita ocuparía su hora.
+            val soloQuienEstaLibre = _isEditing.value && !_staffAware.value
             val respuesta = repository.availableSlots(
                 date = d.date,
                 durationMin = d.durationMinutes,
                 zone = zone,
-                productId = d.productId,
-                staffId = d.assignedStaffId,
+                productId = d.productId.takeUnless { soloQuienEstaLibre },
+                staffId = d.assignedStaffId.takeUnless { soloQuienEstaLibre },
                 includeFull = usesStaffAwareAppointment(d),
                 windowSemantics = "base".takeIf { usesStaffAwareAppointment(d) },
             )
@@ -151,11 +155,11 @@ class CreateReservationViewModel @Inject constructor(
             respuesta
                 .onSuccess { _availableSlots.value = it }
                 .onFailure {
-                    if (usesStaffAwareAppointment(d)) {
-                        _slotLoadError.value = "No se pudieron cargar los horarios. Reintenta."
-                    }
+                    _slotLoadError.value =
+                        if (usesStaffAwareAppointment(d)) "No se pudieron cargar los horarios. Reintenta."
+                        else "No pudimos comprobar los horarios. Al guardar se revisa si la hora está libre."
                 }
-            // Legacy: null conserva el fallback estático de la UI. Staff-aware:
+            // Legacy: null conserva el fallback estático de la UI, que dice que no se comprobó. Staff-aware:
             // null + slotLoadError bloquea selección y muestra un reintento.
         }
     }
@@ -171,8 +175,9 @@ class CreateReservationViewModel @Inject constructor(
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
-    private val _isLoadingCustomers = MutableStateFlow(false)
-    val isLoadingCustomers: StateFlow<Boolean> = _isLoadingCustomers.asStateFlow()
+    /** hz:b0318b41:D7 · `null`: cargando. `false`: no se pudo, y la lista lo dice: no es lo mismo que un negocio sin clientes. */
+    private val _clientesLeidos = MutableStateFlow<Boolean?>(null)
+    val clientesLeidos: StateFlow<Boolean?> = _clientesLeidos.asStateFlow()
 
     private val _customerError = MutableStateFlow<String?>(null)
     val customerError: StateFlow<String?> = _customerError.asStateFlow()
@@ -193,6 +198,44 @@ class CreateReservationViewModel @Inject constructor(
 
     /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
     private val _editandoMesa = MutableStateFlow(false)
+
+    /** hz:4088e050:D4: su servicio y su hora son los de la clase; el SERVIDOR no deja cambiarlos. */
+    private val _editandoClase = MutableStateFlow(false)
+    val editandoClase: StateFlow<Boolean> = _editandoClase.asStateFlow()
+
+    /**
+     * hz:c4dc4b15:D1: la hora elegida ya no está libre. Sólo avisa: decide el SERVIDOR al guardar. Sin la lista no se sabe y no dice nada.
+     * Con agenda por personal ya se pide volver a elegir la hora; quien llegó sin apartar entra a la hora que es.
+     */
+    val avisoDeHora: StateFlow<String?> = combine(_draft, _availableSlots, _staffAware, _editandoClase) { d, lista, porPersonal, deClase ->
+        val hora = d.time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        val enLaLista = lista?.find { it.time == d.time }
+        when {
+            lista == null || porPersonal || deClase -> null
+            // Su propia cita la tiene ocupada: sólo se pregunta por otra persona.
+            _isEditing.value -> "${d.assignedStaffName} no está libre a las $hora.".takeIf {
+                d.assignedStaffId != null && d.assignedStaffId != leida?.assignedStaffId &&
+                    enLaLista?.personalLibre?.contains(d.assignedStaffId) == false
+            }
+            else -> "Las $hora no están entre los horarios disponibles.".takeIf {
+                enLaLista == null && d.channel != ReservationChannel.WALK_IN &&
+                    d.date.atTime(d.time).isAfter(VenueTimeZone.now(zone.id).toLocalDateTime())
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * hz:c4dc4b15:D1: la lista viene en camino o no llegó, y las horas de siempre siguen a la vista: se dice que no están comprobadas.
+     * `null` en los caminos donde [avisoDeHora] tampoco habla.
+     */
+    val horasSinComprobar: StateFlow<String?> = combine(
+        _draft, _availableSlots, _slotLoadError, _staffAware, _editandoClase,
+    ) { d, lista, falla, porPersonal, deClase ->
+        val laDeSiempre = _isEditing.value && (d.assignedStaffId == null || d.assignedStaffId == leida?.assignedStaffId)
+        if (lista != null || porPersonal || deClase || laDeSiempre || d.channel == ReservationChannel.WALK_IN) null
+        else falla ?: "Revisando qué horarios están libres…"
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
     val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
         if (editando) deMesa else reservaMesas(secureStorage.venueType)
@@ -240,13 +283,13 @@ class CreateReservationViewModel @Inject constructor(
 
     init {
         seedFromNavArgs(savedStateHandle)
-        loadCustomers()
+        cargarClientes()
         viewModelScope.launch {
             productsRepository.fetchProducts()
             reconcileSelectedProduct()
         }
         viewModelScope.launch {
-            leerAjustes()
+            leerAjustes().onFailure { loadSlots() } // si no, la lista no se pide y se quedaría «Revisando…»
         }
         cargarMesas()
         viewModelScope.launch {
@@ -409,6 +452,7 @@ class CreateReservationViewModel @Inject constructor(
 
     private fun reconcileSelectedProduct() {
         val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
+        val antes = _draft.value.durationMinutes
         _draft.update {
             it.copy(
                 productName = fresh.name,
@@ -417,6 +461,7 @@ class CreateReservationViewModel @Inject constructor(
             )
         }
         refreshStaffForCurrentProduct()
+        if (_draft.value.durationMinutes != antes) loadSlots() // la lista era de la duración vieja
     }
 
     private fun refreshStaffForCurrentProduct() {
@@ -455,12 +500,18 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
-    private fun loadCustomers() {
+    /** Al abrir la lista y con «Reintentar». Al abrirla va en segundo plano: si el SERVIDOR dice que no, no sale el PIN de gerente. */
+    fun preguntarClientes(conToque: Boolean = false) {
+        if (_clientesLeidos.value == false) cargarClientes(background = !conToque)
+    }
+
+    private fun cargarClientes(background: Boolean = false) {
+        _clientesLeidos.value = null
         viewModelScope.launch {
-            _isLoadingCustomers.value = true
-            customersRepository.fetchCustomers()
-                .onSuccess { _customers.value = it }
-            _isLoadingCustomers.value = false
+            _clientesLeidos.value = customersRepository.fetchCustomers(background = background).onSuccess { leidos ->
+                // Quien se creó mientras no cargaban puede no venir en esta respuesta: se queda al frente.
+                _customers.update { antes -> antes.filterNot { a -> leidos.any { it.id == a.id } } + leidos }
+            }.isSuccess
         }
     }
 
@@ -522,6 +573,7 @@ class CreateReservationViewModel @Inject constructor(
                     leida = comoEsta
                     _draft.value = comoEsta
                     _editandoMesa.value = r.productId == null && r.noEsDeClase
+                    _editandoClase.value = !r.noEsDeClase
                     refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
                     reconcileSelectedProduct()
                     _editLoaded.value = true

@@ -205,6 +205,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                             )
                         }
                     }
+                    AvisoDeHora(viewModel)
                 }
             }
         }
