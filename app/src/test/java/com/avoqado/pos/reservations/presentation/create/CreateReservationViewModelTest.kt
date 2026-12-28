@@ -656,8 +656,6 @@ class CreateReservationViewModelTest {
         guarda { it.copy(guestPhone = null, guestEmail = null) }
         guarda { it.copy(guestPhone = "5599990000") }
         guarda { it.copy(internalNotes = "x") }
-        // hz:01434b10:D5: el cliente no viaja nunca, ni si algo lo cambia en el formulario.
-        guarda { it.copy(customerId = "c9", internalNotes = "y") }
         assertEquals(
             listOf(
                 // El SERVIDOR no acepta `null` en el teléfono: vacío es «sin teléfono», también en las versiones ya publicadas.
@@ -666,10 +664,26 @@ class CreateReservationViewModelTest {
                 """{"guestPhone":"","guestEmail":null}""",
                 """{"guestPhone":"5599990000"}""",
                 """{"internalNotes":"x"}""",
-                """{"internalNotes":"y"}""",
             ),
             cuerpos,
         )
+    }
+
+    /** hz:01434b10:D5: el cliente no se cambia: ni si algo lo mueve en el formulario viaja, y lo demás sí se guarda. */
+    @Test
+    fun `D5 - al editar la de un cliente, su cliente nunca viaja`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.updateReservation(any(), any(), any()) } answers {
+            cuerpos += Json.encodeToString(com.avoqado.pos.reservations.data.model.UpdateReservationRequest.serializer(), secondArg())
+            Result.failure(ReservationApiException(400, "no"))
+        }
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(customerId = "c1", guestName = null))
+        val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"))
+        assertEquals(false, vm.draft.value.isGuest)
+        vm.update { it.copy(customerId = "c9", internalNotes = "x") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf("""{"internalNotes":"x"}"""), cuerpos)
     }
 
     @Test
