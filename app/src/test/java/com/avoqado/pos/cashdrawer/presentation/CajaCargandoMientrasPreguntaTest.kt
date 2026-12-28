@@ -145,6 +145,8 @@ class CajaCargandoMientrasPreguntaTest {
 
     private var enCaja by mutableStateOf(false)
     private var enCierreDelDia by mutableStateOf(false)
+    /** Al cambiar de sucursal la navegación se rehace y «Caja» nace con otro ViewModel. */
+    private var enPantalla by mutableStateOf<CashDrawerViewModel?>(null)
 
     /** [pestana]: como la barra de la app, que guarda lo de la pestaña que se deja; sin ella, como «Regresar» y volver a tocar «Caja». */
     private fun app(pestana: Boolean = false) {
@@ -153,11 +155,11 @@ class CajaCargandoMientrasPreguntaTest {
             val pestanas = rememberSaveableStateHolder()
             AvoqadoTheme {
                 if (enCierreDelDia) {
-                    EndOfDayScreen(onDismiss = {}, viewModel = vm)
+                    EndOfDayScreen(onDismiss = {}, viewModel = enPantalla ?: vm)
                 } else if (enCaja && pestana) {
-                    pestanas.SaveableStateProvider("mas") { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) }
+                    pestanas.SaveableStateProvider("mas") { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = enPantalla ?: vm) }
                 } else if (enCaja) {
-                    CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm)
+                    CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = enPantalla ?: vm)
                 }
             }
         }
@@ -304,6 +306,19 @@ class CajaCargandoMientrasPreguntaTest {
         cobro.cancel()
     }
 
+    /** Codex r4 #4: ya se leyó lo guardado y se va la red mientras otra lectura no termina. */
+    @Test
+    fun `si se va la red no espera a una lectura que no termina`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() && vm.cajaLeida.value }
+        pasan(300)
+        lecturaAtorada = CompletableDeferred()
+        diceCargando("con red")
+        red.value = false
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+    }
+
     // MARK: - Dos ventanas de la app (Codex r2 #3): la segunda espera la pregunta de la primera
 
     @Test
@@ -370,6 +385,43 @@ class CajaCargandoMientrasPreguntaTest {
         diceCargando("al acabar el historial de Cierre del día")
         conCaja(cajas[1])
         hasta("salga la caja que otro abrió", tope = 2_000) { cuantos("Caja abierta") > 0 }
+    }
+
+    /** Codex r4 #2: la pregunta en camino era de otra sucursal; su respuesta no dice nada de ésta. */
+    @Test
+    fun `la respuesta de otra sucursal no termina la espera`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        sale()
+        every { almacen.venueId } returns "venue-2"
+        val nueva = ventana()
+        rule.runOnIdle { enPantalla = nueva }
+        entra()
+        sinCaja(cajas[0])
+        hasta("pida el historial") { historiales.isNotEmpty() }
+        diceCargando("con la respuesta de la otra sucursal")
+        historiales[0].respuesta.complete(null)
+        hasta("pregunte por la de esta sucursal") { cajas.size > 1 }
+        diceCargando("mientras pregunta por la suya")
+        sinCaja(cajas[1])
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+        nueva.viewModelScope.cancel()
+    }
+
+    /** Codex r4 #3: la pregunta de antes falló y ya no se va a repetir: no hay a quién esperar. */
+    @Test
+    fun `si la pregunta anterior no se entendio no espera hasta el tope`() {
+        app()
+        entra()
+        hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
+        cajas[0].respuesta.complete("esto no es una respuesta")
+        hasta("pida el historial") { historiales.isNotEmpty() && ofreceAbrir() }
+        sale()
+        entra()
+        historiales[0].respuesta.complete(null)
+        hasta("ofrezca abrir la caja", tope = 2_000) { ofreceAbrir() }
+        assertEquals("no preguntó otra vez", 1, cajas.size)
     }
 
     /** Codex r1 #1. */

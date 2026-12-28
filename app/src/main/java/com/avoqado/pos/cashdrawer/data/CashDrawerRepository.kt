@@ -1706,15 +1706,20 @@ class CashDrawerRepository @Inject constructor(
     /**
      * hz:ddb06eb6:D3: lo último que se supo al preguntar por la caja abierta, con la hora en que SALIÓ la pregunta ([ahoraMs]). Es de
      * todo el aparato: cada pantalla que espera decide si la respuesta es de su visita. [supo] = el SERVIDOR lo dijo; si no, no hubo
-     * respuesta o no se entendió. Se anota antes de pedir el historial, y con la caja ya guardada.
+     * respuesta o no se entendió. Se anota antes de pedir el historial, y con la caja ya guardada. [clave] = de qué sucursal y caja.
      */
-    data class RespuestaDeLaCaja(val preguntadaA: Long, val contestadaA: Long, val supo: Boolean)
+    data class RespuestaDeLaCaja(val clave: String, val preguntadaA: Long, val contestadaA: Long, val supo: Boolean)
+
+    /** Una respuesta de otra sucursal, o de la caja que este aparato tenía antes, no dice nada de la de ahora. */
+    fun esDeEstaCaja(respuesta: RespuestaDeLaCaja): Boolean = respuesta.clave == claveDelSync()
 
     private val _respuestaDeLaCaja = MutableStateFlow<RespuestaDeLaCaja?>(null)
     val respuestaDeLaCaja: StateFlow<RespuestaDeLaCaja?> = _respuestaDeLaCaja.asStateFlow()
 
     private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
+        val clave = claveDelSync()
         var preguntadaA = ahoraMs()
+        var supo = false
         return try {
             reproducirCierresPendientes()
             // «Ninguna» no tiene caja abierta que preguntar (`/current` no la acepta): sólo el historial.
@@ -1730,8 +1735,8 @@ class CashDrawerRepository @Inject constructor(
             preguntadaA = ahoraMs()
             val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
-            val supo = caja !is CajaDelServidor.NoSeSupo && caja !is CajaDelServidor.NoExiste
-            _respuestaDeLaCaja.value = RespuestaDeLaCaja(preguntadaA, ahoraMs(), supo)
+            supo = caja !is CajaDelServidor.NoSeSupo && caja !is CajaDelServidor.NoExiste
+            _respuestaDeLaCaja.value = RespuestaDeLaCaja(clave, preguntadaA, ahoraMs(), supo)
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
@@ -1744,9 +1749,10 @@ class CashDrawerRepository @Inject constructor(
             supo
         } catch (e: Exception) {
             Log.e(TAG, "❌ Sync from API error: ${e.message}")
-            _respuestaDeLaCaja.value = RespuestaDeLaCaja(preguntadaA, ahoraMs(), supo = false)
             false
         } finally {
+            // Otra vez al terminar: quien entró mientras tanto espera esta pregunta, y sin respuesta no se repite.
+            if (!supo) _respuestaDeLaCaja.value = RespuestaDeLaCaja(clave, preguntadaA, ahoraMs(), supo = false)
             avisarCambio()
         }
     }

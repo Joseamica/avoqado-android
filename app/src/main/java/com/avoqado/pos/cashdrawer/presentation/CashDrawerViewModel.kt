@@ -3,6 +3,8 @@ package com.avoqado.pos.cashdrawer.presentation
 import com.avoqado.pos.cashdrawer.data.ahoraMs
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -528,13 +530,15 @@ class CashDrawerViewModel @Inject constructor(
         // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
         withContext(Dispatchers.Default) {
             withTimeoutOrNull(entroA + TOPE_PREGUNTANDO_POR_LA_CAJA_MS - ahoraMs()) {
-                merge(
-                    repository.respuestaDeLaCaja.filter { r ->
-                        r != null && (r.preguntadaA >= entroA - MARGEN_AL_ENTRAR_MS || (!r.supo && r.contestadaA >= entroA))
-                    },
+                val contesto = merge(
+                    repository.respuestaDeLaCaja.filterNotNull().filter { r ->
+                        repository.esDeEstaCaja(r) &&
+                            (r.preguntadaA >= entroA - MARGEN_AL_ENTRAR_MS || (!r.supo && r.contestadaA >= entroA))
+                    }.map { true },
                     conectividad.isConnected.filter { !it },
                 ).first()
-                releerSinTronar(sinPonerAviso = true) // antes de decir que no hay: la caja que llegó ya está guardada
+                // Antes de decir que no hay: la caja que llegó ya está guardada. Si se fue la red no llegó nada que leer.
+                if (contesto) releerSinTronar(sinPonerAviso = true)
             }
         }
     }
