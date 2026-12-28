@@ -163,6 +163,10 @@ data class CartItem(
             else -> (effectiveUnitPrice + selectedModifiers.sumOf { it.priceInCents }) * quantity
         }
 
+    /** hz:f240839f:D14: precio × cantidad cabe en centavos de 32 bits; si no, [lineBeforeDiscountCents] da otro número, mucho más chico. */
+    val cabeEnElTotal: Boolean
+        get() = weightKg != null || (effectiveUnitPrice.toLong() + selectedModifiers.sumOf { it.priceInCents }) * quantity <= Int.MAX_VALUE
+
     /**
      * Lo que aporta la línea al SUBTOTAL del ticket: su precio de lista, sin
      * rebajar. El descuento se muestra aparte ([itemDiscountCents]) para que el

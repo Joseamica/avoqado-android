@@ -223,27 +223,15 @@ class CarritosGuardadosPorSucursalTest {
         assertTrue(carritos.savedCarts.value.isEmpty())
     }
 
+    /** hz:f240839f:D14 (Codex r1 #2): la nota «Saldo pendiente» la puede escribir cualquiera; por ese nombre se perdía su venta. */
     @Test
-    fun `P1 la cuenta de una mesa que se esta cobrando no se copia, sigue en su mesa`() = runTest {
+    fun `P1 una venta de mostrador llamada Saldo pendiente si se guarda aunque una mesa se quedara cobrando`() = runTest {
         val carritos = SavedCartsRepository(disco.context, storage)
         val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
-        cart.consumePendingTableCobrar()
-        assertEquals(listOf("Cuenta Mesa 5"), cart.cartState.value.items.map { it.name })
+        cart.addCustomAmount(name = "Saldo pendiente", amountCents = 10000)
 
-        assertEquals(null, cart.guardarAlEntrarOtraPersona())
-
-        assertTrue("la copia se cobraría aparte y la mesa seguiría debiendo", carritos.savedCarts.value.isEmpty())
-    }
-
-    @Test
-    fun `P1 el saldo de una mesa tras un abono tampoco se copia`() = runTest {
-        val carritos = SavedCartsRepository(disco.context, storage)
-        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
-        cart.addCustomAmount(name = "Saldo pendiente", amountCents = 25000)
-
-        assertEquals(null, cart.guardarAlEntrarOtraPersona())
-
-        assertTrue("la copia se cobraría aparte y la mesa seguiría debiendo", carritos.savedCarts.value.isEmpty())
+        assertEquals(com.avoqado.pos.pos.presentation.cart.ventaGuardadaAlCambiarDePersona("$100.00"), cart.guardarAlEntrarOtraPersona())
+        assertEquals(1, carritos.savedCarts.value.size)
     }
 
     @Test
@@ -254,23 +242,6 @@ class CarritosGuardadosPorSucursalTest {
 
         assertEquals(com.avoqado.pos.pos.presentation.cart.ventaGuardadaAlCambiarDePersona("$115.00"), cart.guardarAlEntrarOtraPersona())
         assertEquals(1, carritos.savedCarts.value.size)
-    }
-
-    /** hz:f240839f:D14: antes la copia se llevaba también la cuenta de la mesa y se podía cobrar dos veces. */
-    @Test
-    fun `P1 la cuenta de una mesa con otro producto encima no se copia y el aviso dice por que`() = runTest {
-        val carritos = SavedCartsRepository(disco.context, storage)
-        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
-        cart.consumePendingTableCobrar()
-        cart.addCustomAmount(name = "A", amountCents = 5000)
-
-        assertEquals(
-            com.avoqado.pos.pos.presentation.cart.ventaNoGuardadaAlCambiarDePersona(
-                "$500.00", "Traía la cuenta de una mesa, que sigue en «Mesas»: vuelve a capturar lo demás.",
-            ),
-            cart.guardarAlEntrarOtraPersona(),
-        )
-        assertTrue(carritos.savedCarts.value.isEmpty())
     }
 
     private fun mesaCobrandose() = com.avoqado.pos.tables.data.TableSession().apply {

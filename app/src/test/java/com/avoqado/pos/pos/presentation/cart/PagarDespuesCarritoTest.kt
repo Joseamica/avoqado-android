@@ -284,31 +284,42 @@ class PagarDespuesCarritoTest {
                 orderNumber = "ORD-5", version = 1, totalCents = 45_000, mode = modo))
         }
 
-    /** 🔴 DINERO: el renglón «Cuenta Mesa 5» no es una venta nueva; diferirlo abría otra cuenta por lo que la mesa ya debe. */
+    /**
+     * 🔴 DINERO (Codex r1 #1). La mesa ya se cobró, pero su sesión se quedó en PAYING. Su importe no entra a «Cobrar»: ahí se podía dejar
+     * para después al abrir otra mesa, y el CLIENTE debía otra vez lo que ya pagó. La venta del mostrador sigue y es la única que se difiere.
+     */
     @Test
-    fun `D14 la cuenta de una mesa en cobro no se deja para despues, ni con otro producto encima`() = runTest {
-        val vm = createViewModel(mesa = mesaEnCobro())
+    fun `D14 la cuenta de una mesa que se quedo cobrando no entra a Cobrar ni se deja para despues`() = runTest {
+        val mesa = mesaEnCobro()
+        val vm = createViewModel(mesa = mesa)
         vm.consumePendingTableCobrar()
-        vm.setSelectedCustomer("cli-1", "Ana")
-        responde(201, creada(450.0))
-        assertEquals(45_000, vm.cartState.value.totalCents)
+        assertTrue("la cuenta de la mesa no se pone aquí", vm.cartState.value.isEmpty)
+        assertNull("la mesa ya no se está cobrando", mesa.current())
 
-        assertEquals(ResultadoPagarDespues.Error(CUENTA_DE_MESA_NO_SE_GUARDA), vm.createPayLaterOrder("cli-1"))
-        vm.addProduct(cafe)
-        assertEquals(ResultadoPagarDespues.Error(CUENTA_DE_MESA_NO_SE_GUARDA), vm.createPayLaterOrder("cli-1"))
-        assertTrue("no sale nada", enviados.isEmpty())
-        assertTrue("no se guarda nada", fila.filas.value.isEmpty())
+        vm.addCustomAmount("Compostura", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(50.0))
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        assertEquals(1, JSONObject(enviados.single()).getJSONArray("items").length())
     }
 
-    /** La otra puerta: la copia de «Cuenta Mesa 5» se restauraba como una venta suelta y se podía cobrar o diferir aparte. */
+    /** 🔴 DINERO (Codex r1 #3): 43 × $1,000,000 no cabe en 32 bits; la caja enseñaba $50,327.04 y Avoqado registraba $43,000,000. */
     @Test
-    fun `D14 la cuenta de una mesa en cobro no se guarda como carrito`() = runTest {
-        val vm = createViewModel(mesa = mesaEnCobro())
-        vm.consumePendingTableCobrar()
+    fun `D14 un importe que no cabe en la caja no se deja para despues`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount("Compostura", 100_000_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.updateQuantity(vm.cartState.value.items.single().id, 43)
+        assertEquals("lo que enseña", 5_032_704, vm.cartState.value.totalCents)
 
-        assertFalse(vm.saveCurrentCart())
-        assertTrue(guardados.savedCarts.value.isEmpty())
-        assertEquals("la cuenta sigue en Cobrar", 45_000, vm.cartState.value.totalCents)
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_MUY_GRANDE), vm.createPayLaterOrder("cli-1"))
+        // Dos renglones que caben solos, pero juntos no.
+        vm.clearCart()
+        repeat(2) { vm.addCustomAmount("Compostura $it", 100_000_000) }
+        vm.cartState.value.items.forEach { vm.updateQuantity(it.id, 15) }
+        assertEquals(ResultadoPagarDespues.Error(IMPORTE_MUY_GRANDE), vm.createPayLaterOrder("cli-1"))
+        assertTrue("no sale nada", enviados.isEmpty())
+        assertTrue("no se guarda nada", fila.filas.value.isEmpty())
     }
 
     /** Con una mesa abierta PIDIENDO, el mostrador sigue vendiendo: su venta sí se deja para después. */

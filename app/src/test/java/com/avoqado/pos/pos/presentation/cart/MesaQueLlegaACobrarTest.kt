@@ -96,69 +96,43 @@ class MesaQueLlegaACobrarTest {
         assertEquals(sinRed.copy(mode = Mode.ORDERING), alAbrirla)
     }
 
+    // ── Sin venta a medias (hz:f240839f:D14): la cuenta de la mesa tampoco entra a «Cobrar» ─────
+
     @Test
-    fun `cobrado el saldo, la mesa se cobra normal`() = runTest {
-        vm.addCustomAmount("Saldo pendiente", 5000)
-        vm.markPendingSplitOrder("order-1")
-        llega(mesa("5", "order-mesa", 25000))
-        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", paidItemIds = emptySet(), remainingBalanceCents = 0)
-        vm.markPendingSplitOrder(null)
-
+    fun `P1 la mesa que se quedo cobrando regresa al piso y no pone su importe aqui`() = runTest {
         llega(mesa("5", "order-mesa", 25000))
 
-        assertEquals(listOf("Cuenta Mesa 5" to 25000), renglones())
-        assertEquals(Mode.PAYING, mesas.current()?.mode)
-    }
-
-    // ── Una mesa a medio dividir ──────────────────────────────────────────────
-
-    /** Se cobró una parte de la mesa: su sesión y el carrito quedan con lo que falta, como en `CheckoutScreen`. */
-    private fun cobrarParteDeLaMesa(falta: Int) {
-        vm.aplicarCobroConfirmado(splitType = "CUSTOMAMOUNT", paidItemIds = emptySet(), remainingBalanceCents = falta)
-        mesas.updateRemaining(falta)
-        vm.markPendingSplitOrder(null)
+        assertEquals(emptyList<Pair<String, Int>>(), renglones())
+        assertNull("con la mesa en PAYING, el siguiente cobro se lo llevaría ella", mesas.current())
+        assertNull("no hay nada que decir", vm.avisoDeVales.value)
     }
 
     @Test
-    fun `la misma mesa a medio dividir sigue con su saldo`() = runTest {
-        llega(mesa("5", "order-a", 10000))
-        cobrarParteDeLaMesa(falta = 6000)
+    fun `P1 la venta de mostrador que ya estaba no se pierde`() = runTest {
+        vm.addProduct(Product(id = "prod-refresco", name = "Refresco", priceValue = 30.0))
 
-        vm.consumePendingTableCobrar()
+        llega(mesa("5", "order-mesa", 25000))
 
-        assertEquals(listOf("Saldo pendiente" to 6000), renglones())
-        assertEquals(Mode.PAYING, mesas.current()?.mode)
+        assertEquals(listOf("Refresco" to 3000), renglones())
+        assertNull(mesas.current())
         assertNull(vm.avisoDeVales.value)
     }
 
     @Test
-    fun `la misma mesa abierta sin red sigue con su saldo cuando Avoqado le da su id`() = runTest {
-        llega(mesa("5", "local-1", 10000).copy(isProvisional = true))
-        cobrarParteDeLaMesa(falta = 6000)
-        mesas.promoteProvisional("local-1", "order-a", "ORD-1", 4)
+    fun `al reabrirla en Mesas se vuelve a leer su saldo de Avoqado`() = runTest {
+        val cuenta = mesa("5", "order-mesa", 25000)
+        llega(cuenta)
 
-        vm.consumePendingTableCobrar()
+        val alAbrirla = mesas.abrirDesdePiso("venue-1", cuenta)
 
-        assertEquals(listOf("Saldo pendiente" to 6000), renglones())
+        assertEquals(Mode.ORDERING, alAbrirla?.mode)
+        assertEquals("puede estar ya pagada", true, alAbrirla?.requiereLecturaServidor)
     }
 
     @Test
-    fun `P1 el saldo de una mesa no se le cobra a otra mesa`() = runTest {
-        llega(mesa("5", "order-a", 10000))
-        cobrarParteDeLaMesa(falta = 6000)
+    fun `una mesa pidiendo no se toca`() = runTest {
+        llega(mesa("5", "order-mesa", 25000).copy(mode = Mode.ORDERING))
 
-        llega(mesa("7", "order-b", 25000))
-
-        assertEquals(listOf("Cuenta Mesa 7" to 25000), renglones())
-        assertEquals("order-b", mesas.current()?.orderId)
-    }
-
-    @Test
-    fun `P1 otra cuenta de la misma mesa no hereda el importe de la anterior`() = runTest {
-        llega(mesa("5", "order-a", 10000))
-
-        llega(mesa("5", "order-b", 25000))
-
-        assertEquals(listOf("Cuenta Mesa 5" to 25000), renglones())
+        assertEquals("order-mesa", mesas.current()?.orderId)
     }
 }
