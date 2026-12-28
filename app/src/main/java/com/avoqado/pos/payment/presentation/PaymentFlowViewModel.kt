@@ -5433,7 +5433,10 @@ class PaymentFlowViewModel @Inject constructor(
         mesaDelCobro = if (origen.esPedidoEnLinea) {
             null
         } else {
-            tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
+            // D15: con una cuenta elegida, sólo la mesa de ESA cuenta (si es la misma, su efectivo sigue por la cola de mesas).
+            tableSession.current()?.takeIf {
+                it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING && (!desdeCuentasAbiertas || resumeOrderId in it.idsDeLaOrden)
+            }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
         ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
