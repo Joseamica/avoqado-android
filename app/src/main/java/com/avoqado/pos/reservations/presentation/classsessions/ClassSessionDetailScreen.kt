@@ -385,6 +385,9 @@ private fun QuitarDeLaClase(
 
 private const val CANCELADA = "Sesión cancelada"
 
+/** Una hoja o una pantalla que se abre a propósito: lo mismo que ya esperaba su lista, y alcanza para una ráfaga porque cada toque lo renueva. */
+private const val AL_ABRIR_MS = 500L
+
 /** [monto] null: no se pudo leer. */
 private fun DevolucionesDeLaClase.deCuales(monto: String?): String {
     val cuales = if (count == 1) "una reserva pagada en línea." else "$count reservas pagadas en línea."
@@ -636,7 +639,7 @@ private fun ConQueEntro(persona: ClassSessionAttendee) {
 }
 
 @Composable
-private fun AddAttendeeSheet(
+internal fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
     buscador: CustomersViewModel,
     puedeCobrar: Boolean,
@@ -666,7 +669,10 @@ private fun AddAttendeeSheet(
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
     // a su ventana, asi que el ajuste va en el contenido. Se desliza: con el teclado abierto en una tablet acostada, el buscador quedaba atrás.
-    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
+    // Sale debajo del dedo que tocó «Agregar asistente»: esos toques apagaban «Usar su paquete», pedían otro lugar o elegían a la primera
+    // (hz:0e9fdf20:D22). La hoja entera, con una sola espera: con una por control, un toque se perdía y el siguiente ya inscribía.
+    val calma = rememberCalmaDeLaVentana(Unit, hayDedo, AL_ABRIR_MS)
+    Column(calma.modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
         Text(
             "Agregar asistente",
             style = MaterialTheme.typography.titleLarge,
@@ -678,13 +684,38 @@ private fun AddAttendeeSheet(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Invitado") })
         }
 
-        LugaresYPaquete(
-            lugares = partySize, disponibles = available, onLugares = { partySize = it },
-            usarPaquete = usarPaquete.takeIf { tab == 0 && session?.acceptsPackages == true }, onUsarPaquete = { usarPaquete = it },
-            hayDedo = hayDedo,
-        )
+        // Shared "Lugares" stepper — applies to whichever attendee is added.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Lugares", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            FilterChip(selected = false, onClick = { if (partySize > 1) partySize-- }, label = { Text("–") })
+            Text(
+                "$partySize",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.md),
+            )
+            FilterChip(selected = false, onClick = { if (partySize < available) partySize++ }, label = { Text("+") })
+        }
 
         if (tab == 0) {
+            // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
+            if (session?.acceptsPackages == true) {
+                Row(
+                    // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(usarPaquete, role = Role.Switch) { usarPaquete = it }
+                        .padding(horizontal = AvoqadoTheme.spacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = usarPaquete, onCheckedChange = null)
+                }
+            }
             Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
                 SearchPillField(query = query, onQueryChange = { query = it; buscador.buscarEnSelector(it) }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
                 EstadoDeLaBusqueda(buscador, query, Modifier.padding(top = AvoqadoTheme.spacing.xs))
@@ -744,54 +775,6 @@ private fun AddAttendeeSheet(
     }
 }
 
-/**
- * Salen donde estaba «Agregar asistente»: el segundo toque apagaba «Usar su paquete» o pedía otro lugar sin que se notara (hz:0e9fdf20:D22). Sólo
- * ellos esperan: elegir a la clienta sigue igual de rápido. [usarPaquete] null: no se ofrece.
- */
-@Composable
-internal fun LugaresYPaquete(
-    lugares: Int,
-    disponibles: Int,
-    onLugares: (Int) -> Unit,
-    usarPaquete: Boolean?,
-    onUsarPaquete: (Boolean) -> Unit,
-    hayDedo: State<Boolean>,
-) {
-    val calma = rememberCalmaDeLaVentana(Unit, hayDedo)
-    Column(calma.modifier) {
-        // Shared "Lugares" stepper — applies to whichever attendee is added.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Lugares", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            FilterChip(selected = false, onClick = { if (lugares > 1) onLugares(lugares - 1) }, enabled = calma.quieta, label = { Text("–") })
-            Text(
-                "$lugares",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.md),
-            )
-            FilterChip(selected = false, onClick = { if (lugares < disponibles) onLugares(lugares + 1) }, enabled = calma.quieta, label = { Text("+") })
-        }
-        // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
-        if (usarPaquete != null) {
-            Row(
-                // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
-                modifier = Modifier.fillMaxWidth()
-                    .toggleable(usarPaquete, enabled = calma.quieta, role = Role.Switch, onValueChange = onUsarPaquete)
-                    .padding(horizontal = AvoqadoTheme.spacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                Switch(checked = usarPaquete, onCheckedChange = null, enabled = calma.quieta)
-            }
-        }
-    }
-}
-
 @Composable
 fun ClassSessionEditScreen(
     onClose: () -> Unit,
@@ -811,9 +794,10 @@ fun ClassSessionEditScreen(
         message?.onSuccess { success = it }
     }
 
-    // «Guardar» sale donde estaba «Editar»: sin nada cambiado, el segundo toque guardaba y cerraba la edición (hz:0e9fdf20:D22).
-    val cambio = session?.let { capacity != it.capacity || selectedStaffId != it.assignedStaffId || notes != it.internalNotes.orEmpty() } == true
+    // «Guardar» sale donde estaba «Editar» y sirve en cuanto llega la clase: el segundo toque guardaba y cerraba la edición (hz:0e9fdf20:D22).
+    val calma = rememberCalmaDeLaVentana(session != null, remember { mutableStateOf(false) }, AL_ABRIR_MS)
     Scaffold(
+        modifier = calma.modifier,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
@@ -821,7 +805,7 @@ fun ClassSessionEditScreen(
                 onNav = onClose,
                 primaryActionText = "Guardar",
                 onPrimaryAction = { viewModel.update(capacity, selectedStaffId, notes) },
-                primaryActionEnabled = cambio,
+                primaryActionEnabled = session != null,
                 showDivider = true,
             )
         },
