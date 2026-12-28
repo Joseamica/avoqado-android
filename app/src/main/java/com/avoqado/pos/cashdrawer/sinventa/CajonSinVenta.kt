@@ -11,6 +11,7 @@ import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.pinAtado
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -141,7 +142,13 @@ class CajonSinVenta @Inject constructor(
             return AvisoDelCajon(SIN_DISCO, error = true)
         }
         val (resultado, aviso) = try {
-            withTimeout(esperaMs) { impresoras.openCashDrawer(impresora) }
+            // Como el recibo del kiosco: la orden corre aparte y aquí sólo se espera el plazo, porque Windows y la Sunmi pueden trabarse sin
+            // aceptar la cancelación. Vencido el plazo, la guarda ya no la deja salir: nunca un pulso tarde (Codex r3 #1 y #2).
+            val limite = System.nanoTime() + esperaMs * 1_000_000
+            val orden = alcance.async {
+                withContext(GuardaDelPrimerByte { System.nanoTime() < limite }) { impresoras.openCashDrawer(impresora) }
+            }
+            try { withTimeout(esperaMs) { orden.await() } } finally { orden.cancel() }
             ResultadoDelCajon.SENT to AvisoDelCajon("Orden enviada al cajón", error = false)
         } catch (e: TimeoutCancellationException) {
             // Pudo haberla recibido: no se dice que falló ni se repite.
@@ -168,7 +175,8 @@ class CajonSinVenta @Inject constructor(
         try {
             // Una que sigue sin caber no detiene a las demás: subirlas es justo lo que libera espacio (Codex r2 #1).
             for ((localId, resultado) in sinAnotar) runCatching { dao.anotar(localId, resultado.name) }.onSuccess { sinAnotar.remove(localId) }
-            for (fila in dao.porSubir(venueId, proceso)) if (enviar(fila)) dao.borrar(fila.localId)
+            // Si no se puede borrar una ya confirmada, siguen las demás: el SERVIDOR reconoce el reenvío por su `localId` (Codex r3 #3).
+            for (fila in dao.porSubir(venueId, proceso)) if (enviar(fila)) runCatching { dao.borrar(fila.localId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

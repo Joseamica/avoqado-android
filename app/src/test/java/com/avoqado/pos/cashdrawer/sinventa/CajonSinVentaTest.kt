@@ -6,6 +6,7 @@ import com.avoqado.pos.core.domain.ABRIR_CAJON_SIN_VENTA
 import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import io.mockk.coEvery
@@ -15,6 +16,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -45,6 +47,7 @@ class CajonSinVentaTest {
         val filas = linkedMapOf<String, AperturaSinVentaEntity>()
         var falla = false
         var fallaAlAnotar = false
+        var fallaAlBorrar = false
         override suspend fun guardar(fila: AperturaSinVentaEntity) {
             if (falla) throw IOException("disco lleno")
             filas[fila.localId] = fila
@@ -55,7 +58,10 @@ class CajonSinVentaTest {
         }
         override suspend fun porSubir(venueId: String, proceso: String) =
             filas.values.filter { it.venueId == venueId && (it.resultado != null || it.proceso != proceso) }.sortedBy { it.ocurrioAt }
-        override suspend fun borrar(localId: String) { filas.remove(localId) }
+        override suspend fun borrar(localId: String) {
+            if (fallaAlBorrar) throw IOException("disco lleno")
+            filas.remove(localId)
+        }
     }
 
     private val disco = Disco()
@@ -210,7 +216,10 @@ class CajonSinVentaTest {
 
     @Test fun `una impresora que nunca contesta no deja muerto el boton, y sube sin confirmar (Codex r2 #2)`() = runBlocking {
         sesion("CASHIER")
-        coEvery { impresoras.openCashDrawer(any()) } coAnswers { CompletableDeferred<Unit>().await() }
+        // Como PrinterService: convierte también la cancelación en «falló». No debe leerse como que falló (Codex r3 #1).
+        coEvery { impresoras.openCashDrawer(any()) } coAnswers {
+            try { CompletableDeferred<Unit>().await() } catch (e: Exception) { throw IllegalStateException("Timed out") }
+        }
         val caja = caja().apply { esperaMs = 50 }
         assertEquals(AvisoDelCajon(CajonSinVenta.NO_CONTESTO, error = true), caja.abrir(impresora))
         assertFalse(caja.abriendo.value)
@@ -218,6 +227,30 @@ class CajonSinVentaTest {
         caja.subir()
         assertEquals("UNKNOWN", mandadas.single()["result"])
         ordenes(1)
+    }
+
+    @Test fun `una impresora trabada no retiene el boton ni manda el pulso despues del plazo (Codex r3 #2)`() = runBlocking {
+        sesion("CASHIER")
+        val regreso = CompletableDeferred<Boolean>()
+        coEvery { impresoras.openCashDrawer(any()) } coAnswers {
+            Thread.sleep(600)
+            regreso.complete(currentCoroutineContext()[GuardaDelPrimerByte]!!.puedeEscribir())
+        }
+        val caja = caja().apply { esperaMs = 50 }
+        val inicio = System.nanoTime()
+        assertEquals(CajonSinVenta.NO_CONTESTO, caja.abrir(impresora)!!.texto)
+        assertTrue("No espera al aparato trabado", System.nanoTime() - inicio < 500_000_000)
+        assertFalse(caja.abriendo.value)
+        assertFalse("Vencida, ya no sale", regreso.await())
+    }
+
+    @Test fun `si no se puede borrar una confirmada, suben las demas (Codex r3 #3)`() = runBlocking {
+        sesion("CASHIER")
+        listOf("a", "b").forEachIndexed { i, id -> disco.guardar(AperturaSinVentaEntity(id, "v1", "ana", i.toLong(), "x", "SENT")) }
+        disco.fallaAlBorrar = true
+        internet.value = true
+        caja().subir()
+        assertEquals(listOf("a", "b"), mandadas.map { it["localId"] })
     }
 
     @Test fun `con el disco lleno suben las que ya estaban listas (Codex r2 #1)`() = runBlocking {
