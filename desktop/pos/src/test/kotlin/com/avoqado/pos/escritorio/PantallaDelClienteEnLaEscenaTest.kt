@@ -71,7 +71,7 @@ class PantallaDelClienteEnLaEscenaTest {
 
     private fun ComposeUiTest.avanzar() = mainClock.advanceTimeBy(1_000)
 
-    /** Para lo que llega de otro hilo (el logo se decodifica en IO): cuadros cortos con tiempo real de por medio. */
+    /** Para lo que llega de otro hilo (el logo se decodifica en IO, el QR se genera aparte): cuadros cortos con tiempo real de por medio. */
     private fun ComposeUiTest.hasta(condicion: () -> Boolean) {
         repeat(100) {
             mainClock.advanceTimeByFrame()
@@ -248,6 +248,8 @@ class PantallaDelClienteEnLaEscenaTest {
             state.show(CustomerContent.Done(totalCents = 10_000, receiptUrl = "https://x", ticketPorCalificar = "t1"))
             avanzar()
             onNodeWithContentDescription("5 estrellas").assertIsDisplayed()
+            // El QR del ticket se genera en otro hilo: sin esperarlo, una foto sale con él y la otra sin él (hz:dbbb9a75:D1).
+            hasta { onAllNodesWithContentDescription("Código QR").fetchSemanticsNodes().size == 1 }
             val estrellas = imagen(onRoot())
             state.show(CustomerContent.Upsell(cards = listOf(tarjeta), cartTotalCents = 10_000, selectedRuleIds = setOf("r1")))
             avanzar()

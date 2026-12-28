@@ -188,4 +188,12 @@ class ServerErrorTextTest {
         // Un IOException propio de la app conserva su texto en español.
         assertEquals("No se pudo guardar la cuenta en este aparato", ServerErrorText.humanize(java.io.IOException("No se pudo guardar la cuenta en este aparato")))
     }
+
+    /** hz:dcc82294:D6: lo leen quien deja el aviso y la pantalla que lo dice; el segundo se quedaba sin el motivo. */
+    @Test
+    fun `el motivo del server se puede leer dos veces`() {
+        val error = httpError(409, """{"message":"La cuenta ya está pagada"}""")
+        repeat(2) { assertEquals("La cuenta ya está pagada", ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo")) }
+        repeat(2) { assertEquals("La cuenta ya está pagada", ServerErrorText.humanize(error, "No se pudo")) }
+    }
 }

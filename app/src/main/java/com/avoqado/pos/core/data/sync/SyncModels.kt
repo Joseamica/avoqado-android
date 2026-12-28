@@ -66,6 +66,8 @@ data class SyncAck(
     val details: JsonObject? = null,
     /** El tipo de la fila que confirma ([SyncIntentTypes]). Lo pone la cola al avisar; el servidor no lo manda. */
     @Transient val tipo: String? = null,
+    /** De un `UPDATE_DETAILS`, las llaves de su cuenta (la de aquí y la del SERVIDOR): un rechazo puede llegar sin decir de cuál era. Vacía = no se supo. */
+    @Transient val cuentas: Set<String> = emptySet(),
 ) {
     /** Sólo el batch enviado y la identidad de su petición pueden aportar el piso. */
     fun latestSeqFor(

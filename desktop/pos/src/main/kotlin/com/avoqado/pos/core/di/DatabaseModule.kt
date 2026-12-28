@@ -78,6 +78,10 @@ object DatabaseModule {
     fun providePendingWasteDao(database: AvoqadoDatabase): PendingWasteDao = database.pendingWasteDao()
 
     @Provides
+    fun provideChecadasPendientesDao(database: AvoqadoDatabase): com.avoqado.pos.timeclock.data.ChecadasPendientesDao =
+        database.checadasPendientesDao()
+
+    @Provides
     fun provideEntregasKdsPendientesDao(database: AvoqadoDatabase): EntregasKdsPendientesDao = database.entregasKdsPendientesDao()
 
     @Provides

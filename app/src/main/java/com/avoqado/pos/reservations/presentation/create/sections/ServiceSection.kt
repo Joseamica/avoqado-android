@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
@@ -65,11 +66,12 @@ fun ServiceSection(
     val bookableTypes = remember { setOf("SERVICE", "APPOINTMENTS_SERVICE", "CLASS") }
 
     val visibleProducts = remember(products, query, selectedCategoryId, bookableTypes) {
+        val texto = sinAcentos(query.trim())
         products
             .filter { it.active != false }
             .filter { it.type in bookableTypes }
             .filter { selectedCategoryId == null || it.categoryId == selectedCategoryId }
-            .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+            .filter { texto.isEmpty() || sinAcentos(it.name).contains(texto) }
     }
 
     val categories = remember(products, bookableTypes) {

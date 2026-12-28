@@ -351,6 +351,43 @@ class ForbiddenInterceptorTest {
         assertEquals("al cancelar, la petición termina con su 403", 403, codigo)
     }
 
+    private fun conSello(ruta: String) = Request.Builder().url(server.url(ruta)).tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
+
+    /** hz:4df35876:D1 (Codex r1 #2): lo que se tocó en una mesa ya no se corta al salir; su teclado no se queda para quien entra después. */
+    @Test
+    fun `entra otra persona con el teclado del gerente abierto - se quita solo, y la peticion no se repite`() {
+        val coordinator = ManagerOverrideCoordinator(mockk(relaxed = true))
+        val sesion = java.util.concurrent.atomic.AtomicLong(1)
+        val cliente = OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(errorNotifier, coordinator) { it == sesion.get() }).build()
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(overridable403))
+        var codigo = 0
+        val hilo = kotlin.concurrent.thread { cliente.newCall(conSello("/comp")).execute().use { codigo = it.code } }
+        runBlocking { withTimeout(3_000) { coordinator.prompt.filterNotNull().first() } }
+
+        sesion.set(2)
+
+        hilo.join(3_000)
+        val seQuito = coordinator.prompt.value == null
+        coordinator.prompt.value?.let { coordinator.cancel(it.id) }
+        assertEquals("el teclado se quitó solo", true, seQuito)
+        assertEquals(403, codigo)
+        assertEquals(1, server.requestCount)
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    /** hz:4df35876:D1 (Codex r1 #5): «No tienes permiso» es de quien lo tocó, no de quien ya entró. */
+    @Test
+    fun `un no de permisos que llega con otra persona adentro no le abre el dialogo`() {
+        for ((sigue, dialogos) in listOf(true to 1, false to 0)) {
+            errorNotifier.clear()
+            val cliente = OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator(null)) { sigue }).build()
+            server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody(overridable403.replace(",\"overridable\":true", "")))
+            assertEquals(403, cliente.newCall(conSello("/comp")).execute().use { it.code })
+            assertEquals("sigue=$sigue", dialogos, if (errorNotifier.forbiddenError.value == null) 0 else 1)
+        }
+    }
+
     /**
      * 🔴 Regresión del review 2026-08-16 (el hallazgo más caro del lote).
      *

@@ -71,10 +71,10 @@ fun CalendarSettingsSheet(
                 },
                 actions = {
                     TextButton(onClick = {
-                        viewModel.setView(view)
                         viewModel.setVisibleStatuses(visible)
                         viewModel.setShowCancelled(cancelled)
                         viewModel.setShowClassSessions(showClasses)
+                        viewModel.setView(view) // al final: es la que pide las citas, ya con lo que se va a ver
                         onClose()
                     }) { Text("Guardar") }
                 },

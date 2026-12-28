@@ -40,6 +40,8 @@ sealed class ChargeStatusProbe {
         /** La orden del cobro según el servidor: completa una intención de cancelar que no la conocía. */
         val orderId: String? = null,
         val terminalId: String? = null,
+        /** La llave del ticket: sin ella un cobro recuperado se queda sin QR y sin calificación. */
+        val receiptAccessKey: String? = null,
     ) : ChargeStatusProbe()
 
     /** 404: no se encontró la solicitud; no demuestra ausencia de cargo. */
@@ -55,7 +57,7 @@ sealed class ChargeStatusProbe {
  */
 sealed class CardChargeOutcome {
     /** Consta que la tarjeta SÍ se cobró. Se sigue el flujo normal, sin error a la vista. */
-    data class Charged(val paymentId: String?) : CardChargeOutcome()
+    data class Charged(val paymentId: String?, val receiptAccessKey: String? = null) : CardChargeOutcome()
 
     /**
      * Consta que NO se cobró: reintentar es seguro.
@@ -320,7 +322,7 @@ object CardChargeDecision {
             }
 
         is ChargeStatusProbe.Known ->
-            if (probe.status == "COMPLETED" && !probe.paymentId.isNullOrBlank()) ProbeDecision.Resolved(CardChargeOutcome.Charged(probe.paymentId))
+            if (probe.status == "COMPLETED" && !probe.paymentId.isNullOrBlank()) ProbeDecision.Resolved(CardChargeOutcome.Charged(probe.paymentId, probe.receiptAccessKey))
             else if (probe.cancelDisposition == "ACTIVE") ProbeDecision.Resolved(fromTerminalStatus(probe, mensajeDeLaTerminal))
             else if (probe.inProgress) ProbeDecision.KeepPolling
             else ProbeDecision.Resolved(fromTerminalStatus(probe, mensajeDeLaTerminal))

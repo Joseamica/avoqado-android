@@ -443,6 +443,7 @@ class PagarDespuesCarritoTest {
         val vm = createViewModel()
         vm.addProduct(cafe)
         vm.setSelectedCustomer("cli-1", "Ana")
+        vm.setOrderType("TAKEOUT")
         val respuesta = CompletableDeferred<OrderRepository.RespuestaCruda>()
         coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers { respuesta.await() }
 
@@ -460,6 +461,7 @@ class PagarDespuesCarritoTest {
         assertEquals("Ana", deAna.name)
         assertEquals("cli-1", deAna.attachedCustomerId)
         assertEquals(listOf("Café"), deAna.items.map { it.name })
+        assertEquals("con su tipo de pedido (hz:0dc01bdd:D3)", "TAKEOUT", deAna.orderType)
         assertEquals("dice por qué volvió (hz:0fd37c8c:D1, Codex r2 #2)", "Producto inválido", deAna.motivoPagarDespues)
     }
 

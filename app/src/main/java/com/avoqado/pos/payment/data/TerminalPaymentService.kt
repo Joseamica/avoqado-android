@@ -608,6 +608,16 @@ class TerminalPaymentService @Inject constructor(
      */
     private val declaradosSinCobro = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    /**
+     * El SERVIDOR acreditó que [requestId] no se cobró: se RECUERDA y se suelta, bajo el mismo candado. Lo usan la declaración aceptada y
+     * la mesa que se entera al reabrir (hz:736a17d8:D6, Codex r3 #1: sin recordarlo, una consulta vieja lo volvía a poner pendiente).
+     */
+    fun soltarSinCobro(requestId: String) = synchronized(attemptLock) {
+        // N3 (Codex r2): un cobro que ya consta como cobrado no lo marca ningún negativo.
+        if (!yaCobrado(requestId)) declaradosSinCobro.add(requestId)
+        clearMatching(requestId)
+    }
+
     /** ¿Este cobro ya lo declaró el cajero y el servidor lo acreditó? */
     fun yaDeclaradoSinCobro(requestId: String): Boolean = declaradosSinCobro.contains(requestId)
 
@@ -764,6 +774,8 @@ class TerminalPaymentService @Inject constructor(
          */
         expectedRemainingCents: Int? = null,
         requestIdPreparado: String? = null,
+        /** hz:736a17d8:D1: true = la calificación es cosa de esta caja y la terminal no la pide. null = decide la terminal, como siempre. */
+        posHandlesReview: Boolean? = null,
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
@@ -818,6 +830,7 @@ class TerminalPaymentService @Inject constructor(
                     tipCents = tipCents,
                     rating = rating,
                     skipReview = true, // Android already collected tip/rating
+                    posHandlesReview = posHandlesReview,
                     orderId = orderId,
                     processedByStaffId = processedByStaffId,
                     requestId = requestId,
@@ -1248,7 +1261,7 @@ class TerminalPaymentService @Inject constructor(
                 marcarCobrado(requestId)
             }
             Log.d("💳", "✅ Cobro confirmado por estado durable (paymentId=$paymentId)")
-            TerminalPaymentResult.Success(paymentId = paymentId, requestId = requestId).also {
+            TerminalPaymentResult.Success(paymentId = paymentId, receiptAccessKey = receiptAccessKey, requestId = requestId).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
@@ -1407,11 +1420,7 @@ class TerminalPaymentService @Inject constructor(
                 // única condición bajo la que se suelta la llave durable. Y se RECUERDA, para que
                 // una consulta anterior que siga en vuelo no la vuelva a poner (P2 de Codex). Bajo el
                 // candado de `aplicarDesenlaceTardio`: «recordar + soltar» no se intercala con un re-armado.
-                synchronized(attemptLock) {
-                    // N3 (Codex r2): un cobro que ya consta como cobrado no lo marca ningún negativo.
-                    if (!yaCobrado(requestId)) declaradosSinCobro.add(requestId)
-                    clearMatching(requestId)
-                }
+                soltarSinCobro(requestId)
                 ResultadoDeDeclaracion.Liberada
             } else {
                 ResultadoDeDeclaracion.Rechazada(
@@ -1756,6 +1765,8 @@ private data class TerminalPaymentRequest(
     val expectedBalanceBeforeCents: Int? = null,
     /** hz:bdd815fd:D5: sólo en «Pedidos → Cobrar» de una cuenta abierta; con `explicitNulls = false` la llave no aparece en los demás. */
     val expectedRemainingCents: Int? = null,
+    /** hz:736a17d8:D1: sólo cuando la caja se encarga de la calificación; con `explicitNulls = false` la llave no aparece en los demás. */
+    val posHandlesReview: Boolean? = null,
 )
 
 @Serializable
@@ -1917,6 +1928,7 @@ data class TerminalPaymentStatusDto(
     val status: String = "",
     val inProgress: Boolean = false,
     val paymentId: String? = null,
+    val receiptAccessKey: String? = null,
     /**
      * Desenlace CANÓNICO del servidor (§C.1). Opcionales: un servidor que no los manda deja `null`
      * y el cliente decide con lo de siempre. Se leen como texto libre, nunca como enum estricto —
@@ -1940,6 +1952,7 @@ data class TerminalPaymentStatusDto(
         status = status,
         inProgress = inProgress,
         paymentId = paymentId,
+        receiptAccessKey = receiptAccessKey,
         cancelDisposition = cancelDisposition,
         outcome = outcome,
         outcomeEvidence = outcomeEvidence,

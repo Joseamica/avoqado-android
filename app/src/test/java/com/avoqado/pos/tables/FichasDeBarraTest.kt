@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.tables.data.AvisosDeMesa
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.FloorPlanArea
 import com.avoqado.pos.tables.data.FloorPlanPayload
@@ -193,6 +194,10 @@ class FichasDeBarraTest {
     private val conRed = MutableStateFlow(true)
     private val payloads = mutableListOf<JsonObject>()
     private val tipos = mutableListOf<String>()
+    /** Lo que pasa justo al escribir cada fila de la cola, por su tipo. */
+    private var alEncolar: (String) -> Unit = {}
+    /** Quién usa la tableta. */
+    private var persona = "mesero-A"
     /** Lo que contesta el Hub por mesa (por omisión, isla). */
     private var hubDice: (String) -> LeaseOutcome = { LeaseOutcome.NoHub }
     /** `tables:update` de quien opera (por omisión, sí). */
@@ -205,10 +210,12 @@ class FichasDeBarraTest {
         every { repo.idVigente(any(), any()) } answers { secondArg() }
         every { roles.canUpdateTables } answers { puedeMesas }
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            alEncolar(secondArg()); "i1"
+        }
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } answers { hubDice(firstArg<Apertura>().tableId) }
-        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
+        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue; every { it.userId } answers { persona } }
         val monitor = mockk<ConnectivityMonitor>(relaxed = true).also {
             every { it.isConnected } returns conRed
             every { it.isServerReachable } returns conRed
@@ -218,12 +225,14 @@ class FichasDeBarraTest {
             mockk(relaxed = true), connectivityMonitor = monitor).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
 
-    private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2): Int {
+    private var ultimoEstado: TableActionState? = null
+    private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2, tipo: String = "DINE_IN"): Int {
         val subject = vm()
         var listas = 0
         try {
-            subject.abrirCuenta(nombre, comensales) { listas++ }
+            subject.abrirCuenta(nombre, comensales, tipo) { listas++ }
             advanceUntilIdle()
+            ultimoEstado = subject.actionState.value
         } finally { subject.viewModelScope.cancel() }
         return listas
     }
@@ -300,6 +309,54 @@ class FichasDeBarraTest {
         conRed.value = false
         assertEquals(1, abrirCuenta())
         assertEquals("Juan", payloads.single()["customerName"]!!.jsonPrimitive.content)
+    }
+
+    // MARK: - hz:0dc01bdd:D3 · «Ana llamó, pasa por su pedido»
+
+    /** Codex r1 #1: el tipo no puede ir por otro camino que la apertura: el SERVIDOR todavía no conoce la cuenta. */
+    @Test fun `D3 la cuenta de Ana para Recoger deja su tipo en la cola justo detras de su apertura, con red y sin red`() = runTest {
+        listOf(true, false).forEach { red ->
+            conRed.value = red
+            mesas.value = listOf(ficha(1)); tipos.clear(); payloads.clear(); sesion.clear()
+            assertEquals(1, abrirCuenta("Ana", 0, "PICKUP"))
+            assertEquals("con red = $red", listOf("OPEN_TABLE", "UPDATE_DETAILS"), tipos)
+            val (apertura, detalle) = payloads
+            assertEquals(apertura["localOrderId"], detalle["localOrderId"])
+            assertEquals(sesion.current()!!.localOrderId, detalle["localOrderId"]!!.jsonPrimitive.content)
+            assertEquals("PICKUP", detalle["orderType"]!!.jsonPrimitive.content)
+            assertEquals("sólo el tipo: lo demás de la cuenta no cambia", setOf("localOrderId", "orderType"), detalle.keys)
+        }
+        coVerify(exactly = 0) { repo.updateOrderDetails(any(), any(), any(), any()) }
+    }
+
+    @Test fun `D3 en el local no manda nada de mas`() = runTest {
+        mesas.value = listOf(ficha(1))
+        assertEquals(1, abrirCuenta("Ana", 2, "DINE_IN"))
+        assertEquals(listOf("OPEN_TABLE"), tipos)
+    }
+
+    /** Desde la pantalla ya nadie lo pondría: el MESERO está en otra cuenta. */
+    @Test fun `D3 si se entra a otra cuenta mientras se guarda la apertura, el tipo de Ana igual queda en la cola`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "OPEN_TABLE") sesion.start(TableSession.Active("m1", "1", "Salón", "o-9", "ORD-9", 1, 0, TableSession.Mode.ORDERING)) }
+        assertEquals("no se navega", 0, abrirCuenta("Ana", 0, "PICKUP"))
+        assertEquals(listOf("OPEN_TABLE", "UPDATE_DETAILS"), tipos)
+    }
+
+    /** La apertura ya quedó guardada: decir «No se pudo guardar la mesa» haría que el MESERO la abriera otra vez. */
+    @Test fun `D3 si el tipo no se puede guardar la cuenta de Ana abre igual`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "UPDATE_DETAILS") throw java.io.IOException("disco lleno") }
+        assertEquals(1, abrirCuenta("Ana", 0, "PICKUP"))
+        assertEquals("Ana", sesion.current()!!.etiqueta)
+        assertEquals(TableActionState.Idle, ultimoEstado)
+    }
+
+    @Test fun `D3 si entra otra persona justo entonces, el tipo no sube a su nombre`() = runTest {
+        mesas.value = listOf(ficha(1))
+        alEncolar = { if (it == "OPEN_TABLE") persona = "mesero-B" }
+        abrirCuenta("Ana", 0, "PICKUP")
+        assertEquals(listOf("OPEN_TABLE"), tipos)
     }
 
     @Test fun `un nombre vacío no abre nada`() = runTest {
@@ -799,6 +856,7 @@ class FichasDeBarraTest {
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         try {
+            subject.selectTable("m3") // su hoja, abierta
             subject.anularCuenta(foto, "Error")
             advanceUntilIdle()
             assertEquals(TableActionState.Error(TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), subject.actionState.value)
@@ -1072,6 +1130,8 @@ class FichasDeBarraTest {
 
     // MARK: - Ola 9 (Codex r13)
 
+    private fun avisa(texto: String, tipo: AvisosDeMesa.Tipo = AvisosDeMesa.Tipo.NEUTRAL) = sesion.avisos.dejar(AvisosDeMesa.Aviso(texto, tipo))
+
     /** D20 (hz:0c7658c1:D20): la mesa que salió del plano porque el SERVIDOR rechazó su apertura sin red se avisa en rojo, una vez. */
     @Test fun `D20 el plano avisa en rojo una vez la apertura rechazada`() = runTest {
         val aviso = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))
@@ -1088,32 +1148,65 @@ class FichasDeBarraTest {
     /** hz:14c40593:D4 (A10): la CAJERA ya está en el plano cuando sube su efectivo; antes el aviso esperaba a que saliera y volviera a entrar. */
     @Test fun `el aviso que llega con el plano a la vista se dice ahi mismo`() = runTest {
         val texto = "El cobro quedó en la cuenta #1001. Ábrela desde el plano."
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf(null, texto, null)
         val subject = vm()
         try {
             subject.startPolling()
+            runCurrent()
+            assertNull(subject.actionMessage.value)
+            avisa(texto)
             runCurrent()
             assertEquals(texto, subject.actionMessage.value)
             assertTrue(subject.actionEsAviso.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** hz:dcc82294:D6 (visto en la tablet): el «no» del SERVIDOR salía con el icono de «sin conexión». */
+    @Test fun `lo que el SERVIDOR no acepto con la mesa cerrada sale en rojo, con lo demas debajo`() = runTest {
+        val no = "Mesa 5: No se pudo mover la cuenta: La cuenta ya está cerrada"
+        avisa("Mesa 7: Se aplicará al sincronizar"); avisa(no, AvisosDeMesa.Tipo.RECHAZO)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            runCurrent()
+            assertEquals("$no\nMesa 7: Se aplicará al sincronizar", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertFalse(subject.actionEsAviso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** hz:dcc82294:D6 (auditoría r1 #6 y r5 #8): el de la apertura rechazada pisaba a los otros dos. Va solo, con su «qué hacer»; los otros, después. */
+    @Test fun `la apertura rechazada se lee sola y lo demás, junto, en cuanto se quita`() = runTest {
+        val apertura = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))!!
+        every { repo.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(apertura, null)
+        avisa("Mesa 9: Se aplicará al sincronizar"); avisa("Mesa 7: No se pudo mover la cuenta", AvisosDeMesa.Tipo.RECHAZO)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            assertEquals(apertura.first, subject.actionMessage.value)
+            assertEquals(apertura.second, subject.actionHint.value)
+            subject.consumeActionMessage()
+            assertEquals("Mesa 7: No se pudo mover la cuenta\nMesa 9: Se aplicará al sincronizar", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertNull(subject.actionHint.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)
+        // El repositorio lo deja en la sesión, y ahí se queda hasta que se quita del plano.
+        val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), sesion,
+            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
+        every { coloresDeMesa.venueId } returns venue // hz:dcc82294:D6: el aviso es de su sucursal
+        r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
         val subject = vm()
         try {
             subject.startPolling()
             assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.actionMessage.value)
             assertTrue(subject.actionEsAviso.value)
             assertFalse(subject.actionIsError.value)
+            subject.consumeActionMessage()
+            assertNull("una sola vez", subject.actionMessage.value)
+            assertTrue(sesion.avisos.lista.value.isEmpty())
         } finally { subject.viewModelScope.cancel() }
-        // El repositorio entrega el aviso una sola vez.
-        val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(),
-            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
-        assertNull(r.tomarAvisoDelPlano())
-        r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
-        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, r.tomarAvisoDelPlano())
-        assertNull(r.tomarAvisoDelPlano())
     }
 
     @Test fun `r13-4 cocina usa el nombre del SERVIDOR sólo para una ficha y la regla del POS para una mesa`() {

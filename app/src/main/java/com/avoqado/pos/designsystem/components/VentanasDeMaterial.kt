@@ -8,12 +8,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola
 
 /*
  * Los avisos, calendarios y menús de Material con el filtro de la pistola (hz:f28a005c:D9). Cada uno es otra ventana: sus teclas no pasan por
  * `MainActivity`, y un disparo aceptaba un pedido en línea o elegía el motivo de un reembolso. `TodaVentanaFiltraLaPistolaTest` no deja usar
- * los de Material directo.
+ * los de Material directo. Y usarlos cuenta como usar la caja (hz:f240839f:D11), sin barrera: con ella, un aviso abierto y solo ya no dejaría
+ * que se bloqueara.
  */
 
 @Composable
@@ -25,7 +27,7 @@ fun AvoqadoAlertDialog(
     text: @Composable (() -> Unit)? = null,
 ) = AlertDialog(
     onDismissRequest = onDismissRequest,
-    modifier = Modifier.anilloDeFoco(),
+    modifier = Modifier.cuentaComoUso().anilloDeFoco(),
     // Dentro del botón, que siempre existe: el filtro se engancha a la ventana en la que se pinta.
     confirmButton = { SinDisparosDeLaPistola(); confirmButton() },
     dismissButton = dismissButton,
@@ -42,7 +44,7 @@ fun AvoqadoDatePickerDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) = DatePickerDialog(
     onDismissRequest = onDismissRequest,
-    modifier = Modifier.anilloDeFoco(),
+    modifier = Modifier.cuentaComoUso().anilloDeFoco(),
     confirmButton = { SinDisparosDeLaPistola(); confirmButton() },
     dismissButton = dismissButton,
     content = content,
@@ -55,7 +57,7 @@ fun AvoqadoDropdownMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
-) = DropdownMenu(expanded, onDismissRequest, modifier.anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
+) = DropdownMenu(expanded, onDismissRequest, modifier.cuentaComoUso().anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,4 +65,4 @@ fun ExposedDropdownMenuBoxScope.AvoqadoExposedDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
-) = ExposedDropdownMenu(expanded, onDismissRequest, Modifier.anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
+) = ExposedDropdownMenu(expanded, onDismissRequest, Modifier.cuentaComoUso().anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)

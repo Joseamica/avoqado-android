@@ -46,6 +46,10 @@ data class ClassSession(
     val completedSeats: Int? = null,
     /** Se vende con paquetes: la tablet ofrece «Usar su paquete» (hz:99e19f75:D3). Un SERVIDOR anterior no lo manda. */
     val acceptsPackages: Boolean = false,
+    /** hz:0e9fdf20:D4: lo que se devolvería al cancelarla. Sólo lo trae el detalle; un SERVIDOR anterior no lo manda. */
+    val cancelRefunds: DevolucionesDeLaClase? = null,
+    /** hz:0e9fdf20:D4: lo que de verdad se devolvió. Sólo lo trae la respuesta de cancelarla; un SERVIDOR anterior no lo manda. */
+    val depositRefunds: DevolucionesDeLaClase? = null,
 ) {
     /** Las faltas que no vinieron en `noShows`: la lista dice «y N más». */
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
@@ -56,6 +60,10 @@ data class ClassSession(
     val isFull: Boolean get() = asistentes >= capacity
     val esGratis: Boolean get() = product?.price?.jsonPrimitive?.doubleOrNull == 0.0
 }
+
+/** Cuántas reservas pagadas en línea (no personas), cuánto en total, y cuántas de ésas son de quien no se presentó. */
+@Serializable
+data class DevolucionesDeLaClase(val count: Int = 0, val total: String? = null, val noShowCount: Int = 0)
 
 @Serializable
 data class ClassSessionProduct(

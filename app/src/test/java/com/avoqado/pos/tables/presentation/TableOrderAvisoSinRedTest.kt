@@ -237,7 +237,7 @@ class TableOrderAvisoSinRedTest {
     @Test
     fun `D28 cortesia de UN articulo con PIN que pierde la respuesta - gris, no la cruz roja, y relee la cuenta`() = runTest {
         enLinea.value = true
-        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        coEvery { repository.compItem(any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
         val s = vm()
         relecturaSinRed()
         advanceUntilIdle()
@@ -253,7 +253,7 @@ class TableOrderAvisoSinRedTest {
     @Test
     fun `D28 cortesia de UN articulo que falla sin la marca - rojo con su texto, como hoy`() = runTest {
         enLinea.value = true
-        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(IllegalStateException("El artículo ya es cortesía")) }
+        coEvery { repository.compItem(any(), any(), any(), any(), any()) } answers { Result.failure(IllegalStateException("El artículo ya es cortesía")) }
         val s = vm()
         relecturaSinRed()
         advanceUntilIdle()
@@ -266,7 +266,7 @@ class TableOrderAvisoSinRedTest {
     }
 
     @Test
-    fun `D28 fusionar con PIN que pierde la respuesta - otro aviso mientras se recarga no se tapa, luego gris y nunca onDone false`() = runTest {
+    fun `D28 fusionar con PIN que pierde la respuesta - gris antes de recargar, otro aviso sale como siempre y nunca onDone false`() = runTest {
         enLinea.value = true
         val retenido = CompletableDeferred<Unit>()
         coEvery { repository.refresh(any()) } coAnswers { retenido.await(); Result.success(emptyList()) }
@@ -279,15 +279,19 @@ class TableOrderAvisoSinRedTest {
         s.mergeFrom("o2") { ok, _ -> respuestas += ok }
         runCurrent()
 
+        // hz:dcc82294:D6: se dice sin esperar a que el plano se recargue.
+        assertEquals(NO_SE_PUDO_CONFIRMAR, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        assertFalse(s.actionIsError.value)
+
         s.selectMenu(null) // otro aviso mientras se recarga: sale como siempre
         assertEquals("Catálogo completo", s.actionMessage.value)
+        assertFalse(sinRed(s))
         assertFalse(s.actionIsError.value)
 
         retenido.complete(Unit)
         advanceUntilIdle()
-        assertEquals(NO_SE_PUDO_CONFIRMAR, s.actionMessage.value)
-        assertTrue(sinRed(s))
-        assertFalse(s.actionIsError.value)
+        assertEquals("Catálogo completo", s.actionMessage.value)
         assertEquals("nunca «no se pudo fusionar»", emptyList<Boolean>(), respuestas)
     }
 

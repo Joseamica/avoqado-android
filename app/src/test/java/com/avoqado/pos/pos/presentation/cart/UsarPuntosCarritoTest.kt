@@ -391,6 +391,41 @@ class UsarPuntosCarritoTest {
         coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
 
+    /** hz:f240839f:D12: con sólo «Otro importe» el alta no crea la cuenta; se dice antes de tocar «Continuar», no en rojo después. */
+    @Test fun `con solo Otro importe pide agregar productos, y con uno ya se puede`() = runTest {
+        val vm = vm()
+        vm.addCustomAmount("Otro importe", 5_000)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertEquals(USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
+        vm.addProduct(cafe)
+        assertNull("producto y «Otro importe» sí llevan cuenta", vm.motivoSinUsarPuntos())
+        vm.clearCart()
+        assertEquals("vacía, como siempre", USAR_PUNTOS_SIN_PRODUCTOS, vm.motivoSinUsarPuntos())
+    }
+
+    @Test fun `una venta de pura promocion si puede usar puntos`() = runTest {
+        val vm = vm()
+        val opcion = com.avoqado.pos.pos.data.model.PromotionOption(id = "o1", productId = "p-cafe", productName = "Café", productPriceCents = 10_000)
+        assertTrue(vm.aplicarPromocion(com.avoqado.pos.pos.data.model.Promotion(id = "promo", name = "2x1", priceCents = 10_000,
+            groups = listOf(com.avoqado.pos.pos.data.model.PromotionGroup("g1", "Café", listOf(opcion))))))
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertNull(vm.motivoSinUsarPuntos())
+    }
+
+    /** No son productos para el alta, pero su razón es otra: «Agrega productos» mandaría a la cajera por el camino equivocado. */
+    @Test fun `un paquete solo sigue diciendo que se cobra en el momento`() = runTest {
+        val vm = vm()
+        vm.addCreditPack(com.avoqado.pos.articles.data.model.CreditPack(id = "pack-1", name = "8 clases", price = 800.0))
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertEquals(PAQUETES_NO_PAGAR_DESPUES, vm.motivoSinUsarPuntos())
+    }
+
     /** Tarjeta de sellos fase 2 (hz:ca384958:D3, r5 #5): con un combo completo, «Usar puntos» sigue sin él (se usa al cobrar). */
     @Test fun `Usar puntos con un combo completo crea la cuenta sin el combo`() = runTest {
         val pan = Product(id = "p-pan", name = "Pan", priceValue = 20.0)

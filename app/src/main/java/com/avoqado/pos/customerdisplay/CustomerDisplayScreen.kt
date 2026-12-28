@@ -150,7 +150,8 @@ fun CustomerDisplayScreen(
                         }
                         key(ticket) {
                             DoneConPregunta(c, calificacionDe(ticket, state.calificacion), enviado, alPedir,
-                                onEstrellas = { toque { calificar(it) } }, onMotivo = { toque { motivo(it) } })
+                                onEstrellas = { toque { calificar(it) } }, onMotivo = { toque { motivo(it) } },
+                                onRespuesta = { cual, n -> toque { responder(cual, n) } })
                         }
                     },
                 ) { state.keepAlive() }
@@ -1296,8 +1297,10 @@ private fun DoneConPregunta(
     alPedir: ((DoneMode) -> Unit)?,
     onEstrellas: (Int) -> Unit,
     onMotivo: (String) -> Unit,
+    onRespuesta: (Int, Int) -> Unit,
 ) {
     val google = calificacion?.aGoogle
+    val faltanExtras = calificacion != null && calificacion.extras.isNotEmpty() && !calificacion.enviada
     val ticket = c.receiptUrl?.takeIf { c.offerReceipt }
     Row(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
@@ -1331,7 +1334,7 @@ private fun DoneConPregunta(
                 LineaDeRedondeo(c.lineaDeRedondeo)
                 if (calificacion != null) {
                     val texto = when {
-                        calificacion.estrellas == 0 -> calificacion.pregunta ?: "¿Cómo te atendimos?"
+                        calificacion.estrellas == 0 || faltanExtras -> calificacion.pregunta ?: "¿Cómo te atendimos?"
                         calificacion.pideMotivo -> "¿Qué podemos mejorar?"
                         google != null -> "¡Gracias! ¿Nos ayudas en Google?"
                         else -> "¡Gracias por tu opinión!"
@@ -1351,6 +1354,29 @@ private fun DoneConPregunta(
                     colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                 )
                 Column(Modifier.weight(1f)) {
+                    if (faltanExtras) {
+                        calificacion.extras.forEachIndexed { cual, texto ->
+                            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val letra = if (texto.length > 24) 17.sp else 22.sp
+                                Text(text = texto, modifier = Modifier.weight(1f), fontSize = letra, lineHeight = letra * 1.2f, fontWeight = FontWeight.Bold)
+                                EstrellasDeCalificacion(
+                                    seleccion = calificacion.respuestas[cual] ?: 0,
+                                    onToque = { onRespuesta(cual, it) },
+                                    tamano = 48.dp,
+                                    separacion = 0.dp,
+                                    colorLleno = acento() ?: Warning,
+                                    colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                    modifier = Modifier.width(240.dp),
+                                    de = texto,
+                                )
+                            }
+                        }
+                    }
                     if (calificacion.pideMotivo) {
                         calificacion.motivos.chunked(2).forEach { par ->
                             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
@@ -1375,7 +1401,8 @@ private fun DoneConPregunta(
                         QrCode(content = google ?: ticket.orEmpty(), size = 190.dp)
                     }
                     Text(
-                        text = if (google != null) "Escanea con tu celular" else "Tu ticket",
+                        // Con más preguntas pendientes, el título todavía es la pregunta: aquí se dice a dónde lleva el QR.
+                        text = if (google == null) "Tu ticket" else if (faltanExtras) "¿Nos ayudas en Google?" else "Escanea con tu celular",
                         fontSize = 22.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

@@ -61,6 +61,7 @@ import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
 import com.avoqado.pos.reservations.presentation.create.sections.DateTimeSection
 import com.avoqado.pos.reservations.presentation.create.sections.DetailsSection
 import com.avoqado.pos.reservations.presentation.create.sections.ServiceSection
+import com.avoqado.pos.reservations.presentation.detail.LA_CLASE_SE_CAMBIA_EN_EL_PANEL
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
@@ -100,6 +101,12 @@ fun CreateReservationScreen(
     val tables by viewModel.tables.collectAsStateWithLifecycle()
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
     val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
+    val horaOcupada by viewModel.avisoDeHora.collectAsStateWithLifecycle()
+    val sinComprobar by viewModel.horasSinComprobar.collectAsStateWithLifecycle()
+    val falloLaLista by viewModel.slotLoadError.collectAsStateWithLifecycle()
+    // «Revisando…» sale sólo dentro de las hojas: aquí movería los renglones en cada cambio.
+    val avisoDeHora = horaOcupada ?: sinComprobar.takeIf { falloLaLista != null }
+    val editandoClase by viewModel.editandoClase.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
@@ -221,7 +228,7 @@ fun CreateReservationScreen(
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",
                     secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
-                    enabled = !isSubmitting,
+                    enabled = !editandoClase && !isSubmitting,
                     onClick = { activeSheet = CreateSheet.SERVICE },
                 )
 
@@ -231,7 +238,11 @@ fun CreateReservationScreen(
                     primaryText = dateTimeSummary(draft),
                     placeholder = dateTimeSummary(draft),
                     enabled = !isEditing && !isSubmitting,
-                    hint = "Para cambiar fecha u hora usa «Reagendar»".takeIf { isEditing },
+                    hint = when {
+                        editandoClase -> LA_CLASE_SE_CAMBIA_EN_EL_PANEL
+                        isEditing -> "Para cambiar fecha u hora usa «Reagendar»"
+                        else -> avisoDeHora
+                    },
                     onClick = { activeSheet = CreateSheet.DATE_TIME },
                 )
 
@@ -247,6 +258,7 @@ fun CreateReservationScreen(
                     hint = listOfNotNull(
                         avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
                         loQueFaltaSaber(mesasOcupadas).takeIf { draft.tableId != null && mesasOcupadas == MesasOcupadas.NoSeSabe },
+                        avisoDeHora.takeIf { isEditing },
                     ).joinToString(" ").ifEmpty { null },
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )

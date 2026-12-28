@@ -71,6 +71,7 @@ class AtrasCierraPanelesDeCobrarTest {
         CartItemDetailPanel(
             item = CartItem(type = CartItemType.CustomAmount, name = "Agua", unitPrice = 2000),
             isTablet = tableta,
+            tipoDeLaVenta = null,
             onUpdateQuantity = {},
             onUpdateNote = {},
             onToggleCortesia = { _, _ -> },
@@ -135,6 +136,7 @@ class AtrasCierraPanelesDeCobrarTest {
                 staffName = "Caja",
                 onStaffTap = {},
                 sucursal = null,
+                conTipoSinProductos = false,
                 onSplitPayment = {},
                 onRemoveStampReward = {},
                 premioEditable = true,
@@ -154,7 +156,7 @@ class AtrasCierraPanelesDeCobrarTest {
     /** «Clientes» vive suelto dentro de `CheckoutScreen`, que no se puede montar aquí: se vigila que atienda su «atrás». */
     @Test fun `Clientes de Cobrar atiende su atras y el alta regresa a la lista`() {
         val panel = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
-            .substringAfter("if (showCustomersSheet) {\n        BarreraDeAtajos()")
+            .substringAfter("if (showCustomersSheet) {\n        val cerrarClientes")
             .substringBefore("CreateCustomerView(")
         assertTrue("BackHandler" in panel)
         assertTrue("if (showCreateCustomer) showCreateCustomer = false else cerrarClientes()" in panel)

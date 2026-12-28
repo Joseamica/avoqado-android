@@ -42,12 +42,15 @@ fun ReservationBlock(
     val scale by animateFloatAsState(if (isDragging) 1.04f else 1f, label = "drag-scale")
 
     // `pointerInput` sólo se rearma si cambia el id: sin esto, el segundo arrastre usaba la hora que la cita tenía en el primero.
-    val alSoltar by rememberUpdatedState(onDragRescheduleRequested)
+    val laDeAhora by rememberUpdatedState(onDragRescheduleRequested)
+    // hz:4088e050:D6: vale la cita como estaba al agarrarla. Si se relee a medio arrastre, el SERVIDOR dice que ya la habían movido.
+    var alSoltar by remember(reservation.id) { mutableStateOf(onDragRescheduleRequested) }
 
     val dragModifier = if (onDragRescheduleRequested != null) {
         Modifier.pointerInput(reservation.id) {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
+                    alSoltar = laDeAhora
                     isDragging = true
                     dragOffset = Offset.Zero
                 },

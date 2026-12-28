@@ -27,14 +27,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -70,6 +76,7 @@ import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +84,8 @@ fun ReservationDetailScreen(
     onClose: () -> Unit,
     onEdit: () -> Unit = {},
     onReschedule: () -> Unit,
-    onCancel: () -> Unit,
+    /** Con la hora que enseña la ficha: la hoja la lee por su cuenta, y si ya es otra no se cancela con la que nadie vio. */
+    onCancel: (startsAt: String) -> Unit,
     formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
     /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
@@ -120,9 +128,16 @@ fun ReservationDetailScreen(
     }
     /** La cuenta que se está cobrando: es la del toque, aunque la ficha se actualice con el cobro abierto. */
     var cobrando by rememberSaveable { mutableStateOf<Pair<String, Int>?>(null) }
+    /** Se tocó «Cobrar» y falta saber si todavía se puede. Al salir de la ficha, ese toque se olvida. */
+    var consultando by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
     LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
+    /** hz:0e9fdf20:D4: «No se presentó» con dinero de por medio pregunta antes qué se hace con él. */
+    var marcandoQueNoVino by remember { mutableStateOf(false) }
+    val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
+    LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
 
     Scaffold(
         topBar = {
@@ -133,16 +148,18 @@ fun ReservationDetailScreen(
         },
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            state.reservation?.let {
+            state.reservation?.let { r ->
                 ActionBar(
                     state = state,
                     onConfirm = { viewModel.runAction(ReservationAction.CONFIRM) },
                     onCheckIn = { viewModel.runAction(ReservationAction.CHECK_IN) },
                     onComplete = { viewModel.runAction(ReservationAction.COMPLETE) },
-                    onNoShow = { viewModel.runAction(ReservationAction.NO_SHOW) },
+                    onNoShow = {
+                        if (r.depositDecision?.noShowOptions.isNullOrEmpty()) viewModel.runAction(ReservationAction.NO_SHOW) else marcandoQueNoVino = true
+                    },
                     onReschedule = onReschedule,
                     onEdit = onEdit,
-                    onCancel = onCancel,
+                    onCancel = { onCancel(r.startsAt) },
                 )
             }
         },
@@ -156,8 +173,12 @@ fun ReservationDetailScreen(
                 state.reservation == null -> Text("No se pudo cargar la reserva", Modifier.align(Alignment.Center))
                 else -> {
                     val r = state.reservation!!
+                    // hz:0e9fdf20:D4: «Cobrar» sale donde estaba la pregunta que se acaba de contestar. Si ya estaba al abrir la ficha, no espera.
+                    val toques = remember { mutableIntStateOf(0) }
+                    val cobrarQuieto = yaSeAsentaron(listOf(state.cuentaSinCobrar?.id), state.pendingAction != null, toques.intValue, alSalir = false)
                     Column(
                         Modifier
+                            .cuenta(toques)
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .widthIn(max = 880.dp)
@@ -181,10 +202,18 @@ fun ReservationDetailScreen(
                                 when {
                                     cuenta.isTableOrder -> Text("Está en una mesa: cóbrala ${dondeSeCobra(true, viewModel.conMesas)}.", style = MaterialTheme.typography.bodySmall)
                                     else -> OutlinedButton(
-                                        onClick = { cobrando = cuenta.id to cuenta.amountDueCents },
-                                        enabled = isOnline && state.pendingAction == null && cobrando == null,
+                                        onClick = {
+                                            consultando = true
+                                            scope.launch {
+                                                if (viewModel.sePuedeCobrar(cuenta)) cobrando = cuenta.id to cuenta.amountDueCents
+                                                consultando = false
+                                            }
+                                        },
+                                        enabled = isOnline && cobrarQuieto && !consultando && cobrando == null,
                                         shape = RoundedCornerShape(50),
-                                    ) { Text(if (cobrando == null) TextosDeTarjetas.cobrar(cuenta.amountDueCents) else TextosDeTarjetas.CONSULTANDO) }
+                                    ) {
+                                        Text(if (consultando || cobrando != null) TextosDeTarjetas.CONSULTANDO else TextosDeTarjetas.cobrar(cuenta.amountDueCents))
+                                    }
                                 }
                                 if (!isOnline && !cuenta.isTableOrder) {
                                     Text(TextosDeTarjetas.COBRAR_CUENTA_SIN_RED, style = MaterialTheme.typography.bodySmall)
@@ -192,8 +221,11 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt), cosa = viewModel.cosa,
-                            onContestar = viewModel::contestarAnticipo,
+                            state, isOnline, ocupada = undoUi.busyId != null, formatter, cosa = viewModel.cosa,
+                            conMesas = viewModel.conMesas,
+                            onDecidir = viewModel::decidirDeposito,
+                            onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
+                            onContestar = { viewModel.contestarAnticipo(it) },
                         )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -232,6 +264,13 @@ fun ReservationDetailScreen(
                             InfoRow("Servicio", r.displayServiceName)
                             InfoRow("Mesa", r.table?.let { etiquetaDeMesa(it.number) })
                             InfoRow("Personal", r.assignedStaff?.displayName)
+                            if (state.seCambiaEnElPanel) {
+                                Text(
+                                    LA_CLASE_SE_CAMBIA_EN_EL_PANEL,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         InfoSection("Cliente") {
                             InfoRow("Teléfono", r.displayPhone)
@@ -245,10 +284,15 @@ fun ReservationDetailScreen(
                             }
                         }
                         if (r.depositAmount != null) {
-                            val loPidioElPersonal = r.depositRequestedAt != null
-                            InfoSection(if (loPidioElPersonal) "Anticipo" else "Depósito") {
-                                InfoRow("Monto", montoDelAnticipo(r.depositAmount).takeIf { loPidioElPersonal } ?: r.depositAmount)
-                                InfoRow("Estado", if (loPidioElPersonal) estadoDelAnticipo(r) else r.depositStatus?.displayLabel)
+                            InfoSection(r.palabraConMayuscula) {
+                                InfoRow("Monto", montoDelAnticipo(r.depositAmount) ?: r.depositAmount)
+                                InfoRow("Estado", estadoDelAnticipo(r))
+                                if (r.depositRefundable) {
+                                    Text(
+                                        "Para devolverlo: en el panel, desde su ${viewModel.cosa}, con «Devolver ${r.palabra}».",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
                     }
@@ -262,13 +306,18 @@ fun ReservationDetailScreen(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if (vista.depositStatus == DepositStatus.PAID && vista.refundStatus == null) " El anticipo pagado en línea se conserva en la reserva." else "",
+                if ((state.reservation ?: vista).run { depositStatus == DepositStatus.PAID && refundStatus == null }) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
             actionButton = {
                 // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
                 PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, fullWidth = true)
             },
         ) {}
+    }
+    state.reservation?.takeIf { marcandoQueNoVino }?.let { r ->
+        NoSePresentoDialog(r, "No se presentó", formatter, state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit ->
+            viewModel.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento(deposit?.name, contestaElAnticipo = false, r.startsAt))
+        }
     }
     cobrando?.let { (id, saldo) ->
         cobroDeLaCuenta(id, saldo) { pagada ->
@@ -289,7 +338,7 @@ fun ReservationDetailScreen(
     UndoNoShowOverlays(viewModel.undo)
 }
 
-private fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
+internal fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
     ReservationAction.CHECK_IN -> "Llegada registrada"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
@@ -299,8 +348,9 @@ private fun successCopy(action: ReservationAction, r: Reservation?): String = wh
     ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
     ReservationAction.CREATE -> "¡Reserva creada!"
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
-    ReservationAction.DEPOSIT_SETTLED -> "Ya se descontó en la caja"
-    ReservationAction.DEPOSIT_REFUND -> if (r?.refundStatus == "SUCCEEDED") "Devuelto" else "Devolución en proceso"
+    // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
+    ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
+        r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"
@@ -309,8 +359,9 @@ internal const val DESHACER_LLEGADA = "Deshacer llegada"
 internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
 
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
-private fun estadoDelAnticipo(r: Reservation): String? = when {
+private fun estadoDelAnticipo(r: Reservation): String? = r.loQueDiceSuBanco ?: when {
     r.refundStatus == "PENDING" -> "Devolución en proceso"
+    r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre
     r.refundStatus == "SUCCEEDED" -> "Devuelto"
     r.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
     r.refundStatus == null && r.depositSettledAt != null -> "Ya se descontó en la caja"
@@ -323,14 +374,35 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
 /**
  * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
  * gris, para que un segundo toque no caiga en otro.
+ *
+ * hz:0e9fdf20:D4 · cada toque que cae ahí en gris ([toques], los que [cuenta]) vuelve a empezar la espera, y con [alSalir] también esperan
+ * recién salidos: quien pica con la red lenta no aprieta lo que aparece debajo del dedo. En la CPAD, picando «Cobrar», la pregunta del
+ * anticipo salió en ese lugar: un toque la contestó solo y el siguiente abrió el cobro completo.
  */
 @Composable
-internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean): Boolean {
-    var asentados by remember { mutableStateOf<List<T>?>(visibles) }
-    LaunchedEffect(visibles, guardando) {
-        asentados = if (guardando) null else { delay(1_000); visibles }
+internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean, toques: Int, alSalir: Boolean = true): Boolean {
+    var asentados by remember { mutableStateOf(visibles.takeUnless { alSalir }) }
+    LaunchedEffect(visibles, guardando, toques) {
+        if (guardando) asentados = null
+        else if (asentados != visibles) {
+            delay(1_000)
+            asentados = visibles
+        }
     }
     return !guardando && visibles == asentados
+}
+
+/** Los toques que caen aquí, aunque el botón esté en gris: para [yaSeAsentaron]. */
+internal fun Modifier.cuenta(toques: MutableIntState) = pointerInput(toques) {
+    awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) toques.intValue++ }
+}
+
+/** El botón de una ventana que mueve dinero: ver [yaSeAsentaron]. Si cambia lo que [dice] que va a pasar, espera otra vez. */
+@Composable
+internal fun BotonYaQuieto(texto: String, onClick: () -> Unit, dice: Any?, enabled: Boolean = true) {
+    val toques = remember { mutableIntStateOf(0) }
+    val quieto = yaSeAsentaron(listOf(dice), guardando = false, toques.intValue)
+    PrimaryButton(text = texto, onClick = onClick, modifier = Modifier.cuenta(toques), enabled = quieto && enabled, fullWidth = true)
 }
 
 /**
@@ -359,11 +431,13 @@ private fun ActionBar(
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
     ).filter { (accion) -> state.isAllowed(accion) || accion == enCamino } // el tocado se queda, aunque otro aparato mueva la cita
-    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null) // D6 · A: también en gris mientras espera al SERVIDOR
+    val toques = remember { mutableIntStateOf(0) }
+    // D6 · A: también en gris mientras espera al SERVIDOR.
+    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null, toques.intValue, alSalir = false)
     if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
         FlowRow(
-            Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.md),
+            Modifier.cuenta(toques).fillMaxWidth().padding(AvoqadoTheme.spacing.md),
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
         ) {
             acciones.forEach { (accion, texto, alTocar) ->
@@ -383,6 +457,9 @@ private fun ActionBar(
         }
     }
 }
+
+/** hz:4088e050:D4 */
+internal const val LA_CLASE_SE_CAMBIA_EN_EL_PANEL = "Es de una clase: se cambia a otra desde el panel, con «Reagendar» en esta reserva."
 
 /** D6 · A: lo que dice el botón mientras espera al SERVIDOR (gris, sin poder tocarlo otra vez). */
 internal const val GUARDANDO = "Guardando…"

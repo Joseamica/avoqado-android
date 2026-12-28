@@ -152,9 +152,12 @@ class ReservationApi @Inject constructor(
         background: Boolean = false,
         /** D26: la marca de la carga del Calendario (reservas + clases comparten UN PIN de gerente). */
         rafaga: String? = null,
+        todosLosEstados: Boolean = false,
     ): Result<List<Reservation>> = call(background, cancelable = true) {
         val params = buildList {
             add("dateFrom=$dateFrom"); add("dateTo=$dateTo")
+            // hz:0e9fdf20:D4: sin esto no trae la cancelada, la terminada ni la que no vino. Desde media semana pesa el doble: sólo si se van a ver.
+            if (todosLosEstados) add("allStatuses=1")
             groupBy?.let { add("groupBy=$it") }
         }.joinToString("&")
         Request.Builder().url("${base() ?: error("No venue")}/calendar?$params").get()
@@ -236,17 +239,29 @@ class ReservationApi @Inject constructor(
     }
 
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
-    suspend fun noShow(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
-        stateTransition(id, "no-show", llave, contestaElAnticipo)
+    /**
+     * [deposit]: qué se hace con lo que ya pagó (`REFUND` o `KEEP`). Sin permiso de cancelar, el SERVIDOR contesta 200 y no lo guarda.
+     * [expectedStartsAt]: la hora de la cita que se decidió; si la movieron, contesta 409 y no toca nada.
+     */
+    suspend fun noShow(
+        id: String, llave: String? = null, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ) = stateTransition(id, "no-show", llave, contestaElAnticipo, deposit, expectedStartsAt)
 
     /** «Le cobramos sólo lo que faltaba»: la caja ya lo tomó en cuenta. */
     suspend fun depositSettled(id: String, llave: String? = null): Result<Reservation> =
         transicion(id, "deposit-request/settled", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
 
-    /** «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. */
-    suspend fun depositRefund(id: String, llave: String? = null): Result<Reservation> =
-        transicion(id, "deposit-request/refund", llave, contestaElAnticipo = true)
+    /**
+     * «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. Con [contestaElAnticipo] en false es
+     * «Se le devuelven» de una cancelada, y ahí sí se le escribe al cliente.
+     */
+    suspend fun depositRefund(id: String, llave: String? = null, contestaElAnticipo: Boolean = true): Result<Reservation> =
+        transicion(id, "deposit-request/refund", llave, contestaElAnticipo)
             .mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** «El negocio se los queda». */
+    suspend fun depositKeep(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/keep", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
 
     @Serializable
     private data class ReservaAdentro(val reservation: Reservation)
@@ -256,10 +271,11 @@ class ReservationApi @Inject constructor(
         Request.Builder().url("${base() ?: error("No venue")}/$id/reschedule").post(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun cancel(id: String, body: CancelReservationRequest, llave: String? = null): Result<Unit> = escribir(llave) {
+    /** La reserva como quedó, o null si la respuesta no se pudo leer: la cancelación ya quedó, así que nunca es un error. */
+    suspend fun cancel(id: String, body: CancelReservationRequest, llave: String? = null): Result<Reservation?> = escribir(llave) {
         val payload = json.encodeToString(CancelReservationRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id").delete(payload)
-    }.map { Unit }
+    }.map { runCatching { json.decodeFromString(Reservation.serializer(), it) }.getOrNull() }
 
     suspend fun create(body: CreateReservationRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(CreateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
@@ -306,11 +322,19 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<Reservation> =
-        transicion(id, action, llave, contestaElAnticipo).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+    private suspend fun stateTransition(
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ): Result<Reservation> =
+        transicion(id, action, llave, contestaElAnticipo, deposit, expectedStartsAt).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    private suspend fun transicion(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<String> = escribir(llave) {
-        val cuerpo = if (contestaElAnticipo) """{"answersDepositQuestion":true}""" else ""
+    private suspend fun transicion(
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ): Result<String> = escribir(llave) {
+        val cuerpo = buildJsonObject {
+            if (contestaElAnticipo) put("answersDepositQuestion", JsonPrimitive(true))
+            deposit?.let { put("deposit", JsonPrimitive(it)) }
+            expectedStartsAt?.let { put("expectedStartsAt", JsonPrimitive(it)) }
+        }.takeIf { it.isNotEmpty() }?.toString().orEmpty() // sin nada que decir va vacío, como siempre
         Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
     }
 
@@ -363,7 +387,12 @@ class ReservationApiException(
     val required: String? = null,
     /** ¿El SERVIDOR ofrece el PIN de gerente para ese permiso? Lo mismo que lee `ForbiddenInterceptor`. */
     val overridable: Boolean = false,
+    /** hz:4088e050:D6: el horario que tiene hoy la reserva, en el 409 APPOINTMENT_TIME_CHANGED. */
+    val horarioDeHoy: HorarioDeHoy? = null,
 ) : Exception(message)
+
+/** [updatedAt]: de cuándo es, para no ponerlo sobre una lectura más nueva. */
+data class HorarioDeHoy(val startsAt: String, val endsAt: String, val updatedAt: String)
 
 /** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
 data class CitaQueYaExiste(val id: String, val confirmationCode: String, val startsAt: String, val nombre: String?)
@@ -388,6 +417,8 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull
             ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
+        horarioDeHoy = listOf("startsAt", "endsAt", "updatedAt").mapNotNull { (details?.get(it) as? JsonPrimitive)?.contentOrNull }
+            .takeIf { it.size == 3 }?.let { (inicio, fin, desde) -> HorarioDeHoy(inicio, fin, desde) },
         existing = (details?.get("existing") as? JsonObject)?.let { e ->
             val id = e["id"]?.jsonPrimitive?.contentOrNull
             val folio = e["confirmationCode"]?.jsonPrimitive?.contentOrNull

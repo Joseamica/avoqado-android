@@ -367,7 +367,7 @@ fun salesNoticeBannerApplied(summary:SalesNoticeSummary?, reservations:Int?):Int
 
 /**
  * hz:0555ee15:D35: lo que la franja cuenta y «Ventas › Pendientes» no enseña: rechazos que no son un cobro (cocina, descuentos, unir
- * cuentas…), citas, «Pagar después» y paquetes. Con algo de esto se abre «Operaciones por revisar», que lo enseña todo; «Ver ventas»
+ * cuentas…), citas, «Pagar después», paquetes y checadas. Con algo de esto se abre «Operaciones por revisar», que lo enseña todo; «Ver ventas»
  * dejaba a la persona en «Pendientes · 0». Un resumen o unas citas sin leer (null) no suman.
  */
 fun salesNoticeOutsideSales(summary:SalesNoticeSummary?, reservations:Int?, payLaterCount:Int):Int =

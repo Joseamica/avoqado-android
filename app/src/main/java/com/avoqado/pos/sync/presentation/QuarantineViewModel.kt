@@ -54,6 +54,8 @@ class QuarantineViewModel @Inject constructor(
     private val tenderTypeRepository: com.avoqado.pos.payment.data.TenderTypeRepository? = null,
     /** hz:c17d3715:D1: de qué mesa es cada operación rechazada. Default para las pruebas que construyen este ViewModel a mano. */
     private val mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
+    /** hz:45c542ef:D4: las checadas hechas sin internet que el SERVIDOR no aceptó. Default para las pruebas que construyen este ViewModel a mano. */
+    private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
 ) : ViewModel() {
 
     /** hz:c17d3715:D1: operación rechazada → «Mesa 5» o «Juan»; la que no se sabe no viene. */
@@ -67,6 +69,45 @@ class QuarantineViewModel @Inject constructor(
     /** D68 #5: para que «Cobros interrumpidos» diga «Cobro con Transferencia» y no «Cobro con otro tipo de pago». */
     val tiposDePago: StateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>> =
         tenderTypeRepository?.tenderTypes ?: MutableStateFlow(emptyList<com.avoqado.pos.payment.domain.TenderTypeOption>()).asStateFlow()
+
+    /** Checadas de esta sucursal que el SERVIDOR no aceptó: «Reintentar» o «Descartar». Nunca se van solas: son horas de alguien. */
+    val checadasPorRevisar: StateFlow<List<com.avoqado.pos.timeclock.data.ChecadaPendienteEntity>> =
+        (colaDeChecadas?.porRevisar ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    private val _reintentandoChecada = MutableStateFlow<String?>(null)
+    val reintentandoChecada: StateFlow<String?> = _reintentandoChecada.asStateFlow()
+
+    private fun estaEnLaLista(llave: String) = checadasPorRevisar.value.any { it.llave == llave }
+
+    fun reintentarChecada(llave: String) {
+        val cola = colaDeChecadas ?: return
+        if (!canResolve || !estaEnLaLista(llave) || _reintentandoChecada.value != null) return
+        _reintentandoChecada.value = llave
+        viewModelScope.launch {
+            try {
+                when (val r = cola.reintentar(llave)) {
+                    is com.avoqado.pos.timeclock.data.RespuestaDeChecada.Subio -> _successMessage.value =
+                        if (r.cerradoA != null) "Ese turno ya estaba cerrado: la salida quedó anotada en Asistencia" else "Checada registrada"
+                    is com.avoqado.pos.timeclock.data.RespuestaDeChecada.Rechazada ->
+                        _errorMessage.value = com.avoqado.pos.timeclock.data.motivoDeChecada(r.codigo, r.mensaje)
+                    else -> _errorMessage.value = "Todavía no se confirma: la checada sigue guardada en este aparato y sube sola."
+                }
+            } finally {
+                _reintentandoChecada.value = null
+            }
+        }
+    }
+
+    /** Ya confirmado en la pantalla. */
+    fun descartarChecada(llave: String) {
+        val cola = colaDeChecadas ?: return
+        if (!canResolve || !estaEnLaLista(llave)) return
+        viewModelScope.launch {
+            cola.quitar(llave)
+            _successMessage.value = "Checada descartada"
+        }
+    }
 
     /** D63: las notas de «Dejar para soporte» del aparato, por folio del cobro. */
     val notasParaSoporte: StateFlow<Map<String, com.avoqado.pos.payment.data.CobrosParaSoporte.Nota>> =

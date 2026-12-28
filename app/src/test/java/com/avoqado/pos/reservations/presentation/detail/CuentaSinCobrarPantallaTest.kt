@@ -19,9 +19,12 @@ import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
@@ -58,6 +61,7 @@ class CuentaSinCobrarPantallaTest {
         every { isOnline } returns enLinea
         every { undo } returns siLlego
         every { conMesas } returns false
+        coEvery { sePuedeCobrar(any()) } returns true
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
     }
 
@@ -102,6 +106,27 @@ class CuentaSinCobrarPantallaTest {
         rule.waitForIdle()
         rule.onNodeWithText("VENTANA o1 20050").assertDoesNotExist()
         verify(exactly = 1) { vm.salioDelCobro(true) }
+    }
+
+    @Test
+    fun `P1 mientras se relee dice Consultando, y solo si todavia se puede abre el cobro`() {
+        var lectura = CompletableDeferred<Boolean>()
+        coEvery { vm.sePuedeCobrar(cuenta) } coAnswers { lectura.await() }
+        pintar()
+        rule.onNodeWithText("Cobrar $200.50").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Consultando…").assertIsNotEnabled().performClick()
+        lectura.complete(false)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Consultando…").assertDoesNotExist()
+
+        lectura = CompletableDeferred()
+        rule.onNodeWithText("Cobrar $200.50").performClick()
+        lectura.complete(true)
+        rule.waitForIdle()
+        rule.onNodeWithText("VENTANA o1 20050").assertExists()
+        coVerify(exactly = 2) { vm.sePuedeCobrar(cuenta) }
     }
 
     @Test
