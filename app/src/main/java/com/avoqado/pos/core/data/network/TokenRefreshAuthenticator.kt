@@ -38,24 +38,18 @@ class TokenRefreshAuthenticator @Inject constructor(
 
     private val refreshLock = Any()
 
-    @Volatile
-    private var isRefreshing = false
+    /**
+     * Las sesiones que se están renovando o abriendo en este momento, por sello. Con varias en la caja (hz:45c542ef:D4) sólo se espera la
+     * PROPIA: si el SERVIDOR se tarda en abrir la de Beto, Carla cobra sin esperarlo. Bajo [refreshLock].
+     */
+    private val enCurso = mutableSetOf<Long?>()
 
     /**
-     * Lo que dejó el ÚLTIMO refresco que corrió. Quien esperaba (Task 14) lo
-     * REUSA en vez de disparar el suyo — el servidor rota el refresh token,
-     * así que un segundo refresco consumiría un grant ya usado y se leería
-     * como reutilización (revoca la sesión entera, cajero fuera a media
-     * venta). Marcado `@Volatile` para que la escritura del líder sea visible
-     * al seguidor apenas sale de `wait()`, sin depender de en qué instante
-     * exacto se toma `refreshLock`.
+     * Lo que dejó el ÚLTIMO refresco de cada sesión. Quien esperaba (Task 14) lo REUSA en vez de disparar el suyo — el servidor rota el
+     * refresh token, así que un segundo refresco consumiría un grant ya usado y se leería como reutilización (revoca la sesión entera,
+     * cajero fuera a media venta). Bajo [refreshLock].
      */
-    @Volatile
-    private var lastRefreshOutcome: RefreshOutcome? = null
-
-    /** El sello de la petición cuyo refresco dejó [lastRefreshOutcome] (D4). Un seguidor de otra sesión no lo reusa. */
-    @Volatile
-    private var selloDelUltimoRefresco: Long? = null
+    private val ultimos = mutableMapOf<Long?, RefreshOutcome>()
 
     /**
      * Cliente y base URL PROPIOS del refresco, deliberadamente separados del
@@ -254,11 +248,10 @@ class TokenRefreshAuthenticator @Inject constructor(
         if (rechazoPorRelevoEnCurso(response, sello)) return null
 
         synchronized(refreshLock) {
-            val espero = isRefreshing
-            if (espero) {
-                // Otro hilo ya está refrescando (Task 14): esperar su
+            if (sello in enCurso) {
+                // Otro hilo ya está refrescando esta misma sesión (Task 14): esperar su
                 // resultado y REUSARLO en vez de refrescar también.
-                while (isRefreshing) {
+                while (sello in enCurso) {
                     try {
                         (refreshLock as Object).wait(10_000)
                     } catch (e: InterruptedException) {
@@ -266,25 +259,14 @@ class TokenRefreshAuthenticator @Inject constructor(
                         return null
                     }
                 }
-                // El líder ya notificó (o el wait venció, caso extremo): si
-                // dejó éxito, reintentamos con SU token nuevo. Si dejó fallo
+                // El líder ya notificó: si dejó éxito, reintentamos con el token nuevo. Si dejó fallo
                 // de red, esta petición falla igual que la suya (sin red); si
                 // dejó rechazo, no reintentamos — nada nuevo que probar.
-                val delLider = lastRefreshOutcome
-                // D4 (Codex código r1 #5): el resultado del líder es de SU sesión. Si este seguidor salió con otra (entró B
-                // mientras se renovaba A), no lo hereda: reenviar con el access vencido de B terminaba borrando a B.
-                if (sello == null || selloDelUltimoRefresco == sello) {
-                    if (delLider is RefreshOutcome.NetworkFailure || delLider is RefreshOutcome.TransientServerFailure) {
-                        fallarSinRed(response, delLider, reportar = false)
-                    }
-                    return if (noReenviar(response)) null else buildRetry(response, delLider, sello)
+                val delLider = ultimos[sello]
+                if (delLider is RefreshOutcome.NetworkFailure || delLider is RefreshOutcome.TransientServerFailure) {
+                    fallarSinRed(response, delLider, reportar = false)
                 }
-                // hz:45c542ef:D4: con varias sesiones en la caja, la de este seguidor también se renueva. Si alguien ya lo hizo (para
-                // abrir la de Beto se renueva la de Ana), sale con la nueva; si no, le toca renovar la suya, aquí abajo.
-                val laDeHoy = secureStorage.accessSiSigue(sello) ?: return null
-                if ("Bearer $laDeHoy" != response.request.header("Authorization")) {
-                    return if (noReenviar(response)) null else reenvio(response, laDeHoy)
-                }
+                return if (noReenviar(response)) null else buildRetry(response, delLider, sello)
             }
             // 🔴 Ráfaga (QA en la D3, 16-oct): al reabrir con el servidor caído, cada petición del arranque
             // disparaba su propio refresco en cuanto el anterior fallaba — 17 en 4 s. Si el último falló por
@@ -292,19 +274,15 @@ class TokenRefreshAuthenticator @Inject constructor(
             // `in 0 until`: un transcurrido NEGATIVO (reloj que retrocede) da la ventana por vencida, nunca la alarga.
             fallos[sello]?.takeIf { (_, cuando) -> reloj() - cuando in 0 until VENTANA_TRAS_FALLO_MS }
                 ?.let { (previo, _) -> fallarSinRed(response, previo, reportar = false) }
-            isRefreshing = true
+            enCurso += sello
+            ultimos.remove(sello)
         }
 
         try {
-            // Todo esto va DENTRO del candado compartido: mientras corre, el refresco de
-            // `AuthRepository` espera su turno en vez de solaparse. Y el refresh token se
-            // LEE aquí adentro, no antes de pedir el turno: si el otro camino acabara de
-            // rotarlo mientras esperábamos, el de fuera ya está consumido y mandarlo sería
-            // justo el doble refresco que este candado existe para evitar.
-            val outcome = refrescoExclusivo.enExclusiva { renovarLaDe(sello) }
-            selloDelUltimoRefresco = sello
-            lastRefreshOutcome = outcome
+            val porAbrir = secureStorage.sesionDe(sello ?: secureStorage.generacion)?.takeIf { it.refresh == null }?.porAbrir
+            val outcome = if (porAbrir != null) abrirLaDe(porAbrir) else renovarEnTurno(sello)
             synchronized(refreshLock) {
+                ultimos[sello] = outcome
                 if (outcome is RefreshOutcome.NetworkFailure || outcome is RefreshOutcome.TransientServerFailure) {
                     fallos[sello] = outcome to reloj()
                 } else {
@@ -314,7 +292,7 @@ class TokenRefreshAuthenticator @Inject constructor(
             return applyOutcome(response, outcome, sello)
         } finally {
             synchronized(refreshLock) {
-                isRefreshing = false
+                enCurso -= sello
                 (refreshLock as Object).notifyAll()
             }
         }
@@ -322,6 +300,22 @@ class TokenRefreshAuthenticator @Inject constructor(
 
     /** ¿La sesión con que salió [sello] sigue en esta caja, en la pantalla o guardada (hz:45c542ef:D4)? */
     private fun sigueEnLaCaja(sello: Long): Boolean = secureStorage.siSigueLaGeneracion(sello) || secureStorage.accessSiSigue(sello) != null
+
+    /**
+     * Renueva la de [sello] DENTRO del candado compartido: mientras corre, el refresco de `AuthRepository` y el de cualquier otra sesión
+     * esperan su turno en vez de solaparse. El refresh token se LEE ahí adentro, no antes de pedir el turno: si otro camino acabara de
+     * rotarlo mientras esperábamos, el de fuera ya está consumido y mandarlo sería justo el doble refresco que ese candado existe para
+     * evitar. Y si alguien la renovó durante esa espera (para abrir la de Beto se renueva la de Ana), ya está fresca: no se pide otra vez.
+     */
+    private fun renovarEnTurno(sello: Long?): RefreshOutcome {
+        val cual = sello ?: secureStorage.generacion
+        val antes = secureStorage.sesionDe(cual)?.access
+        return refrescoExclusivo.enExclusiva {
+            val hoy = secureStorage.sesionDe(cual)
+            if (antes != null && hoy?.access != null && hoy.access != antes && hoy.refresh != null) RefreshOutcome.Success(hoy.access, hoy.refresh)
+            else renovarLaDe(sello)
+        }
+    }
 
     /**
      * Renueva la sesión de [sello] y la guarda donde esté en ese momento, comparando con la llave que se mandó: si ya es otra, no se pisa.
@@ -333,7 +327,7 @@ class TokenRefreshAuthenticator @Inject constructor(
         // cerrar otra vez; D4, iPhone 30-oct).
         val suya = secureStorage.sesionDe(sello ?: secureStorage.generacion) ?: return RefreshOutcome.SesionCambiada
         val refreshToken = suya.refresh ?: return when {
-            suya.porAbrir != null -> abrirLaDe(suya.porAbrir)
+            suya.porAbrir != null -> RefreshOutcome.SesionCambiada // entró alguien sin internet mientras se esperaba el turno
             // Sin refresh token no hay nada que intentar: no es un fallo de red, es una sesión que ya no existe localmente.
             secureStorage.clearSessionSiSigue(null) -> RefreshOutcome.Rejected(httpCode = 0)
             else -> RefreshOutcome.SesionCambiada
@@ -358,11 +352,12 @@ class TokenRefreshAuthenticator @Inject constructor(
 
     /**
      * hz:45c542ef:D4 · Abre la sesión de quien entró sin internet. El SERVIDOR sólo la abre encima de una sesión viva de ESTE aparato: se
-     * renueva la de cualquiera que la conserve en la caja (que no cambia de dueña ni se cierra) y con ella se manda la credencial.
+     * renueva la de cualquiera que la conserve en la caja (que no cambia de dueña ni se cierra) y con ella se manda la credencial. Sólo esa
+     * renovación va por turno: mientras el SERVIDOR contesta la de [quien], las demás personas renuevan y abren la suya.
      */
     private fun abrirLaDe(quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
         for (sello in secureStorage.sellosConLlave()) {
-            when (val viva = renovarLaDe(sello)) {
+            when (val viva = renovarEnTurno(sello)) {
                 is RefreshOutcome.Success -> return pedirSuSesion(viva.accessToken, quien)
                 is RefreshOutcome.Rejected, RefreshOutcome.SesionCambiada -> continue // ésa ya no sirve: la que sigue
                 else -> return viva // sin red, o el SERVIDOR tropezó: se vuelve a intentar

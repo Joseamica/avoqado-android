@@ -195,7 +195,7 @@ class TokenRefreshSingleFlightTest {
     fun `dos peticiones con 401 simultaneo disparan UN solo refresco`() {
         // La respuesta se retrasa a propósito: mantiene al líder ocupado en
         // la llamada HTTP el tiempo suficiente para que el seguidor entre a
-        // `authenticate()` mientras `isRefreshing` sigue en true.
+        // `authenticate()` mientras su sesión sigue en `enCurso`.
         server.enqueue(
             MockResponse()
                 .setBodyDelay(400, TimeUnit.MILLISECONDS)
@@ -211,7 +211,7 @@ class TokenRefreshSingleFlightTest {
         }
         leaderThread.start()
         // Espera a que el servidor RECIBA la petición del líder — garantiza
-        // que `isRefreshing` ya es `true` (se pone ANTES de mandar la
+        // que su sesión ya está en `enCurso` (se pone ANTES de mandar la
         // petición HTTP, en el mismo hilo) sin adivinar con un sleep, que
         // bajo carga puede no alcanzar y hacer que el seguidor entre creyendo
         // que no hay nadie refrescando.

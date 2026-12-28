@@ -69,6 +69,36 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertTrue(almacen.sesionesGuardadas.map { it.staffId }.containsAll(listOf("staff-ana", "staff-beto")))
     }
 
+    @Test fun `P1 el SERVIDOR se tarda en abrir la de Beto y Carla no la espera para cobrar`() {
+        val beto = entraSinRed("beto")
+        entraSinRed("carla")
+        val abriendo = retener(abrirOtra)
+        val deBeto = pedirAparte("/beto-ronda", beto)
+        esperar(abriendo)
+        val laDeBeto = soloEsaEspera(abrirOtra)
+        try {
+            assertEquals(200, pedirAparte("/carla-cobro").get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse("La de Beto sigue en camino", deBeto.isDone)
+        } finally {
+            laDeBeto.countDown()
+        }
+        assertEquals(200, deBeto.codigo())
+        assertEquals(listOf("beto", "carla"), servidor.aperturas.sorted())
+    }
+
+    @Test fun `Beto y Carla abren a la vez - la de Ana se renueva una sola vez para las dos`() {
+        val beto = entraSinRed("beto")
+        entraSinRed("carla")
+        val renovando = retener(renovar)
+        val deBeto = pedirAparte("/beto-ronda", beto)
+        esperar(renovando)
+        val deCarla = pedirAparte("/carla-cobro")
+        Thread.sleep(300) // ya recibió su 401 y espera su turno para renovar la de Ana
+        soltar(renovar)
+        assertEquals(listOf(200, 200), listOf(deBeto.codigo(), deCarla.codigo()))
+        assertEquals(listOf("ana"), servidor.renovaciones.toList())
+    }
+
     @Test fun `P1 una renovacion que llega tarde se guarda en la sesion de su duena y no en la pantalla`() {
         val ana = almacen.generacion
         servidor.vence("ana")

@@ -157,8 +157,9 @@ abstract class CajaConVariasSesiones {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val ruta = request.path!!.removePrefix("/api/v1")
                 val r = servidor.contestar(ruta, request.getHeader("Authorization")?.removePrefix("Bearer "), request.body.readUtf8())
+                val espera = retenidas[ruta]
                 llego[ruta]?.countDown()
-                retenidas[ruta]?.await(20, TimeUnit.SECONDS)
+                espera?.await(20, TimeUnit.SECONDS)
                 return r
             }
         }
@@ -218,6 +219,9 @@ abstract class CajaConVariasSesiones {
     }
 
     protected fun esperar(aviso: CountDownLatch) = assertTrue("No llegó al SERVIDOR", aviso.await(10, TimeUnit.SECONDS))
+
+    /** La que ya llegó a [ruta] se queda esperando ([CountDownLatch.countDown] la suelta) y las siguientes se contestan. */
+    protected fun soloEsaEspera(ruta: String): CountDownLatch = retenidas.remove(ruta)!!.also { llego.remove(ruta) }
 
     protected fun soltar(ruta: String) { retenidas.remove(ruta)!!.countDown(); llego.remove(ruta) }
 

@@ -866,11 +866,11 @@ class AppState @Inject constructor(
 
             // Spec §5: la merma se intenta subir antes de soltar las sesiones (el servidor toma de ahí a su autor), con un plazo corto. Sin
             // red no retiene el cierre: se queda, con su dueño.
-            // hz:45c542ef:D4: también la de quienes salieron. A quien todavía le falte la suya no se le cierra su sesión guardada: su merma
-            // sale sola en cuanto alguien vuelva a entrar en esta caja. Lo demás ya no puede faltarles: frena el cierre arriba.
+            // hz:45c542ef:D4: sólo se espera la de quien sale. A quien salió antes y todavía le falte la suya no se le cierra su sesión
+            // guardada: su merma sale sola en cuanto alguien vuelva a entrar en esta caja. Lo demás ya no puede faltarles: frena arriba.
             var sinNadaPorSubir = secureStorage.sesionesGuardadas.map { it.staffId }
             if (::wasteSyncCoordinator.isInitialized) {
-                kotlinx.coroutines.withTimeoutOrNull(com.avoqado.pos.inventory.waste.data.PLAZO_AL_CERRAR_SESION) { wasteSyncCoordinator.drenarAhora() }
+                wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
                 sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
             if (!secureStorage.siSigueLaGeneracion(sello)) {

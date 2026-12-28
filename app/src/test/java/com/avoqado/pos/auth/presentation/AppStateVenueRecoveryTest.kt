@@ -1444,7 +1444,7 @@ class AppStateVenueRecoveryTest {
         })
         // B entra con su PIN justo mientras el cierre de A vacía la merma (la espera del cierre a mano).
         appState.wasteSyncCoordinator = mockk(relaxed = true) {
-            coEvery { drenarAhora() } coAnswers { gen = 6L }
+            coEvery { vaciarAntesDeCerrarSesion(any(), any()) } coAnswers { gen = 6L }
         }
         advanceUntilIdle()
 
@@ -1455,15 +1455,17 @@ class AppStateVenueRecoveryTest {
     }
 
     @Test
-    fun `P1 cerrar sesion sube antes la merma de todas y no cierra la sesion de quien todavia la debe`() = runTest {
+    fun `P1 cerrar sesion sube antes la merma de quien sale - la de las demas ni se espera ni pierde su sesion`() = runTest {
         val orden = mutableListOf<String>()
         val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, configurarSesion = {
+            every { userId } returns "carla"
             every { sesionesGuardadas } returns listOf("ana", "beto").map { com.avoqado.pos.core.data.local.SesionGuardada(it, "access-$it", "refresh-$it") }
             every { clearSessionSiSigueLaGeneracion(any()) } answers { orden += "cierra la de la pantalla"; true }
             every { soltarGuardada(any()) } answers { orden += "suelta ${firstArg<String>()}"; "refresh-${firstArg<String>()}" }
         })
         appState.wasteSyncCoordinator = mockk(relaxed = true) {
-            coEvery { drenarAhora() } answers { orden += "sube la merma" }
+            coEvery { drenarAhora() } answers { orden += "espera la de todas" }
+            coEvery { vaciarAntesDeCerrarSesion(any(), any()) } answers { orden += "sube la de ${firstArg<String>()}" }
             coEvery { faltaSubirDe("ana") } returns true // la suya no alcanzó a subir
             coEvery { faltaSubirDe("beto") } returns false
         }
@@ -1472,7 +1474,7 @@ class AppStateVenueRecoveryTest {
         appState.onLogout()
         advanceUntilIdle()
 
-        assertEquals(listOf("sube la merma", "cierra la de la pantalla", "suelta beto"), orden)
+        assertEquals(listOf("sube la de carla", "cierra la de la pantalla", "suelta beto"), orden)
     }
 
     private fun createAppState(
