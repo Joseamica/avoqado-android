@@ -98,6 +98,8 @@ fun AvoqadoModalBottomSheet(
     alAtras: (() -> Unit)? = null,
     /** La X que se pone en WINDOWS se ve, pero apagada: hay un envío en camino (ver [HojaQueEnvia]). */
     xApagada: Boolean = false,
+    /** La franja de arriba, con la barrita o la X. Aparte porque el [modifier] de Material no baja con la hoja: no oye sus toques. */
+    enLaCabecera: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Con `alAtras`, la hoja atiende su Esc cuando la ventana se lo pasa (el foco no está en su contenido); lo demás espera.
@@ -115,7 +117,7 @@ fun AvoqadoModalBottomSheet(
             sheetMaxWidth = anchoMaximo,
             shape = forma,
             containerColor = containerColor,
-            dragHandle = dragHandle,
+            dragHandle = dragHandle?.let { barrita -> { Box(enLaCabecera, contentAlignment = Alignment.Center) { barrita() } } },
             properties = propiedades,
         ) {
             ImmersiveWindow()
@@ -146,7 +148,7 @@ fun AvoqadoModalBottomSheet(
         containerColor = containerColor,
         properties = propiedades,
         dragHandle = if (conXPropia) null else ({
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(enLaCabecera.fillMaxWidth().padding(top = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 IconButton(
                     enabled = !xApagada,
                     onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismissRequest() } },
@@ -178,6 +180,8 @@ fun AvoqadoModalBottomSheet(
 fun HojaQueEnvia(
     enviando: Boolean,
     onCerrar: () -> Unit,
+    /** Para oír los toques de toda la hoja, también los de su cabecera. */
+    enLaHoja: Modifier = Modifier,
     containerColor: Color = BottomSheetDefaults.ContainerColor,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -191,13 +195,14 @@ fun HojaQueEnvia(
     }
     AvoqadoModalBottomSheet(
         onDismissRequest = cerrar,
+        enLaCabecera = enLaHoja,
         alAtras = cerrar,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = vetar),
         containerColor = containerColor,
         xApagada = enviando,
     ) {
         // Con la rueda o el dedo sobre una lista que ya llegó arriba, la hoja tampoco baja.
-        Column(if (enviando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier, content = content)
+        Column(if (enviando) enLaHoja.nestedScroll(SobranteQueNoLlegaALaHoja) else enLaHoja, content = content)
     }
 }
 
