@@ -181,11 +181,12 @@ class MotivoDeDescuentoTest {
     fun `Codex r1 #1 - puros importes con motivo en la cuenta crean su orden (FAST no lleva descuento ni motivo)`() {
         val conMotivo = CreateOrderRequest(
             items = listOf(importe), subtotal = 10000, discount = 1000, total = 9000, paymentMethod = "CASH",
-            orderDiscountReason = "Queja del cliente",
+            // hz:6944c202:D1: quien arma el cobro la prende con motivo y «Crear órdenes» (`DescuentoConAprobacionCobroTest`, «D1 Teclado…»).
+            orderDiscountReason = "Queja del cliente", descuentoDeCuentaCreaOrden = true,
         )
         assertTrue(OrderRepository.aceptaCrearOrden(conMotivo))
         // Regresión: sin motivo, sigue por el cobro rápido como hoy.
-        assertFalse(OrderRepository.aceptaCrearOrden(conMotivo.copy(orderDiscountReason = null)))
+        assertFalse(OrderRepository.aceptaCrearOrden(conMotivo.copy(orderDiscountReason = null, descuentoDeCuentaCreaOrden = false)))
         assertFalse(OrderRepository.aceptaCrearOrden(conMotivo.copy(discount = 0)))
     }
 

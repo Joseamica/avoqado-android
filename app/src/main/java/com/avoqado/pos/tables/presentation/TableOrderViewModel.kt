@@ -1088,14 +1088,16 @@ class TableOrderViewModel @Inject constructor(
         if (readOnlyCheck.value || _isSending.value) return false
         val chosen = com.avoqado.pos.pos.presentation.promotions.opcionesElegidas(promotion, selections) ?: return false
         if (chosen.any { times[it.grupo.id] == null }) return false
-        val prices = com.avoqado.pos.pos.presentation.promotions.preciosUnitariosDePromocion(promotion, chosen)
+        val importes = com.avoqado.pos.pos.presentation.promotions.importesDePromocion(promotion, chosen)
         val instance = java.util.UUID.randomUUID().toString()
         val lines = chosen.mapIndexed { index, selection ->
             val snapshot = times.getValue(selection.grupo.id)
             val product = productsRepository.products.value.firstOrNull { it.id == selection.opcion.productId }
             PendingLine(CartItem(
                 type = CartItemType.ProductItem(selection.opcion.productId), name = selection.opcion.productName.ifBlank { promotion.name },
-                subtitle = "${promotion.name} · ${snapshot.label}", unitPrice = prices[index], quantity = selection.opcion.quantity.coerceAtLeast(1),
+                subtitle = "${promotion.name} · ${snapshot.label}", quantity = selection.opcion.quantity.coerceAtLeast(1),
+                unitPrice = com.avoqado.pos.pos.presentation.promotions.unitarioDePromocion(importes[index], selection.opcion.quantity.coerceAtLeast(1)),
+                importeDelCombo = importes[index],
                 categoryId = product?.let { categoriaDelCatalogo(it) }, imageUrl = product?.imageUrl,
                 selectedModifiers = if (selection.grupo.id in piezasConExtras) extras[selection.grupo.id].orEmpty() else emptyList(), comboConExtras = selection.grupo.id in piezasConExtras,
                 promotionInstanceId = instance, promotionId = promotion.id, promotionName = promotion.name,

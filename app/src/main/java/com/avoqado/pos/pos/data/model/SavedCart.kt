@@ -103,6 +103,8 @@ data class SavedCartItem(
     val promotionId: String? = null,
     val promotionGroupId: String? = null,
     val promotionOptionId: String? = null,
+    /// Lo que cobra el renglón del combo (`CartItem.importeDelCombo`). Nulo en carritos viejos: vale `unitPrice × quantity`, como antes.
+    val importeDelCombo: Int? = null,
     /// «Esta pieza del combo manda su lista de extras» (`CartItem.comboConExtras`). Falso en carritos viejos.
     val comboConExtras: Boolean = false,
     val serviceCourse: ServiceCourseSnapshot? = null,

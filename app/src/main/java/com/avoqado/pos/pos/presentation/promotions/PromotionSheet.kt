@@ -130,44 +130,29 @@ fun estimadoDeOpciones(promocion: Promotion, elegidas: List<OpcionDePromocion>):
 }
 
 /**
- * Precio unitario de cada línea —en el mismo orden que [elegidas]— de forma que
- * la suma de las líneas dé EXACTAMENTE el estimado.
+ * Lo que cobra cada línea por TODAS sus piezas, sin extras y en el mismo orden que [elegidas]. Suma EXACTO el estimado
+ * ([estimadoDeOpciones]), que es lo que calcula el server (hz:2790c379:D4).
  *
- * El reparto es proporcional al bruto, igual que `allocateByWeights` en el
- * server, para que las dos aritméticas no diverjan. El server hace su propio
- * desglose (cada línea a precio de lista + su parte del descuento); lo que aquí
- * tiene que cuadrar es el TOTAL, que es lo que se cobra.
+ * 🔴 Es un importe, no un precio unitario: «3 por $100» no se divide entre 3, y bajarlo a 3 × $33.33 cobraba $99.99. Dos paquetes en la
+ * misma venta la dejaban debiendo $0.02. El unitario que se enseña sale de [unitarioDePromocion] y no se vuelve a multiplicar.
  *
- * ⚠️ **El total del carrito puede diferir del neto del server, y no por
- * centavos impares.** `CartItem` sólo sabe `unitPrice × quantity`, y el neto que
- * le toca a una línea rara vez es múltiplo de su cantidad: un 3x2 de $50 vale
- * 10000 en el server y 3 × round(10000/3) = 9999 aquí. **Cota:
- * `Σ floor(cantidad_i / 2)` centavos.** Medido con fuzz sobre configuraciones
- * publicables (300k casos): 59% difieren, peor caso +11 centavos; con precios
- * "normales" y ≤3 líneas, 36% difieren, hasta ±5. Sólo desaparece cuando todas
- * las cantidades son 1 (el combo típico), que es el caso mayoritario.
- *
- * El estimado ([estimadoDeOpciones]) SÍ es exacto: la desviación nace al bajarlo
- * a un precio unitario entero. El server sigue siendo la autoridad del precio
- * del pedido; cerrar el hueco de raíz —cobrar el total que devuelve el server
- * cuando hay red— es decisión de la Task 8, que es la que habla con él.
+ * El reparto es proporcional al bruto, igual que `allocateByWeights` en el server. Él reparte el descuento y aquí se reparte el neto: entre
+ * piezas puede variar un centavo; el total del combo, que es lo que se cobra completo, no.
  */
-fun preciosUnitariosDePromocion(promocion: Promotion, elegidas: List<OpcionDePromocion>): List<Int> {
-    val cantidades = elegidas.map { it.opcion.quantity.coerceAtLeast(1) }
+fun importesDePromocion(promocion: Promotion, elegidas: List<OpcionDePromocion>): List<Int> {
+    val brutos = elegidas.map { brutoDeLinea(it.opcion) }
     // Sin estimado (modo de precio desconocido) la línea entra al **precio de
     // catálogo pelón**, sin el `priceDeltaCents`: el delta es el sobreprecio que
     // cobra la promoción, y sumarlo cuando ni siquiera sabemos calcularla
     // rompería la única invariante que el server enuncia explícito — una
     // promoción nunca cobra MÁS que el catálogo (`resolvePromotionLines.ts:70-72`).
-    val neto = estimadoDeOpciones(promocion, elegidas)
-        ?: return elegidas.map { it.opcion.productPriceCents }
-    val brutos = elegidas.map { brutoDeLinea(it.opcion) }
-    val pesos = if (brutos.sum() > 0) brutos else cantidades.map { it.toLong() }
-    return repartirPorPesos(neto.toLong(), pesos).mapIndexed { i, monto ->
-        val cantidad = cantidades[i]
-        ((monto + cantidad / 2) / cantidad).toInt()
-    }
+    val neto = estimadoDeOpciones(promocion, elegidas) ?: return brutos.map { it.toInt() }
+    val pesos = if (brutos.sum() > 0) brutos else elegidas.map { it.opcion.quantity.coerceAtLeast(1).toLong() }
+    return repartirPorPesos(neto.toLong(), pesos).map { it.toInt() }
 }
+
+/** El precio por pieza que se ENSEÑA («3 x $33.33»), redondeado al centavo. Lo que se cobra es el importe de [importesDePromocion]. */
+fun unitarioDePromocion(importe: Int, cantidad: Int): Int = ((importe.toLong() + cantidad / 2) / cantidad).toInt()
 
 private fun brutoDeLinea(opcion: PromotionOption): Long =
     opcion.productPriceCents.toLong() * opcion.quantity.coerceAtLeast(1)
