@@ -1,0 +1,44 @@
+package com.avoqado.pos.tables.data
+
+import com.avoqado.pos.payment.data.model.AutoDiscountRequest
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+/** hz:3d4be3d8:D3 · Cómo viaja el descuento automático en una ronda, y cómo se lee en la cuenta. */
+class TableRoundRequestsAutomaticoTest {
+    private val hora = AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma-hora", "2026-12-29T00:30:00Z")
+    private val limonada = CartItem(type = CartItemType.ProductItem("limonada"), name = "Limonada", unitPrice = 10000, automatico = hora)
+    private fun manda(item: CartItem) = buildTableRoundRequests(listOf(item)).single().autoDiscount
+
+    @Test fun `cada renglon lleva su firma y la hora en que se agrego, tambien por kilo`() {
+        val esperado = AutoDiscountRequest("firma-hora", "2026-12-29T00:30:00Z")
+        assertEquals(esperado, manda(limonada))
+        assertEquals(esperado, manda(limonada.copy(weightKg = 0.537)))
+    }
+
+    @Test fun `quitado, de cortesia o en un combo no viaja`() {
+        assertEquals(null, manda(limonada.copy(automaticoQuitado = true)))
+        assertEquals(null, manda(limonada.copy(isCortesia = true)))
+        assertEquals(null, manda(limonada.copy(promotionInstanceId = "i", promotionId = "p", promotionGroupId = "g", promotionOptionId = "o")))
+    }
+
+    /** Como Retrofit, que manda los nulos explícitos: un SERVIDOR anterior recibe el mismo cuerpo de siempre. */
+    @Test fun `sin descuento automatico el cuerpo no cambia`() {
+        val comoRetrofit = Json { encodeDefaults = true }
+        assertFalse("autoDiscount" in comoRetrofit.encodeToString(buildTableRoundRequests(listOf(limonada.copy(automatico = null)))))
+    }
+
+    @Test fun `el descuento de la cuenta dice de que renglon es, y uno de un SERVIDOR anterior se lee igual`() {
+        val lector = Json { ignoreUnknownKeys = true }
+        val nuevo = lector.decodeFromString<AppliedOrderDiscount>("""{"id":"d1","name":"Hora feliz","amount":20,"itemId":"i1","isAutomatic":true}""")
+        assertEquals("i1", nuevo.itemId)
+        val viejo = lector.decodeFromString<AppliedOrderDiscount>("""{"id":"d1","name":"Hora feliz","amount":20}""")
+        assertEquals(null, viejo.itemId)
+    }
+}

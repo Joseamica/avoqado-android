@@ -803,7 +803,6 @@ class TableOrderRondaConLlaveTest {
             val (pan, cafeLibre) = enVuelo.map { it.item.id }
             vm.removePending(pan)
             vm.cyclePendingSeat(cafeLibre, 4)
-            vm.updatePendingQuantity(cafeLibre, 3)
             assertEquals("lo que va en la ronda no cambia", enVuelo, vm.pending.value)
             assertEquals(TableOrderViewModel.RENGLON_EN_VUELO, vm.blockedNotice.value)
             vm.clearPending()

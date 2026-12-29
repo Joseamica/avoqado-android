@@ -28,6 +28,7 @@ import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -35,7 +36,9 @@ import com.avoqado.pos.pos.presentation.checkout.CapturaDePeso
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
-import com.avoqado.pos.pos.data.model.catalogAtMasNueva
+import com.avoqado.pos.pos.domain.PonAutomaticos
+import com.avoqado.pos.pos.domain.mas
+import com.avoqado.pos.pos.domain.seJuntaCon
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -353,6 +356,8 @@ class TableOrderViewModel @Inject constructor(
     /** Permisos 4e-5 (hz:1c2e2347:D7): el interruptor «PIN de gerente» y su teclado. Sin ellos está apagado. */
     private val ajustes: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
     private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    /** hz:3d4be3d8:D3: el descuento automático de cada producto al agregarlo, el mismo de Cobrar. Sin él, precio completo. */
+    private val ponAutomaticos: PonAutomaticos? = null,
     /** hz:e255fb63:D1: «Abrir cajón» sin una venta. */
     private val cajonSinVenta: com.avoqado.pos.cashdrawer.sinventa.CajonSinVenta? = null,
 ) : ViewModel() {
@@ -1656,7 +1661,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Grid tap without modifiers. Dedupe is COURSE-aware: the same product on
      *  two courses must stay two lines (they fire at different moments). */
-    fun addProduct(product: Product) {
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (product.soldByWeight) return pedirPeso(product) // hz:a9657299:D1: nunca entra sin sus kilos
         invalidateBlockedNotice()
         if (cuentaCerrada()) return
@@ -1665,27 +1670,22 @@ class TableOrderViewModel @Inject constructor(
         if (product.isOutOfStock) {
             avisarAgotado(product)
         }
-        val course = _selectedCourse.value
+        val nueva = renglonDe(product, automatico)
         val existing = _pending.value.firstOrNull { line ->
             // D55: sumarle al renglón que ya va en la ronda en vuelo perdía la unidad (el desenlace lo quita por id).
-            !vaEnLaRonda(line.item.id) && line.course == course &&
-                (line.item.type as? CartItemType.ProductItem)?.productId == product.id &&
-                // Si el catálogo trajo otro precio va en su renglón: cada uno se cobra a lo que se vio (como Cobrar).
-                line.item.unitPrice == product.priceInCents &&
-                line.item.selectedModifiers.isEmpty() && line.item.promotionInstanceId == null && line.item.serviceCourse == selectedSnapshot() &&
-                line.item.weightKg == null &&
-                // Una línea anotada («sin aceite») es de UN platillo: el siguiente toque va en su propia línea.
-                line.item.itemNote.isNullOrBlank()
+            !vaEnLaRonda(line.item.id) && line.course == nueva.course && line.item.serviceCourse == nueva.item.serviceCourse &&
+                // Lo mismo que en Cobrar: otro precio, una nota («sin aceite») u otro descuento automático van en su renglón.
+                line.item.seJuntaCon(nueva.item)
         }
         pendingLines = if (existing != null) {
-            _pending.value.map { line ->
-                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1,
-                    catalogAt = catalogAtMasNueva(line.item.catalogAt, product.catalogAt))) else line
-            }
+            _pending.value.map { line -> if (line === existing) line.copy(item = line.item.mas(nueva.item)) else line }
         } else {
-            _pending.value + renglonDe(product)
+            _pending.value + nueva
         }
     }
+
+    /** Como en Cobrar: el que se pide al enseñar un precio es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
 
     /** Detail-panel add (modifiers/notes/cortesía). Always its own line. */
     fun addProductWithModifiers(
@@ -1695,6 +1695,7 @@ class TableOrderViewModel @Inject constructor(
         note: String?,
         isCortesia: Boolean = false,
         cortesiaReason: String? = null,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
     ) {
         if (product.soldByWeight) return pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (cuentaCerrada()) return
@@ -1717,6 +1718,7 @@ class TableOrderViewModel @Inject constructor(
                 cortesiaReason = cortesiaReason,
                 serviceCourse = selectedSnapshot(),
                 catalogAt = product.catalogAt,
+                automatico = automatico,
             ),
             course = _selectedCourse.value,
         )
@@ -1758,8 +1760,15 @@ class TableOrderViewModel @Inject constructor(
         _porPesar.value = listOf(piezaPorPesar(product, tableSession.current()?.orderId ?: return))
     }
 
-    /** «Agregar» de la ventana [apertura]. La ventana se cierra después con [cerrarPesada]; una que ya no es la primera no agrega. */
-    fun agregarPesada(apertura: Long, weightKg: Double) {
+    /**
+     * «Agregar» de la ventana [apertura], con el descuento automático que enseñó. La ventana se cierra después con [cerrarPesada]; una que ya
+     * no es la primera no agrega.
+     */
+    fun agregarPesada(
+        apertura: Long,
+        weightKg: Double,
+        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product) },
+    ) {
         val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
         if (_isSending.value) {
             // No entra en la ronda que ya viaja: se pide otra vez, con una captura nueva.
@@ -1768,7 +1777,7 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         kgYaAgregados = weightKg
-        agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product))
+        agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product), automatico)
     }
 
     /** Se cerró la ventana [apertura] (agregó, o la X la saltó): sigue la siguiente. */
@@ -1779,17 +1788,19 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
-    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product))
+    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product))
 
-    private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine) {
+    private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine, automatico: AutomaticoDelRenglon?) {
         // A 3 decimales y sólo lo que acepta el SERVIDOR (0.001–99.999 kg).
         val kg = com.avoqado.pos.pos.data.model.parseWeightKg(com.avoqado.pos.pos.data.model.formatWeightKg(weightKg)) ?: return
         if (cuentaCerrada()) return
         if (product.isOutOfStock) avisarAgotado(product)
-        pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg))
+        // «Repetir» pudo quedarse en fila: el automático es el que enseñó su ventana, no el de cuando se repitió.
+        pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg,
+            automatico = automatico))
     }
 
-    private fun renglonDe(product: Product) = PendingLine(
+    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) = PendingLine(
         item = CartItem(
             type = CartItemType.ProductItem(product.id),
             name = product.name,
@@ -1799,6 +1810,7 @@ class TableOrderViewModel @Inject constructor(
             categoryId = categoriaDelCatalogo(product),
             serviceCourse = selectedSnapshot(),
             catalogAt = product.catalogAt,
+            automatico = automatico,
         ),
         course = _selectedCourse.value,
     )
@@ -1925,13 +1937,13 @@ class TableOrderViewModel @Inject constructor(
         )
     }
 
-    fun updatePendingQuantity(lineItemId: String, quantity: Int) {
-        if (quantity < 1) return removePending(lineItemId)
-        if (_pending.value.any { it.item.id == lineItemId && (it.item.promotionInstanceId != null || it.item.weightKg != null) }) return
+    /** hz:3d4be3d8:D3: «Quitar» el descuento automático de un renglón sin enviar; ya no vuelve solo. */
+    fun quitarAutomatico(lineItemId: String) = marcarAutomatico(lineItemId, quitado = true)
+    /** «Volver a poner»: el mismo que ya tenía, aunque su hora haya pasado. */
+    fun volverAPonerAutomatico(lineItemId: String) = marcarAutomatico(lineItemId, quitado = false)
+    private fun marcarAutomatico(lineItemId: String, quitado: Boolean) {
         if (renglonEnVuelo(listOf(lineItemId))) return
-        pendingLines = _pending.value.map { line ->
-            if (line.item.id == lineItemId) line.copy(item = line.item.copy(quantity = quantity)) else line
-        }
+        pendingLines = _pending.value.map { if (it.item.id == lineItemId) it.copy(item = it.item.copy(automaticoQuitado = quitado)) else it }
     }
 
     val pendingCount: Int get() = _pending.value.sumOf { it.item.quantity }
@@ -3221,6 +3233,11 @@ class TableOrderViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    /** «Quitar» un descuento de la cuenta se ve con el permiso o con «PIN de gerente» (el 403 abre su teclado); si no, se esconde (14-dic). */
+    internal fun seVeQuitarDescuento(): Boolean = com.avoqado.pos.core.domain.RoleManager(secureStorage).run {
+        visibilityOf(canRemoveOrderDiscounts, pin.prendido()) != com.avoqado.pos.core.domain.ActionVisibility.HIDDEN
     }
 
     /** Quita un descuento aplicado del cheque. */
@@ -4545,7 +4562,8 @@ class TableOrderViewModel @Inject constructor(
             item.productId?.let(productsRepository::getProduct)?.soldByWeight ?: (item.weightQuantity != null)
         }
         fun copiar(items: List<OrderDetailItem>) =
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct).map { PendingLine(it, course) }
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct)
+                .map { PendingLine(it.copy(automatico = ponAutomaticos?.para(it)), course) } // el de ahora, no el de la ronda vieja
         val (copies, porPesarOtraVez) = try { copiar(porPieza) to copiar(porKilo) }
         catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         val orderId = tableSession.current()?.orderId ?: return

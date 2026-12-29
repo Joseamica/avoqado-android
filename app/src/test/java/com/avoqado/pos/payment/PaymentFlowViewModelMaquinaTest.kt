@@ -785,6 +785,34 @@ class PaymentFlowViewModelMaquinaTest {
         assertNull(canal.paycash())
     }
 
+    /** hz:3d4be3d8:D3: antes el botón se veía encendido y lo decía al tocarlo. */
+    @Test
+    fun `P1 cualquier descuento deja la fila de la maquina en gris con su motivo, y sin el sigue encendida`() = runTest {
+        val vm = vm()
+        val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
+        fun abrir(cart: CartState) = vm.startPaymentFlow(cart.copy(nacioEnEstaCaja = true)).let { runCurrent(); vm.maquina!!.vista.value!!.fila }
+
+        listOf(
+            CartState(items = listOf(cafe.copy(automatico = auto))),
+            CartState(items = listOf(cafe.copy(itemDiscountId = "d1", itemDiscountType = "PERCENTAGE", itemDiscountValue = 10.0))),
+            CartState(items = listOf(cafe, cafe.copy(id = "regalo", isCortesia = true, cortesiaReason = "Cumpleaños"))),
+            CartState(items = listOf(cafe), orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d10", name = "Diez", value = 10.0)),
+        ).forEach { cart ->
+            val fila = abrir(cart)
+            assertEquals(false to com.avoqado.pos.maquina.TEXTO_CON_DESCUENTO, fila.habilitada to fila.motivo)
+            vm.cobrarConMaquina()
+            runCurrent()
+            assertNull("no salió el paycash", canal.paycash())
+        }
+
+        // Quitado el automático, la misma venta vuelve a poder cobrarse ahí.
+        val sin = abrir(CartState(items = listOf(cafe.copy(automatico = auto, automaticoQuitado = true))))
+        assertEquals(true to null, sin.habilitada to sin.motivo)
+        // Tampoco la apaga una rebaja de $0.00: no se ve ningún descuento que quitar.
+        val deCero = abrir(CartState(items = listOf(cafe.copy(automatico = auto.copy(porcentaje = 0.001)))))
+        assertEquals(true to null, deCero.habilitada to deCero.motivo)
+    }
+
     // MARK: - El ticket (C7)
 
     private fun TestScope.pagar(vm: PaymentFlowViewModel, credit: Int = 20_000, change: Int = 2_000): String {

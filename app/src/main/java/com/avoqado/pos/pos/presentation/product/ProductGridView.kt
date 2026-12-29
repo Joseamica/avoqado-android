@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
@@ -73,7 +74,8 @@ import com.avoqado.pos.pos.presentation.product.variantes.agruparCatalogo
 @Composable
 fun ProductGridView(
     viewModel: CartViewModel,
-    onProductTap: (Product) -> Unit,
+    /** Con el descuento automático de este momento o, si salió de la hoja de tallas, el que enseñó su botón (hz:3d4be3d8:D3). */
+    onProductTap: (Product, AutomaticoDelRenglon?) -> Unit,
     onPackTap: ((com.avoqado.pos.articles.data.model.CreditPack) -> Unit)? = null,
     /** Menús por horario: cuando viene, la cuadrícula solo muestra las categorías
      *  (y sus productos) del menú activo. Null = catálogo completo, como siempre. */
@@ -92,7 +94,7 @@ fun ProductGridView(
     // siempre — el registro puede estar desfasado y el producto sí existir en
     // el anaquel. El aviso lo emite el ViewModel al agregar; el chip del tile
     // conserva la etiqueta. (Antes el tap abría un modal que mataba la venta.)
-    val tapOrInfo: (Product) -> Unit = { p -> onProductTap(p) }
+    val tapOrInfo: (Product) -> Unit = { p -> onProductTap(p, viewModel.automaticoDe(p)) }
 
     val allProductsUnfiltered by viewModel.enVenta.collectAsState()
     val categoriesUnfiltered by viewModel.categories.collectAsState()
@@ -121,7 +123,7 @@ fun ProductGridView(
     )
 
     // La variante elegida sigue el MISMO camino que tocar un producto suelto en esta pantalla (R1).
-    HojaDeLaFamiliaAbierta(viewModel, abierta, onCerrar = { abierta = null }, onElegir = tapOrInfo, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
+    HojaDeLaFamiliaAbierta(viewModel, abierta, onCerrar = { abierta = null }, onElegir = onProductTap, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
 }
 
 /** La cuadrícula sin ViewModel (la pinta `ProductGridView` y la prueba de escritorio de «Menú del aparato»). */

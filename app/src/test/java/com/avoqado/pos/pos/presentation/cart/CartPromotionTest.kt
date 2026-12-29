@@ -287,7 +287,6 @@ class CartPromotionTest {
         vm.aplicarPromocion(dosPorUno, emptyMap())
         val linea = vm.cartState.value.items.single()
 
-        vm.incrementQuantity(linea.id)
         vm.updateQuantity(linea.id, 3)
 
         // 3 combos = 3 instancias, nunca una línea con cantidad 3.

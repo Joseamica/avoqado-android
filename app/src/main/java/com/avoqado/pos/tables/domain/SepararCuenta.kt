@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.domain
 
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
@@ -31,8 +32,15 @@ internal fun cobroQuedoEn(folio: String?): String =
 internal fun cobroEnOtraCuenta(cuerpo: String): String? =
     cobroEnOtraCuenta(runCatching { Json.parseToJsonElement(cuerpo).jsonObject["payment"] }.getOrNull() as? JsonObject)
 
-/** hz:14c40593:D4: ¿nada mueve el total de esta cuenta fuera del precio de sus renglones? Sin descuentos, cargos ni IVA aparte. */
-internal fun OrderDetail.sinAjustes(): Boolean = !conAjustes && discountAmount == 0.0 && discounts.isEmpty() &&
+/**
+ * hz:3d4be3d8:D3: ¿todo lo rebajado dice de qué renglón es y suma al centavo el descuento de la cuenta? Entonces cada producto ya vale lo suyo
+ * sin repartir nada. Uno de toda la cuenta, o de un SERVIDOR que no dice el renglón, no. Sin descuentos, sí.
+ */
+internal fun OrderDetail.soloDescuentosDeRenglon(): Boolean =
+    discounts.all { it.itemId != null } && discounts.sumOf { it.amount.aCentavos() } == discountAmount.aCentavos()
+
+/** hz:14c40593:D4: ¿nada mueve lo que paga cada renglón si se cobra aparte? Sin cargos, IVA aparte ni descuentos de toda la cuenta. */
+internal fun OrderDetail.sinAjustes(): Boolean = !conAjustes && soloDescuentosDeRenglon() &&
     serviceChargeAmount == 0.0 && serviceCharges.isEmpty() && addedTaxAmount == 0.0
 
 /**
@@ -44,17 +52,18 @@ internal fun OrderDetail.parteDe(renglon: OrderDetailItem): Int? =
 
 /**
  * La cuenta con sólo estos [renglones], cada uno con su parte: el subtotal y el total son su suma. El descuento y el servicio quedan en $0
- * porque ya van repartidos en cada renglón (siguen en la lista: están aplicados y no se ofrecen otra vez). Si falta la parte de alguno, el
- * importe queda por confirmar.
+ * porque ya van repartidos en cada renglón (siguen en la lista: están aplicados y no se ofrecen otra vez; el de un solo renglón, sólo en la
+ * cuenta que lo lleva). Si falta la parte de alguno, el importe queda por confirmar.
  */
 internal fun soloEstos(cheque: OrderDetail, renglones: List<OrderDetailItem>): OrderDetail {
     val partes = renglones.map { cheque.parteDe(it) }
     val porConfirmar = null in partes
+    val ids = renglones.map { it.id }.toSet()
     val total = if (porConfirmar) 0.0 else partes.sumOf { it ?: 0 } / 100.0
     return cheque.copy(
         items = renglones.zip(partes) { renglon, parte -> if (parte == null) renglon else renglon.copy(total = parte / 100.0, parteCents = parte) },
         subtotal = total, total = total, preBillBalance = null, addedTaxAmount = 0.0,
-        discountAmount = 0.0, discounts = cheque.discounts.map { it.copy(amount = 0.0) },
+        discountAmount = 0.0, discounts = cheque.discounts.filter { it.itemId == null || it.itemId in ids }.map { it.copy(amount = 0.0) },
         serviceChargeAmount = 0.0, serviceCharges = cheque.serviceCharges.map { it.copy(amount = 0.0) },
         importePorConfirmar = porConfirmar, conAjustes = !cheque.sinAjustes(),
     )

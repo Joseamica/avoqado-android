@@ -196,7 +196,7 @@ class TecladoEnLaCapaDeArribaTest {
     private fun ComposeUiTest.cerrar(capa: SemanticsMatcher) {
         onAllNodes(hasClickAction() and hasAnyAncestor(capa) and androidx.compose.ui.test.hasContentDescription("Cerrar")).onFirst()
             .performSemanticsAction(SemanticsActions.OnClick)
-        waitForIdle()
+        quieto()
     }
 
     @Test fun `la ficha`() = runDesktopComposeUiTest(1280, 800) {
@@ -375,11 +375,23 @@ class TecladoEnLaCapaDeArribaTest {
     private fun comoEnLaVentana(ancho: Int = 1280, prueba: SkikoComposeUiTest.() -> Unit) =
         SkikoComposeUiTest(ancho, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest(prueba)
 
-    private fun ComposeUiTest.f3(): Boolean = runOnIdle { AtajosDeTeclado.atender(Key.F3) }.also { waitForIdle() }
+    private fun ComposeUiTest.f3(): Boolean = runOnIdle { AtajosDeTeclado.atender(Key.F3) }.also { quieto() }
 
     /** Un clic de verdad, no la acción del botón: es lo que se lleva el teclado. */
     private fun ComposeUiTest.clic(texto: String) {
         onAllNodes(hasClickAction() and hasText(texto, substring = true)).onFirst().performClick()
+        quieto()
+    }
+
+    /** La hoja vuelve a mirar la hora cada 15 s (hz:2eb4740a:D2): el reloj va a mano mientras está abierta. [prueba] la cierra. */
+    private fun ComposeUiTest.enLaHojaDeDescuento(prueba: () -> Unit) {
+        fun unSegundo() = repeat(60) { mainClock.advanceTimeByFrame() } // cuadro por cuadro: lo que cambia al acabar la animación se repinta en el siguiente
+        mainClock.autoAdvance = false
+        clic("Agregar descuento"); unSegundo()
+        assertEquals(1, nodos(isDialog()).size, "la hoja de descuento no se abrió")
+        prueba(); unSegundo()
+        assertEquals(0, nodos(isDialog()).size, "la hoja de descuento sigue abierta")
+        mainClock.autoAdvance = true
         waitForIdle()
     }
 
@@ -408,9 +420,10 @@ class TecladoEnLaCapaDeArribaTest {
 
     @Test fun `F3 regresa a Buscar con lo escrito al cerrar la hoja de descuento`() = comoEnLaVentana {
         buscarCaf()
-        clic("Agregar descuento")
-        f3NoHaceNada("hoja de descuento")
-        onAllNodes(hasContentDescription("Cerrar") and hasClickAction()).onFirst().performClick(); waitForIdle()
+        enLaHojaDeDescuento {
+            f3NoHaceNada("hoja de descuento")
+            onAllNodes(hasContentDescription("Cerrar") and hasClickAction()).onFirst().performClick()
+        }
         f3YSeSigueEscribiendo("tras la hoja")
     }
 
@@ -452,9 +465,10 @@ class TecladoEnLaCapaDeArribaTest {
         abrirDetalle()
         nada("detalle")
         cerrar(detalle)
-        clic("Agregar descuento")
-        nada("hoja de descuento")
-        cerrar(isDialog())
+        enLaHojaDeDescuento {
+            nada("hoja de descuento")
+            cerrar(isDialog())
+        }
         clic("Ver carrito") // «Agregar descuento» lo cierra antes de abrir su hoja
         clic("Cobrar")
         assertEquals(1, nodos(cobro).size)

@@ -31,9 +31,11 @@ data class VentaEnPantalla(
     val restaurada: Boolean = false,
     /** Decisión B: va ligada a una reserva o a una clase: la máquina no la cobra, con o sin internet. */
     val conReserva: Boolean = false,
+    /** Trae cualquier descuento, leído del pedido que subiría ([pedidoConDescuento]): la máquina no la cobra. */
+    val conDescuento: Boolean = false,
 ) {
     /** Codex código POS r8 #2 (F3): por qué esta venta nunca va a la máquina ([motivoSinMaquina], LA regla); null = puede. */
-    val motivoSinMaquina: String? get() = com.avoqado.pos.maquina.motivoSinMaquina(ventaNueva, restaurada, intentoConTarjeta, conReserva)
+    val motivoSinMaquina: String? get() = com.avoqado.pos.maquina.motivoSinMaquina(ventaNueva, restaurada, intentoConTarjeta, conReserva, conDescuento)
 }
 
 /** Un `PAGADO` de la máquina (o el que confirmó un gerente) que la caja convierte en venta cobrada. */
@@ -161,6 +163,7 @@ class CajaConMaquina(
                 fila = filaDeLaMaquina(
                     ahora, v.conProductos, v.ventaNueva, l.ventaEnDuda, cobroVivo = vivo(estado) || l.apartada,
                     intentoConTarjeta = v.intentoConTarjeta, restaurada = v.restaurada, conReserva = v.conReserva,
+                    conDescuento = v.conDescuento,
                 ),
                 // Lo que decidió el gerente (o su incidencia) se ve en lugar de la duda.
                 cobro = mio.takeIf { l.resuelto == null && l.incidencia == null },

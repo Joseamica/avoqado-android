@@ -103,6 +103,7 @@ class PagarDespuesCarritoTest {
         terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
         semilla: ClassCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
         mesa: com.avoqado.pos.tables.data.TableSession = com.avoqado.pos.tables.data.TableSession(),
+        automaticos: com.avoqado.pos.pos.domain.PonAutomaticos? = null,
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -121,6 +122,7 @@ class PagarDespuesCarritoTest {
         walletScanRepository = mockk(relaxed = true),
         payLaterQueue = cola,
         terminalPaymentService = terminal,
+        ponAutomaticos = automaticos,
     )
 
     private val enviados = mutableListOf<String>()
@@ -247,6 +249,46 @@ class PagarDespuesCarritoTest {
         responde(201, creada(0.0))
 
         assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+    }
+
+    // ---- hz:3d4be3d8:D3: el descuento automático ----
+
+    @Test
+    fun `P1 el descuento automatico viaja a la cuenta, en linea y desde la fila sin red, con el total que se vio`() = runTest {
+        val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        fun autoDe(cuerpo: String) = JSONObject(cuerpo).getJSONArray("items").getJSONObject(0).getJSONObject("autoDiscount")
+            .let { it.getString("firma") to it.getString("addedAt") }
+
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(85.0))
+        assertEquals("la cuenta quedó en lo que se veía: $85.00", ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+        assertEquals("firma-1" to "2026-12-29T00:30:00Z", autoDe(enviados.single()))
+
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+        val guardada = fila.filas.value.single()
+        assertEquals(8_500, guardada.totalEsperadoCents)
+        assertEquals("firma-1" to "2026-12-29T00:30:00Z", autoDe(guardada.cuerpo))
+    }
+
+    @Test
+    fun `una firma que el SERVIDOR no reconoce regresa la venta al carrito con su texto`() = runTest {
+        val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
+        val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(400, """{"code":"AUTO_DISCOUNT_INVALIDO","message":"$texto"}""")
+
+        val r = vm.createPayLaterOrder("cli-1")
+
+        assertTrue("$r", r is ResultadoPagarDespues.Error && r.texto.contains(texto))
+        assertEquals(8_500, vm.cartState.value.totalCents)
+        assertTrue(fila.filas.value.isEmpty())
     }
 
     // ---- hz:f240839f:D14: una cuenta sólo con «Otro importe» ----

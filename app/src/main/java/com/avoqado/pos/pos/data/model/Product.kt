@@ -297,6 +297,9 @@ data class ProductsResponse(
     val data: List<Product> = emptyList(),
     /** ISO 8601 UTC que sella el servidor ANTES de leer los productos. Servidores viejos no lo mandan. */
     val catalogAt: String? = null,
+    /** Los descuentos que la caja pone sola. null = el SERVIDOR todavía no los manda; vacía = el negocio no tiene ninguno. */
+    @Serializable(with = ReglasLegibles::class)
+    val automaticos: List<ReglaAutomatica>? = null,
 )
 
 @Serializable
