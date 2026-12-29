@@ -116,7 +116,7 @@ abstract class CajaConVariasSesiones {
                 ruta.endsWith("/auth/refresh") -> {
                     val refresh = Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1]
                     val en = Regex(""""sucursalDeLaCaja":"([^"]+)"""").find(cuerpo)?.groupValues?.get(1).also { renovoEn += it }
-                    if (deQuienEsElRefresh[refresh] == "ana" && en in yaNoSonDeAna) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Ya no tienes acceso a esta sucursal."}""")
+                    if (deQuienEsElRefresh[refresh] == "ana" && en in yaNoSonDeAna) return no(401, """{"code":"VENUE_ACCESS_REVOKED","message":"Ya no tienes acceso a esta sucursal."}""")
                     if (deQuienEsElRefresh[refresh] in tropiezaCon) return no(503, "{}")
                     if (suspendida && (esDeOtraSucursal.isEmpty() || deQuienEsElRefresh[refresh] in esDeOtraSucursal)) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Tu sucursal está suspendida."}""")
                     val de = deQuienEsElRefresh.remove(refresh)

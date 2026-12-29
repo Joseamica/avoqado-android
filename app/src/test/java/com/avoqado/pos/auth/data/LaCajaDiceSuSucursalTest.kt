@@ -75,6 +75,14 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         assertEquals(listOf<String?>("v1"), servidor.renovoEn.toList())
     }
 
+    @Test fun `P1 le quitan la sucursal antes de que se abra la de Carla - a Carla no se le dice que se la quitaron a ella`() {
+        entraSinRed("carla")
+        servidor.yaNoSonDeAna += "v1"
+        assertEquals("No hay con qué abrirla", 401, pedir("/carla-1"))
+        assertNull(almacen.userId)
+        assertNull(almacen.motivoDelCierre)
+    }
+
     // MARK: - hz:a50287d5:D1 · El efectivo que Ana cobró sin internet en Centro, y le quitaron Centro
 
     private val centro = StoredVenue("v1", "Centro", role = "CASHIER")

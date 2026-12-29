@@ -630,13 +630,22 @@ internal const val SESION_CERRADA_POR_RELEVO = "SESSION_SWITCHED_USER"
 internal const val SUCURSAL_NO_OPERA = "VENUE_NOT_OPERATIONAL"
 
 /**
- * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403 o el de su sucursal suspendida. El de una llave
- * vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae ninguno. El de una credencial
- * que ya no vale lo pone la caja: el del SERVIDOR («Escribe tu PIN para entrar.») no explica por qué salió (hz:45c542ef:D4).
+ * hz:4c6cc82a:D19: el `code` con que el SERVIDOR dice «a ESTA persona le quitaron la sucursal». No es [SUCURSAL_NO_OPERA]: a quien entró sin
+ * internet y abre su sesión con ésta no le quitaron nada.
+ */
+internal const val ACCESO_QUITADO = "VENUE_ACCESS_REVOKED"
+
+/**
+ * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403, el de su sucursal suspendida o el de que se la
+ * quitaron. El de una llave vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae
+ * ninguno. El de una credencial que ya no vale lo pone la caja: el del SERVIDOR («Escribe tu PIN para entrar.») no explica por qué salió
+ * (hz:45c542ef:D4).
  */
 internal fun motivoParaLaPersona(httpCode: Int, cuerpo: String?): String? =
     if (httpCode == TokenRefreshAuthenticator.CREDENCIAL_YA_NO_VALE) EL_PIN_YA_NO_SIRVE
-    else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) -> mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA } }
+    else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) ->
+        mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA || codigo == ACCESO_QUITADO }
+    }
 
 internal const val EL_PIN_YA_NO_SIRVE =
     "Volvió el internet y el PIN con que entraste ya no sirve: te lo cambiaron o ya no tienes acceso a esta sucursal. Vuelve a iniciar sesión."
