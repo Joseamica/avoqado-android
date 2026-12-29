@@ -152,8 +152,8 @@ class ReferidoEnElPedidoTest {
         assertEquals("ANA-2026", Json.decodeFromString(CreateOrderRequest.serializer(), ida).referralCode)
     }
 
-    /** Un cobro rápido (`/fast`) no lleva orden: ahí el referido no se puede registrar. */
-    @Test fun `una venta de puros importes con referido lleva orden solo si quien cobra puede crearla`() {
+    /** Con tarjeta en la terminal la venta nace antes; en efectivo el código va en el cobro rápido. */
+    @Test fun `una venta de puros importes con referido lleva orden solo si quien arma el pedido lo dice`() {
         assertTrue("con 15 %", OrderRepository.aceptaCrearOrden(venta(importe).pedido(creaOrden = true)))
         assertTrue("programa en 0 %", OrderRepository.aceptaCrearOrden(venta(importe, descuento = null).pedido(creaOrden = true)))
         assertFalse("sin permiso sigue como hoy", OrderRepository.aceptaCrearOrden(venta(importe).pedido()))
@@ -161,13 +161,42 @@ class ReferidoEnElPedidoTest {
             venta(importe, codigo = null, descuento = null).pedido(creaOrden = true)))
     }
 
-    @Test fun `la cola guarda como ORDER la venta de puros importes con referido`() = runBlocking {
+    private fun cobroRapido(codigo: String?) = OrderRepository.buildFastPaymentPayload(venueId = "venue-A", amount = 8500, tip = 0,
+        splitType = "FULLPAYMENT", staffId = "staff-A", idempotencyKey = "cobro-1", customerId = "cli-1", referralCode = codigo)
+
+    @Test fun `el cobro rapido lleva el codigo, y sin referido es byte por byte el de antes`() {
+        assertEquals("ANA-2026", JSONObject(cobroRapido("ANA-2026")).optString("referralCode"))
+        assertFalse(JSONObject(cobroRapido(null)).has("referralCode"))
+        assertEquals(cobroRapido(null), cobroRapido("ANA-2026").replace(""","referralCode":"ANA-2026"""", ""))
+    }
+
+    /** Codex r1 #1: sin red sigue siendo un cobro rápido (`payments:create`): perder «Crear órdenes» no deja el efectivo sin subir. */
+    @Test fun `puros importes sin red - la cola sube el cobro rapido con su codigo, sin crear orden`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
-            f.realWriters()
-            CashPaymentRepository(f.storage, f.dao).queueCashPayment(venta(importe, descuento = null).pedido(creaOrden = true), "staff-A", 10000, 0, null,
+            val falso = ServidorFalso(); f.server.dispatcher = falso
+            CashPaymentRepository(f.storage, f.dao).queueCashPayment(venta(importe).pedido(), "staff-A", null, null, null,
                 orderExternalId = "venta-1", customerId = "cli-1", idempotencyKey = "cobro-1", venueId = VENUE)
-            assertEquals("ORDER", f.row("cobro-1")["paymentType"])
-            assertEquals("ANA-2026", congelado(f.row("cobro-1")).optString("referralCode"))
+            assertEquals("FAST", f.row("cobro-1")["paymentType"])
+            f.service.usarContextoDeSincronizacion(Dispatchers.Unconfined); f.service.start(); f.service.esperarSincronizacionActualQ16()
+            f.reopen(); repeat(3) { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() }
+
+            assertEquals("SYNCED", f.row("cobro-1")["syncStatus"])
+            assertEquals(listOf("fast"), falso.peticiones.map { it.first })
+            val cuerpo = falso.de("fast").single()
+            assertEquals("ANA-2026", cuerpo.optString("referralCode"))
+            assertEquals("cli-1", cuerpo.getString("customerId"))
+            assertEquals("staff-A", cuerpo.getString("staffId"))
+        }
+    }
+
+    @Test fun `el cobro de una orden no repite el codigo - ya viajo al crearla`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = ServidorFalso(); f.server.dispatcher = falso
+            CashPaymentRepository(f.storage, f.dao).queueCashPayment(venta().pedido(), "staff-A", null, null, null,
+                orderExternalId = "venta-1", customerId = "cli-1", idempotencyKey = "cobro-1", venueId = VENUE)
+            f.service.usarContextoDeSincronizacion(Dispatchers.Unconfined); f.service.start(); f.service.esperarSincronizacionActualQ16()
+            f.reopen(); repeat(3) { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() }
+            assertFalse(falso.de("pay").single().has("referralCode"))
         }
     }
 

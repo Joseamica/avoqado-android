@@ -768,6 +768,7 @@ class CashPaymentRepository @Inject constructor(
             cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
             cambioEnsenadoCents = cambioEnsenadoCents?.takeIf { it != entity.changeCents },
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
+            referralCode = orderRequest.referralCode?.takeUnless { hasOrderItems || orderId != null || it.isBlank() },
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.
             daPorCobradaAlAbandonar = true.takeIf { estado == PaymentSyncStatus.EN_VUELO && daPorCobradaAlAbandonar },

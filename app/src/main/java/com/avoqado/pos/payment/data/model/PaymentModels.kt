@@ -331,7 +331,8 @@ data class CreateOrderRequest(
     val couponCode: String? = null,
     /**
      * hz:f0195707:D2: el código de quien recomendó a la clienta. El SERVIDOR lo registra al crear la venta y nunca la rechaza por él.
-     * Null = sin referido, o una venta guardada por una versión anterior: el cuerpo no cambia.
+     * Null = sin referido, o una venta guardada por una versión anterior: el cuerpo no cambia. Vacío = esta misma venta ya se intentó y
+     * ahora va sin referido: el SERVIDOR anula el que hubiera guardado (Codex r1 #3).
      */
     val referralCode: String? = null,
     /**
@@ -354,7 +355,7 @@ data class CreateOrderRequest(
     /**
      * D6 (hz:1d10e3f9:D6), sólo en el aparato (no viaja): la venta trae un descuento de cuenta (catálogo o manual) y quien cobra puede
      * crear órdenes, así que lleva ORDEN aunque sean puros importes: `/fast` no lleva el descuento y el SERVIDOR no lo juzgaba ni lo
-     * registraba. hz:f0195707:D2: también la que trae un referido ([referralCode]), por lo mismo.
+     * registraba. hz:f0195707:D2: también la que trae un referido ([referralCode]) y se cobra con tarjeta en la terminal.
      */
     val descuentoDeCuentaCreaOrden: Boolean = false,
     /**

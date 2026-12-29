@@ -6732,7 +6732,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val hasRealProducts = hasProductItems(cart)
 
                 // D2 etapa 2: una venta rápida DIVIDIDA también crea su orden («Otro importe») y las partes le abonan.
-                if (hasRealProducts || esVentaRapidaDividida(cart, splitCapturado)) {
+                if (hasRealProducts || esVentaRapidaDividida(cart, splitCapturado, metodoCapturado)) {
                     if (ordenCapturada == null) {
                         // Create order only once per payment session.
                         val orderRequest = requireNotNull(pedidoCapturado)
@@ -7729,7 +7729,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // routes cash through the order-based path even though the
                     // seeded cart only carries the "Cuenta Mesa N" amount line.
                     // D2 etapa 2: también la venta rápida DIVIDIDA (su reserva ya es ORDER, `OrderRepository.aceptaCrearOrden`).
-                    if (hasRealProducts || ((!ordenCapturada.isNullOrBlank() || esVentaRapidaDividida(cart, splitCapturado)) && cart != null)) {
+                    if (hasRealProducts || ((!ordenCapturada.isNullOrBlank() || esVentaRapidaDividida(cart, splitCapturado, PaymentMethod.CASH)) && cart != null)) {
                         // Order-based cash payment: create order once, then reuse it across retries.
                         val orderRequest = requireNotNull(pedidoCapturado)
                         val existingOrderId = ordenCapturada
@@ -8149,6 +8149,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cajaDelCobro = cajaDelAparatoCapturada,
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
+                            referralCode = pedidoCapturado?.referralCode,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -11272,30 +11273,32 @@ class PaymentFlowViewModel @Inject constructor(
      * - lleva el descuento del cliente (D2, spec punto 15): `/fast` no lleva descuento, etiqueta ni PIN; tampoco sin red.
      * El nombre viene del primer caso; no se cambió para no tocar sus llamadas.
      */
-    private fun esVentaRapidaDividida(cart: CartState?, split: String): Boolean =
+    private fun esVentaRapidaDividida(cart: CartState?, split: String, metodo: PaymentMethod? = selectedMethod): Boolean =
         cart != null && cart.items.isNotEmpty() &&
             (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
                 // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
                 (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
                 // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
-                descuentoDeCuentaCreaOrden(cart))
+                descuentoDeCuentaCreaOrden(cart, metodo))
 
     /**
      * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
      * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
-     * hz:f0195707:D2: y la que lleva un referido ([elReferidoPuedeCrearOrden]).
+     * hz:f0195707:D2: y la que lleva un referido y se cobra con tarjeta en la terminal ([elReferidoPuedeCrearOrden]).
      */
-    private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
-        (cart.pinDeCuentaVigente || elReferidoPuedeCrearOrden(cart)) && rolesDeSaldo?.hasVenuePermission("orders:create") != false
+    private fun descuentoDeCuentaCreaOrden(cart: CartState, metodo: PaymentMethod? = selectedMethod): Boolean =
+        (cart.pinDeCuentaVigente || (metodo == PaymentMethod.CARD && elReferidoPuedeCrearOrden(cart))) &&
+            rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /**
-     * hz:f0195707:D2: `/fast` no tiene orden donde registrar a quien recomendó. Con orden, el SERVIDOR revisa el descuento, la cortesía y
-     * la aprobación que `/fast` no revisa: si a quien cobra le falta algo de eso, la venta sigue por `/fast` como hoy y el referido no se
-     * registra. Un referido nunca frena un cobro.
+     * hz:f0195707:D2: con tarjeta, el cobro lo registra la TERMINAL y no conoce el código: la venta nace antes, con él. En los demás cobros
+     * de puros importes el código va en el mismo `/fast` y no cambia ningún permiso (Codex r1 #1, #2 y #4). Con orden, el SERVIDOR revisa
+     * el descuento, la cortesía y la aprobación que `/fast` no revisa: si a quien cobra le falta algo de eso, la tarjeta sigue sin orden
+     * como hoy y el referido no se registra. Un referido nunca frena un cobro.
      */
     private fun elReferidoPuedeCrearOrden(cart: CartState): Boolean =
         cart.referido != null && !cart.pideAprobacionDeGerente && rolesDeSaldo?.let {
-            it.canApplyDiscounts && (it.canCompOrders || !(cart.descuentoDeCuentaRegala || cart.regalaUnProducto))
+            (it.canApplyDiscounts || cart.discountCents == 0) && (it.canCompOrders || !(cart.descuentoDeCuentaRegala || cart.regalaUnProducto))
         } != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */

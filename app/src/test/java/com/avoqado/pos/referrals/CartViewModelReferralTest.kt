@@ -547,6 +547,56 @@ class CartViewModelReferralTest {
         assertNull("y se puede quitar", viewModel.cartState.value.orderDiscount)
     }
 
+    /** Codex r1 #6: la foto manda también cuando no trae referido; antes quedaba en pantalla el de la otra venta. */
+    @Test
+    fun `D2 una venta que vuelve sin referido no deja en pantalla el de la otra venta`() = runTest {
+        valida()
+        val viewModel = createViewModel()
+        viewModel.addCustomAmount("Corte", 10_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        val sinReferido = viewModel.fotoDeLaVenta()
+        viewModel.clearCart()
+        viewModel.addCustomAmount("Tinte", 20_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.removeItem(viewModel.cartState.value.items.single().id)
+
+        assertTrue(viewModel.restaurarFoto(sinReferido))
+
+        assertNull(viewModel.cartState.value.referido)
+        assertEquals("", viewModel.referralCode.value)
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+    }
+
+    /** Codex r1 #5: misma clienta y mismo código otra vez: sólo cuenta la última validación, conteste cuando conteste la vieja. */
+    @Test
+    fun `D2 una validacion vieja que falla tarde no borra la nueva ni sube el total`() = runTest {
+        val vieja = kotlinx.coroutines.CompletableDeferred<Result<ValidationResult>>()
+        val viewModel = createViewModel()
+        viewModel.addCustomAmount("Corte", 10_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        coEvery { validateReferralUseCase(any(), any(), any()) } coAnswers { vieja.await() }
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.setSelectedCustomer(null)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        valida()
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        val total = viewModel.cartState.value.totalCents
+
+        vieja.complete(Result.failure(RuntimeException("sin red")))
+        advanceUntilIdle()
+
+        assertEquals("ANA-2026", viewModel.cartState.value.referido?.codigo)
+        assertEquals(total, viewModel.cartState.value.totalCents)
+        assertEquals(ReferralCaptureUiState.Valid("Ana López", 15), viewModel.referralValidation.value)
+    }
+
     @Test
     fun `clearCart wipes referral state too`() = runTest {
         coEvery {

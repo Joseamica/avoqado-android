@@ -152,10 +152,12 @@ class ReferidoEnElCobroTest {
         vm.processCashPayment(0)
     }
 
-    private fun salioComoCobroRapido() {
+    /** Sin orden ni PIN, y con el código (o sin él) dentro del cobro. */
+    private fun salioComoCobroRapido(codigo: String? = "ANA-2026") {
         assertEquals("no crea orden", 0, pedidos.size)
         coVerify(exactly = 1) {
-            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), customerId = "cli-1", capturedVenueId = any(),
+                referralCode = codigo)
         }
         coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
     }
@@ -227,6 +229,9 @@ class ReferidoEnElCobroTest {
         advanceUntilIdle()
 
         assertTrue(pedidos.isEmpty())
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-1", any(), any(), any(), "EQUALPARTS", any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
     }
 
     @Test
@@ -239,47 +244,75 @@ class ReferidoEnElCobroTest {
         assertEquals(0, pedidos.single().total)
     }
 
-    // MARK: - Venta de puros importes: hoy es un cobro rápido, sin orden donde registrar al referido
+    // MARK: - Venta de puros importes: un cobro rápido, sin orden
+
+    /**
+     * La regla de la promesa: un referido nunca frena un cobro. Codex r1 #1: con orden, un efectivo sin red se quedaba sin subir si le
+     * quitaban «Crear órdenes»; #2: le pedía un PIN que `/fast` no pide. El código viaja en el mismo cobro rápido de siempre.
+     */
+    @Test
+    fun `puros importes en efectivo - el cobro rapido de siempre, con el codigo dentro`() = runTest {
+        enEfectivo(venta(importe))
+        advanceUntilIdle()
+        salioComoCobroRapido()
+    }
 
     @Test
-    fun `puros importes con referido - crea su orden con el codigo, en efectivo y con tarjeta`() = runTest {
+    fun `puros importes en efectivo - antes de tocar la red el apartado ya lleva el codigo y no pide orden`() = runTest {
         enEfectivo(venta(importe))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(
+                match { it.referralCode == "ANA-2026" && !OrderRepository.aceptaCrearOrden(it) },
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(), lineasDelTicket = any(),
+                restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
+            )
+        }
+    }
+
+    /** Codex r1 #4: también con un programa en 0 % y sin permiso de aplicar descuentos. */
+    @Test
+    fun `puros importes en efectivo sin permisos - el codigo va igual`() = runTest {
+        permisos(crear = false, descuentos = false)
+        enEfectivo(venta(importe, porcentaje = 0))
+        advanceUntilIdle()
+        salioComoCobroRapido()
+    }
+
+    private fun conTarjeta(carrito: CartState) {
+        vm.startPaymentFlow(carrito, customerId = "cli-1", customerName = "Luz")
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+    }
+
+    /** La terminal registra su propio cobro y no conoce el código: con tarjeta la venta sí nace antes, con él. */
+    @Test
+    fun `puros importes con tarjeta en la terminal - crea su orden con el codigo`() = runTest {
+        conTarjeta(venta(importe))
         advanceUntilIdle()
         assertEquals("ANA-2026", pedidos.single().referralCode)
         assertEquals(1500, pedidos.single().discount)
-
-        pedidos.clear()
-        vm.startPaymentFlow(venta(importe), customerId = "cli-1", customerName = "Luz")
-        vm.selectPaymentMethod(PaymentMethod.CARD)
-        vm.selectTerminalAndPay("t1")
-        advanceUntilIdle()
-        assertEquals("ANA-2026", pedidos.single().referralCode)
     }
 
+    /** Codex r1 #4: sin ningún descuento el SERVIDOR no pide ese permiso. */
     @Test
-    fun `puros importes con un programa en 0 por ciento - tambien registra al referido`() = runTest {
-        enEfectivo(venta(importe, porcentaje = 0))
-        advanceUntilIdle()
-
-        assertEquals("ANA-2026", pedidos.single().referralCode)
-        assertEquals(0, pedidos.single().discount)
-    }
-
-    /** La regla de la promesa: un referido nunca frena un cobro. Con orden, el SERVIDOR les pediría un permiso que no tienen. */
-    @Test
-    fun `puros importes sin Crear ordenes - se cobra como hoy, sin orden ni PIN`() = runTest {
-        permisos(crear = false)
-        enEfectivo(venta(importe))
-        advanceUntilIdle()
-        salioComoCobroRapido()
-    }
-
-    @Test
-    fun `puros importes sin Aplicar descuentos - se cobra como hoy, sin orden ni PIN`() = runTest {
+    fun `puros importes con tarjeta y un programa en 0 por ciento - crea su orden aunque no pueda aplicar descuentos`() = runTest {
         permisos(descuentos = false)
-        enEfectivo(venta(importe))
+        conTarjeta(venta(importe, porcentaje = 0))
         advanceUntilIdle()
-        salioComoCobroRapido()
+        assertEquals("ANA-2026", pedidos.single().referralCode)
+    }
+
+    @Test
+    fun `puros importes con tarjeta - sin permiso para la orden o el descuento se cobra como hoy, sin orden`() = runTest {
+        for ((crear, descuentos) in listOf(false to true, true to false)) {
+            permisos(crear = crear, descuentos = descuentos)
+            conTarjeta(venta(importe))
+            advanceUntilIdle()
+            assertTrue(pedidos.isEmpty())
+        }
     }
 
     @Test
@@ -300,6 +333,6 @@ class ReferidoEnElCobroTest {
     fun `puros importes sin referido - sigue siendo un cobro rapido`() = runTest {
         enEfectivo(venta(importe).copy(referido = null))
         advanceUntilIdle()
-        salioComoCobroRapido()
+        salioComoCobroRapido(codigo = null)
     }
 }

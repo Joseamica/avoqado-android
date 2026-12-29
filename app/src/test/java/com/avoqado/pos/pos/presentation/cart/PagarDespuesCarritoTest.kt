@@ -1894,6 +1894,26 @@ class PagarDespuesCarritoTest {
         assertEquals(1, enviados.map { JSONObject(it).getString("externalId") }.toSet().size)
     }
 
+    /** Codex r1 #3: el SERVIDOR ya guardó el de antes; sin decirle que se quitó, quien recomendó sumaba sin que tocara. */
+    @Test
+    fun `D2 respuesta perdida y codigo quitado - la misma llave le dice al SERVIDOR que ya no hay referido`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        ventaDeAna(vm)
+        vm.conCodigo("BETO-2026")
+        vm.setPendingStampReward(com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Un café gratis", "FREE_PRODUCT", null))
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+
+        vm.clearReferral()
+        vm.createPayLaterOrder("cli-1")
+
+        val segunda = JSONObject(enviados.last())
+        assertTrue("viaja vacío, no se omite", segunda.has("referralCode"))
+        assertEquals("", segunda.getString("referralCode"))
+        assertEquals(1, enviados.map { JSONObject(it).getString("externalId") }.toSet().size)
+    }
+
     /** El descuento del referido no vuelve sin validarse en vivo; su código tampoco. */
     @Test
     fun `D2 un carrito guardado y restaurado vuelve sin el codigo ni su descuento`() = runTest {
