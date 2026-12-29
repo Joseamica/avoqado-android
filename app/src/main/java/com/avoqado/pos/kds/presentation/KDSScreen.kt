@@ -74,6 +74,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.onlineorders.presentation.sinToqueRepetido
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onEach
@@ -151,7 +152,7 @@ fun KDSScreen(
     val recientesLeyendo by viewModel.recientesLeyendo.collectAsState()
     val deshaciendo by viewModel.deshaciendo.collectAsState()
     val sinConexion by viewModel.sinConexion.collectAsState()
-    val aviso by viewModel.aviso.collectAsState()
+    val avisos by viewModel.avisos.collectAsState()
     val exito by viewModel.exito.collectAsState()
     val cambiandoPantalla by viewModel.cambiandoPantalla.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -281,7 +282,9 @@ fun KDSScreen(
             )
         }
     }
-        aviso?.let { BarraDeAviso(it, onCerrar = viewModel::cerrarAviso, modifier = Modifier.align(Alignment.BottomCenter)) }
+        avisos.firstOrNull()?.let {
+            BarraDeAviso(it, detras = avisos.size - 1, onCerrar = { viewModel.cerrarAviso(it) }, modifier = Modifier.align(Alignment.BottomCenter))
+        }
     }
 
     // MARK: - Confirmaciones
@@ -381,7 +384,7 @@ fun KDSScreen(
     listaSinConfirmar?.let { c ->
         val enDuda = comandas.firstOrNull { it.id == c.id }?.let { esperandoRetiro(it, avisando) }.orEmpty()
         if (enDuda.isEmpty()) LaunchedEffect(c.id) { listaSinConfirmar = null }
-        else DialogoListaSinConfirmar(comanda = c, enDuda = enDuda, onConfirmar = { listaSinConfirmar = null; viewModel.listo(c.id) },
+        else DialogoListaSinConfirmar(comanda = c, enDuda = enDuda, onConfirmar = { listaSinConfirmar = null; viewModel.listo(c.id, advertidos = enDuda.map { it.id }.toSet()) },
             onDismiss = { listaSinConfirmar = null })
     }
 
@@ -514,8 +517,11 @@ private fun BannerSinConexion(texto: String) {
 
 // MARK: - Barra de aviso (fija hasta "Entendido")
 
+/** Uno a la vez; [detras] = cuántos faltan por leer. */
 @Composable
-private fun BarraDeAviso(aviso: AvisoDeCocina, onCerrar: () -> Unit, modifier: Modifier = Modifier) {
+internal fun BarraDeAviso(aviso: AvisoDeCocina, detras: Int, onCerrar: () -> Unit, modifier: Modifier = Modifier) {
+    val color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val tocar = sinToqueRepetido(aviso) // el segundo toque de un doble toque quitaría el siguiente sin que lo lean
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -526,19 +532,11 @@ private fun BarraDeAviso(aviso: AvisoDeCocina, onCerrar: () -> Unit, modifier: M
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = aviso.texto,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            // Se juntan varios hasta que los lean: se recorren, sin tapar las comandas.
-            modifier = Modifier.weight(1f).heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
-        )
-        TextButton(onClick = onCerrar) {
-            Text(
-                TextosDeCocina.ENTENDIDO,
-                color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(aviso.texto, style = MaterialTheme.typography.bodyLarge, color = color)
+            if (detras > 0) Text(TextosDeCocina.avisosPorLeer(detras), style = MaterialTheme.typography.labelLarge, color = color)
         }
+        TextButton(onClick = { tocar(onCerrar) }) { Text(TextosDeCocina.ENTENDIDO, color = color) }
     }
 }
 

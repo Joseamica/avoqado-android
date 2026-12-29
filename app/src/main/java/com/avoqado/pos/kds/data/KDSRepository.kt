@@ -546,9 +546,11 @@ class KDSRepository @Inject constructor(
      * "No puedo prepararlo." El SERVIDOR decide si eso significa rechazar (antes de aceptar)
      * o cancelar (después): la cocina sólo dice que no puede, no tiene por qué conocer el
      * protocolo del proveedor para avisar que se acabó la carne.
+     *
+     * [cancelarAceptado]: la persona eligió «Cancelar pedido». Sin eso, uno que otra pantalla acaba de aceptar no se cancela.
      */
-    suspend fun denyDeliveryOrder(orderId: String, reason: String = "OUT_OF_ITEMS"): Result<Unit> =
-        responderDelivery(orderId, "deny", reason)
+    suspend fun denyDeliveryOrder(orderId: String, reason: String = "OUT_OF_ITEMS", cancelarAceptado: Boolean = false): Result<Unit> =
+        responderDelivery(orderId, "deny", JSONObject().put("reason", reason).apply { if (cancelarAceptado) put("cancelAccepted", true) })
 
     /**
      * "Me saturé": frena los pedidos de reparto durante `minutos`.
@@ -698,9 +700,8 @@ class KDSRepository @Inject constructor(
     }
 
     /** Los «no» regresan como [KdsHttpException] con el texto del SERVIDOR, que está escrito para leerse en la cocina. */
-    private suspend fun responderDelivery(orderId: String, respuesta: String, reason: String?): Result<Unit> {
+    private suspend fun responderDelivery(orderId: String, respuesta: String, cuerpo: JSONObject?): Result<Unit> {
         val (venueId, token) = sesion() ?: return sinSesion()
-        val cuerpo = reason?.let { JSONObject().put("reason", it) }
         return ejecutar(accion(ruta(venueId, "orders/$orderId/delivery/$respuesta"), token, "POST", cuerpo, conGerente = true)).fold(
             // Sólo el `ok` del SERVIDOR dice que sí: un 200 de otra cosa (el portal del WiFi) no prueba nada.
             onSuccess = { body ->

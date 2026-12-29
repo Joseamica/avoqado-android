@@ -233,7 +233,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
 
         assertEquals("el servidor no se enteró: regresa a su lugar", listOf("k1", "k2"), vm.comandas.value.map { it.id })
-        assertEquals(AvisoDeCocina(AccionDeCocina.LISTO.sinRed, esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina(AccionDeCocina.LISTO.sinRed, esError = false), vm.avisos.value.firstOrNull())
         assertTrue(vm.sinConexion.value)
     }
 
@@ -243,7 +243,7 @@ class KDSViewModelTest {
         val vm = armar()
         vm.listo("k1")
         assertEquals(listOf("k2"), vm.comandas.value.map { it.id })
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
     }
 
     @Test
@@ -299,7 +299,7 @@ class KDSViewModelTest {
         coEvery { repo.setKitchenDisplay(any(), any()) } returns Result.failure(KdsHttpException(403, "KITCHEN_DISPLAY_NOT_RELEASED", "x"))
         val vm = armar()
         vm.cambiarPantalla(prender = true)
-        assertEquals(AvisoDeCocina(TextosDeCocina.NO_LANZADA, esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina(TextosDeCocina.NO_LANZADA, esError = false), vm.avisos.value.firstOrNull())
         assertNull(vm.exito.value)
     }
 
@@ -388,7 +388,7 @@ class KDSViewModelTest {
         vm.refrescar()
         advanceUntilIdle()
 
-        assertNull(vm.aviso.value) // la lectura del tablero fue buena: el «Sin conexión» viejo del repositorio no se pinta
+        assertNull(vm.avisos.value.firstOrNull()) // la lectura del tablero fue buena: el «Sin conexión» viejo del repositorio no se pinta
         coVerify { preparacion.refreshCapabilities("v1") }
 
         // hz:f9598584:D4: sin red ya lo dice la franja de arriba; abajo no sale otra barra que tapa «Terminar comanda».
@@ -397,14 +397,14 @@ class KDSViewModelTest {
         vm.refrescar()
         advanceUntilIdle()
         assertTrue(vm.sinConexion.value)
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
 
         // Lo demás que dice el repositorio sí se sigue leyendo sin red.
         val rechazo = "Una acción no fue aceptada. Actualiza y revisa el producto."
         avisoDelRepositorio.value = rechazo
         vm.refrescar()
         advanceUntilIdle()
-        assertEquals(rechazo, vm.aviso.value?.texto)
+        assertEquals(rechazo, vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test
@@ -551,7 +551,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
         assertNull(vm.recientesNoLeidas.value)
         assertFalse(vm.recientesLeyendo.value)
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
     }
 
     @Test
@@ -567,7 +567,7 @@ class KDSViewModelTest {
         respuesta.complete(Result.failure(KdsHttpException(409, "KDS_RECALL_NOTHING_READY", "Ya no queda nada listo en esta comanda.")))
         advanceUntilIdle()
         assertTrue(vm.avisoDeRecientes.value.isEmpty())
-        assertEquals("Ya no queda nada listo en esta comanda.", vm.aviso.value?.texto)
+        assertEquals("Ya no queda nada listo en esta comanda.", vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test
@@ -669,7 +669,7 @@ class KDSViewModelTest {
         // Como ya no está en el tablero, un segundo toque es un no-op — no manda otro bump ni pinta error rojo.
         vm.listo("k1")
         coVerify(exactly = 1) { repo.bumpOrder("k1") }
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
     }
 
     @Test
@@ -776,7 +776,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("k2"), vm.comandas.value.map { it.id })
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
         assertTrue(vm.sinConexion.value)
         coVerify(exactly = 1) { ticketsLocales.marcarLista(match { it.id == "k1" }, "v1", "st-barra", any()) }
         assertEquals("sale:k1:st-barra", marca.captured["sourceKey"]!!.jsonPrimitive.content)
@@ -824,7 +824,7 @@ class KDSViewModelTest {
         coVerify(exactly = 0) { ticketsLocales.marcarLista(any(), any(), any(), any()) }
         // M1 (revisión T8): regresa a su lugar AHORA y se dice, en vez de desaparecer callada hasta la siguiente lectura.
         assertEquals(listOf("k1", "k2"), vm.comandas.value.map { it.id })
-        assertEquals(AvisoDeCocina(AccionDeCocina.LISTO.generico, esError = true), vm.aviso.value)
+        assertEquals(AvisoDeCocina(AccionDeCocina.LISTO.generico, esError = true), vm.avisos.value.firstOrNull())
     }
 
     @Test
@@ -877,7 +877,7 @@ class KDSViewModelTest {
         // M5 (revisión T8): UNA marca por comanda con folio — dos, no una por lote.
         coVerify(exactly = 2) { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false, any()) }
         assertEquals(setOf("sale:k1:st-barra", "sale:k3:st-barra"), marcas.map { it["sourceKey"]!!.jsonPrimitive.content }.toSet())
-        assertEquals(AvisoDeCocina(AccionDeCocina.MARCAR_TODAS.sinRed, esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina(AccionDeCocina.MARCAR_TODAS.sinRed, esError = false), vm.avisos.value.firstOrNull())
     }
 
     @Test
@@ -1632,7 +1632,7 @@ class KDSViewModelTest {
     @Test
     fun `P2 D14 la relectura buena de una accion publica aunque un sondeo posterior falle antes`() = runTest {
         val vm = armar()
-        coEvery { repo.denyDeliveryOrder(any(), any()) } returns Result.success(Unit)
+        coEvery { repo.denyDeliveryOrder(any(), any(), any()) } returns Result.success(Unit)
         val puerta = CompletableDeferred<Unit>()
         var lecturas = 0
         coEvery { repo.fetchOrders(any()) } coAnswers {
@@ -1694,7 +1694,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { repo.terminar(any(), any()) }
-        assertEquals("Espera a que se sincronice", vm.aviso.value?.texto)
+        assertEquals("Espera a que se sincronice", vm.avisos.value.firstOrNull()?.texto)
         assertTrue(terminarDe !in vm.terminando.value)
     }
 
@@ -1711,7 +1711,7 @@ class KDSViewModelTest {
         runCurrent()
 
         coVerify(exactly = 0) { repo.terminar(any(), any()) }
-        assertEquals("Espera a que se sincronice", vm.aviso.value?.texto)
+        assertEquals("Espera a que se sincronice", vm.avisos.value.firstOrNull()?.texto)
         puerta.complete(Unit)
         advanceUntilIdle()
     }
@@ -1760,7 +1760,7 @@ class KDSViewModelTest {
         assertEquals(com.avoqado.pos.kds.domain.PreparationCounts(READY = 1), lotes[1].single().preparation)
         coVerify(exactly = 1) { repo.terminar(any(), any()) }
         assertEquals("Comanda terminada", vm.exito.value)
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
     }
 
@@ -1846,7 +1846,7 @@ class KDSViewModelTest {
         vm.terminarComanda(c)
         advanceUntilIdle()
 
-        assertEquals("La caja todavía tiene que liberar: Flan, Pastel", vm.aviso.value?.texto)
+        assertEquals("La caja todavía tiene que liberar: Flan, Pastel", vm.avisos.value.firstOrNull()?.texto)
         assertNull(vm.exito.value)
         assertTrue("relee el tablero", lecturas.isNotEmpty())
     }
@@ -1878,8 +1878,8 @@ class KDSViewModelTest {
         vm.terminarComanda(c)
         advanceUntilIdle()
 
-        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.aviso.value?.texto)
-        assertFalse(vm.aviso.value!!.esError)
+        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.avisos.value.firstOrNull()?.texto)
+        assertFalse(vm.avisos.value.first().esError)
         assertNull(vm.exito.value)
         assertTrue("sigue a la vista: no se afirma que se terminó", vm.comandas.value.any { it.id == terminarDe })
 
@@ -1904,7 +1904,7 @@ class KDSViewModelTest {
 
         vm.terminarComanda(c)
         advanceUntilIdle()
-        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.avisos.value.firstOrNull()?.texto)
         assertTrue("relee el tablero", lecturas.isNotEmpty())
 
         lecturas.clear(); vm.cerrarAviso() // si no, se leen los dos
@@ -1912,7 +1912,7 @@ class KDSViewModelTest {
             com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("Tu rol no permite marcar listo", "FORBIDDEN")
         vm.terminarComanda(c)
         advanceUntilIdle()
-        assertEquals("Tu rol no permite marcar listo", vm.aviso.value?.texto)
+        assertEquals("Tu rol no permite marcar listo", vm.avisos.value.firstOrNull()?.texto)
         assertNull(vm.exito.value)
     }
 
@@ -1928,7 +1928,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { repo.terminar(any(), any()) }
-        assertEquals("Sin conexión: márcala producto por producto o espera a que regrese la red", vm.aviso.value?.texto)
+        assertEquals("Sin conexión: márcala producto por producto o espera a que regrese la red", vm.avisos.value.firstOrNull()?.texto)
     }
 
     // MARK: - hz:6ee38407:D2 arreglos de la auditoría de Codex del código r1 (#5, #6, #7, #9)
@@ -1951,7 +1951,7 @@ class KDSViewModelTest {
 
         coVerify(exactly = 1) { repo.terminar(terminarDe, listOf(
             com.avoqado.pos.kds.data.FilaVista("i-k7-0", 3), com.avoqado.pos.kds.data.FilaVista("i-k7-1", 3))) }
-        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test fun `D2 numero 5 si la comanda ya no esta en el tablero no se manda y se dice`() = runTest {
@@ -1966,7 +1966,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { repo.terminar(any(), any()) }
-        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test fun `D2 numero 6 el apartado vive en el repositorio compartido y se suelta al terminar`() = runTest {
@@ -1998,7 +1998,7 @@ class KDSViewModelTest {
         vm.terminarComanda(c)
         runCurrent()
 
-        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.aviso.value?.texto)
+        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.avisos.value.firstOrNull()?.texto)
         assertTrue("el botón ya no trabaja", terminarDe !in vm.terminando.value)
         coVerify(exactly = 1) { preparacion.soltarTerminar(any()) }
         vm.progress(terminarDe, c.items[0], com.avoqado.pos.kds.domain.PreparationAction.START, 1, null, null)
@@ -2385,7 +2385,7 @@ class KDSViewModelTest {
         assertEquals(listOf("Plato 0 START 2", "Plato 0 READY 2", "Plato 1 READY 1", "Plato 2 START 1", "Plato 2 READY 2"), avances)
         coVerify(exactly = 0) { repo.terminar(any(), any()) }
         assertEquals("Listo. Quedan 3 en espera de liberar.", vm.exito.value)
-        assertNull(vm.aviso.value)
+        assertNull(vm.avisos.value.firstOrNull())
         assertEquals(listOf(0, 0, 1, 0, 2), vm.comandas.value.single().items.map { it.preparation!!.unfinished })
         assertTrue(vm.terminando.value.isEmpty())
         job.cancelAndJoin()
@@ -2410,7 +2410,7 @@ class KDSViewModelTest {
             IllegalStateException("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.")
         vm.terminarComanda(vm.comandas.value.single())
         runCurrent()
-        assertEquals("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.", vm.aviso.value?.texto)
+        assertEquals("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.", vm.avisos.value.firstOrNull()?.texto)
         assertNull(vm.exito.value)
         val quedo = vm.comandas.value.single()
         assertEquals(listOf(0, 1), quedo.items.map { it.preparation!!.unfinished })
@@ -2467,7 +2467,7 @@ class KDSViewModelTest {
         coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(delDialogo.copy(id = "k5")))
         vm.refrescar(); runCurrent()
         vm.terminarComanda(delDialogo); runCurrent()
-        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.avisos.value.firstOrNull()?.texto)
         assertEquals(emptyList<String>(), avances)
         job.cancelAndJoin()
     }
@@ -2539,7 +2539,7 @@ class KDSViewModelTest {
         coEvery { repo.fetchOrders(any()) } coAnswers { alReleer = vm.avisando.value; Result.success(listOf(deUber())) }
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
         assertNull(vm.exito.value)
-        assertEquals(AvisoDeCocina("#k1 · 1x Papas. No se pudo confirmar. La comanda dirá si se quitó.", esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina("#k1 · 1x Papas. No se pudo confirmar. La comanda dirá si se quitó.", esError = false), vm.avisos.value.firstOrNull())
         assertEquals("con el SERVIDOR mudo la relectura tarda: el renglón no se queda «Avisando»", emptySet<String>(), alReleer)
     }
 
@@ -2547,13 +2547,13 @@ class KDSViewModelTest {
         val vm = armar(comandas = listOf(deUber()))
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Rechazado("Espera: se está marcando listo.")
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
-        assertEquals(AvisoDeCocina("#k1 · 1x Papas. Espera: se está marcando listo.", esError = true), vm.aviso.value)
+        assertEquals(AvisoDeCocina("#k1 · 1x Papas. Espera: se está marcando listo.", esError = true), vm.avisos.value.firstOrNull())
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = false)
         vm.cerrarAviso(); vm.noTengo("k1", "i-k1"); advanceUntilIdle()
-        assertEquals("#k1 · 1x Papas. Uber Eats no aceptó quitarlo. Contacta al cliente o cancela el pedido.", vm.aviso.value?.texto)
+        assertEquals("#k1 · 1x Papas. Uber Eats no aceptó quitarlo. Contacta al cliente o cancela el pedido.", vm.avisos.value.firstOrNull()?.texto)
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = true)
         vm.cerrarAviso(); vm.noTengo("k1", "i-k1"); advanceUntilIdle()
-        assertEquals("#k1 · 1x Papas. El pedido ya se marcó listo: Uber Eats ya no deja quitar productos.", vm.aviso.value?.texto)
+        assertEquals("#k1 · 1x Papas. El pedido ya se marcó listo: Uber Eats ya no deja quitar productos.", vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test fun `reintentar manda el intento que vio la persona, no el que haya llegado despues`() = runTest {
@@ -2570,7 +2570,7 @@ class KDSViewModelTest {
         vm.refrescar()
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
         coVerify(exactly = 0) { repo.noTengo(any(), any(), any()) }
-        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.avisos.value.firstOrNull())
         assertEquals(emptySet<String>(), vm.avisando.value)
     }
 
@@ -2578,7 +2578,7 @@ class KDSViewModelTest {
         val vm = armar(comandas = listOf(comanda("k2", 2_000)))
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
         coVerify(exactly = 0) { repo.noTengo(any(), any(), any()) }
-        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.aviso.value?.texto)
+        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.avisos.value.firstOrNull()?.texto)
     }
 
     @Test fun `P1 no tengo - en curso se ve en el renglon aunque la relectura falle, y ya no se ofrece`() = runTest {
@@ -2633,7 +2633,7 @@ class KDSViewModelTest {
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoSalio
         val vm = armar(comandas = listOf(deUber()))
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
-        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.avisos.value.firstOrNull())
         assertEquals(true to null, vm.renglon("i-k1").run { canReportOutOfStock to lineActionState })
     }
 
@@ -2688,11 +2688,11 @@ class KDSViewModelTest {
         coEvery { repo.bumpOrder("k1") } returns Result.success(enDuda)
         val vm = armar(comandas = listOf(deUber()))
         vm.listo("k1"); advanceUntilIdle()
-        assertEquals(AvisoDeCocina("#k1 · Uber Eats no ha confirmado si quitó 1x Papas. Si hace falta reintentarlo, regresa la comanda desde «Recientes».", esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina("#k1 · Uber Eats no ha confirmado si quitó 1x Papas. Si hace falta reintentarlo, regresa la comanda desde «Recientes».", esError = false), vm.avisos.value.firstOrNull())
         // Si ya se veía en duda, la pantalla preguntó antes: no se repite.
         val otra = armar(comandas = listOf(enDuda))
-        otra.listo("k1"); advanceUntilIdle()
-        assertNull(otra.aviso.value)
+        otra.listo("k1", advertidos = setOf("i-k1")); advanceUntilIdle()
+        assertNull(otra.avisos.value.firstOrNull())
     }
 
     @Test fun `P1 marcar todas - las de Uber van de una en una para saber si quedo algo en duda`() = runTest {
@@ -2710,7 +2710,7 @@ class KDSViewModelTest {
 
     @Test fun `P1 cancelar - doble toque manda uno solo y sale del tablero aunque la relectura falle`() = runTest {
         val puerta = CompletableDeferred<Unit>()
-        coEvery { repo.denyDeliveryOrder("o1", "TOO_BUSY") } coAnswers { puerta.await(); Result.success(Unit) }
+        coEvery { repo.denyDeliveryOrder("o1", "TOO_BUSY", true) } coAnswers { puerta.await(); Result.success(Unit) }
         val vm = armar(comandas = listOf(cancelable, comanda("k2", 2_000)))
         val vieja = CompletableDeferred<Unit>()
         coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(cancelable, comanda("k2", 2_000))) }
@@ -2726,33 +2726,33 @@ class KDSViewModelTest {
         vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
         assertEquals("una lectura vieja no la regresa", listOf("k2"), vm.comandas.value.map { it.id })
         assertEquals(emptySet<String>(), vm.avisando.value)
-        coVerify(exactly = 1) { repo.denyDeliveryOrder(any(), any()) }
+        coVerify(exactly = 1) { repo.denyDeliveryOrder(any(), any(), any()) }
     }
 
     @Test fun `P1 cancelar - sin respuesta no dice cancelado, y un no se dice con su texto`() = runTest {
         val vm = armar(comandas = listOf(cancelable))
-        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER", true) } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
         var alReleer: Set<String>? = null
         coEvery { repo.fetchOrders(any()) } coAnswers { alReleer = vm.avisando.value; Result.success(listOf(cancelable)) }
         vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
         assertNull(vm.exito.value)
-        assertEquals(AvisoDeCocina("#k1. ${TextosDeReparto.PEDIDO_SIN_CONFIRMAR}", esError = false), vm.aviso.value)
+        assertEquals(AvisoDeCocina("#k1. ${TextosDeReparto.PEDIDO_SIN_CONFIRMAR}", esError = false), vm.avisos.value.firstOrNull())
         assertEquals("no se queda «Cancelando…» mientras relee", emptySet<String>(), alReleer)
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
-        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, "DELIVERY_OP_IN_PROGRESS", "Espera: se está marcando listo el pedido."))
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER", true) } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, "DELIVERY_OP_IN_PROGRESS", "Espera: se está marcando listo el pedido."))
         vm.cerrarAviso(); vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
-        assertEquals(AvisoDeCocina("#k1. Espera: se está marcando listo el pedido.", esError = true), vm.aviso.value)
+        assertEquals(AvisoDeCocina("#k1. Espera: se está marcando listo el pedido.", esError = true), vm.avisos.value.firstOrNull())
     }
 
     @Test fun `P1 cancelar - sin conexion, o si la comanda ya se fue, no manda nada`() = runTest {
         val vm = armar(comandas = listOf(cancelable))
         vm.cancelarPedido("otra", "OTHER"); advanceUntilIdle()
-        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.aviso.value?.texto)
+        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.avisos.value.firstOrNull()?.texto)
         coEvery { repo.fetchOrders(any()) } returns sinInternet
         vm.cerrarAviso(); vm.refrescar()
         vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
-        assertEquals("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", vm.aviso.value?.texto)
-        coVerify(exactly = 0) { repo.denyDeliveryOrder(any(), any()) }
+        assertEquals("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", vm.avisos.value.firstOrNull()?.texto)
+        coVerify(exactly = 0) { repo.denyDeliveryOrder(any(), any(), any()) }
     }
 
     // MARK: - Codex, código r2 (29-dic)
@@ -2796,16 +2796,39 @@ class KDSViewModelTest {
         coEvery { repo.bumpBatch(any()) } coAnswers { delay(100); Result.failure(com.avoqado.pos.kds.data.KdsHttpException(400, null, "No se pudo.")) }
         val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000), deUber().copy(id = "k3", orderNumber = "k3", createdAt = 3_000)))
         vm.marcarTodasListas(); advanceUntilIdle()
-        val texto = vm.aviso.value?.texto.orEmpty()
-        assertTrue(texto, "#k1 · Uber Eats no ha confirmado" in texto && "#k3 · Uber Eats no ha confirmado" in texto)
-        assertEquals("y el error del lote", 3, texto.lines().size)
+        val textos = vm.avisos.value.map { it.texto }
+        assertEquals(textos.toString(), listOf(true, true, true), listOf("#k1 · Uber Eats no ha confirmado" in textos[0], "#k3 · Uber Eats no ha confirmado" in textos[1], textos[2] == "No se pudo."))
         vm.marcarTodasListas(); advanceUntilIdle()
-        assertEquals("el mismo error no se repite ni borra lo demás", texto, vm.aviso.value?.texto)
-        assertEquals(true, vm.aviso.value?.esError)
+        assertEquals("el mismo no se repite ni borra los demás", textos, vm.avisos.value.map { it.texto })
         // r3 #6: ni lo borra otra cosa de la cocina que falle después.
         coEvery { repo.acceptDeliveryOrder(any()) } returns Result.failure(Exception("El plazo venció."))
         vm.acceptDeliveryOrder(vm.comandas.value.first().id); advanceUntilIdle()
-        assertEquals("$texto\nEl plazo venció.", vm.aviso.value?.texto)
+        assertEquals(textos + "El plazo venció.", vm.avisos.value.map { it.texto })
+        // r4 #5: «Entendido» quita el que se leyó y nada más, aunque el toque se repita antes de que la pantalla cambie.
+        val leido = vm.avisos.value.first()
+        vm.cerrarAviso(leido); vm.cerrarAviso(leido)
+        assertEquals(textos.drop(1) + "El plazo venció.", vm.avisos.value.map { it.texto })
+    }
+
+    /** r4 #4: juntos en un solo texto, el de «Deshacer» y el de «Sin conexión» ya no se quitaban cuando les tocaba. */
+    @Test fun `P1 al volver la red solo se quita el aviso de conexion, y al cambiar de estacion solo el de Deshacer`() = runTest {
+        val cocina = StationInfo(id = "st-cocina", name = "Cocina", hasKitchenDisplay = true)
+        config = PrintConfig(stations = listOf(barra, cocina), version = "v1")
+        coEvery { repo.fetchRecientes(any()) } returns Result.success(listOf(comanda("k7", 500)))
+        val vm = armar(comandas = listOf(comanda("k1", 1_000)))
+        vm.comandaDelDialogoSeFue()
+        coEvery { repo.recall(any(), any()) } returns Result.failure(IOException("timeout"))
+        vm.abrirRecientes(); advanceUntilIdle()
+        vm.deshacer("k7"); advanceUntilIdle()
+        assertEquals(listOf(TextosDeCocina.TERMINAR_CAMBIO, AccionDeCocina.DESHACER.sinRed), vm.avisos.value.map { it.texto })
+        vm.refrescar(); advanceUntilIdle()
+        assertEquals(listOf(TextosDeCocina.TERMINAR_CAMBIO), vm.avisos.value.map { it.texto })
+        coEvery { repo.recall(any(), any()) } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, null, "Ya se entregó."))
+        vm.abrirRecientes(); advanceUntilIdle()
+        vm.deshacer("k7"); advanceUntilIdle()
+        assertEquals(listOf(TextosDeCocina.TERMINAR_CAMBIO, "Ya se entregó."), vm.avisos.value.map { it.texto })
+        vm.elegirEstacion(cocina.id); advanceUntilIdle()
+        assertEquals(listOf(TextosDeCocina.TERMINAR_CAMBIO), vm.avisos.value.map { it.texto })
     }
 
     /** r2 #5: se marcó lista, el cliente la canceló mientras tanto y el «Listo» falló: regresaba la copia vieja. */
@@ -2818,7 +2841,7 @@ class KDSViewModelTest {
         vm.refrescar(); runCurrent()
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
-        assertNull("ya no hay comanda que marcar", vm.aviso.value)
+        assertEquals("nunca en silencio: aquí no se sabe si se canceló o se recorrió de página", "#k1. ${AccionDeCocina.LISTO.sinRed}", vm.avisos.value.single().texto)
     }
 
     /** r3 #4: que no esté en ESTA página no quiere decir que ya no exista: el error se tiene que leer. */
@@ -2833,47 +2856,71 @@ class KDSViewModelTest {
         vm.nextBoardPage(); runCurrent()
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(listOf("k9"), vm.comandas.value.map { it.id })
-        assertEquals("#k1. No se pudo.", vm.aviso.value?.texto)
+        assertEquals("#k1. No se pudo.", vm.avisos.value.firstOrNull()?.texto)
     }
 
-    /** r3 #5: se advirtió de las papas; mientras tanto otra pantalla pidió quitar el agua, y de ésa nadie dijo nada. */
+    /** r4 #3: el orden inverso: ya se había pedido la página 2, pero todavía se veía la 1. */
+    @Test fun `P1 listo que falla con la siguiente pagina en camino tambien se dice`() = runTest {
+        val cierre = CompletableDeferred<Unit>(); val segunda = CompletableDeferred<Unit>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { cierre.await(); Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, null, "No se pudo.")) }
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(deUber()), total = 101, nextOffset = 100))
+        vm.refrescar(); runCurrent()
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } coAnswers { segunda.await(); Result.success(KDSRepository.BoardPage(listOf(comanda("k9", 9_000)), total = 101)) }
+        vm.nextBoardPage(); runCurrent()
+        vm.listo("k1"); runCurrent()
+        segunda.complete(Unit); runCurrent()
+        cierre.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf("k9"), vm.comandas.value.map { it.id })
+        assertEquals("#k1. No se pudo.", vm.avisos.value.single().texto)
+    }
+
+    /** r3 #5 y r4 #6: se advirtió de las papas, y al confirmar el agua ya estaba en duda en el tablero sin que nadie la viera en el diálogo. */
     @Test fun `P1 listo - la advertencia de un producto no calla la de otro`() = runTest {
         val papas = deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN")
         val agua = papas.copy(id = "i-agua", productName = "Agua")
-        coEvery { repo.bumpOrder("k1") } returns Result.success(deUber().copy(items = listOf(papas, agua)))
-        val vm = armar(comandas = listOf(deUber(papas).copy(items = listOf(papas, agua.copy(lineActionState = null)))))
-        vm.listo("k1"); advanceUntilIdle()
-        val texto = vm.aviso.value?.texto.orEmpty()
+        val conLosDos = deUber().copy(items = listOf(papas, agua))
+        coEvery { repo.bumpOrder("k1") } returns Result.success(conLosDos)
+        val vm = armar(comandas = listOf(conLosDos))
+        vm.listo("k1", advertidos = setOf(papas.id)); advanceUntilIdle()
+        val texto = vm.avisos.value.single().texto
         assertTrue(texto, "Agua" in texto && "Papas" !in texto)
     }
 
-    /** r3 #3: la lectura vieja llega BUENA después de que la nueva falló: ni quita «Sin conexión» ni se guarda como la última. */
-    @Test fun `P1 una lectura vieja que llega buena no quita Sin conexion ni se guarda`() = runTest {
+    /**
+     * r3 #3 y r4 #2: la lectura salió antes de quitar un producto y llega BUENA después de que la nueva falló. Trae una comanda que aquí no está:
+     * entra. Pero no deshace lo que ya confirmó el SERVIDOR ni quita «Sin conexión».
+     */
+    @Test fun `P1 una lectura vieja que llega buena trae lo nuevo sin deshacer lo confirmado ni quitar Sin conexion`() = runTest {
         val vieja = CompletableDeferred<Unit>()
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada.items.single())
-        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
-        coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(deUber())) }
+        val disco = prefsEnDisco()
+        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)), kdsPrefs = disco)
+        coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(deUber(), comanda("k9", 9_000))) }
         val sondeo = launch { vm.refrescar() }; runCurrent()
         coEvery { repo.fetchOrders(any()) } returns sinInternet
         vm.noTengo("k1", "i-k1"); runCurrent()
         assertEquals(true, vm.sinConexion.value)
-        clearMocks(prefs, answers = false)
         vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
+        assertEquals("la comanda nueva se ve", listOf("k1", "k9"), vm.comandas.value.map { it.id })
+        assertEquals("2026-12-29T18:00:00.000Z", vm.renglon("i-k1").removedAt)
         assertEquals("la última pregunta falló", true, vm.sinConexion.value)
-        assertEquals(listOf("k1", "k2"), vm.comandas.value.map { it.id })
-        assertTrue(vm.comandas.value.first().items.single().removedAt != null)
-        verify(exactly = 0) { prefs.guardarFoto(any(), any(), any()) }
+        assertEquals("y la foto guarda lo mismo", listOf("2026-12-29T18:00:00.000Z", null), disco.foto("v1", "st-barra").orEmpty().map { it.items.single().removedAt })
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(deUber()))
+        vm.refrescar(); advanceUntilIdle()
+        assertEquals("una que salió después ya manda sola", null, vm.renglon("i-k1").removedAt)
+        assertEquals(false, vm.sinConexion.value)
     }
 
     /** r2 #6: tras una respuesta perdida se puede volver a pedir; la relectura del primer intento soltaba al segundo a medio camino. */
     @Test fun `P1 la relectura de un intento sin respuesta no suelta al que ya va en camino`() = runTest {
         val relectura = CompletableDeferred<Unit>(); val segundo = CompletableDeferred<Unit>()
-        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER", true) } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
         val vm = armar(comandas = listOf(cancelable))
         coEvery { repo.fetchOrders(any()) } coAnswers { relectura.await(); Result.success(listOf(cancelable)) }
         vm.cancelarPedido("k1", "OTHER"); runCurrent()
         assertEquals(emptySet<String>(), vm.avisando.value)
-        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } coAnswers { segundo.await(); Result.success(Unit) }
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER", true) } coAnswers { segundo.await(); Result.success(Unit) }
         vm.cancelarPedido("k1", "OTHER"); runCurrent()
         relectura.complete(Unit); runCurrent()
         assertEquals("sigue «Cancelando…»", setOf("k1"), vm.avisando.value)
@@ -2905,6 +2952,6 @@ class KDSViewModelTest {
         coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
         vm.refrescar(); advanceUntilIdle()
         assertNull(vm.repartidor.value)
-        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.aviso.value?.texto)
+        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.avisos.value.firstOrNull()?.texto)
     }
 }

@@ -22,12 +22,14 @@ import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.presentation.BarraDeAviso
 import com.avoqado.pos.kds.presentation.DialogoCancelarPedido
 import com.avoqado.pos.kds.presentation.DialogoNoTengo
 import com.avoqado.pos.kds.presentation.DialogoRepartidor
@@ -137,5 +139,20 @@ class PedidoDeRepartoEnLaEscenaTest {
         onNodeWithTag("kds-motivo-OTHER").performClick()
         onNodeWithTag("kds-cancelar-confirmar").assertIsNotEnabled()
         onNodeWithText("Sin conexión: Uber Eats tiene que enterarse ahora", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun `los avisos de la barra se leen de uno en uno, y un doble toque no se lleva el siguiente`() = runComposeUiTest {
+        val avisos = mutableStateOf(listOf(AvisoDeCocina("#8. El plazo venció.", esError = true), AvisoDeCocina("#9. Revisa el tablero.", esError = false)))
+        setContent { theme { avisos.value.firstOrNull()?.let { BarraDeAviso(it, detras = avisos.value.size - 1, onCerrar = { avisos.value -= it }) } } }
+        onNodeWithText("#8. El plazo venció.").assertIsDisplayed()
+        onNodeWithText("Hay 1 aviso más").assertIsDisplayed()
+        onNodeWithText("#9. Revisa el tablero.").assertDoesNotExist()
+        mainClock.advanceTimeBy(600)
+        mainClock.autoAdvance = false
+        repeat(2) { onNodeWithText("Entendido").performClick(); mainClock.advanceTimeBy(100) }
+        onNodeWithText("#9. Revisa el tablero.").assertIsDisplayed()
+        onNodeWithText("Hay 1 aviso más").assertDoesNotExist()
+        mainClock.advanceTimeBy(600); onNodeWithText("Entendido").performClick(); mainClock.advanceTimeBy(100)
+        assertEquals(emptyList(), avisos.value)
     }
 }

@@ -175,22 +175,23 @@ fun KDSOrderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OrderTypeBadge(orderType = order.orderType)
+                Column(modifier = Modifier.weight(1f)) {
+                    OrderTypeBadge(orderType = order.orderType)
+                    clienteDe(order)?.let { cliente ->
+                        Text(
+                            text = cliente,
+                            style = if (isLargeFont) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs).testTag("kds-cliente-${order.id}"),
+                        )
+                    }
+                }
                 // Antes de aceptar el pedido todavía no hay quien lo recoja.
                 if (esDeUber(order) && !order.needsAcceptance) OutlinedButton(
                     onClick = onRepartidor,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("kds-repartidor-${order.id}"),
                 ) { Text(TextosDeReparto.REPARTIDOR) }
-            }
-
-            clienteDe(order)?.let { cliente ->
-                Text(
-                    text = cliente,
-                    style = if (isLargeFont) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs).testTag("kds-cliente-${order.id}"),
-                )
             }
 
             // «Sin estación» o el nombre de la estación que la mandó aquí (ya no tiene pantalla propia): la
@@ -372,13 +373,14 @@ private fun KDSItemRow(
     // la cocina tiene que ver que cambió (como Toast y Loyverse).
     val quitado = item.quitado()
     val tachado = if (quitado != null) TextDecoration.LineThrough else null
+    val sePuedePedir = retiro == RetiroDeRenglon.SePuedePedir
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = AvoqadoTheme.spacing.xxs)
+            // El que se toca ya mide 48 dp: sin relleno, o «Listo» queda abajo del borde en una tableta de 8".
+            .padding(vertical = if (sePuedePedir) 0.dp else AvoqadoTheme.spacing.xxs)
             .testTag(if (quitado != null) "kds-renglon-quitado-${item.id}" else "kds-renglon-${item.id}"),
     ) {
-        val sePuedePedir = retiro == RetiroDeRenglon.SePuedePedir
         Row(
             // El renglón entero es el botón (48 dp); los ⋮ dicen que se toca.
             modifier = if (!sePuedePedir) Modifier.fillMaxWidth() else Modifier.fillMaxWidth()

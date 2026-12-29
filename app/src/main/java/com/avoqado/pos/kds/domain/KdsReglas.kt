@@ -262,7 +262,8 @@ fun foliosPorPreguntar(
 
 // MARK: - Errores: sin red es un ESTADO, no un error rojo
 
-data class AvisoDeCocina(val texto: String, val esError: Boolean)
+/** [deDeshacer]: el porqué de un «Deshacer»; en la barra del tablero se quita al cambiar de estación. */
+data class AvisoDeCocina(val texto: String, val esError: Boolean, val deDeshacer: Boolean = false)
 
 enum class AccionDeCocina(val sinRed: String, val generico: String) {
     LISTO("Sin conexión: la comanda sigue pendiente. Márcala cuando vuelva la red.", "No se pudo marcar la comanda como lista."),
@@ -333,6 +334,7 @@ object TextosDeCocina {
     const val SIN_IMPRESORA_AL_PRENDER = "Como no tiene impresora, sólo saldrán en papel si la pantalla no contesta."
     const val APAGAR_SIN_IMPRESORA = "Las comandas dejan de llegar a la pantalla y vuelven a salir en la impresora de cocina de la caja."
     const val ENTENDIDO = "Entendido"
+    fun avisosPorLeer(n: Int) = if (n == 1) "Hay 1 aviso más" else "Hay $n avisos más"
     const val CANCELAR = "Cancelar"
     /** hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba; puede que ya la hayan hecho con el papel. */
     const val LLEGO_TARDE = "Llegó tarde · revisa si ya se preparó"
