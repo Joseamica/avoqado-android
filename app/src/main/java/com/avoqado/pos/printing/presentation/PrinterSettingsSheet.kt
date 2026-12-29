@@ -62,6 +62,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.cashdrawer.sinventa.CajonSinVentaViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.printing.data.PrinterService
@@ -639,6 +641,8 @@ private fun TarjetaDeRecibos(
             )
         }
         val principal = recibos.first()
+        val cajon: CajonSinVentaViewModel = hiltViewModel()
+        val abriendoCajon by cajon.abriendo.collectAsState()
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             androidx.compose.material3.OutlinedButton(
                 onClick = {
@@ -653,15 +657,8 @@ private fun TarjetaDeRecibos(
                 shape = RoundedCornerShape(50),
             ) { Text("Imprimir prueba") }
             androidx.compose.material3.OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        mensaje = try {
-                            printerService.openCashDrawer(principal); "Orden enviada al cajón"
-                        } catch (e: Exception) {
-                            "No se pudo abrir el cajón: ${e.message}"
-                        }
-                    }
-                },
+                onClick = { cajon.abrir(principal) { mensaje = it.texto } },
+                enabled = !abriendoCajon,
                 shape = RoundedCornerShape(50),
             ) { Text("Abrir cajón") }
         }

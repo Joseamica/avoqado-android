@@ -117,8 +117,11 @@ fun ManagerOverrideSheet(
     ManagerOverrideSheet(prompt, venueId, dactilar?.first, dactilar?.second, onSubmit, onDismiss, title, description)
 }
 
-/** De fábrica las traen el administrador y el dueño, no el gerente (`DEFAULT_PERMISSIONS` del SERVIDOR, 22-dic). */
-private val SIN_EL_GERENTE = setOf("tpv-terminal:settings", "giftCards:enable")
+/**
+ * De fábrica las traen el administrador y el dueño, no el gerente (`DEFAULT_PERMISSIONS` del SERVIDOR, 22-dic); y la del cajón, que
+ * también la trae el cajero (hz:e255fb63:D1): puede autorizar él.
+ */
+private val SIN_EL_GERENTE = setOf("tpv-terminal:settings", "giftCards:enable", "cash-drawer:open-no-sale")
 
 /** A quién pedirle el PIN: decir «un gerente» donde de fábrica no puede manda con alguien a quien el teclado va a rechazar. */
 internal fun aQuienPedirElPin(permission: String): String =

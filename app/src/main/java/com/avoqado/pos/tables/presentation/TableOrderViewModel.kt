@@ -353,6 +353,8 @@ class TableOrderViewModel @Inject constructor(
     /** Permisos 4e-5 (hz:1c2e2347:D7): el interruptor «PIN de gerente» y su teclado. Sin ellos está apagado. */
     private val ajustes: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
     private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    /** hz:e255fb63:D1: «Abrir cajón» sin una venta. */
+    private val cajonSinVenta: com.avoqado.pos.cashdrawer.sinventa.CajonSinVenta? = null,
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
@@ -1892,19 +1894,14 @@ class TableOrderViewModel @Inject constructor(
             else -> null
         }
 
-    /** "Caja abierta": pulso ESC/POS al cajón por la impresora de recibos. */
+    /** «Acciones › Abrir cajón»: sin una venta, así que pide su permiso y deja registro ([cajonSinVenta]). */
     fun openCashDrawer() {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT) ?: run {
             showMessage("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             return
         }
         viewModelScope.launch {
-            try {
-                printerService.openCashDrawer(printer)
-                showMessage("Cajón abierto")
-            } catch (e: Exception) {
-                showError("No se pudo abrir la caja: ${e.message}")
-            }
+            cajonSinVenta?.abrir(printer)?.let { if (it.error) showError(it.texto) else showMessage(it.texto) }
         }
     }
 
@@ -4146,6 +4143,7 @@ class TableOrderViewModel @Inject constructor(
         // Ya viene en palabras de cajero (la búsqueda de la impresora movida): se dice tal cual.
         com.avoqado.pos.printing.data.ImpresoraMovida.esAvisoParaCajero(raw) -> raw
         raw.contains("failed to connect", ignoreCase = true) ||
+            raw.contains("No responde", ignoreCase = true) ||
             raw.contains("Error de conexión", ignoreCase = true) ||
             raw.contains("timeout", ignoreCase = true) ||
             raw.contains("ETIMEDOUT", ignoreCase = true) ->

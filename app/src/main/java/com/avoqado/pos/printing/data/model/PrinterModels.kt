@@ -274,7 +274,7 @@ sealed class PrinterStatus {
             Connecting -> "Conectando..."
             Connected -> "Responde"
             Printing -> "Imprimiendo..."
-            is Error -> "Error: $message"
+            is Error -> message
             SinComprobar -> "Sin comprobar"
         }
 
@@ -285,9 +285,19 @@ sealed class PrinterStatus {
 // MARK: - Printer Error
 
 sealed class PrinterException(message: String) : Exception(message) {
+    companion object {
+        /** Lo que lee la cajera en la tarjeta de la impresora: nunca el texto de Java, que va sólo al registro. */
+        fun enLlano(e: Throwable): String = when (e) {
+            is ConnectionFailed -> e.motivo
+            is PrintFailed -> e.motivo
+            is PrinterException -> e.message ?: "No responde"
+            else -> "No responde"
+        }
+    }
+
     class NotConnected : PrinterException("Impresora no conectada")
-    class ConnectionFailed(reason: String) : PrinterException("Error de conexión: $reason")
-    class PrintFailed(reason: String) : PrinterException("Error de impresión: $reason")
+    class ConnectionFailed(val motivo: String) : PrinterException("Error de conexión: $motivo")
+    class PrintFailed(val motivo: String) : PrinterException("Error de impresión: $motivo")
 
     /**
      * La impresora respondió que se quedó SIN PAPEL.
