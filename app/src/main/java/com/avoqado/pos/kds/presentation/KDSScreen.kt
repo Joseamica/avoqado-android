@@ -530,7 +530,8 @@ private fun BarraDeAviso(aviso: AvisoDeCocina, onCerrar: () -> Unit, modifier: M
             text = aviso.texto,
             style = MaterialTheme.typography.bodyLarge,
             color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
+            // Se juntan varios hasta que los lean: se recorren, sin tapar las comandas.
+            modifier = Modifier.weight(1f).heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
         )
         TextButton(onClick = onCerrar) {
             Text(

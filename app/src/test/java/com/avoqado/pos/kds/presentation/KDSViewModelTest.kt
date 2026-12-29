@@ -1907,7 +1907,7 @@ class KDSViewModelTest {
         assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
         assertTrue("relee el tablero", lecturas.isNotEmpty())
 
-        lecturas.clear()
+        lecturas.clear(); vm.cerrarAviso() // si no, se leen los dos
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("Tu rol no permite marcar listo", "FORBIDDEN")
         vm.terminarComanda(c)
@@ -2802,6 +2802,10 @@ class KDSViewModelTest {
         vm.marcarTodasListas(); advanceUntilIdle()
         assertEquals("el mismo error no se repite ni borra lo demás", texto, vm.aviso.value?.texto)
         assertEquals(true, vm.aviso.value?.esError)
+        // r3 #6: ni lo borra otra cosa de la cocina que falle después.
+        coEvery { repo.acceptDeliveryOrder(any()) } returns Result.failure(Exception("El plazo venció."))
+        vm.acceptDeliveryOrder(vm.comandas.value.first().id); advanceUntilIdle()
+        assertEquals("$texto\nEl plazo venció.", vm.aviso.value?.texto)
     }
 
     /** r2 #5: se marcó lista, el cliente la canceló mientras tanto y el «Listo» falló: regresaba la copia vieja. */
@@ -2815,6 +2819,50 @@ class KDSViewModelTest {
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
         assertNull("ya no hay comanda que marcar", vm.aviso.value)
+    }
+
+    /** r3 #4: que no esté en ESTA página no quiere decir que ya no exista: el error se tiene que leer. */
+    @Test fun `P1 listo que falla despues de cambiar de pagina se dice, y no se cuela en la pagina nueva`() = runTest {
+        val cierre = CompletableDeferred<Unit>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { cierre.await(); Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, null, "No se pudo.")) }
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(deUber()), total = 101, nextOffset = 100))
+        vm.refrescar(); runCurrent()
+        vm.listo("k1"); runCurrent()
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k9", 9_000)), total = 101))
+        vm.nextBoardPage(); runCurrent()
+        cierre.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf("k9"), vm.comandas.value.map { it.id })
+        assertEquals("#k1. No se pudo.", vm.aviso.value?.texto)
+    }
+
+    /** r3 #5: se advirtió de las papas; mientras tanto otra pantalla pidió quitar el agua, y de ésa nadie dijo nada. */
+    @Test fun `P1 listo - la advertencia de un producto no calla la de otro`() = runTest {
+        val papas = deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN")
+        val agua = papas.copy(id = "i-agua", productName = "Agua")
+        coEvery { repo.bumpOrder("k1") } returns Result.success(deUber().copy(items = listOf(papas, agua)))
+        val vm = armar(comandas = listOf(deUber(papas).copy(items = listOf(papas, agua.copy(lineActionState = null)))))
+        vm.listo("k1"); advanceUntilIdle()
+        val texto = vm.aviso.value?.texto.orEmpty()
+        assertTrue(texto, "Agua" in texto && "Papas" !in texto)
+    }
+
+    /** r3 #3: la lectura vieja llega BUENA después de que la nueva falló: ni quita «Sin conexión» ni se guarda como la última. */
+    @Test fun `P1 una lectura vieja que llega buena no quita Sin conexion ni se guarda`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada.items.single())
+        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
+        coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(deUber())) }
+        val sondeo = launch { vm.refrescar() }; runCurrent()
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); runCurrent()
+        assertEquals(true, vm.sinConexion.value)
+        clearMocks(prefs, answers = false)
+        vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
+        assertEquals("la última pregunta falló", true, vm.sinConexion.value)
+        assertEquals(listOf("k1", "k2"), vm.comandas.value.map { it.id })
+        assertTrue(vm.comandas.value.first().items.single().removedAt != null)
+        verify(exactly = 0) { prefs.guardarFoto(any(), any(), any()) }
     }
 
     /** r2 #6: tras una respuesta perdida se puede volver a pedir; la relectura del primer intento soltaba al segundo a medio camino. */
