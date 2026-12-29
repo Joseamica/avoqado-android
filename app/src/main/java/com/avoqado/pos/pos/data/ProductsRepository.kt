@@ -188,18 +188,17 @@ class ProductsRepository @Inject constructor(
     }
 
     /**
-     * Las reglas de [result] con sus relojes. `null` = no vinieron (un SERVIDOR anterior) y se queda lo que había; una lista vacía sí se
-     * publica y se guarda: borra las de antes. La pareja de `catalogAt` es el instante en que SALIÓ la petición ([salio]): con el de
+     * Las reglas de [result] con sus relojes. Si no vinieron es un SERVIDOR anterior, que registra las ventas a precio completo: se borran
+     * las de antes, como con una lista vacía. La pareja de `catalogAt` es el instante en que SALIÓ la petición ([salio]): con el de
      * llegada, una respuesta lenta atrasaría la hora. Lo que tardó nunca pasa de lo que corrió el monótono desde [antes]: si alguien mueve
      * la hora del aparato con la petición en camino, el error es de segundos y no de horas.
      */
-    private fun automaticosDe(venue: String, result: ProductsResponse, salio: Long, antes: InstanteMonotonico): AutomaticosGuardados? {
-        val reglas = result.automaticos ?: return null
-        val catalogAt = result.catalogAt ?: return null
+    private fun automaticosDe(venue: String, result: ProductsResponse, salio: Long, antes: InstanteMonotonico): AutomaticosGuardados {
+        val reglas = result.automaticos.takeIf { result.catalogAt != null }.orEmpty() // sin su hora no se sabe si aplican
         val ahora = instante()
         val pared = horaDePared()
         val tardo = (pared - salio).coerceIn(0, (ahora.ms - antes.ms).coerceAtLeast(0))
-        return AutomaticosGuardados(venue, reglas, catalogAt, ahora.arranque, ahora.ms - tardo, pared - tardo)
+        return AutomaticosGuardados(venue, reglas, result.catalogAt.orEmpty(), ahora.arranque, ahora.ms - tardo, pared - tardo)
     }
 
     /**
@@ -276,7 +275,7 @@ class ProductsRepository @Inject constructor(
                     Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
                     return
                 }
-                if (bajaron != null) _automaticos.value = bajaron
+                _automaticos.value = bajaron
                 _products.value = activeProducts
                 _categories.value = cats
                 marcarMenuNegado(false, venue, sesion)
@@ -290,13 +289,11 @@ class ProductsRepository @Inject constructor(
                         activeProducts,
                     ),
                 )
-                if (bajaron != null) {
-                    payloadCache.save(
-                        com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS,
-                        venue,
-                        json.encodeToString(AutomaticosGuardados.serializer(), bajaron),
-                    )
-                }
+                payloadCache.save(
+                    com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS,
+                    venue,
+                    json.encodeToString(AutomaticosGuardados.serializer(), bajaron),
+                )
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {

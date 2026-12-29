@@ -83,9 +83,9 @@ class ProductsRepositoryAutomaticosTest {
     private val cafes = """{"id":"r2","name":"Martes de café","value":12.5,"scope":"CATEGORY","categoryIds":["cat-a"],"firma":"f2"}"""
 
     /** [automaticos] null = un SERVIDOR anterior, que no manda el campo. */
-    private fun contesta(automaticos: String?, catalogAt: String = hora) {
+    private fun contesta(automaticos: String?, catalogAt: String? = hora) {
         val campo = automaticos?.let { ""","automaticos":$it""" }.orEmpty()
-        servidor.enqueue(MockResponse().setBody("""{"catalogAt":"$catalogAt","data":[{"id":"pa","name":"Pan","price":10,"trackInventory":true,"availableQuantity":5}]$campo}"""))
+        servidor.enqueue(MockResponse().setBody("""{"catalogAt":${catalogAt?.let { "\"$it\"" }},"data":[{"id":"pa","name":"Pan","price":10,"trackInventory":true,"availableQuantity":5}]$campo}"""))
     }
 
     private fun ProductsRepository.reglas() = automaticos.value?.reglas.orEmpty().map { it.id }
@@ -144,17 +144,24 @@ class ProductsRepositoryAutomaticosTest {
         assertEquals(listOf("r1", "r2"), repo.reglas())
     }
 
+    /** Si el SERVIDOR regresa a una versión anterior, registra esas ventas a precio completo: la caja ya no debe rebajar, ni reiniciada sin red. */
     @Test
-    fun `un SERVIDOR anterior que no manda el campo no las toca`() = runBlocking {
-        val repo = conDosReglas()
-        val antes = repo.automaticos.value to enDisco
+    fun `P1 un SERVIDOR anterior que no manda el campo las borra, tambien del disco`() = runBlocking {
+        listOf(hora, null).forEach { catalogAt ->
+            sinRed = false
+            val repo = conDosReglas()
+            assertEquals(listOf("r1", "r2"), repo.reglas())
 
-        contesta(automaticos = null, catalogAt = "2026-12-28T18:05:00.000Z")
-        repo.fetchProducts()
+            contesta(automaticos = null, catalogAt = catalogAt)
+            repo.fetchProducts()
+            assertEquals("catalogAt=$catalogAt", emptyList<String>(), repo.reglas())
+            assertEquals(listOf("pa"), repo.products.value.map { it.id })
 
-        assertEquals("2026-12-28T18:05:00.000Z", repo.products.value.single().catalogAt)
-        assertEquals(listOf("r1", "r2"), repo.reglas())
-        assertEquals(antes, repo.automaticos.value to enDisco)
+            sinRed = true
+            val reiniciada = reiniciar()
+            reiniciada.fetchProducts()
+            assertEquals("catalogAt=$catalogAt", emptyList<String>(), reiniciada.reglas())
+        }
     }
 
     /** hz:2eb4740a:D2: con esa hora se decide si un descuento puesto a mano está en su horario. */
@@ -248,7 +255,7 @@ class ProductsRepositoryAutomaticosTest {
         sinRed = false
         contesta(automaticos = null)
         repo.fetchProducts()
-        assertNull(repo.automaticos.value)
+        assertEquals(emptyList<String>(), repo.reglas())
     }
 
     @Test
@@ -277,10 +284,10 @@ class ProductsRepositoryAutomaticosTest {
         assertEquals(listOf("pa"), repo.products.value.map { it.id })
         assertNull(repo.error.value)
 
-        // Algo que ni siquiera es una lista cuenta como que no vino.
+        // Algo que ni siquiera es una lista cuenta como que no vino: precio completo, y el catálogo entra.
         contesta("""{"r1":true}""")
         repo.fetchProducts()
-        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(emptyList<String>(), repo.reglas())
         assertNull(repo.error.value)
     }
 
