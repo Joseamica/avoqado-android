@@ -184,12 +184,13 @@ fun MoreMenuScreen(
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by viewModel::mermasPorSubirAbiertas
     var showReports by viewModel::informesAbiertos
-    var showOrders by remember { mutableStateOf(false) }
+    // hz:f240839f:D17: girar no saca de «Cuentas», tampoco en un teléfono (como las demás, hz:ddb06eb6:D6).
+    var showOrders by viewModel::cuentasAbiertas
     var showOnlineOrders by rememberSaveable { mutableStateOf(false) }
     // Task 7b: filtro con el que arranca la lista de Pedidos al abrirla.
     // null = "Pedidos" normal, sin tocar filtro. Con valor: Cierre del día
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
-    var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
+    var ordersInitialStatusFilter by viewModel::filtroDeCuentas
     var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by viewModel::cierreDelDiaAbierto
     var showEstimates by viewModel::presupuestosAbiertos

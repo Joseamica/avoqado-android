@@ -190,6 +190,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
 
     Dialog(onDismissRequest = salir, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         ImmersiveWindow()
+        com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
         LectorHidDeLaVentana(viewModel::procesarTecla)
         // Como el cobro: sin la barra de pestañas asomando debajo, y una recarga que falle no desmonta la cuenta con lo elegido.
         DisposableEffect(Unit) {

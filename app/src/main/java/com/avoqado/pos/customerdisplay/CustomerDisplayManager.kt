@@ -93,8 +93,8 @@ internal fun shouldTearDownOnDetach(currentHost: Any?, caller: Any): Boolean =
  * producción: una `Presentation` cuelga de la Activity que la creó. Desde que
  * [shouldTearDownOnDetach] hizo el `detach` consciente de instancia, el detach
  * TARDÍO de la Activity vieja se ignora ENTERO — incluido su `dismiss()`. En una
- * recreación (rotación en tablet, cambio automático a tema oscuro: el manifest
- * a propósito NO declara `configChanges`) la instancia nueva hace
+ * recreación (cambio automático a tema oscuro, idioma o fuente: el manifest sólo
+ * declara teclado y giro en `configChanges`) la instancia nueva hace
  * `attach → refresh → showPresentation`, y ahí el early-return por
  * `isShowing == true` corta en seco: la ventana del cliente queda colgada de una
  * Activity DESTRUIDA y nunca se re-ata. Peor: `isShowing` es la única prueba de
@@ -246,7 +246,7 @@ class CustomerDisplayManager @Inject constructor(
      * — el ciclo `onStop → onRestart → onStart` por causa ajena
      * (bloqueo/desbloqueo, gestión de energía del fabricante, un overlay del
      * sistema) y la recreación por cambio de configuración (el manifest declara
-     * `resizeableActivity` y a propósito NO declara `configChanges`) — y el
+     * `resizeableActivity` y esta actividad no declara el giro en `configChanges`) — y el
      * letrero del cliente se autocerraría sin que el manager lo haya decidido,
      * sin nadie que lo repusiera: ningún listener de display se dispara y
      * `inverted` no cambió. Mientras el deseo siga puesto, esos casos

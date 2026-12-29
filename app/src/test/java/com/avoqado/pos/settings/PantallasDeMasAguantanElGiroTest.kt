@@ -151,8 +151,8 @@ class PantallasDeMasAguantanElGiroTest {
     @Test fun `ninguna pantalla de Mas guarda su bandera en remember`() {
         val s = File("src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
         val encima = s.substringAfter("val hayPantallaEncima = {").substringBefore("}")
-        // «Cuentas» (showOrders) la trae hz:f240839f:D17; la hoja de cambiar de modo es modal y no está en la lista.
-        val banderas = Regex("show[A-Za-z]+").findAll(encima).map { it.value }.toList() - "showOrders" + "showChangeMode"
+        // La hoja de cambiar de modo es modal y no está en la lista.
+        val banderas = Regex("show[A-Za-z]+").findAll(encima).map { it.value }.toList() + "showChangeMode"
         assertTrue("No se leyó la lista", banderas.size > 10)
         assertEquals(emptyList<String>(), banderas.filter { Regex("var $it by remember ").containsMatchIn(s) })
     }
