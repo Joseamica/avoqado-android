@@ -115,23 +115,26 @@ class QuitarDescuentoViewModel @Inject constructor(
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             val yaNoLoTrae = error == null || (leida != null && leida.discounts.none { it.id == antes.descuento.id })
             val aviso = error?.let(::motivoDeNoQuitar)
+            val hecha = enviando.copy(hecho = true)
             val sigue = _estado.compareAndSet(enviando, when {
-                yaNoLoTrae -> enviando.copy(hecho = true)
+                yaNoLoTrae -> hecha
                 // Con otro toque en duda, este «no» no dice nada del primero si no se pudo leer la cuenta.
                 aviso != null && (leida != null || antes.aviso != TextosDeQuitarDescuento.EN_DUDA) -> antes.copy(aviso = aviso)
                 else -> antes.copy(aviso = TextosDeQuitarDescuento.EN_DUDA)
             })
             if (sigue && yaNoLoTrae) {
                 delay(TOPE_DE_LA_RELECTURA_MS)
-                cuentaAlDia(seVe = false)
+                cerrarHecha(hecha, alDia = false)
             }
         }
     }
 
-    /** La cuenta de atrás ya se volvió a leer (o no se pudo en 5 s): se cierra y se dice. */
-    fun cuentaAlDia(seVe: Boolean = true) {
-        val hecha = _estado.value?.takeIf { it.hecho } ?: return
-        if (_estado.compareAndSet(hecha, null)) _quitado.value = Quitado(hecha.orderId, seVe)
+    /** La cuenta de atrás ya se volvió a leer: se cierra y se dice. */
+    fun cuentaAlDia() { _estado.value?.takeIf { it.hecho }?.let { cerrarHecha(it, alDia = true) } }
+
+    /** Sólo cierra ESA: los 5 s de una no pueden cerrar la siguiente, que apenas se quitó. */
+    private fun cerrarHecha(hecha: Estado, alDia: Boolean) {
+        if (_estado.compareAndSet(hecha, null)) _quitado.value = Quitado(hecha.orderId, alDia)
     }
 
     /** El PIN del gerente se teclea DENTRO de la petición: sin el permiso no se le pone tope. */

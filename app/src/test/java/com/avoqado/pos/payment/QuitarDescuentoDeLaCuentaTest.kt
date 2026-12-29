@@ -115,6 +115,20 @@ class QuitarDescuentoDeLaCuentaTest {
         assertEquals("y que el total de atrás es el de antes", QuitarDescuentoViewModel.Quitado("o1", alDia = false), m.quitado.value)
     }
 
+    @Test fun `P1 dos seguidos - la espera del primero no cierra ni dice nada del segundo`() = runTest(reloj) {
+        val facial = AppliedOrderDiscount(id = "d-2", name = "Martes de facial", amount = 40.0, itemId = "i-2", isAutomatic = true)
+        contesta { Result.success(Unit) }
+        coEvery { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-2", 1L) } returns Result.success(Unit)
+        val m = vm().mandar(); advanceTimeBy(1_000); runCurrent()
+        m.cuentaAlDia(); m.avisoDicho()
+        advanceTimeBy(2_000); m.abrir("o1", facial); m.quitar()
+        advanceTimeBy(2_500); runCurrent()
+        assertEquals("ya pasaron los 5 s del primero", "d-2", m.estado.value?.descuento?.id)
+        assertNull(m.quitado.value)
+        m.cuentaAlDia()
+        assertEquals(QuitarDescuentoViewModel.Quitado("o1", alDia = true), m.quitado.value)
+    }
+
     @Test fun `P1 si entra otra persona mientras se lee la cola, sale con la sesion de quien lo toco`() = runTest(reloj) {
         val cola = CompletableDeferred<Boolean>()
         coEvery { cobrosLocales.hayPendiente("v1", "o1") } coAnswers { cola.await() }
