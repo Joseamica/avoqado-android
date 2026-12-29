@@ -875,6 +875,8 @@ class OrderRepository @Inject constructor(
             rating: Int? = null,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
+            /** hz:20d9a92c:D1: quién tenía la sesión al CAPTURAR la venta. Viaja sólo con [isOfflineReplay]: la puede subir otra persona. */
+            operadorId: String? = null,
             /**
              * El precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`: el SERVIDOR lo respeta
              * con la misma regla que el del producto. Lo pide quien arma el pedido: el alta de Cobrar ([createOrder]; con premio, sólo cuando
@@ -1134,6 +1136,7 @@ class OrderRepository @Inject constructor(
                 if (isOfflineReplay) {
                     put("isOfflineReplay", true)
                     createdAtLocal?.let { put("createdAtLocal", it) }
+                    operadorId?.takeIf { it.isNotBlank() }?.let { put("operadorId", it) }
                 }
                 calificacionParaElServidor(rating)?.let { put("reviewRating", it) }
             }.toString()
