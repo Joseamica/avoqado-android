@@ -852,9 +852,9 @@ class AppState @Inject constructor(
                 _sessionGuardMessage.value = when {
                     conRechazo > 0 -> textoDelFrenoConRechazos(deAqui, conRechazo, roleManager.canResolveQuarantine, "cerrar sesión")
                     deAqui == 1 ->
-                        "Hay 1 operación offline pendiente o en conciliación. Sincronízala o resuélvela antes de cerrar sesión para no perder su contexto."
+                        "Hay 1 operación sin enviar. Espera a que se sincronice antes de cerrar sesión."
                     else ->
-                        "Hay $deAqui operaciones offline pendientes o en conciliación. Sincronízalas o resuélvelas antes de cerrar sesión para no perder su contexto."
+                        "Hay $deAqui operaciones sin enviar. Espera a que se sincronicen antes de cerrar sesión."
                 }
                 return@launch
             }

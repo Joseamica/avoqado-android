@@ -51,7 +51,7 @@ class MoreMenuViewModelLlegadasTest {
 
         coVerify(exactly = 0) { auth.switchVenue(any()) }
         val aviso = vm.sessionGuardMessage.value.orEmpty()
-        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación sin enviar"))
     }
 
     /** R5#2: un cobro de la máquina sin subir o en duda sube con SU sucursal activa; cambiar lo dejaría atrás. */
@@ -66,7 +66,7 @@ class MoreMenuViewModelLlegadasTest {
 
         coVerify(exactly = 0) { auth.switchVenue(any()) }
         val aviso = vm.sessionGuardMessage.value.orEmpty()
-        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación sin enviar"))
     }
 
     private fun construir(
