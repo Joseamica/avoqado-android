@@ -84,6 +84,8 @@ class AppState @Inject constructor(
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
     /** hz:45c542ef:D4: las checadas que el SERVIDOR no aceptó suman en «por revisar». Default para las pruebas de JVM. */
     private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
+    /** hz:45c542ef:D4: suelta la sesión de quien ya salió y subió lo suyo. Default para las pruebas de JVM. */
+    private val sesionesDeLaCaja: com.avoqado.pos.auth.data.SesionesDeLaCaja? = null,
 ) : ViewModel() {
 
     /**
@@ -729,6 +731,7 @@ class AppState @Inject constructor(
                 paymentSyncService.start()
                 payLaterQueue?.start()
                 pendingGrantQueue?.start()
+                sesionesDeLaCaja?.start()
                 subidaDeLaMaquina?.start()
                 maquinaDeEfectivo?.arrancar()
                 startOfflineOutbox()
@@ -813,6 +816,7 @@ class AppState @Inject constructor(
         paymentSyncService.start()
         payLaterQueue?.start()
         pendingGrantQueue?.start()
+        sesionesDeLaCaja?.start()
         subidaDeLaMaquina?.start()
         maquinaDeEfectivo?.arrancar()
         startOfflineOutbox()
@@ -860,10 +864,14 @@ class AppState @Inject constructor(
             }
             val loQueQueda = textoDeLoQueQuedaDeOtrasSucursales(deOtras, secureStorage.venuesList.associate { it.id to it.name })
 
-            // Spec §5: lo PROPIO se intenta subir antes de soltar el token (que el servidor usa como
-            // autor), con un plazo corto. Sin red no retiene el cierre: se queda, con su dueño.
+            // Spec §5: la merma se intenta subir antes de soltar las sesiones (el servidor toma de ahí a su autor), con un plazo corto. Sin
+            // red no retiene el cierre: se queda, con su dueño.
+            // hz:45c542ef:D4: sólo se espera la de quien sale. A quien salió antes y todavía le falte la suya no se le cierra su sesión
+            // guardada: su merma sale sola en cuanto alguien vuelva a entrar en esta caja. Lo demás ya no puede faltarles: frena arriba.
+            var sinNadaPorSubir = secureStorage.sesionesGuardadas.map { it.staffId }
             if (::wasteSyncCoordinator.isInitialized) {
                 wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
+                sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
@@ -872,6 +880,7 @@ class AppState @Inject constructor(
             paymentSyncService.stop()
             payLaterQueue?.stop()
             pendingGrantQueue?.stop()
+            sesionesDeLaCaja?.stop()
             subidaDeLaMaquina?.stop()
             stopInventorySync()
             syncOutbox.stop()
@@ -883,12 +892,13 @@ class AppState @Inject constructor(
             // espera, y el borrado igual sólo sale si la sesión sigue siendo la que se cerraba.
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
             // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
-            val llave = secureStorage.refreshToken
+            val suya = secureStorage.refreshToken
             carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
             PaymentOverlayState.avisoSiSeCierraLaSesion = null
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
-                launch { authRepository.avisarCierreAlServidor(llave) }
+                val llaves = listOf(suya) + sinNadaPorSubir.map { secureStorage.soltarGuardada(it) }
+                launch { llaves.forEach { authRepository.avisarCierreAlServidor(it) } }
             }
             _isLoggedIn.value = false
             notifyDeviceSessionChanged()

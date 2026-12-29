@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
@@ -92,7 +93,8 @@ class LogWasteViewModelTest {
         every { userLastName } returns "Pérez"
         every { venueDisplayName } returns "Testarudo"
         every { planSnapshot } returns null
-    }
+        every { generacion } returns 1L
+    }.conUnaSolaSesion()
     /** La impresora de recibos: apunta cada comprobante que le llega. */
     private val impresos = mutableListOf<ComprobanteDeMerma>()
     private var desenlaceDeImpresion: PrinterService.PrintOutcome = PrinterService.PrintOutcome.Printed(1)

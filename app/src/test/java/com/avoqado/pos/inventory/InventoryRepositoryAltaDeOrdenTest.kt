@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.inventory.data.DesenlaceDeAlta
 import com.avoqado.pos.inventory.data.InventoryRepository
@@ -28,7 +29,7 @@ class InventoryRepositoryAltaDeOrdenTest {
     private val server = MockWebServer()
     private lateinit var repo: InventoryRepository
     private val purchaseOrderDao = mockk<PurchaseOrderDao>(relaxed = true)
-    private val secure = mockk<SecureStorage>(relaxed = true)
+    private val secure = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
 
     private val cuerpo =
         """{"operationId":"7d0c1c8e-0f6b-4d38-9a43-2f1c4b9e0a11","supplierId":"clproveedor00000000000001","orderDate":"2026-12-09T18:00:00Z",""" +

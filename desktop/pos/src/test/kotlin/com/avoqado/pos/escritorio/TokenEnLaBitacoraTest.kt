@@ -53,7 +53,7 @@ class TokenEnLaBitacoraTest {
         val carpeta = Files.createTempDirectory("Avoqado POS bitácora refresco")
         Bitacora.iniciar(carpeta)
         val inyector = Inyector.crear(ActividadDeEscritorio(carpeta))
-        inyector.getInstance(SecureStorage::class.java).updateTokens(accessToken = "access-viejo", refreshToken = "refresh-viejo")
+        inyector.getInstance(SecureStorage::class.java).saveLogin("ana", "ana@prueba.mx", "Ana", "López", "v1", "Local", "local", "CASHIER", "access-viejo", "refresh-viejo")
         val autenticador = inyector.getInstance(TokenRefreshAuthenticator::class.java)
         // El «servidor» del refresco: contesta 200 con el cuerpo que rompe la deserialización.
         autenticador.refreshHttpClient = OkHttpClient.Builder().addInterceptor { cadena ->

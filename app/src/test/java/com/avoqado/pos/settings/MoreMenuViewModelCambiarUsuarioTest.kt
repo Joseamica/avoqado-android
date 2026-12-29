@@ -1,5 +1,8 @@
 package com.avoqado.pos.settings
 
+import com.avoqado.pos.timeclock.data.MemoriaDelChecador
+import com.avoqado.pos.dactilar.AlmacenEnMemoria
+import com.avoqado.pos.auth.data.model.UserData
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
@@ -160,6 +163,53 @@ class MoreMenuViewModelCambiarUsuarioTest {
 
             coVerify(exactly = 1) { auth.switchUser("1234") }
             assertEquals("cerrar sesión lo sigue contando", 1, f.service.blockingWorkCount())
+        }
+    }
+
+    // MARK: - Quien sale conserva su sesión (hz:45c542ef:D4)
+
+    private fun memoriaCon(vararg quienes: String) = MemoriaDelChecador(AlmacenEnMemoria()).apply {
+        quienes.forEach { recordarAcceso(venue, "pin-$it", UserData(id = it, email = "$it@x.com"), "sv-$it:1", "credencial", epoca()) }
+    }
+
+    @Test
+    fun `con algo sin enviar se cambia igual, y quien sale conserva su sesion`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            construir(cola(pendientes = 3), f.service, memoria = memoriaCon("ana")).switchUser("1234")
+            coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = true) }
+        }
+    }
+
+    @Test
+    fun `sin nada por enviar no se conserva ninguna sesion`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            construir(cola(rechazadas = 1), f.service, memoria = memoriaCon("ana")).switchUser("1234")
+            coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = false) }
+        }
+    }
+
+    @Test
+    fun `P1 lo que va en camino ahora mismo frena aunque se pueda conservar`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val r = construir(cola(pendientes = 3, retenidas = 1), f.service, memoria = memoriaCon("ana")).switchUser("1234")
+            coVerify(exactly = 0) { auth.switchUser(any(), any(), any(), any()) }
+            assertEquals(
+                "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de usuario.", (r as? SwitchUserResult.Error)?.message,
+            )
+        }
+    }
+
+    @Test
+    fun `P1 con un SERVIDOR anterior o recien cambiada la sucursal lo sin enviar frena como antes`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            construir(cola(pendientes = 1), f.service, memoria = memoriaCon()).switchUser("1234")
+            every { storage.sucursalPorLigar() } returns true
+            construir(cola(pendientes = 1), f.service, memoria = memoriaCon("ana")).switchUser("1234")
+            coVerify(exactly = 0) { auth.switchUser(any(), any(), any(), any()) }
         }
     }
 
@@ -408,6 +458,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         dedoAPin: DedoAPin? = null,
         cajon: CashDrawerRepository? = null,
+        memoria: MemoriaDelChecador? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -441,6 +492,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             cashDrawerRepository = cajon,
             avisosDeCambioDeMesa = avisos,
             dedoAPin = dedoAPin,
+            memoria = memoria,
         )
     }
 
@@ -511,11 +563,11 @@ class MoreMenuViewModelCambiarUsuarioTest {
     @Test
     fun `MandarPin manda la huella con su revisión`() = runTest {
         val mandar = dedo.conPinGuardado("4321")
-        coEvery { auth.switchUser("4321", any()) } returns SwitchUserResult.Success("st-1", "Persona", "MANAGER")
+        coEvery { auth.switchUser("4321", any(), any(), any()) } returns SwitchUserResult.Success("st-1", "Persona", "MANAGER")
 
         cambiarCon(mandar.pin, mandar)
 
-        coVerify { auth.switchUser("4321", dedo.suHuella) }
+        coVerify { auth.switchUser("4321", dedo.suHuella, any(), any()) }
         assertEquals("4321", dedo.guardado())
     }
 
@@ -523,7 +575,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
     @Test
     fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() = runTest {
         val mandar = dedo.conPinGuardado("4321")
-        coEvery { auth.switchUser("4321", dedo.suHuella) } returns SwitchUserResult.Error(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
+        coEvery { auth.switchUser("4321", dedo.suHuella, any(), any()) } returns SwitchUserResult.Error(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
 
         Q16PrecioCapturadoTest.Fixture().use { f ->
             cobrosSinNada(f)
@@ -556,7 +608,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña.",
             "Sin conexión. Para cambiar de usuario necesitas internet.",
         )) {
-            coEvery { auth.switchUser("4321", any()) } returns SwitchUserResult.Error(texto)
+            coEvery { auth.switchUser("4321", any(), any(), any()) } returns SwitchUserResult.Error(texto)
 
             assertEquals(texto, (cambiarCon(mandar.pin, mandar) as SwitchUserResult.Error).message)
         }

@@ -44,6 +44,8 @@ class CreadoresDeCuentaDeMostradorTest {
             // Y guardar los datos de una cuenta que ya existe (su tipo, hz:0dc01bdd:D1): no crea cuentas.
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:updateOrderDetails:mandar" to "NO_CREA",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:elegirElTipo:mandar" to "NO_CREA",
+            // Y la orden de abrir el cajón sin una venta (hz:e255fb63:D1): no crea cuentas.
+            "com/avoqado/pos/cashdrawer/sinventa/CajonSinVenta.kt:abrir:mandar" to "NO_CREA",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:openTable:openTable" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:mergeOrders:mergeOrders" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrderBySeat:splitOrderBySeat" to "T8",

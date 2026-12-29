@@ -53,6 +53,11 @@ data class CapturaDelCobro(
     val cambioEnsenadoCents: Int? = null,
     /** Viaja en el reenvío de `/pay`; no es evidencia del cobro: `evaluar` no lo compara. Null = no hubo lectura, o captura vieja. */
     val loQueVio: LoQueVio? = null,
+    /**
+     * hz:45c542ef:D4: quién estaba en la pantalla al cobrar, que no siempre es de quien es la venta (`staffId` de la fila). Al reenviar, el cobro
+     * sale con la sesión de esa persona si la conserva en esta caja. No es evidencia del cobro: `evaluar` no lo compara. Null = captura vieja.
+     */
+    val operadorId: String? = null,
 )
 
 data class EvaluacionDelCobro(
@@ -119,6 +124,7 @@ object ConciliacionDelCobro {
             c.ventasYaEnLaCaja?.let { put("ventasYaEnLaCaja", JsonArray(it.map(::JsonPrimitive))) }
             c.cambioEnsenadoCents?.let { put("cambioEnsenadoCents", it) }
             c.referralCode?.let { put("referralCode", it) }
+            c.operadorId?.let { put("operadorId", it) }
             c.loQueVio?.let { vio -> put("expectedBalanceBeforeCents", vio.saldoCents); vio.version?.let { put("versionVista", it) } }
         }.toString()
     }
@@ -154,6 +160,7 @@ object ConciliacionDelCobro {
             ventasYaEnLaCaja = (o["ventasYaEnLaCaja"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
             cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]),
             referralCode = text(o["referralCode"]),
+            operadorId = text(o["operadorId"]),
             loQueVio = integer(o["expectedBalanceBeforeCents"])?.let { LoQueVio(it, integer(o["versionVista"])) })
             .also { guardarCaptura(it) }
     }.getOrNull()

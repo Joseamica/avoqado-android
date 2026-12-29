@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- **Girar la tablet ya no cierra «Cierre del día» (ANDROID y WINDOWS, hz:ddb06eb6:D5).** Al girar, la pantalla se cerraba y quedaba «Más». Ahora sigue donde estaba, también en un teléfono. Al cambiar de pestaña se comporta como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
   salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -13,6 +14,10 @@
 - **Al editar una reserva ya no se puede elegir a otro cliente, porque no se guardaba (ANDROID y WINDOWS, hz:01434b10:D5).** La tableta dejaba elegirlo y
   decía «¡Reserva actualizada!», pero la reserva seguía a nombre del de antes. Ahora «Cliente» queda fijo y dice «Para cambiar de cliente, cancela esta
   cita y agenda otra», como en Square. Los datos de un invitado sí se corrigen ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Abrir cajón» sin cobrar nada ya pide permiso y queda registrado (ANDROID y WINDOWS, hz:e255fb63:D1).** Antes lo abría cualquiera y nadie se enteraba.
+  Ahora lo abren cajeros, gerentes, administradores y dueños; al mesero le pide el PIN de alguien con permiso, y el dueño ve en el panel quién lo
+  tocó, a qué hora y quién lo autorizó. Sin internet, quien tiene permiso lo abre igual y el registro sube después. El cobro en efectivo no cambia. En «Configurar
+  impresora», el aviso de «Abrir cajón de dinero» ya se ve sin deslizar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
@@ -576,6 +581,13 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Cambiar de persona sin internet, con el mismo PIN (ANDROID y WINDOWS, hz:45c542ef:D4).** «Cambiar usuario» y la pantalla bloqueada pedían
+  internet: si se caía, todo quedaba a nombre de quien ya estaba adentro. Ahora entra quien ya había entrado antes en ese aparato, con sus permisos, y
+  cada venta, ronda, merma y movimiento de caja se sube después a nombre de quien lo hizo. Quien nunca ha entrado ahí necesita internet la primera
+  vez, y tres PIN que el aparato no conoce piden esperar 30 segundos. Al volver el internet no hay que poner el PIN otra vez, salvo que se lo hayan
+  cambiado o ya no trabaje ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El reloj checador funciona sin internet (ANDROID y WINDOWS, hz:45c542ef:D4).** Entrada, salida y regreso del descanso se guardan en la caja con la
+  hora del toque y suben solos. «Iniciar descanso» sigue pidiendo internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedir el anticipo de una cita desde la caja (ANDROID y WINDOWS, hz:0e9fdf20:D23).** En la ficha, «Pedir anticipo» manda la liga por WhatsApp o
   la deja lista para copiar; mientras no lo paguen se puede volver a mandar o quitar. Al crear la cita, un interruptor abre su ficha con esa ventana
   lista. Con la respuesta perdida, repetirlo no pide dos ni manda dos mensajes. No se ve hasta que Avoqado lo encienda en el SERVIDOR. iOS: ficha en

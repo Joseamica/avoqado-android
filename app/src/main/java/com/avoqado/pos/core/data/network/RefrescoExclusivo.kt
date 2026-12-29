@@ -1,12 +1,17 @@
 package com.avoqado.pos.core.data.network
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.concurrent.withLock
 
 /**
- * UN solo refresco de sesión a la vez en toda la app.
+ * UN solo refresco a la vez de la sesión de cada persona, en toda la app.
+ *
+ * Por persona y no uno para toda la caja (hz:45c542ef:D4, Codex código r4): con varias sesiones guardadas, cada una tiene su propia llave, y
+ * que el SERVIDOR se tarde con la de Ana no detiene el cobro de Carla. Por persona y no por sello: el sello cambia cuando su sesión pasa de la
+ * pantalla a guardada o al revés, y la llave es la misma.
  *
  * 🔴 Existe porque el refresco tiene DOS caminos y sólo uno tenía candado:
  * `TokenRefreshAuthenticator` (el 401 de cualquier petición) y `AuthRepository`
@@ -34,7 +39,17 @@ import kotlin.concurrent.withLock
 @Singleton
 class RefrescoExclusivo @Inject constructor() {
 
-    private val lock = ReentrantLock(true)
+    private val turnos = ConcurrentHashMap<String, ReentrantLock>()
 
-    fun <T> enExclusiva(bloque: () -> T): T = lock.withLock { bloque() }
+    private fun turnoDe(quien: String?) = turnos.getOrPut(quien.orEmpty()) { ReentrantLock(true) }
+
+    /** [quien]: el `staffId` de quien es la llave. */
+    fun <T> enExclusiva(quien: String?, bloque: () -> T): T = turnoDe(quien).withLock { bloque() }
+
+    /** Lo mismo, sin formarse: `null` si alguien está renovando la de [quien] en este momento. */
+    fun <T : Any> siEstaLibre(quien: String?, bloque: () -> T): T? {
+        val turno = turnoDe(quien)
+        if (!turno.tryLock()) return null
+        return try { bloque() } finally { turno.unlock() }
+    }
 }

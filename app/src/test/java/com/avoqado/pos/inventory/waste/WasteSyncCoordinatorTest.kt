@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.waste.data.BloqueoDeMermaPorPlan
@@ -117,8 +118,17 @@ class WasteSyncCoordinatorTest {
     private fun TestScope.motor(
         transporte: TransporteDeMerma = TransporteFalso(),
         dao: PendingWasteDao = cola,
+        /** hz:45c542ef:D4: quién dejó su sesión guardada en la caja. */
+        guardadas: List<String> = emptyList(),
     ): WasteSyncCoordinator {
-        val almacen = mockk<SecureStorage> { every { userId } answers { sesion } }
+        val almacen = mockk<SecureStorage> {
+            every { userId } answers { sesion }
+            every { generacion } returns 1L
+        }.conUnaSolaSesion()
+        if (guardadas.isNotEmpty()) {
+            every { almacen.sesionesGuardadas } returns guardadas.map { com.avoqado.pos.core.data.local.SesionGuardada(it, "access-$it", "refresh-$it") }
+            every { almacen.tieneSesion(any()) } answers { firstArg<String>() == sesion || firstArg<String>() in guardadas }
+        }
         val red = mockk<ConnectivityMonitor> {
             every { isConnected } returns MutableStateFlow(true)
             every { isServerReachable } returns MutableStateFlow(true)
@@ -344,6 +354,7 @@ class WasteSyncCoordinatorTest {
 
         motor.drenarAhora()
         assertEquals(EstadoMerma.PLAN_BLOCKED, cola.todas().single().estado)
+        assertTrue("Va a salir sola: la caja le conserva su sesión (hz:45c542ef:D4)", motor.faltaSubirDe(YO))
 
         transporte.respuesta = { CREADO }
         testScheduler.advanceTimeBy(3_600_000)
@@ -601,6 +612,39 @@ class WasteSyncCoordinatorTest {
         assertEquals(YO, f.staffId)
         assertEquals(FOLIO, f.idempotencyKey)
         assertEquals(0, f.intentos)
+    }
+
+    /** hz:45c542ef:D4: al volver la red sube primero la merma de quien ya se fue; quien está y no debe nada no la espera para cambiar de persona. */
+    @Test
+    fun `quien sale sin merma no espera a que termine de subir la de otra persona`() = runTest {
+        cola.encolar(fila())
+        val motor = motor(TransporteFalso(retrasoMs = 60_000))
+        val subiendo = async { motor.drenarAhora() }
+        runCurrent()
+
+        motor.vaciarAntesDeCerrarSesion(staffId = "otra-persona")
+
+        assertEquals(0L, currentTime)
+        subiendo.cancel()
+    }
+
+    @Test
+    fun `quien sale con merma solo espera la suya aunque se este subiendo la de otra persona`() = runTest {
+        cola.encolar(fila(folio = "a", staffId = "otra-persona", creadaEn = 1L))
+        cola.encolar(fila(folio = "b", staffId = YO, creadaEn = 2L))
+        val transporte = TransporteFalso()
+        transporte.alEnviar = { transporte.retrasoMs = if (it.staffId == YO) 100 else 60_000 }
+        sesion = "otra-persona"
+        val motor = motor(transporte, guardadas = listOf(YO))
+        val subiendo = async { motor.drenarAhora() }
+        runCurrent()
+
+        motor.vaciarAntesDeCerrarSesion(staffId = YO)
+
+        assertEquals("Lo que tardó la suya", 100L, currentTime)
+        assertFalse(motor.faltaSubirDe(YO))
+        assertTrue(motor.faltaSubirDe("otra-persona"))
+        subiendo.cancel()
     }
 
     // MARK: - Arranque

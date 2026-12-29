@@ -60,6 +60,9 @@ class AvoqadoApp : Application() {
      */
     @Inject lateinit var colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas
 
+    /** hz:e255fb63:D1: sube quién abrió el cajón sin una venta. Espejo obligatorio en `desktop/.../Arranque.iniciar`. */
+    @Inject lateinit var cajonSinVenta: com.avoqado.pos.cashdrawer.sinventa.CajonSinVenta
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -78,6 +81,7 @@ class AvoqadoApp : Application() {
         solicitudesDeTarjeta.start()
         vigilanteDeImpresoras.start()
         colaDeChecadas.start()
+        cajonSinVenta.start()
 
         // El kiosco: el interruptor del aparato manda, y el motor sólo se
         // enchufa una vez. Apagado (lo normal) esto no hace absolutamente

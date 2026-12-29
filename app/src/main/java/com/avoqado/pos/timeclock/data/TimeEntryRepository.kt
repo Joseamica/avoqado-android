@@ -40,11 +40,6 @@ class TimeEntryRepository @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val pinRegex = Regex("^\\d{4,10}$")
     internal var reloj: () -> Long = System::currentTimeMillis
-    internal var relojQueNadieMueve: () -> Long = { System.nanoTime() / 1_000_000 }
-
-    /** PIN sin reconocer seguidos, sin internet: ahí no está el límite del SERVIDOR, así que lo pone la caja. */
-    private var desconocidos = 0
-    private var esperaHasta: Long? = null
 
     /** La sucursal de la sesión: la del dedo en el teclado del checador (hz:45c542ef:D1). */
     val venueId: String? get() = secureStorage.venueId
@@ -131,16 +126,11 @@ class TimeEntryRepository @Inject constructor(
     private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
         val fila = cola ?: return null
         if (memoria == null) return null
-        esperaHasta?.takeIf { relojQueNadieMueve() < it }?.let { return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS)) }
-        val persona = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }
-        if (persona == null) {
-            if (++desconocidos >= DESCONOCIDOS_SEGUIDOS) {
-                desconocidos = 0
-                esperaHasta = relojQueNadieMueve() + 30_000
-            }
-            return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
+        val persona = when (val r = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }) {
+            is Reconocido.Es -> r.quien
+            Reconocido.NoLoConoce -> return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
+            is Reconocido.Espera -> return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
         }
-        desconocidos = 0
         val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
         return Result.success(
             StaffData(
@@ -337,7 +327,6 @@ private fun humanNetworkMessage(e: Exception): String = when (e) {
 internal const val NO_TE_CONOCE_SIN_INTERNET = "Sin conexión. Este aparato todavía no conoce tu PIN: la primera vez necesita internet."
 internal const val DESCANSO_PIDE_INTERNET = "Sin conexión: para iniciar tu descanso se necesita internet."
 internal const val ESPERA_30_SEGUNDOS = "Sin conexión. Espera 30 segundos y vuelve a intentar."
-private const val DESCONOCIDOS_SEGUIDOS = 5
 
 /** La del SERVIDOR (`checadorDelPos.schema.ts`). */
 private const val NOTA_MAXIMA = 500

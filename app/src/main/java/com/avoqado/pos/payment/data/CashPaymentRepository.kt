@@ -410,9 +410,11 @@ class CashPaymentRepository @Inject constructor(
     fun seResuelveSolo(fila: PendingPaymentEntity, venueId: String): Boolean = fila.id in reservasDeEsteProceso || seDaPorCobrada(fila, venueId)
 
     /** D53: cuántos apartados del local actual se resuelven solos ([seResuelveSolo]). Éstos sí frenan «Cambiar usuario» (D28). */
-    suspend fun enVueloQueSeResuelveSolo(): Int {
-        val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return 0
-        return pendingPaymentDao.enVueloDelVenue(venueId).count { seResuelveSolo(it, venueId) }
+    suspend fun enVueloQueSeResuelveSolo(): Int = losQueSeResuelvenSolos().size
+
+    suspend fun losQueSeResuelvenSolos(): List<PendingPaymentEntity> {
+        val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return pendingPaymentDao.enVueloDelVenue(venueId).filter { seResuelveSolo(it, venueId) }
     }
 
     /**
@@ -775,7 +777,8 @@ class CashPaymentRepository @Inject constructor(
             // Codex r11 #1: la hora de ESTE intento; si ya había captura en disco, `filaAlReemplazar` conserva la del primero.
             primeraCapturaEn = capturadaEn,
             ventasYaEnLaCaja = ventasYaEnLaCaja,
-            restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio)
+            restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio,
+            operadorId = secureStorage.userId?.takeIf { it.isNotBlank() })
         return entity.copy(q15CaptureJson = ConciliacionDelCobro.guardarCaptura(capture),
             capturedOrderRef = entity.orderId ?: if (hasOrderItems) orderExternalId ?: "offline-order:$localId" else null)
     }

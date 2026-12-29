@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.ErrorNotifier
@@ -284,7 +285,7 @@ class CobroDeCuentaCancelarConPinTest {
     private fun <T> conServidor(block: (MockWebServer, TableServiceRepository, Gerente) -> T): T {
         val server = MockWebServer().apply { start(java.net.InetAddress.getByName("127.0.0.1"), 0) }
         try {
-            val sesion = mockk<SecureStorage>(relaxed = true)
+            val sesion = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
             every { sesion.selloYAccess() } returns (7L to "access")
             val gerenteViejo = Gerente()
             val cliente = OkHttpClient.Builder()

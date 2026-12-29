@@ -4,6 +4,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -41,7 +42,7 @@ class PaymentSyncServiceInternetAMediasTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val dao = mockk<PendingPaymentDao>(relaxed = true)
-    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
     private val client = mockk<OkHttpClient>(relaxed = true)
     private val connectivityMonitor = mockk<ConnectivityMonitor>(relaxed = true)
     private val cajon = mockk<CashDrawerRepository>(relaxed = true)

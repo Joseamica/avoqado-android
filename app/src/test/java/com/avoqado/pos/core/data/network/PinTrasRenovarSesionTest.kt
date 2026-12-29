@@ -1,6 +1,7 @@
 package com.avoqado.pos.core.data.network
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -31,14 +32,14 @@ class PinTrasRenovarSesionTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        secureStorage = mockk(relaxed = true)
+        secureStorage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
         every { secureStorage.accessToken } returns "access-vencido"
         every { secureStorage.selloYAccess() } returns (1L to "access-vencido")
         every { secureStorage.refreshToken } returns "refresh-viejo"
         every { secureStorage.siSigueLaGeneracion(1L, any()) } returns true
         every { secureStorage.accessSiSigue(1L) } returns "access-nuevo"
         every { secureStorage.updateTokensSiSigue(any(), any(), any()) } returns true
-        every { secureStorage.clearSessionSiSigue(any()) } returns true
+        every { secureStorage.clearSessionSiSigue(any(), any()) } returns true
         every { secureStorage.clearSessionSiSigueElAccess(any()) } returns true
         authenticator = TokenRefreshAuthenticator(secureStorage, RefrescoExclusivo())
         authenticator.refreshBaseUrl = server.url("/").toString().removeSuffix("/")
@@ -111,7 +112,7 @@ class PinTrasRenovarSesionTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
 
         assertEquals(OverrideResult.Failed("Necesitas conexión para pedir autorización"), pedir())
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
@@ -121,7 +122,7 @@ class PinTrasRenovarSesionTest {
 
         assertEquals(OverrideResult.WrongPin, pedir())
         assertEquals("ni renovación ni reintento", 1, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
@@ -133,13 +134,14 @@ class PinTrasRenovarSesionTest {
 
         assertEquals(OverrideResult.WrongPin, pedir())
         assertEquals("un solo reintento", 3, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
     fun `si mientras viajaba entro otra persona, no se reintenta con su sesion`() {
         every { secureStorage.siSigueLaGeneracion(1L, any()) } returns false
+        every { secureStorage.accessSiSigue(1L) } returns null
         server.enqueue(tokenVencido())
 
         assertEquals(OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar."), pedir())
