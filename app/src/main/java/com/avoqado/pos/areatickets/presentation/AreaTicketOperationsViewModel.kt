@@ -1065,7 +1065,7 @@ internal fun areaTicketIssueBlocker(cart: CartState): String? {
     val cuenta = (cart.orderDiscount != null && !cart.descuentoDeCuentaDormido) || cart.pendingStampReward != null || cart.orderTaxPercent != null
     return if (renglon || cuenta) {
         "El vale sólo puede llevar productos del área a su precio. Quita cortesías, precios manuales, " +
-            "promociones, descuentos de cuenta, impuestos agregados o premios; se aplican al cobrar."
+            "promociones, descuentos automáticos o de cuenta, impuestos agregados o premios; se aplican al cobrar."
     } else {
         null
     }
