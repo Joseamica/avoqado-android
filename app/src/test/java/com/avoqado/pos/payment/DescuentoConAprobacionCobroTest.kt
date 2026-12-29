@@ -457,6 +457,121 @@ class DescuentoConAprobacionCobroTest {
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    // MARK: - hz:6944c202:D1: «Otro importe» con descuento de cuenta y motivo: la MISMA regla en línea y en la cola
+
+    private fun conMotivo(vararg items: CartItem = arrayOf(otroImporte)) =
+        CartState(items = items.toList(), orderDiscount = diezDelCatalogo, orderDiscountReason = "Queja del cliente")
+
+    private fun nadaPorFast() = coVerify(exactly = 0) {
+        orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+    }
+
+    @Test
+    fun `D1 Teclado con motivo - en efectivo crea su cuenta con el motivo, no va por FAST`() = runTest {
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        cobrarEnEfectivo(conMotivo())
+        advanceUntilIdle()
+
+        nadaPorFast()
+        // Lo que se APARTA en el aparato antes de mandar es la misma cuenta: si la app muere, la cola no la guarda como cobro rápido.
+        coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(
+                match { OrderRepository.aceptaCrearOrden(it) && it.orderDiscountReason == "Queja del cliente" },
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(), lineasDelTicket = any(),
+                restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
+            )
+        }
+        assertEquals("Queja del cliente", pedidos.single().orderDiscountReason)
+        assertEquals(1000, pedidos.single().discount)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `D1 Teclado con motivo y la respuesta perdida - la cola guarda la MISMA cuenta con la MISMA llave`() = runTest {
+        val llaves = mutableListOf<String>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), any(), any()) } returns
+            Result.failure(java.io.IOException("se cayó la red"))
+        cobrarEnEfectivo(conMotivo())
+        advanceUntilIdle()
+
+        nadaPorFast()
+        val llave = llaves.single()
+        coVerify(exactly = 1) {
+            cashPaymentRepository.queueCashPayment(match { OrderRepository.aceptaCrearOrden(it) }, any(), any(), any(), any(), any(),
+                orderExternalId = llave, customerId = any(), idempotencyKey = llave, manualMethod = any(), tenderType = any(),
+                any(), any(), any(), venueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    private fun cobrarConTarjeta(carrito: CartState) {
+        vm.startPaymentFlow(carrito)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+    }
+
+    private fun mandadoALaTerminal(orden: String?) = coVerify(exactly = 1) {
+        terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), orden, any())
+    }
+
+    @Test
+    fun `D1 Teclado con motivo - con tarjeta sigue directo a la terminal, sin crear una cuenta que pueda quedar abierta`() = runTest {
+        cobrarConTarjeta(conMotivo())
+        advanceUntilIdle()
+
+        nadaSeCreo()
+        mandadoALaTerminal(orden = null)
+    }
+
+    @Test
+    fun `D1 Teclado con motivo - la tarjeta no paso y paga en efectivo, una sola cuenta`() = runTest {
+        cobrarConTarjeta(conMotivo())
+        advanceUntilIdle()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(9000)
+        advanceUntilIdle()
+
+        nadaPorFast()
+        coVerify(exactly = 1) { orderRepository.createOrder(match { it.orderDiscountReason == "Queja del cliente" }, any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D1 Teclado con el PIN del gerente y motivo - con tarjeta crea su cuenta como hoy`() = runTest {
+        cobrarConTarjeta(conPinDelGerente(listOf(otroImporte)).copy(orderDiscountReason = "Queja del cliente"))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        mandadoALaTerminal(orden = "order-1")
+    }
+
+    @Test
+    fun `D1 Teclado con motivo sin Crear ordenes - FAST en linea y FAST en la cola, nunca una de cada una`() = runTest {
+        every { roles.hasVenuePermission("orders:create") } returns false
+        cobrarEnEfectivo(conMotivo())
+        advanceUntilIdle()
+
+        nadaSeCreo()
+        coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(
+                match { !OrderRepository.aceptaCrearOrden(it) }, any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(), lineasDelTicket = any(),
+                restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `D1 cortesia de la cuenta con su razon en Teclado - pide la cortesia como con productos`() = runTest {
+        val cortesia = Discount(id = "cortesia_1", name = "Cortesía", value = 100.0)
+        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = cortesia, orderDiscountReason = "Cliente frecuente"))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { coordinador.preauthorize("orders:comp") }
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), "token-cortesia") }
+        nadaPorFast()
+    }
+
     @Test
     fun `D9 - una venta cobrada con el PIN del gerente no tiene PIN que soltar (no se anulo)`() = runTest {
         every { roles.canApplyDiscounts } returns false
