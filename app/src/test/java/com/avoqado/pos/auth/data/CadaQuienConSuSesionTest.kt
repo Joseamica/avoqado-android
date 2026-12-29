@@ -86,6 +86,71 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(listOf("beto", "carla"), servidor.aperturas.sorted())
     }
 
+    @Test fun `P1 la renovacion de Ana se tarda y Carla no la espera para renovar la suya`() {
+        val ana = almacen.generacion
+        entraSinRed("carla")
+        assertEquals(200, pedir("/carla-1"))
+        servidor.vence("ana")
+        servidor.vence("carla")
+        val renovando = retener(renovar)
+        val deAna = pedirAparte("/ana-ronda", ana)
+        esperar(renovando)
+        val laDeAna = soloEsaEspera(renovar)
+        try {
+            assertEquals(200, pedirAparte("/carla-cobro").get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse("La de Ana sigue en camino", deAna.isDone)
+        } finally {
+            laDeAna.countDown()
+        }
+        assertEquals(200, deAna.codigo())
+    }
+
+    @Test fun `P1 se va la unica sesion con que se estaba abriendo la de Carla - usa la que ya abrio Beto y nadie la saca`() {
+        val beto = entraSinRed("beto")
+        val carla = entraSinRed("carla")
+        val abriendo = retener(abrirOtra)
+        val deBeto = pedirAparte("/beto-merma", beto)
+        esperar(abriendo)
+        val laDeBeto = soloEsaEspera(abrirOtra)
+        val renovando = retener(renovar)
+        val deCarla = pedirAparte("/carla-cobro")
+        esperar(renovando) // pidió la suya cuando sólo Ana tenía llave
+        val laDeAna = soloEsaEspera(renovar)
+        laDeBeto.countDown()
+        assertEquals(200, deBeto.codigo())
+        assertTrue(almacen.clearSessionSiSigueElAccess(almacen.sesionesGuardadas.first { it.staffId == "staff-ana" }.access))
+        laDeAna.countDown()
+        assertEquals(200, deCarla.codigo())
+        assertEquals("Carla sigue adentro", carla, almacen.generacion)
+        assertEquals("staff-carla", almacen.userId)
+    }
+
+    @Test fun `Beto regresa a la pantalla mientras se abre su sesion - se abre una sola vez`() {
+        val antes = entraSinRed("beto")
+        entraSinRed("ana")
+        val abriendo = retener(abrirOtra)
+        val laRonda = pedirAparte("/beto-ronda", antes)
+        esperar(abriendo)
+        entraSinRed("beto")
+        val laPantalla = pedirAparte("/beto-cobro")
+        Thread.sleep(300) // ya recibió su 401 y espera a que se abra la suya
+        soltar(abrirOtra)
+        assertEquals(200, laPantalla.codigo())
+        runCatching { laRonda.codigo() } // salió con el sello de antes: la cola la vuelve a mandar
+        assertEquals(listOf("beto"), servidor.aperturas.toList())
+    }
+
+    @Test fun `P1 en WINDOWS el disco no guarda la renovacion de Ana - lo suyo sale con la llave nueva y conserva su sesion`() {
+        val ana = almacen.generacion
+        entraSinRed("beto")
+        assertEquals(200, pedir("/beto-1"))
+        servidor.vence("ana")
+        enWindows = true
+        fallaElDisco = true
+        assertEquals(200, pedir("/ana-cobro", ana))
+        assertEquals(listOf("staff-ana"), almacen.sesionesGuardadas.map { it.staffId })
+    }
+
     @Test fun `Beto y Carla abren a la vez - la de Ana se renueva una sola vez para las dos`() {
         val beto = entraSinRed("beto")
         entraSinRed("carla")
@@ -358,6 +423,16 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals("La llave con que se avisa al SERVIDOR", refreshDeAna, almacen.soltarGuardada("staff-ana"))
         assertTrue(almacen.sesionesGuardadas.isEmpty())
         assertThrows(SesionCambiada::class.java) { pedir("/ana-cobro", ana) }
+    }
+
+    @Test fun `P1 soltar - mientras falte abrir la de alguien no se suelta ninguna con llave`() {
+        val beto = entraSinRed("beto")
+        entraSinRed("carla")
+        assertEquals(200, pedir("/beto-1", beto))
+        assertNull("Con la de Ana se puede estar abriendo la de Carla ahora mismo", almacen.soltarGuardada("staff-ana"))
+        assertEquals(200, pedir("/carla-1"))
+        val refreshDeAna = almacen.sesionesGuardadas.first { it.staffId == "staff-ana" }.refresh
+        assertEquals(refreshDeAna, almacen.soltarGuardada("staff-ana"))
     }
 
     @Test fun `P1 soltar - si el disco no lo acepta no se cierra en el SERVIDOR y se suelta despues`() {

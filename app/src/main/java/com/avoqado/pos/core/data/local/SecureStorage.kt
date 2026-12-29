@@ -1285,14 +1285,14 @@ class SecureStorage @Inject constructor(
 
     /**
      * Suelta la guardada de [staffId], que ya no tiene nada por subir. Devuelve su llave de renovación, para cerrarla también en el SERVIDOR;
-     * `null` si nunca se abrió, si no había, si es la única con que se puede abrir la de alguien más o si el disco no lo aceptó (se suelta
-     * después).
+     * `null` si nunca se abrió, si no había, si a alguien más le falta abrir la suya (puede estarse pidiendo con ésta ahora mismo) o si el
+     * disco no lo aceptó (se suelta después).
      */
     @Synchronized
     fun soltarGuardada(staffId: String): String? {
         val suya = sesionesGuardadas.firstOrNull { it.staffId == staffId } ?: return null
         val otras = sesionesGuardadas - suya + listOfNotNull(deLaPantalla())
-        if (suya.refresh != null && otras.any { it.porAbrir != null } && otras.none { it.refresh != null }) return null
+        if (suya.refresh != null && otras.any { it.porAbrir != null }) return null
         if (!cambiarGuardada({ it.staffId == staffId }, ::escribirOTodoIgual) { null }) return null
         return suya.refresh
     }

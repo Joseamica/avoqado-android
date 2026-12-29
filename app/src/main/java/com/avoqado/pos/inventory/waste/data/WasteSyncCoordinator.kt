@@ -96,7 +96,7 @@ fun esperaAntesDeReintentar(intentos: Int, primera: Long = PRIMERA_ESPERA, tope:
 /**
  * El motor de la merma: registra (siempre en disco ANTES de la red) y drena la cola.
  *
- * - Un solo trabajador ([candado]): nunca hay dos envíos en el aire.
+ * - Un solo trabajador por persona ([turnos]): nunca hay dos envíos suyos en el aire, y nadie espera los de otra (hz:45c542ef:D4).
  * - Cada fila sube con la sesión de QUIEN LA CAPTURÓ, esté en la pantalla o guardada en la caja (hz:45c542ef:D4), y al venue donde se capturó (spec §5,
  *   Review Focus 3).
  * - El desenlace lo decide el CÓDIGO del servidor (`clasificarRespuestaDeMerma`), no la clase de
@@ -117,7 +117,7 @@ class WasteSyncCoordinator @Inject constructor(
     internal var reloj: () -> Long = System::currentTimeMillis
     internal var zona: ZoneId = ZoneId.systemDefault()
 
-    private val candado = Mutex()
+    private val turnos = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private val solicitudes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val ciclo = Any()
     private var trabajo: Job? = null
@@ -177,10 +177,11 @@ class WasteSyncCoordinator @Inject constructor(
         solicitudes.tryEmit(Unit)
     }
 
-    /** Drena lo de cada persona con sesión en esta caja, con la suya. Si otro drenado está en curso, espera su turno. */
-    suspend fun drenarAhora() = candado.withLock {
-        (listOf(secureStorage.userId) + secureStorage.sesionesGuardadas.map { it.staffId }).distinct().forEach { drenar(it) }
-    }
+    /** Drena lo de cada persona con sesión en esta caja, con la suya. Si ya se está drenando lo suyo, espera su turno. */
+    suspend fun drenarAhora() =
+        (listOf(secureStorage.userId) + secureStorage.sesionesGuardadas.map { it.staffId }).distinct().forEach { enSuTurno(it) }
+
+    private suspend fun enSuTurno(staffId: String?) = turnos.getOrPut(staffId.orEmpty()) { Mutex() }.withLock { drenar(staffId) }
 
     /** hz:45c542ef:D4: ¿todavía va a salir sola alguna merma de [staffId]? También la que espera el plan; la que espera a una persona, no. */
     suspend fun faltaSubirDe(staffId: String): Boolean =
@@ -189,11 +190,11 @@ class WasteSyncCoordinator @Inject constructor(
     /**
      * Al cerrar sesión o cambiar de usuario: intenta subir lo PROPIO de [staffId], con un plazo.
      * 🔴 El plazo NO retiene el cierre: lo que no alcance se queda, con su dueño, y sube cuando esa
-     * persona vuelva a entrar en este aparato. Quien no debe nada no espera a que termine de subir la de otra persona.
+     * persona vuelva a entrar en este aparato. Lo que se está subiendo de otra persona no se espera.
      */
     suspend fun vaciarAntesDeCerrarSesion(staffId: String?, plazoMs: Long = PLAZO_AL_CERRAR_SESION) {
         if (staffId.isNullOrBlank() || !faltaSubirDe(staffId)) return
-        withTimeoutOrNull(plazoMs) { candado.withLock { drenar(staffId) } }
+        withTimeoutOrNull(plazoMs) { enSuTurno(staffId) }
     }
 
     /**

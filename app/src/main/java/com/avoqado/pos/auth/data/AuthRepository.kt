@@ -734,13 +734,13 @@ class AuthRepository @Inject constructor(
      * corrutina— y esperarlo bloquea el hilo que lo pide. En IO eso es lo esperado; en Main
      * congelaría la pantalla mientras el otro refresco termina.
      */
-    private suspend fun <T> enExclusiva(bloque: suspend () -> T): T =
+    private suspend fun <T> enExclusiva(quien: String?, bloque: suspend () -> T): T =
         withContext(Dispatchers.IO) {
             // runBlocking DENTRO del candado a propósito: un ReentrantLock pertenece al HILO
             // que lo tomó, así que si el bloque suspendiera y se reanudara en otro hilo, el
             // unlock reventaría con IllegalMonitorStateException. Así todo —tomar, ejecutar,
             // soltar— ocurre en el mismo hilo de IO.
-            refrescoExclusivo.enExclusiva { runBlocking { bloque() } }
+            refrescoExclusivo.enExclusiva(quien) { runBlocking { bloque() } }
         }
 
     /**
@@ -753,7 +753,7 @@ class AuthRepository @Inject constructor(
         Log.d("🔐", "entrarConHuella - refreshing...")
         if (venue == null || secureStorage.biometricUserId == null) throw IllegalStateException("Missing biometric session data")
 
-        return enExclusiva {
+        return enExclusiva(secureStorage.biometricUserId) {
             // Antes de MANDAR la llave (Codex código r4 #1): si mientras esperaba turno ya entró alguien (por ejemplo, otro
             // toque de huella que terminó primero), esta llave puede estar consumida y mandarla revocaría la sesión nueva.
             if (!secureStorage.siSigueLaGeneracion(sello)) return@enExclusiva false
@@ -814,7 +814,7 @@ class AuthRepository @Inject constructor(
             // sería exactamente el doble refresco que este candado existe para evitar.
             // Pedir y GUARDAR van los dos adentro: guardando afuera, otro renovador podía tomar turno con el refresh
             // que esta petición acababa de consumir (Codex plan r1).
-            enExclusiva {
+            enExclusiva(secureStorage.userId) {
                 // hz:fa9f0001:D3: otro ya la ligó mientras esta esperaba turno: no se rota el token otra vez.
                 if (soloSiFalta && !secureStorage.sucursalPorLigar()) return@enExclusiva Ligado.SI
                 // Si mientras esperaba turno entró o salió alguien, o se eligió otra sucursal, no se pide nada: esta
