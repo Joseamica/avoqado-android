@@ -493,6 +493,9 @@
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
   la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
   sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cerrar sesión» y «Cambiar de sucursal» dicen en llano por qué hay que esperar (ANDROID y WINDOWS, hz:47a60776:D10).** Decían «Hay 1 operación
+  offline pendiente o en conciliación…»; ahora, igual que «Cambiar usuario»: «Hay 1 operación sin enviar. Espera a que se sincronice antes de cerrar
+  sesión.». Frena igual que antes.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

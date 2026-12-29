@@ -386,9 +386,9 @@ class MoreMenuViewModel @Inject constructor(
             }
             if (blocking > 0) {
                 _sessionGuardMessage.value = if (blocking == 1) {
-                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal."
+                    "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de sucursal."
                 } else {
-                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de sucursal."
+                    "Hay $blocking operaciones sin enviar. Espera a que se sincronicen antes de cambiar de sucursal."
                 }
                 return@launch
             }
