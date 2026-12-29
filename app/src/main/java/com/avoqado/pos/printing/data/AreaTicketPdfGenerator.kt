@@ -19,6 +19,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 
+/** Este aparato sabe hacer el PDF del vale. El reemplazo de WINDOWS dice que no, y ahí ni se ofrece. */
+internal const val PDF_DEL_VALE_DISPONIBLE = true
+
 /**
  * Respaldo digital del vale de área.
  *
@@ -73,7 +76,7 @@ class AreaTicketPdfGenerator @Inject constructor() {
         }
         val pageHeight = maxOf(
             420,
-            286 + itemsHeight + (if (ticket.showPrices) 30 else 0) + extraExterno,
+            286 + itemsHeight + (if (ticket.showPrices) 30 else 0) + (if (ticket.formattedDiscount != null) 14 else 0) + extraExterno,
         )
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, pageHeight, 1).create()
@@ -183,6 +186,10 @@ class AreaTicketPdfGenerator @Inject constructor() {
 
         if (ticket.showPrices) {
             canvas.drawDivider(y)
+            ticket.formattedDiscount?.let { descuento ->
+                y += 14f
+                canvas.drawTwoColumns("Descuento:", descuento, y)
+            }
             y += 18f
             // Caja externa: Avoqado no cobra; su total es sólo una referencia.
             canvas.drawText(
