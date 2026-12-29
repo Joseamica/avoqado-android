@@ -16,7 +16,7 @@ class SepararCuentaAutomaticoTest {
     private val agua = OrderDetailItem("i2", "p2", "Agua", 1, 30.0, 30.0, parteCents = 3000)
     /** «Por sincronizar»: su importe ya es el rebajado ($50 − $10). */
     private val cafe = OrderDetailItem("sync:ronda:0", "p3", "Café", 1, 50.0, 40.0)
-    private val horaFeliz = AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)
+    private val horaFeliz = AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")
     private val deLaCuenta = AppliedOrderDiscount("d2", "10 %", 11.0)
     private fun cuenta(vararg descuentos: AppliedOrderDiscount, rebajado: Double = descuentos.sumOf { it.amount }) = OrderDetail(id = "o1",
         subtotal = 130.0, total = 130.0 - rebajado, discountAmount = rebajado, discounts = descuentos.toList(), items = listOf(limonada, agua))

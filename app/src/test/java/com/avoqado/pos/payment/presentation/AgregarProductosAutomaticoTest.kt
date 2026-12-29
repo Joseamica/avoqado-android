@@ -1,10 +1,13 @@
 package com.avoqado.pos.payment.presentation
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.payment.data.model.AutoDiscountRequest
 import com.avoqado.pos.pos.data.LectorHidBus
@@ -14,6 +17,7 @@ import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.VariantOption
 import com.avoqado.pos.tables.data.AddOrderItemRequest
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
 import com.avoqado.pos.tables.data.OrderDetail
@@ -135,6 +139,21 @@ class AgregarProductosAutomaticoTest {
         assertEquals(listOf(1 to 12_000), lineas())
     }
 
+    /** CA3-1: prometía $80.00 y, junto a uno al que se le quitó, la cuenta subía $100.00. Con descuento ya no dice importe; sin él, el de siempre. */
+    @Test fun `el boton de la talla no promete importe si trae descuento automatico`() {
+        catalogo.value = listOf("Chica", "Grande").map { Product(id = it, name = "Shampoo · $it", priceValue = 100.0,
+            productGroupId = "g1", productGroupName = "Shampoo", variantOptions = listOf(VariantOption("Tamaño", it, 0, 0))) }
+        rule.setContent { AgregarProductosEncima("o1", true, vm, alCerrar = {}) }
+        // El toque por coordenadas no atina dentro de una hoja.
+        fun tocar(texto: String) { rule.onNodeWithText(texto).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick); rule.waitForIdle() }
+        fun agregarChica(boton: String) = listOf("Shampoo", "Chica", boton).forEach(::tocar)
+        agregarChica("Agregar al carrito")
+        assertEquals(listOf(1 to 8_000), lineas())
+        hora.termina()
+        agregarChica("Agregar al carrito · $100.00")
+        assertEquals(listOf(1 to 8_000, 1 to 10_000), lineas())
+    }
+
     /** RT-1: el renglón enseña su precio de lista y la rebaja abajo, antes y después de agregarlo; el total va rebajado. */
     @Test fun `el precio de lista y su rebaja se leen igual por agregar y ya en la cuenta`() {
         rule.setContent { AgregarProductosEncima("o1", true, vm, alCerrar = {}) }
@@ -143,7 +162,7 @@ class AgregarProductosAutomaticoTest {
 
         rule.runOnIdle {
             vm.abrir(cuenta.copy(version = 4, items = listOf(corte, OrderDetailItem("i-shampoo", "p-shampoo", "Shampoo", 1, 100.0, 100.0)),
-                discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i-shampoo", isAutomatic = true))))
+                discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i-shampoo"))))
         }
         listOf("1 × Shampoo", "$100.00", "Hora feliz", "−$20.00").forEach { rule.onNodeWithText(it).assertExists("ya en la cuenta: «$it»") }
     }

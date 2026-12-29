@@ -85,7 +85,7 @@ class MesaAutomaticoPantallaTest {
         compose.runOnIdle {
             enCola = emptyList()
             cuenta = OrderDetail(id = "o1", total = 80.0, discountAmount = 20.0, items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0)),
-                discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)))
+                discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")))
         }
         seLee("enviado")
     }
@@ -95,7 +95,7 @@ class MesaAutomaticoPantallaTest {
         pendientes = emptyList()
         cuenta = OrderDetail(id = "o1", total = 105.0, discountAmount = 25.0,
             items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0), OrderDetailItem("i2", "agua", "Agua", 1, 30.0, 30.0)),
-            discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true), AppliedOrderDiscount("d2", "Cliente frecuente", 5.0)))
+            discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1"), AppliedOrderDiscount("d2", "Cliente frecuente", 5.0)))
         mesa()
         fun leer(texto: String) = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed().getBoundsInRoot()
         val rebaja = leer("Hora feliz")

@@ -37,8 +37,8 @@ class TableRoundRequestsAutomaticoTest {
     @Test fun `el descuento de la cuenta dice de que renglon es, y uno de un SERVIDOR anterior se lee igual`() {
         val lector = Json { ignoreUnknownKeys = true }
         val nuevo = lector.decodeFromString<AppliedOrderDiscount>("""{"id":"d1","name":"Hora feliz","amount":20,"itemId":"i1","isAutomatic":true}""")
-        assertEquals("i1" to true, nuevo.itemId to nuevo.isAutomatic)
+        assertEquals("i1", nuevo.itemId)
         val viejo = lector.decodeFromString<AppliedOrderDiscount>("""{"id":"d1","name":"Hora feliz","amount":20}""")
-        assertEquals(null to false, viejo.itemId to viejo.isAutomatic)
+        assertEquals(null, viejo.itemId)
     }
 }

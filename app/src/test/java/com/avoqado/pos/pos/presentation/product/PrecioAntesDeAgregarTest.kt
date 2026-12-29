@@ -37,11 +37,13 @@ class PrecioAntesDeAgregarTest {
         modifierGroups = listOf(ProductModifierGroupEntry(group = ModifierGroupData("g", "Tamaño", modifiers = listOf(Modifier("m", "Grande", 15.0))))))
     private val jamon = Product(id = "jamon", name = "Jamón", priceValue = 420.0, soldByWeight = true)
 
-    private fun ficha(automatico: AutomaticoDelRenglon?) = rule.setContent {
+    private val empleado = Discount(id = "d1", name = "Empleado", value = 10.0, type = "PERCENTAGE", scope = "ITEM")
+
+    private fun ficha(automatico: AutomaticoDelRenglon?, descuentos: List<Discount> = listOf(empleado)) = rule.setContent {
         AvoqadoTheme {
             ProductDetailPanel(
                 product = limonada, automatico = automatico, onAddToCart = { _, _, _, _, _, _, _, _ -> }, onDismiss = {},
-                discounts = listOf(Discount(id = "d1", name = "Empleado", value = 10.0, type = "PERCENTAGE", scope = "ITEM")),
+                discounts = descuentos,
             )
         }
     }
@@ -72,6 +74,14 @@ class PrecioAntesDeAgregarTest {
         rule.onNodeWithContentDescription("Regresar").performClick()
         seLee("$90.00", "Agregar al carrito")
         noSeLee("Hora feliz")
+    }
+
+    /** Arriba se leía «Hora feliz (20 %)» y la lista decía «Este producto no tiene descuentos propios». */
+    @Test fun `la lista vacia no niega el descuento que ya trae el producto`() {
+        ficha(horaFeliz, descuentos = emptyList())
+        rule.onNodeWithText("Descuentos").performScrollTo().performClick()
+        seLee("No hay otro descuento para este producto")
+        noSeLee("no tiene descuentos propios")
     }
 
     @Test fun `sin automatico la ficha se lee como siempre`() {

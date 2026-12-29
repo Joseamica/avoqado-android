@@ -86,7 +86,7 @@ class SaldoSinRedAutomaticoTest : ConTabletaDePrueba() {
                 val mandado = thirdArg<AddItemsRequest>().items.single()
                 assertEquals("viaja firmado", "firma-hora", mandado.autoDiscount?.firma)
                 tablet.cuentas["o1"] = cuenta(OrderDetailItem("i1", "p1", "Limonada", 1, 100.0, 100.0, externalId = mandado.externalId, parteCents = parteCents),
-                    descuentos = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)) + otros, version = 4)
+                    descuentos = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")) + otros, version = 4)
                 AddItemsResponse(data = UpdatedOrder("o1", 4))
             }
         }
@@ -144,7 +144,7 @@ class SaldoSinRedAutomaticoTest : ConTabletaDePrueba() {
 
     @Test fun `los descuentos que dicen su renglon no quitan lo simple a la cuenta, y los demas si`() {
         val limonada = OrderDetailItem("i1", "p1", "Limonada", 1, 100.0, 100.0)
-        val hora = AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)
+        val hora = AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")
         assertNull(motivoCuentaNoSimple(cuenta(limonada, descuentos = listOf(hora))))
         assertEquals("un SERVIDOR anterior no dice el renglón", deCuenta, motivoCuentaNoSimple(cuenta(limonada, descuentos = listOf(hora.copy(itemId = null)))))
         assertEquals("no suma lo rebajado", deCuenta, motivoCuentaNoSimple(cuenta(limonada, descuentos = listOf(hora)).copy(discountAmount = 28.0)))

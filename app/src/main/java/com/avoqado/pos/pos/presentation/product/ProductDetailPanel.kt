@@ -517,6 +517,7 @@ private fun ProductDetailContent(
                         },
                         ahora = ahora,
                         selectedDiscountId = selectedDiscountId,
+                        yaTraeUno = asiEntra.automaticoALaVista != null,
                         onSelect = { discountId ->
                             selectedDiscountId = if (selectedDiscountId == discountId) null else discountId
                         },
@@ -1418,6 +1419,8 @@ private fun DiscountsSubView(
     discounts: List<Discount>,
     ahora: () -> java.time.ZonedDateTime,
     selectedDiscountId: String?,
+    /** El que puso la caja sola, que se lee en la ficha: la lista vacía no lo niega. */
+    yaTraeUno: Boolean,
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -1443,7 +1446,11 @@ private fun DiscountsSubView(
                 // no servían. Se dice dónde SÍ se aplican.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (discounts.isEmpty()) "Este producto no tiene descuentos propios" else NINGUN_DESCUENTO_AHORA,
+                        text = when {
+                            yaTraeUno -> "No hay otro descuento para este producto"
+                            discounts.isEmpty() -> "Este producto no tiene descuentos propios"
+                            else -> NINGUN_DESCUENTO_AHORA
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

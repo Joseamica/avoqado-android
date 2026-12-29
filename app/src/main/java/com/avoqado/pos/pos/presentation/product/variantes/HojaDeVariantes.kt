@@ -32,18 +32,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
-import com.avoqado.pos.pos.data.model.CartItem
-import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
-import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** El «deshabilitado» de Material 3: el chip se ve apagado pero sigue tocable (Q3). */
@@ -60,7 +56,7 @@ fun HojaDeVariantes(
     familia: Familia,
     /** hz:3d4be3d8:D3: el descuento que la caja le pondría sola a esa variante. Sin default: quien no lo pone lo dice. */
     automaticoDe: (Product) -> AutomaticoDelRenglon?,
-    /** La variante, con el descuento que enseñó el botón: con ése entra. */
+    /** La variante, con el descuento que tenía al elegirla: con ése entra. */
     onElegir: (Product, AutomaticoDelRenglon?) -> Unit,
     onCerrar: () -> Unit,
     struckProductIds: Set<String> = emptySet(),
@@ -74,11 +70,7 @@ fun HojaDeVariantes(
     val entregada = remember(familia.groupId) { AtomicBoolean(false) }
     val elegida: Product? = varianteElegida(familia, seleccion)
     val puedeAgregar = elegida?.let { variantSelectable(it, struckProductIds, disableOutOfStock) } == true
-    // Se pide una vez por variante. Con rebaja, el botón dice con cuánto entra, con la misma cuenta que la ficha; por peso lo dice su ventana.
     val automatico = remember(elegida?.id) { elegida?.let(automaticoDe) }
-    val conRebaja = elegida?.takeUnless { it.soldByWeight }
-        ?.let { CartItem(type = CartItemType.ProductItem(it.id), name = it.name, unitPrice = it.priceInCents, automatico = automatico) }
-        ?.takeIf { it.automaticoALaVista != null }
     // Techo explícito, como PromotionSheet: dentro de una hoja la altura llega sin acotar.
     val alturaMaximaLista = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
     // El chip ELEGIDO va relleno con el contraste de `primary` (oscuro en tema claro, claro en el oscuro), como el negro de iOS: el
@@ -148,7 +140,6 @@ fun HojaDeVariantes(
             elegida?.let { v ->
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                 Text(text = v.displayPrice, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                conRebaja?.let { LineaDelAutomatico(it) }
                 avisoDeExistencia(v)?.let { aviso ->
                     Text(
                         text = aviso,
@@ -161,7 +152,8 @@ fun HojaDeVariantes(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             PrimaryButton(
                 // Con la variante, su precio con la regla del tile (`displayPrice`, «/kg» incluido); sin ella, sin un precio inventado.
-                text = elegida?.let { TextosVariantes.agregarCon(conRebaja?.let { r -> formatMoneyFromCents(r.totalPrice) } ?: it.displayPrice) } ?: TextosVariantes.AGREGAR,
+                // Con descuento automático tampoco: lo que sube la cuenta depende de lo que ya lleva, y lo dice el carrito (hz:3d4be3d8:D3).
+                text = elegida?.takeIf { automatico == null }?.let { TextosVariantes.agregarCon(it.displayPrice) } ?: TextosVariantes.AGREGAR,
                 onClick = { elegida?.let {
                     if (variantSelectable(it, struckProductIds, disableOutOfStock) && entregada.compareAndSet(false, true)) onElegir(it, automatico)
                 } },

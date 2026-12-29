@@ -18,7 +18,7 @@ class PapelSinRedAutomaticoTest {
     private val agua = CartItem(id = "a", type = CartItemType.ProductItem("agua"), name = "Agua", unitPrice = 3000)
     private val sinRed = TableSession.Active("t1", "5", null, "local-1", "86-004", 0, 8000, TableSession.Mode.PAYING, isProvisional = true)
     private val enviada = OrderDetail(id = "o1", total = 80.0, discountAmount = 20.0, items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0)),
-        discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)))
+        discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")))
 
     private fun rebaja(viva: TableSession.Active?, cuenta: OrderDetail?, enCola: List<CartItem>, cobrableCents: Int) =
         rebajaDeLaMesa(viva, cuenta, enCola, cobrableCents).let { it.cents to it.nombres.map { d -> d.name to d.cents.toInt() } }

@@ -164,33 +164,31 @@ class HojaDeVariantesTest {
         runOnIdle { assertEquals("pl-m-az", elegida?.id) }
     }
 
-    /** hz:3d4be3d8:D3 (CA2-3): el botón decía $199.00 y el renglón entraba a $159.20. Y entra con el que enseñó, aunque la hora acabe antes de tocarlo. */
-    @Test fun `P1 con un descuento automatico el boton dice con cuanto entra y entrega ese mismo`() = runComposeUiTest {
+    /**
+     * hz:3d4be3d8:D3 (CA3-1): lo que sube la cuenta depende de lo que ya lleva, así que con descuento automático el botón no promete importe.
+     * Cada variante dice lo suyo, y entra con el que tenía al elegirla aunque la hora acabe antes de tocar «Agregar».
+     */
+    @Test fun `P1 con un descuento automatico el boton no promete importe, y al cambiar de variante dice el suyo`() = runComposeUiTest {
         val feliz = AutomaticoDelRenglon("regla", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
         var enLaHora = true
         var entregado: Pair<String, AutomaticoDelRenglon?>? = null
         setContent {
-            escena { HojaDeVariantes(g1, automaticoDe = { feliz.takeIf { enLaHora } }, onElegir = { p, a -> entregado = p.id to a }, onCerrar = {}) }
+            escena {
+                HojaDeVariantes(g1, automaticoDe = { v -> feliz.takeIf { enLaHora && v.id == "pl-m-az" } }, onElegir = { p, a -> entregado = p.id to a }, onCerrar = {})
+            }
         }
-        onNodeWithText("M").performClick()
         onNodeWithText("Azul").performClick()
-        listOf(formatMoney(199.0), "Hora feliz (20 %)", "−" + formatMoney(39.8)).forEach { onNodeWithText(it, useUnmergedTree = true).assertExists() }
+        onNodeWithText("M").performClick()
+        onNodeWithText(TextosVariantes.AGREGAR).assertIsEnabled()
+        onNodeWithText(formatMoney(199.0)).assertExists()
+        onNodeWithText("Hora feliz", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("S").performClick()
+        onNodeWithText(TextosVariantes.agregarCon(formatMoney(199.0))).assertIsEnabled()
+        onNodeWithText("M").performClick()
+        val agregar = onNodeWithText(TextosVariantes.AGREGAR).assertIsEnabled()
         enLaHora = false
-        onNodeWithText(TextosVariantes.agregarCon(formatMoney(159.2))).assertIsEnabled().performClick()
+        agregar.performClick()
         runOnIdle { assertEquals("pl-m-az" to feliz, entregado) }
-    }
-
-    /** Por peso el importe lo dice su ventana: aquí sigue el precio por kilo. */
-    @Test fun `una variante por kilo sigue con su precio por kilo`() = runComposeUiTest {
-        val queso = familiasDe(listOf("Fresco" to 0, "Añejo" to 1).map { (tipo, pos) ->
-            Product(id = tipo, name = "Queso · $tipo", priceValue = 200.0, soldByWeight = true, productGroupId = "g8", productGroupName = "Queso",
-                variantOptions = listOf(op("Tipo", tipo, 0, pos)))
-        }).getValue("g8")
-        val feliz = AutomaticoDelRenglon("regla", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
-        setContent { escena { HojaDeVariantes(queso, automaticoDe = { feliz }, onElegir = { _, _ -> }, onCerrar = {}) } }
-        onNodeWithText("Fresco").performClick()
-        onNodeWithText(TextosVariantes.agregarCon(queso.variantes.first().displayPrice)).assertExists()
-        onNodeWithText("Hora feliz (20 %)", useUnmergedTree = true).assertDoesNotExist()
     }
 
     /**

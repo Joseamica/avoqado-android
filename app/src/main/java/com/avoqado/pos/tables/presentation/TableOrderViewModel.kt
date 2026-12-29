@@ -37,7 +37,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.domain.PonAutomaticos
-import com.avoqado.pos.pos.domain.agregarOJuntar
+import com.avoqado.pos.pos.domain.mas
 import com.avoqado.pos.pos.domain.seJuntaCon
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
@@ -1676,7 +1676,7 @@ class TableOrderViewModel @Inject constructor(
                 line.item.seJuntaCon(nueva.item)
         }
         pendingLines = if (existing != null) {
-            _pending.value.map { line -> if (line === existing) line.copy(item = listOf(line.item).agregarOJuntar(nueva.item).single()) else line }
+            _pending.value.map { line -> if (line === existing) line.copy(item = line.item.mas(nueva.item)) else line }
         } else {
             _pending.value + nueva
         }

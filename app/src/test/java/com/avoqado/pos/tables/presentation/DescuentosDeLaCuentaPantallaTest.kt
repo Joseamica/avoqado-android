@@ -55,8 +55,8 @@ class DescuentosDeLaCuentaPantallaTest {
             OrderDetailItem("i2", "cafe", "Café", 2, 50.0, 100.0),
         ),
         discounts = listOf(
-            AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true),
-            AppliedOrderDiscount("d2", "Hora feliz", 10.0, itemId = "i2", isAutomatic = true),
+            AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1"),
+            AppliedOrderDiscount("d2", "Hora feliz", 10.0, itemId = "i2"),
             AppliedOrderDiscount("d3", "Cliente frecuente", 5.0),
         ),
     )
@@ -128,7 +128,7 @@ class DescuentosDeLaCuentaPantallaTest {
     }
 
     @Test fun `sin saber de que producto es, la fila queda como hoy`() {
-        val deUnServidorViejo = dosHorasFelices.copy(discounts = dosHorasFelices.discounts.map { it.copy(itemId = null, isAutomatic = false) })
+        val deUnServidorViejo = dosHorasFelices.copy(discounts = dosHorasFelices.discounts.map { it.copy(itemId = null) })
         abrir(mesa(deUnServidorViejo, "orders:update"), deUnServidorViejo)
         leer("Hora feliz").assertCountEquals(2)
         leer("Limonada").assertCountEquals(0)

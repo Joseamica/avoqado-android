@@ -89,8 +89,7 @@ private fun AutomaticoDelRenglon?.esElMismoQue(otro: AutomaticoDelRenglon?): Boo
 /** Suma [nuevo] al primer renglón igual, que conserva su descuento y su hora, o lo agrega al final. */
 fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> {
     val igual = firstOrNull { it.seJuntaCon(nuevo) } ?: return this + nuevo
-    return map {
-        if (it !== igual) it
-        else it.copy(quantity = it.quantity + nuevo.quantity, catalogAt = catalogAtMasNueva(it.catalogAt, nuevo.catalogAt))
-    }
+    return map { if (it === igual) it.mas(nuevo) else it }
 }
+
+internal fun CartItem.mas(nuevo: CartItem) = copy(quantity = quantity + nuevo.quantity, catalogAt = catalogAtMasNueva(catalogAt, nuevo.catalogAt))
