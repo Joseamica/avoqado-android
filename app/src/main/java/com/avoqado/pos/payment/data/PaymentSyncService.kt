@@ -383,8 +383,12 @@ class PaymentSyncService @Inject constructor(
      */
     @Volatile private var selloDeLaPasada: Long? = null
 
-    /** hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre. */
+    /**
+     * hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre.
+     * hz:4c6cc82a:D19: el «no» a lo de otra sucursal no abre su ventana encima de quien trabaja en ésta: le decía que ya no tiene acceso.
+     */
     private fun Request.Builder.conLaSesionDe(payment: PendingPaymentEntity): Request.Builder = apply {
+        if (payment.venueId.isNotBlank() && payment.venueId != secureStorage.venueId) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
         val pasada = selloDeLaPasada ?: return@apply
         conSello(selloPara(payment, pasada))
     }

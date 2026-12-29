@@ -78,6 +78,8 @@ abstract class CajaConVariasSesiones {
         var respuesta: (ruta: String, quien: String, cuerpo: String) -> MockResponse = { _, _, _ -> MockResponse().setBody("{}") }
         /** Lo que sí se atendió: «ruta persona». */
         val atendidas: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        /** Las que salieron marcadas de fondo: su «no» no abre ventana. */
+        val deFondo: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val aperturas: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val renovaciones: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val llavesRepetidas: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -175,6 +177,7 @@ abstract class CajaConVariasSesiones {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val ruta = request.path!!.removePrefix("/api/v1")
+                if (request.getHeader(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER) != null) servidor.deFondo += ruta
                 val r = servidor.contestar(ruta, request.getHeader("Authorization")?.removePrefix("Bearer "), request.body.readUtf8())
                 val espera = retenidas[ruta]
                 llego[ruta]?.countDown()

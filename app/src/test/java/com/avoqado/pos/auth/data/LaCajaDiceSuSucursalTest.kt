@@ -205,6 +205,7 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         assertEquals(listOf("en-norte ana"), subieron.toList())
         coVerify(exactly = 0) { dao.updateStatusWithError(any(), any(), any()) }
         assertEquals(0, cola.sinEnviarParaElRelevo())
+        assertEquals("El no de la otra no abre su ventana encima de lo que hace en ésta", listOf("/mobile/venues/v1/fast"), servidor.deFondo.toList())
     }
 
     @Test fun `P1 un no de la venta se ve aunque el cambio siga sin confirmar - no se queda esperando`() = runTest {
