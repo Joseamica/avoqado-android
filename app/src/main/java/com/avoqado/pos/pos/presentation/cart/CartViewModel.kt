@@ -7,7 +7,6 @@ import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.avoqado.pos.areatickets.data.armadaSinAbono
 import com.avoqado.pos.areatickets.data.tieneAbono
 import com.avoqado.pos.areatickets.data.AreaTicketCheckout
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
@@ -2899,24 +2898,6 @@ class CartViewModel @Inject constructor(
         releerSiTieneAbono(error)
         return if (areaTicketRepository.session.current()?.tieneAbono() == true) com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         else error.message
-    }
-
-    /**
-     * 🔴 DINERO (hz:afea9bc6:D2, Codex r4 #1). Salieron de un cobro con la cuenta de los vales ya armada y no se pudo soltar (se fue el
-     * internet). El cobro siguiente, completo o dividido, la cancelaba con el dinero ya recibido. Se suelta ANTES de abrirlo y los vales se
-     * vuelven a escanear; sin internet, el cobro no se abre y se dice. true = detenerse.
-     */
-    fun detenerCobroPorValesArmados(): Boolean {
-        val sesion = areaTicketRepository.session
-        val apartado = sesion.current()?.takeIf { it.armadaSinAbono(sesion.cobroQueLaArmo) } ?: return false
-        if (_cartState.value.items.none { it.areaTicketId != null }) return false
-        val venta = _cartState.value.identidadDeVenta
-        consultasDeCodigo.update { it + 1 } // mientras contesta, otro «Cobrar» espera ([hayConsultasDeCodigo])
-        viewModelScope.launch {
-            val aviso = try { soltarCobroQueYaEmpezo(apartado.id) } finally { consultasDeCodigo.update { it - 1 } }
-            if (aviso != null && _cartState.value.identidadDeVenta == venta) _avisoDeVales.value = aviso
-        }
-        return true
     }
 
     /** «Cancelar productos» de Atajos: lo suelto uno por uno; de los vales, sólo lo marcado y de un jalón. */

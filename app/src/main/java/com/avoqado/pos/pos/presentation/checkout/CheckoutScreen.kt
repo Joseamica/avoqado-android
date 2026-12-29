@@ -761,8 +761,6 @@ fun CheckoutScreen(
             savedCartError = it
             return
         }
-        // hz:afea9bc6:D2: los vales que armó un cobro anterior se sueltan antes de abrir éste (completo o dividido), no con el dinero en la mano.
-        if (cartViewModel.detenerCobroPorValesArmados()) return
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return

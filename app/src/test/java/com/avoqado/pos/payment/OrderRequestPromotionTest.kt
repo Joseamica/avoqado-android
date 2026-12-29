@@ -735,9 +735,10 @@ class OrderRequestPromotionTest {
 
     /** El combo de $99 ya no está publicado: el SERVIDOR lo registra a precio de lista, $120. */
     private fun elServidorCobra(pesos: Double, elCombo: Int? = null) {
-        val combos = listOfNotNull(elCombo?.let { com.avoqado.pos.payment.data.model.OrderPromotionData(instanceId = "inst-1", netCents = it) })
+        val combos = listOfNotNull(elCombo?.let { com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op-1", instanceId = "inst-1") })
+        val renglones = listOfNotNull(elCombo?.let { com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op-1", total = it / 100.0) })
         coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
-            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = pesos, promotions = combos)))
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = pesos, promotions = combos, items = renglones)))
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
             Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
         every { cashPaymentRepository.processCashPayment(any(), any()) } answers { CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>()) }
@@ -791,6 +792,19 @@ class OrderRequestPromotionTest {
         assertEquals(Triple(12000, 1000, 11000), Triple(r.subtotal, r.discountAmount, r.total))
         val desglose = paymentViewModel.buildPaymentContext()
         assertEquals(Triple(12000, 1000, 11000), Triple(desglose.subtotalCents, desglose.discountCents, desglose.totalCents))
+    }
+
+    /** Codex r5 #2: subió un EXTRA del combo, no el combo. */
+    @Test
+    fun `P1 si subio un extra del combo tambien se dice`() = runTest {
+        elServidorCobra(114.0, elCombo = 11400)
+        val conQueso = lineasDelCombo().mapIndexed { i, linea ->
+            if (i == 0) linea.copy(comboConExtras = true, selectedModifiers = listOf(com.avoqado.pos.pos.data.model.SelectedModifier(
+                groupId = "g", groupName = "Extras", modifierId = "queso", modifierName = "Queso", priceInCents = 1000))) else linea
+        }
+        val r = ticketEnEfectivo(CartState(items = conQueso), 20000)
+        assertEquals("Cambio de precio" to 500, r.items.last().let { it.name to it.totalPrice })
+        assertEquals(11400 to 11400, r.items.sumOf { it.totalPrice } to r.total)
     }
 
     @Test

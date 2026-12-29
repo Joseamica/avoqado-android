@@ -279,41 +279,6 @@ class QuitarDelValeTest {
         assertNull(session.current())
     }
 
-    // MARK: - hz:afea9bc6:D2 (Codex r4 #1): un cobro que no se pudo soltar al salir no recibe dinero otra vez
-
-    private fun cuentaArmada() = session.updateIf("S", VENUE, servidor.venta().copy(status = "MATERIALIZED",
-        order = com.avoqado.pos.areatickets.data.AreaTicketCheckoutOrder(id = "o", orderNumber = "1", paymentStatus = "PENDING", status = "PENDING", paidAmount = "0.00", remainingBalance = "289.00", total = "289.00")))
-
-    @Test
-    fun `cobrar o dividir con la cuenta que armo otro cobro la suelta antes de abrirlo`() = runTest {
-        val vm = caja()
-        assertFalse("sin armar, el cobro abre como siempre", vm.detenerCobroPorValesArmados())
-        cuentaArmada()
-        coEvery { api.cancelAreaTicketCheckout(VENUE, "S", any()) } coAnswers { ok(servidor.venta().copy(status = "CANCELLED")) }
-
-        assertTrue(vm.detenerCobroPorValesArmados())
-        advanceUntilIdle()
-
-        assertEquals(COBRO_DE_VALES_SOLTADO, vm.avisoDeVales.value)
-        assertTrue(vm.cartState.value.isEmpty)
-        assertFalse(vm.hayConsultasDeCodigo)
-        assertFalse("ya se puede cobrar lo demás", vm.detenerCobroPorValesArmados())
-    }
-
-    @Test
-    fun `sin internet tampoco se abre el cobro y los vales siguen en la cuenta`() = runTest {
-        val vm = caja()
-        cuentaArmada()
-        coEvery { api.cancelAreaTicketCheckout(VENUE, "S", any()) } throws IOException("sin red")
-
-        assertTrue(vm.detenerCobroPorValesArmados())
-        advanceUntilIdle()
-
-        assertTrue(vm.avisoDeVales.value!!.contains("conexión"))
-        assertEquals(3, vm.cuenta().size)
-        assertTrue("sigue detenido", vm.detenerCobroPorValesArmados())
-    }
-
     @Test
     fun `el cobro ya habia empezado y si tiene un pago - no se suelta y pide cobrar su saldo`() = runTest {
         val vm = caja()

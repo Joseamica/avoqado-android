@@ -1689,6 +1689,71 @@ class PaymentFlowViewModelTest {
         assertFalse(viewModel.debeSalir.value)
     }
 
+    // MARK: - hz:afea9bc6:D2 (Codex r4 #1 y r5 #1): la cuenta que armó otro cobro y no se pudo soltar no recibe dinero otra vez
+
+    private fun hayValesArmados(sesion: AreaTicketCheckout, por: String? = "otro-cobro") {
+        every { areaTicketRepository.session.current() } returns sesion
+        every { areaTicketRepository.session.cobroQueLaArmo } returns por
+    }
+
+    private fun TestScope.abrirCobroDeVales(resumeOrderId: String? = null, items: List<CartItem> = listOf(lineaDeVale("a", 100))) {
+        viewModel.startPaymentFlow(CartState(items = items), resumeOrderId = resumeOrderId, apertura = "ap-${java.util.UUID.randomUUID()}")
+        advanceUntilIdle()
+    }
+
+    /** El carrito con su vale, «Dividir cuenta» y «Pedidos → Cobrar» de esa cuenta entran por la misma puerta. */
+    @Test
+    fun `P1 los vales que armo otro cobro se sueltan antes de ofrecer como pagar, por cualquier entrada`() = runTest {
+        val entradas = listOf<() -> Unit>(
+            { abrirCobroDeVales() },
+            { viewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 50); abrirCobroDeVales() },
+            {
+                viewModel.setSplitConfig(type = "FULLPAYMENT")
+                abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+            },
+        )
+        entradas.forEachIndexed { i, entrar ->
+            hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00"))
+            entrar()
+
+            val estado = viewModel.state.value as PaymentFlowState.Error
+            assertEquals(com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO, estado.message)
+            assertTrue("sólo «Volver al carrito»", estado.soloVolverAlCarrito)
+            coVerify(exactly = i + 1) { areaTicketRepository.cancel(soloSi = "checkout-vales") }
+        }
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `sin internet para soltarlos tampoco se cobra, y dice por que`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        coEvery { areaTicketRepository.cancel(any()) } throws
+            com.avoqado.pos.areatickets.data.AreaTicketException("AREA_TICKETS_REQUIRE_CONNECTION", "Sin conexión", true)
+        abrirCobroDeVales()
+        assertEquals("Sin conexión", (viewModel.state.value as PaymentFlowState.Error).message)
+    }
+
+    /** El SERVIDOR no la suelta (409): cerrar la puerta dejaría a la cajera sin «Volver a consultar». */
+    @Test
+    fun `con una tarjeta sin resolver de esa venta el cobro abre como siempre`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        every { terminalPaymentService.pendienteDeLaVenta("order-vales") } returns "req-1"
+        coEvery { areaTicketRepository.cancel(any()) } throws
+            com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "Ya tiene un pago", false)
+        abrirCobroDeVales()
+        assertFalse(viewModel.state.value is PaymentFlowState.Error)
+    }
+
+    @Test
+    fun `una venta de vales con abono, o sin armar, abre el cobro como siempre`() = runTest {
+        for (sesion in listOf(sesionDeVales("1.00", valeDeArea("a", "1.00")), sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "OPEN", order = null))) {
+            hayValesArmados(sesion, por = null)
+            abrirCobroDeVales()
+            assertFalse(viewModel.state.value is PaymentFlowState.Error)
+        }
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+    }
+
     // Regla 9 (rediseño r7, Codex r6 #5): las tareas de salida soltaban «el apartado vigente», que pudo ser ya otra venta.
     // Ahora sueltan sólo el de ESTE cobro.
     @Test
@@ -1749,10 +1814,33 @@ class PaymentFlowViewModelTest {
         assertTrue("regresa al carrito", viewModel.debeSalir.value)
     }
 
+    /** Codex r5: la otra mitad de la de arriba. La cuenta SÍ se armó, pero la cajera ya había cancelado: nada llega a la terminal. */
+    @Test
+    fun `P1 con tarjeta, la cuenta que se arma tras cancelar no llega a la terminal y suelta sus vales`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
+        val armando = CompletableDeferred<Unit>()
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        runCurrent()
+        viewModel.cancelarVenta()
+        armando.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { areaTicketRepository.cancel(soloSi = "checkout-vales") }
+        assertTrue("regresa al carrito", viewModel.debeSalir.value)
+    }
+
     @Test
     fun `P1 materializar A tarde no cancela ni cierra el cobro B que ya se abrio`() = runTest {
-        val sesionA = sesionDeVales("0.00", valeDeArea("a", "3.00"))
-        val sesionB = sesionDeVales("0.00", valeDeArea("b", "3.00")).copy(id = "checkout-b")
+        // Dos ventas recién escaneadas: ninguna cuenta está armada todavía (una ya armada por otro cobro se suelta al abrir).
+        val sesionA = sesionDeVales("0.00", valeDeArea("a", "3.00")).copy(status = "OPEN", order = null)
+        val sesionB = sesionDeVales("0.00", valeDeArea("b", "3.00")).copy(id = "checkout-b", status = "OPEN", order = null)
+        every { areaTicketRepository.session.cobroQueLaArmo } returns null
         var sesionActual: AreaTicketCheckout? = sesionA
         val armandoA = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } answers { sesionActual }

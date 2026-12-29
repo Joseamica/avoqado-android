@@ -183,6 +183,7 @@ class DesgloseParaElClienteTest {
         )
         val pantalla = desgloseDelCobro(
             cart = cart, tipCents = 500, premioCents = 0, esPagoCompleto = true, montoACobrarCents = 10_800, cambioDePrecioCents = 2_000,
+            brutoCents = 12_000,
         )
         assertEquals(11_300, pantalla.totalCents)
         assertEquals("Cambio de precio" to 2_000, pantalla.renglones.last().let { it.nombre to it.precioCents })

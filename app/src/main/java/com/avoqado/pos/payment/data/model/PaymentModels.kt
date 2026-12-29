@@ -739,9 +739,15 @@ data class DeOtroCliente(val name: String? = null, val orderNumber: String? = nu
 @Serializable
 data class CreatedOrderItemData(
     val externalId: String? = null,
+    /** A qué promoción de la cuenta pertenece ([OrderPromotionData.id]); null = producto suelto. */
+    val orderPromotionId: String? = null,
+    /** Lo que cobró el renglón, en PESOS, con sus extras y la rebaja de su combo. */
+    val total: Double? = null,
     val isCortesia: Boolean? = null,
     val cortesiaReason: String? = null,
-)
+) {
+    val totalCents: Int? get() = total?.let { kotlin.math.round(it * 100).toInt() }
+}
 
 /**
  * El premio de cartilla, según el servidor (`StampRewardOnOrderResult`). `discountAmount` va en

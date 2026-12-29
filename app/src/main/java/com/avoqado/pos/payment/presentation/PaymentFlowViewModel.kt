@@ -2430,6 +2430,7 @@ class PaymentFlowViewModel @Inject constructor(
             esPagoCompleto = esPagoCompleto(),
             montoACobrarCents = currentBaseAmount(),
             cambioDePrecioCents = serverTotalOverrideCents?.let { ajusteDePrecio() },
+            brutoCents = cart?.let(::brutoConElCambio),
         )
     }
     private var selectedTerminalId: String? = null
@@ -5714,6 +5715,7 @@ class PaymentFlowViewModel @Inject constructor(
             !mesa.isProvisional && mesa.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING &&
             (!mesa.requiereLecturaServidor || mesa.cobroSinRed) && mesa.totalCents > 0 }
         when {
+            apertura != null && soltarLosValesDeOtroCobro(amount) -> Unit // sin apertura es «Consultar» una tarjeta de regalo
             aperturaMixta != null && (continuacionDePagoMixto || !sinConexionDePagoMixto() ||
                 aprobadaPendiente != null || recuperarPreparacionDeMesa) ->
                 pedirLecturaDelPagoMixto(LecturaMixta.ENTRADA, cambioAnterior.takeIf { continuaMismaMesa } ?: 0, aprobadaPendiente)
@@ -5738,6 +5740,33 @@ class PaymentFlowViewModel @Inject constructor(
             _citaEnOtraCuenta.value = null
             revisarLaCitaAntesDeCobrar(cart)
         }
+    }
+
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D2, Codex r3 #3, r4 #1 y r5 #1). La cuenta de estos vales la armó OTRO cobro y no se pudo soltar al salir (se fue
+     * el internet). Sólo sirve dentro del cobro que la armó (regla 4) y [AreaTicketRepository.materialize] la cancelaba al cobrar, con el
+     * dinero ya recibido. Aquí es la entrada de TODO cobro (carrito, «Dividir cuenta», «Pedidos»): se suelta antes de ofrecer cómo pagar
+     * y los vales se vuelven a escanear. Con un abono no se toca. Con una tarjeta sin resolver de esta venta el SERVIDOR no la suelta y el
+     * cobro abre como siempre, para poder consultarla. true = todavía no se ofrece cómo pagar.
+     */
+    private fun soltarLosValesDeOtroCobro(faltaCents: Int): Boolean {
+        val sesion = areaTicketRepository.session
+        val apartado = sesion.current()?.takeIf { esCobroDeVales() && it.armadaSinAbono(sesion.cobroQueLaArmo) } ?: return false
+        val venta = ventaEnCurso
+        cerradoPorElTotal = true
+        _state.value = PaymentFlowState.Loading
+        viewModelScope.launch {
+            val fallo = runCatching { areaTicketRepository.cancel(soloSi = apartado.id) }.exceptionOrNull()
+            if (otraVenta(venta)) return@launch
+            if (fallo != null && terminalPaymentService.pendienteDeLaVenta(apartado.order?.id) != null) {
+                cerradoPorElTotal = false
+                return@launch abrirSinLeer(faltaCents)
+            }
+            val motivo = if (fallo == null) com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
+                else fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
+            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
+        }
+        return true
     }
 
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
@@ -11086,7 +11115,7 @@ class PaymentFlowViewModel @Inject constructor(
         val visibleItems = visiblePaymentItems(cart)
         val segunElServidor = serverTotalOverrideCents?.let {
             com.avoqado.pos.printing.data.model.TotalesDelTicket.desdeLoCobrado(
-                cobrado = baseAmount, propina = currentTipCents, subtotalBruto = cart.subtotalMostradoCents + ajusteDePrecio(),
+                cobrado = baseAmount, propina = currentTipCents, subtotalBruto = brutoConElCambio(cart),
                 cargo = 0, impuestoAgregado = cart.taxCents,
             )
         }
@@ -11456,11 +11485,15 @@ class PaymentFlowViewModel @Inject constructor(
         return saldoEsperadoDeLosVales(createdOrderId)?.let { it - cart.totalCents } ?: cambioDeLosCombosCents
     }
 
-    /** Lo que cobró el servidor por cada combo contra lo que enseñó el carrito, sin extras. Un servidor que no los detalla: 0, como antes. */
+    /** Lo que cobró el servidor por cada combo, con sus extras, contra lo que enseñó el carrito. Un servidor que no los detalla: 0, como antes. */
     private fun cambioDeLosCombos(orden: OrderData?): Int = orden?.promotions.orEmpty().sumOf { combo ->
+        val cobrados = orden?.items.orEmpty().filter { combo.id != null && it.orderPromotionId == combo.id }.mapNotNull { it.totalCents }
         val vistos = cartState?.items.orEmpty().filter { it.promotionInstanceId != null && it.promotionInstanceId == combo.instanceId }
-        if (combo.netCents == null || vistos.isEmpty()) 0 else combo.netCents - vistos.sumOf { it.lineBeforeDiscountCents - it.modifiersPrice }
+        if (cobrados.isEmpty() || vistos.isEmpty()) 0 else cobrados.sum() - vistos.sumOf { it.lineBeforeDiscountCents }
     }
+
+    /** Lo que suman los productos con el cambio de precio. Una venta ya cotizada (premio combo) trae ese cambio en su subtotal: no se suma dos veces. */
+    private fun brutoConElCambio(cart: CartState): Int = cart.desgloseDelCombo?.subtotalCents ?: (cart.subtotalCents + ajusteDePrecio())
 
     private fun valesDelCobro(): ValesDelCobro? = areaTicketRepository.session.current()?.takeIf { esCobroDeVales() }
         ?.let { ValesDelCobro(it, areaTicketRepository.session.materializeIdempotencyKey(), cobroDeValesId,

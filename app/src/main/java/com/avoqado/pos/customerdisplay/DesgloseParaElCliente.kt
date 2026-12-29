@@ -106,7 +106,7 @@ fun descuentosParaElCliente(
  * @param premioCents el premio de cartilla que manda en la cuenta: lo confirmado por
  *   el servidor si ya lo hay, si no el estimado del carrito.
  * @param cambioDePrecioCents no nulo cuando el total ya lo dijo el servidor ([montoACobrarCents]): lo que cambió algún precio (0 = ninguno),
- *   en su renglón. El descuento de la cuenta es entonces lo que falta para ese total (un cupón lo recalcula el servidor).
+ *   en su renglón. [brutoCents]: lo que suman los productos ya con ese cambio. El descuento de la cuenta es entonces lo que falta para ese total (un cupón lo recalcula el servidor).
  */
 fun desgloseDelCobro(
     cart: CartState?,
@@ -115,6 +115,7 @@ fun desgloseDelCobro(
     esPagoCompleto: Boolean,
     montoACobrarCents: Int,
     cambioDePrecioCents: Int? = null,
+    brutoCents: Int? = null,
 ): CustomerContent.Total = when {
     !esPagoCompleto -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents, etiqueta = "Tu parte")
     cart == null || cart.items.isEmpty() -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents)
@@ -124,10 +125,10 @@ fun desgloseDelCobro(
         renglones = renglonesParaElCliente(cart.items) + listOfNotNull(
             cambioDePrecioCents?.takeIf { it != 0 }?.let { RenglonCliente("cambio-de-precio", 0, CAMBIO_DE_PRECIO, null, it) },
         ),
-        subtotalCents = cart.subtotalMostradoCents + (cambioDePrecioCents ?: 0),
+        subtotalCents = brutoCents.takeIf { cambioDePrecioCents != null } ?: cart.subtotalMostradoCents,
         descuentos = if (cambioDePrecioCents == null) descuentosParaElCliente(cart, premioCents) else descuentosParaElCliente(
             cart, premioCents,
-            deCuentaCents = cart.subtotalMostradoCents + cambioDePrecioCents + cart.taxCents - montoACobrarCents -
+            deCuentaCents = (brutoCents ?: cart.subtotalMostradoCents) + cart.taxCents - montoACobrarCents -
                 cart.descuentoDeProductosMostradoCents - premioCents,
         ),
         taxCents = cart.taxCents,
