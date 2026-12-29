@@ -25,11 +25,11 @@ class ReferralCaptureSectionTest {
 
     private var otroCodigo = 0
 
-    private fun tarjeta(estado: ReferralCaptureUiState) = compose.setContent {
+    private fun tarjeta(estado: ReferralCaptureUiState, enLaCuenta: Boolean = true) = compose.setContent {
         AvoqadoTheme {
             ReferralCaptureSection(
                 code = "ANA-2026", uiState = estado, customerSelected = true,
-                onCodeChange = {}, onValidate = {}, onClear = { otroCodigo++ },
+                onCodeChange = {}, onValidate = {}, onClear = { otroCodigo++ }, descuentoEnLaCuenta = enLaCuenta,
             )
         }
     }
@@ -51,5 +51,13 @@ class ReferralCaptureSectionTest {
 
         compose.onNodeWithText("Referido por Ana").assertExists()
         compose.onNodeWithText("Se aplicó 15% de descuento").assertExists()
+    }
+
+    @Test
+    fun `otro descuento lo reemplazo - sigue referido pero no dice que se aplico`() {
+        tarjeta(ReferralCaptureUiState.Valid("Ana", 15), enLaCuenta = false)
+
+        compose.onNodeWithText("Referido por Ana").assertExists()
+        compose.onAllNodesWithText("Se aplicó", substring = true).assertCountEquals(0)
     }
 }

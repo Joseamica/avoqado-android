@@ -465,6 +465,7 @@ fun CartPanelView(
                         planAllowsReferrals = referralPlanAllowed,
                         planLabel = referralPlanLabel,
                         planTier = referralPlanTier,
+                        descuentoEnLaCuenta = cartState.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE && cartState.orderDiscountCents > 0,
                         modifier = Modifier.padding(
                             horizontal = AvoqadoTheme.spacing.xl,
                             vertical = AvoqadoTheme.spacing.md,

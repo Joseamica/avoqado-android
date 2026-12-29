@@ -92,6 +92,8 @@ fun ReferralCaptureSection(
     planAllowsReferrals: Boolean = true,
     planLabel: String = "Pro",
     planTier: PlanTier? = null,
+    /** hz:f0195707:D2: false si la cuenta no trae ese descuento (otro lo reemplazó, o hay vales): no se dice que se aplicó. */
+    descuentoEnLaCuenta: Boolean = true,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -158,7 +160,7 @@ fun ReferralCaptureSection(
 
             is ReferralCaptureUiState.Valid -> ValidBanner(
                 referrerName = state.referrerName,
-                discountPercent = state.discountPercent,
+                discountPercent = state.discountPercent.takeIf { descuentoEnLaCuenta },
                 onClear = onClear,
             )
 
@@ -224,7 +226,7 @@ private fun InputRow(
 @Composable
 private fun ValidBanner(
     referrerName: String,
-    discountPercent: Int,
+    discountPercent: Int?,
     onClear: () -> Unit,
 ) {
     Row(
@@ -249,11 +251,13 @@ private fun ValidBanner(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = "Se aplicó $discountPercent% de descuento",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (discountPercent != null) {
+                Text(
+                    text = "Se aplicó $discountPercent% de descuento",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
         OutlinedButton(
