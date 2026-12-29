@@ -264,6 +264,8 @@ class PaymentSyncService @Inject constructor(
             // ruido que promete algo que ese endpoint no hace.
             if (!esCobroDeOrden) {
                 payment.customerId?.takeIf { it.isNotBlank() }?.let { put("customerId", it) }
+                // hz:f0195707:D2: quien recomendó, igual que en línea. Sin referido (o una fila de antes), el cuerpo no cambia.
+                captura?.referralCode?.let { put("referralCode", it) }
                 // La hora de la venta: el SERVIDOR fecha con ella la lealtad (promoción vigente y tope diario de sellos) y, desde D93
                 // (encargo 18cc7f, founder 16-nov «B», como Square), la guarda aparte SÓLO para los reportes (`clientCreatedAt`): el
                 // corte, el turno y el cajón siguen con la hora de llegada. Es la de la fila (se guarda ANTES de la red), así que cada
