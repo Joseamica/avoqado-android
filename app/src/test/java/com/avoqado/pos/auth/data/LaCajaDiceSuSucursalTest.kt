@@ -208,36 +208,6 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         assertEquals("El no de la otra no abre su ventana encima de lo que hace en ésta", listOf("/mobile/venues/v1/fast"), servidor.deFondo.toList())
     }
 
-    @Test fun `P1 al volver a preguntar por ese tampoco frena el cambio de persona, hasta que el SERVIDOR lo acepta`() = runTest {
-        cobra("en-centro")
-        cobra("otro-en-centro")
-        entra("ana", norte)
-        almacen.venuesList = listOf(norte, centro)
-        cobra("en-norte")
-        val cola = subir(1, niegan = "v1")
-        val fast = "/mobile/venues/v1/fast"
-        val preguntando = retener(fast)
-        try {
-            cola.start()
-            esperar(preguntando)
-            assertEquals("Todavía no le contestan", 0, cola.sinEnviarParaElRelevo())
-            cola.stop()
-            soltar(fast)
-
-            // Se la regresaron: el primero entra; el segundo tropieza y ahora sí va a salir solo.
-            servidor.respuesta = { _, _, cuerpo ->
-                if ("otro-en-centro" in cuerpo) MockResponse().setResponseCode(503).setBody("{}") else {
-                    guardados.removeAll { it.id == "en-centro" }
-                    MockResponse().setBody("""{"success":true,"data":{"id":"pago-1","orderId":"orden-1","venueId":"v1","status":"COMPLETED","amount":"100.00","tipAmount":"0.00","method":"CASH"}}""")
-                }
-            }
-            cola.start()
-            val hasta = System.nanoTime() + 10_000_000_000L
-            while (cola.sinEnviarParaElRelevo() != 1 && System.nanoTime() < hasta) Thread.sleep(10)
-            assertEquals(1, cola.sinEnviarParaElRelevo())
-        } finally { cola.stop() }
-    }
-
     @Test fun `P1 un no de la venta se ve aunque el cambio siga sin confirmar - no se queda esperando`() = runTest {
         assertTrue(almacen.switchVenue(norte))
         cobra("en-norte")

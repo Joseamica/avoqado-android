@@ -417,18 +417,12 @@ class PaymentSyncService @Inject constructor(
      */
     private fun niegaSuSucursal(code: Int, body: String, payment: PendingPaymentEntity): Boolean {
         if (code != 403 || !com.avoqado.pos.core.data.network.RespuestaProhibida.esSinAccesoAlNegocio(body)) return false
-        sinAccesoA = sinAccesoA + sesionYSucursal(payment)
-        sigueSinAccesoA = sigueSinAccesoA + sesionYSucursal(payment)
+        sinAccesoA = sinAccesoA + (selloPara(payment, selloDeLaPasada ?: secureStorage.generacion) to payment.venueId)
         return true
     }
 
-    private fun sesionYSucursal(payment: PendingPaymentEntity) = selloPara(payment, selloDeLaPasada ?: secureStorage.generacion) to payment.venueId
-
     /** (sello, sucursal) que el SERVIDOR negó en la última pasada; cada pasada vuelve a preguntar, por si se la regresaron. */
     @Volatile private var sinAccesoA: Set<Pair<Long, String>> = emptySet()
-
-    /** Lo mismo, hasta que el SERVIDOR acepte uno de ahí: mientras se vuelve a preguntar, tampoco frena «Cambiar usuario» (Codex r6). */
-    @Volatile private var sigueSinAccesoA: Set<Pair<Long, String>> = emptySet()
 
     private var pendingCountJob: Job? = null
     private var failedCountJob: Job? = null
@@ -1736,8 +1730,7 @@ class PaymentSyncService @Inject constructor(
 
     private suspend fun losQueVanASalirSolos(): List<PendingPaymentEntity> =
         dao.getUnsyncedPayments().filter {
-            PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) && !esperaASuSucursal(it) &&
-                selloPara(it, secureStorage.generacion) to it.venueId !in sigueSinAccesoA
+            PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) && !esperaASuSucursal(it)
         }
 
     /** hz:45c542ef:D4: los cobros en efectivo que van en camino ahora mismo: nadie entra encima de ellos. */
@@ -1980,7 +1973,6 @@ class PaymentSyncService @Inject constructor(
     ): Boolean {
         return when {
             code in 200..299 -> {
-                sigueSinAccesoA = sigueSinAccesoA - sesionYSucursal(payment)
                 val evaluation = ConciliacionDelCobro.evaluar(payment.q15CaptureJson, payment.venueId, payment.id,
                     if (payment.paymentType == "FAST") CanalDelCobro.FAST else CanalDelCobro.ORDER, body, aliasComprobado,
                     // Q16: la orden nació en la cola desde el pedido de esta fila (`resolveMissingOrderId`, o la que adoptó
