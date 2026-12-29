@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -215,6 +218,12 @@ fun CartPanelView(
     val sectionInnerPadding = if (useDenseTabletLayout) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg
     var showCartOptions by remember { mutableStateOf(false) }
     var showSectionMenu by remember { mutableStateOf(false) }
+    // hz:6944c202:D2: con la tablet acostada, el teclado no dejaba lugar para el campo del código. Mientras se escribe, el encabezado del
+    // cliente le cede el suyo.
+    var escribiendoCodigo by remember { mutableStateOf(false) }
+    val teclado = WindowInsets.ime
+    val densidad = LocalDensity.current
+    val sinEncabezado by remember(teclado, densidad) { derivedStateOf { escribiendoCodigo && teclado.getBottom(densidad) > 0 } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -228,28 +237,30 @@ fun CartPanelView(
                 // sólo se veía de este lado. Medido en hardware el 2026-07-28.
                 .windowInsetsPadding(WindowInsets.statusBars),
         ) {
-            // Customer Header (matching iOS: "Agregar cliente" + ... menu)
-            CustomerHeader(
-                itemCount = cartState.itemCount,
-                hasItems = !cartState.isEmpty,
-                customerName = customerName,
-                onCustomerTap = onCustomerTap,
-                onCustomerRemove = onCustomerRemove,
-                clienteQuitable = clienteQuitable,
-                sellosDelCliente = sellosDelCliente,
-                premioPorVer = premioPorVer,
-                staffName = staffName,
-                onStaffTap = onStaffTap,
-                sucursal = sucursal,
-                useDenseTabletLayout = useDenseTabletLayout,
-                onMenuTap = { showCartOptions = true },
-            )
+            if (!sinEncabezado) {
+                // Customer Header (matching iOS: "Agregar cliente" + ... menu)
+                CustomerHeader(
+                    itemCount = cartState.itemCount,
+                    hasItems = !cartState.isEmpty,
+                    customerName = customerName,
+                    onCustomerTap = onCustomerTap,
+                    onCustomerRemove = onCustomerRemove,
+                    clienteQuitable = clienteQuitable,
+                    sellosDelCliente = sellosDelCliente,
+                    premioPorVer = premioPorVer,
+                    staffName = staffName,
+                    onStaffTap = onStaffTap,
+                    sucursal = sucursal,
+                    useDenseTabletLayout = useDenseTabletLayout,
+                    onMenuTap = { showCartOptions = true },
+                )
 
-            HorizontalDivider()
+                HorizontalDivider()
 
-            // Membresías: redeem a prepaid credit at checkout (only shows if any)
-            if (customerId != null) {
-                CartCreditsCard(customerId = customerId)
+                // Membresías: redeem a prepaid credit at checkout (only shows if any)
+                if (customerId != null) {
+                    CartCreditsCard(customerId = customerId)
+                }
             }
 
             // Cart Content
@@ -466,6 +477,7 @@ fun CartPanelView(
                         planLabel = referralPlanLabel,
                         planTier = referralPlanTier,
                         descuentoEnLaCuenta = cartState.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE && cartState.orderDiscountCents > 0,
+                        onEscribiendo = { escribiendoCodigo = it },
                         modifier = Modifier.padding(
                             horizontal = AvoqadoTheme.spacing.xl,
                             vertical = AvoqadoTheme.spacing.md,
