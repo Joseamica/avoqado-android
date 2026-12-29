@@ -782,13 +782,13 @@ class PuertaDeLaCajaTest {
 
     /** Codex r6 #1: abrió y cerró sin internet y eso no ha subido. Contesta igual: no se queda en «Revisando la caja…». */
     @Test
-    fun `el anticipo de una cita - una apertura por subir no lo deja esperando`() = runTest {
+    fun `el anticipo de una cita - una apertura por subir no lo deja esperando`() = runBlocking<Unit> {
         val dao = FakeCashDrawerDao()
         val cola = AlmacenDelCierre()
         val sinRed = repo(dao, almacen(), almacen = cola)
         sinRed.closeSession(sinRed.openSession(100_000).id, 100_000, null)
         assertTrue("su apertura sigue en la cola", cola.laCola().any { it.kind == "OPEN" })
-        val contesta = withTimeoutOrNull(60_000) { repo(dao, almacen(), almacen = cola).cajaParaElServidor(preguntando = true) }
+        val contesta = withTimeoutOrNull(10_000) { repo(dao, almacen(), almacen = cola).cajaParaElServidor(preguntando = true) }
         assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, contesta)
     }
 
