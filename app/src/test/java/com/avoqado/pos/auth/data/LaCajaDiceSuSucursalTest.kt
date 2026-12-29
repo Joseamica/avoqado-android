@@ -5,13 +5,16 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
+import com.avoqado.pos.core.data.network.NO_SE_ABRIO_SU_SESION
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import com.avoqado.pos.payment.data.model.OrderItemRequest
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 
 /**
  * hz:4c6cc82a:D19 · A Ana le quitan una de sus dos sucursales con la caja abierta. Sólo la caja sabe en cuál está (pudo cambiarse sin
@@ -80,7 +84,25 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         servidor.yaNoSonDeAna += "v1"
         assertEquals("No hay con qué abrirla", 401, pedir("/carla-1"))
         assertNull(almacen.userId)
-        assertNull(almacen.motivoDelCierre)
+        assertEquals("Lo que sí le pasó", NO_SE_ABRIO_SU_SESION, almacen.motivoDelCierre)
+    }
+
+    @Test fun `P1 la consulta ya renovada vuelve negada cuando ya se cambio - no la saca de la nueva`() {
+        servidor.vence("ana")
+        val decidio = CountDownLatch(1)
+        servidor.respuesta = { ruta, _, _ ->
+            retener(ruta)
+            decidio.countDown()
+            MockResponse().setResponseCode(401).setBody("""{"code":"SESSION_CLOSED","message":"Ya no tienes acceso a esta sucursal."}""")
+        }
+        val tardia = pedirAparte("/ana-1")
+        esperar(decidio)
+        assertTrue(almacen.switchVenue(norte))
+        servidor.respuesta = { _, _, _ -> MockResponse().setBody("{}") }
+        soltar("/ana-1")
+        assertEquals(401, tardia.codigo())
+        assertEquals("staff-ana", almacen.userId)
+        assertEquals(200, pedir("/ana-2"))
     }
 
     // MARK: - hz:a50287d5:D1 · El efectivo que Ana cobró sin internet en Centro, y le quitaron Centro
@@ -101,8 +123,8 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         coEvery { dao.registrarResultadoQ15(any(), any(), any(), any(), any(), any()) } returns 1
     }
 
-    private suspend fun cobra(llave: String) {
-        val venta = CreateOrderRequest(items = emptyList(), subtotal = 10_000, total = 10_000, paymentMethod = "CASH")
+    private suspend fun cobra(llave: String, productos: List<OrderItemRequest> = emptyList()) {
+        val venta = CreateOrderRequest(items = productos, subtotal = 10_000, total = 10_000, paymentMethod = "CASH")
         CashPaymentRepository(almacen, dao).queueCashPayment(venta, "staff-ana", 10_000, 0, null, idempotencyKey = llave)
     }
 
@@ -153,6 +175,30 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         subir(2)
         assertEquals(listOf("en-norte ana", "en-centro carla"), subieron.toList())
     }
+
+    @Test fun `P1 se cambio sin internet a la que le quitan y el SERVIDOR niega el cobro - espera a alguien de ahi`() = niega("/fast") { cobra("en-norte") }
+
+    @Test fun `P1 igual si primero hay que crear su orden`() =
+        niega("/orders") { cobra("con-orden", listOf(OrderItemRequest(productId = "p-1", name = "Café", quantity = 1, unitPrice = 10_000))) }
+
+    private fun niega(en: String, cobrar: suspend () -> Unit) = runTest {
+        assertTrue(almacen.switchVenue(norte))
+        cobrar()
+        servidor.respuesta = { _, _, _ -> negado() }
+        val cola = cola()
+        try {
+            cola.start()
+            val hasta = System.nanoTime() + 10_000_000_000L
+            while (servidor.atendidas.isEmpty() && System.nanoTime() < hasta) Thread.sleep(10)
+            Thread.sleep(300)
+        } finally { cola.stop() }
+        assertEquals("Sí lo intentó", "/mobile/venues/v2$en ana", servidor.atendidas.firstOrNull())
+        coVerify(exactly = 0) { dao.updateStatusWithError(any(), any(), any()) }
+        coVerify { dao.updateStatus(any(), "PENDING") }
+    }
+
+    private fun negado() = MockResponse().setResponseCode(403).setHeader("X-Correlation-ID", "c-1").setHeader("Content-Type", "application/json")
+        .setBody("""{"error":"Forbidden","message":"No tienes acceso a este establecimiento"}""")
 
     @Test fun `quien trabaja en las dos lo sube desde cualquiera, como siempre`() = runTest {
         cobra("en-centro")

@@ -402,6 +402,13 @@ class PaymentSyncService @Inject constructor(
         return suyas.isNotEmpty() && suyas.none { it.id == payment.venueId }
     }
 
+    /**
+     * hz:4c6cc82a:D19 (Codex r4): se cambió sin internet a [venueId] y el cambio no se ha confirmado (su token sigue en la otra). Si se la
+     * quitaron, el SERVIDOR niega el cobro: no es de la venta, así que espera a alguien de ahí, como con un 401, y no queda «por revisar».
+     */
+    private fun niegaPorElCambioSinConfirmar(code: Int, venueId: String): Boolean =
+        code == 403 && secureStorage.venueId == venueId && secureStorage.sucursalPorLigar()
+
     private var pendingCountJob: Job? = null
     private var failedCountJob: Job? = null
     private var syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1908,6 +1915,7 @@ class PaymentSyncService @Inject constructor(
                 }
             } ?: return OrderResolution.AuthExpired
             val (code, body) = respuesta
+            if (niegaPorElCambioSinConfirmar(code, venueId)) return OrderResolution.AuthExpired
 
             if (code in 200..299 && !CortesiaPersistida.confirmada(orderRequestJson, body)) {
                 return OrderResolution.PermanentFailure(CortesiaPersistida.AVISO)
@@ -1972,7 +1980,7 @@ class PaymentSyncService @Inject constructor(
                 }
                 !evaluation.aplicado // Unknown identity holds this UUID (and, desde la adenda Q16, sólo a las filas de su orden); applied never replays.
             }
-            code == 401 -> {
+            code == 401 || niegaPorElCambioSinConfirmar(code, payment.venueId) -> {
                 // Auth expired — don't burn retries, stop batch
                 Log.w(TAG, "⚠️ Auth expired — pausing sync, payment ${payment.id} stays PENDING")
                 dao.updateStatus(payment.id, PaymentSyncStatus.PENDING.name)

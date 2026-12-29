@@ -5,7 +5,8 @@
 ### Fixed
 - **La caja le dice al servidor en qué sucursal está cada vez que renueva su sesión (ANDROID y WINDOWS, hz:4c6cc82a:D19).** A quien le quitan la sucursal
   donde tiene abierta la caja se le cierra la sesión con «Ya no tienes acceso a esta sucursal…», y a quien se cambió a otra suya, aunque haya sido sin
-  internet, ya no la saca. Necesita el servidor nuevo; con el de antes todo sigue como estaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  internet, ya no la saca. Y si alguien entró con su PIN sin internet y su sesión no se puede abrir al volver la red, la caja se lo dice. Necesita el
+  servidor nuevo; con el de antes todo sigue como estaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El efectivo cobrado sin internet en una sucursal espera a alguien de esa sucursal (ANDROID y WINDOWS, hz:a50287d5:D1).** Si a la cajera se la quitaban y
   volvía a entrar en la otra, el cobro quedaba «por revisar» y ya no subía solo. Ahora se queda guardado, se ve en «Operaciones por revisar» y sube solo
   en cuanto entra quien trabaja ahí. iOS: misma ficha.

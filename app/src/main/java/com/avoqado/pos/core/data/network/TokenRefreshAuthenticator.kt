@@ -226,6 +226,16 @@ class TokenRefreshAuthenticator @Inject constructor(
 
         val sello = response.request.sello
 
+        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba salió esa persona de esta caja, su 401
+        // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
+        // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
+        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes. hz:45c542ef:D4: si su sesión quedó guardada,
+        // sigue aquí y se renueva ésa. También la que ya se reenvió: si la caja se fue a otra sucursal, su «no» era de la anterior (hz:4c6cc82a:D19).
+        if (sello != null && !sigueEnLaCaja(sello)) {
+            Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
+            return null
+        }
+
         if (response.request.header("X-Retry-After-Refresh") != null) {
             // hz:5e806e4b:D7 (B′): renovó bien justo antes de que el SERVIDOR cerrara la sesión por un relevo en camino.
             if (rechazoPorRelevoEnCurso(response, sello)) return null
@@ -239,16 +249,6 @@ class TokenRefreshAuthenticator @Inject constructor(
             val accessUsado = response.request.header("Authorization")?.removePrefix("Bearer ")
             if (secureStorage.clearSessionSiSigueElAccess(accessUsado)) Log.e("🔐", "Token refresh failed - logging out")
             else Log.w("🔐", "401 tras renovar, pero la sesión ya es otra: no se cierra")
-            return null
-        }
-
-        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba salió esa persona de esta caja, su 401
-        // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
-        // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
-        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes. hz:45c542ef:D4: si su sesión quedó guardada,
-        // sigue aquí y se renueva ésa.
-        if (sello != null && !sigueEnLaCaja(sello)) {
-            Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
             return null
         }
 
@@ -419,7 +419,7 @@ class TokenRefreshAuthenticator @Inject constructor(
     }
 
     private fun noEntra(quien: com.avoqado.pos.core.data.local.PorAbrir, negada: RefreshOutcome.Rejected): RefreshOutcome =
-        if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial, negada.motivo)) negada else RefreshOutcome.SesionCambiada
+        if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial, negada.motivo ?: NO_SE_ABRIO_SU_SESION)) negada else RefreshOutcome.SesionCambiada
 
     /** Pide la sesión de [quien] encima de la de [access]. Un «no» del SERVIDOR regresa tal cual: [abrirLaDe] decide de quién es. */
     private fun pedirSuSesion(access: String, quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
@@ -646,6 +646,9 @@ internal fun motivoParaLaPersona(httpCode: Int, cuerpo: String?): String? =
     else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) ->
         mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA || codigo == ACCESO_QUITADO }
     }
+
+/** hz:4c6cc82a:D19: entró sin internet y, al volver, ninguna sesión de la caja sirvió para abrir la suya (le quitaron el acceso a la otra). */
+internal const val NO_SE_ABRIO_SU_SESION = "Volvió el internet y esta caja no pudo abrir tu sesión. Vuelve a iniciar sesión."
 
 internal const val EL_PIN_YA_NO_SIRVE =
     "Volvió el internet y el PIN con que entraste ya no sirve: te lo cambiaron o ya no tienes acceso a esta sucursal. Vuelve a iniciar sesión."
