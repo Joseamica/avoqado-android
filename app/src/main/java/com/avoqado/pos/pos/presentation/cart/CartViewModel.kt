@@ -2128,7 +2128,9 @@ class CartViewModel @Inject constructor(
      */
     fun alVolverACobrar() {
         val c = customerDisplay.content.value
-        if (!cobroAbierto && (c is com.avoqado.pos.customerdisplay.CustomerContent.Idle || c is com.avoqado.pos.customerdisplay.CustomerContent.Done)) refreshCustomerDisplay()
+        val quedoSuelta = c is com.avoqado.pos.customerdisplay.CustomerContent.Idle || c is com.avoqado.pos.customerdisplay.CustomerContent.Done
+        // Si su tarjeta se aprobó tarde, esa venta ya está pagada: el cliente no la vuelve a ver por cobrar.
+        if (!cobroAbierto && quedoSuelta && yaCobradoConTarjeta() == null) refreshCustomerDisplay()
     }
 
     /** El catálogo completo, para buscar por id o por código. Lo que se OFRECE es [enVenta]. */

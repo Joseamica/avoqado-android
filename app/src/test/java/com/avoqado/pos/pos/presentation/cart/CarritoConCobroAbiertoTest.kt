@@ -95,6 +95,7 @@ class CarritoConCobroAbiertoTest {
     private fun carrito(
         semilla: ClassCheckoutSeed = classCheckoutSeed,
         tiempos: com.avoqado.pos.tables.data.ServiceCoursesRepository? = null,
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -112,6 +113,7 @@ class CarritoConCobroAbiertoTest {
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
         serviceCoursesRepository = tiempos,
+        terminalPaymentService = terminal,
     )
 
     /** Un café en el carrito y el cobro abierto (ya tomó su foto). */
@@ -780,5 +782,19 @@ class CarritoConCobroAbiertoTest {
         pantallaDelCliente.idle()
         vm.alVolverACobrar()
         assertEquals("con el cobro abierto la pantalla es del cobro", com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+    }
+
+    /** Codex código r1 #5: la CAJERA salió de un cobro con tarjeta en duda, el banco lo aprobó tarde y ella atiende una mesa. */
+    @Test
+    fun `al volver a Cobrar el cliente no ve otra vez una venta que su tarjeta ya pago`() {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = carrito(terminal = terminal).apply { addProduct(cafe) }
+        every { terminal.ventaYaCobrada(any()) } returns true
+        every { terminal.ventaCobradaEn(any()) } returns 1_000L
+        pantallaDelCliente.idle()
+
+        vm.alVolverACobrar()
+
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
 }
