@@ -49,6 +49,7 @@ import javax.inject.Inject
 internal object TextosDeQuitarDescuento {
     const val BOTON = "Quitar descuento"
     const val LISTO = "Descuento quitado"
+    const val SIN_TOTAL_NUEVO = "Vuelve a abrir la cuenta para ver el total nuevo."
     const val SIN_RED = "Sin conexión: para quitar el descuento necesitas internet"
     const val COBRO_SIN_SUBIR = "Esta cuenta tiene un cobro de esta caja sin subir o por revisar: quita el descuento cuando se resuelva."
     const val EN_DUDA = "No sabemos si se quitó. Tócalo otra vez: no se quita dos veces."
@@ -71,11 +72,14 @@ class QuitarDescuentoViewModel @Inject constructor(
     /** La ventana abierta. [hecho]: ya se quitó; sigue en «Quitando…» hasta que atrás se vea la cuenta al día (o 5 s). */
     data class Estado(val orderId: String, val descuento: AppliedOrderDiscount, val enviando: Boolean = false, val aviso: String? = null, val hecho: Boolean = false)
 
+    /** [alDia]: si la cuenta de atrás ya se ve sin él; si no se pudo leer en 5 s, sigue con el total de antes. */
+    data class Quitado(val orderId: String, val alDia: Boolean)
+
     private val _estado = MutableStateFlow<Estado?>(null)
     val estado: StateFlow<Estado?> = _estado.asStateFlow()
-    private val _quitado = MutableStateFlow<String?>(null)
+    private val _quitado = MutableStateFlow<Quitado?>(null)
     /** La cuenta a la que se le acaba de quitar, para decirlo. */
-    val quitado: StateFlow<String?> = _quitado.asStateFlow()
+    val quitado: StateFlow<Quitado?> = _quitado.asStateFlow()
     val conectado: StateFlow<Boolean> get() = red.isConnected
     val servidor: StateFlow<Boolean> get() = red.isServerReachable
 
@@ -100,13 +104,14 @@ class QuitarDescuentoViewModel @Inject constructor(
     fun quitar() {
         val antes = _estado.value?.takeUnless { it.enviando } ?: return
         val venue = storage.venueId ?: return
+        val sello = storage.generacionDeSesion.value
         val enviando = antes.copy(enviando = true, aviso = null)
         _estado.value = enviando
         viewModelScope.launch {
             // hz:14c40593:D14: ese cobro el SERVIDOR todavía no lo conoce, y subiría una cuenta ya cobrada. Sin poder leerlo, tampoco.
             val sinSubir = try { cobrosLocales.hayPendiente(venue, antes.orderId) } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
             if (sinSubir) { _estado.compareAndSet(enviando, antes.copy(aviso = TextosDeQuitarDescuento.COBRO_SIN_SUBIR)); return@launch }
-            val error = conTope { repository.quitarDescuentoDesdeCuentas(venue, antes.orderId, antes.descuento.id) }.exceptionOrNull()
+            val error = conTope { repository.quitarDescuentoDesdeCuentas(venue, antes.orderId, antes.descuento.id, sello) }.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             val yaNoLoTrae = error == null || (leida != null && leida.discounts.none { it.id == antes.descuento.id })
             val aviso = error?.let(::motivoDeNoQuitar)
@@ -118,15 +123,15 @@ class QuitarDescuentoViewModel @Inject constructor(
             })
             if (sigue && yaNoLoTrae) {
                 delay(TOPE_DE_LA_RELECTURA_MS)
-                cuentaAlDia()
+                cuentaAlDia(seVe = false)
             }
         }
     }
 
     /** La cuenta de atrás ya se volvió a leer (o no se pudo en 5 s): se cierra y se dice. */
-    fun cuentaAlDia() {
+    fun cuentaAlDia(seVe: Boolean = true) {
         val hecha = _estado.value?.takeIf { it.hecho } ?: return
-        if (_estado.compareAndSet(hecha, null)) _quitado.value = hecha.orderId
+        if (_estado.compareAndSet(hecha, null)) _quitado.value = Quitado(hecha.orderId, seVe)
     }
 
     /** El PIN del gerente se teclea DENTRO de la petición: sin el permiso no se le pone tope. */
@@ -189,5 +194,8 @@ internal fun QuitarDescuentoEncima(order: OrderDetail, alCerrar: () -> Unit, vie
             dismissButton = { TextButton(onClick = viewModel::cerrar, enabled = !it.enviando) { Text("Dejarlo") } },
         )
     }
-    if (quitado == order.id) AvoqadoSuccessToast(message = TextosDeQuitarDescuento.LISTO, onDismiss = viewModel::avisoDicho)
+    quitado?.takeIf { it.orderId == order.id }?.let {
+        if (it.alDia) AvoqadoSuccessToast(message = TextosDeQuitarDescuento.LISTO, onDismiss = viewModel::avisoDicho)
+        else AvoqadoSuccessToast(TextosDeQuitarDescuento.LISTO, viewModel::avisoDicho, subtitle = TextosDeQuitarDescuento.SIN_TOTAL_NUEVO, durationMs = 4_000)
+    }
 }

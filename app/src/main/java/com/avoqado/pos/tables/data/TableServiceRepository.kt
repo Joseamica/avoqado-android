@@ -1635,10 +1635,13 @@ class TableServiceRepository @Inject constructor(
     suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> =
         soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") { apiService.removeOrderDiscount(venueId, orderId, orderDiscountId) }
 
-    /** Lo mismo desde «Cuentas», que tiene su tope y su «en duda» (como [voidItem]): el de Mesas no se deja cortar (hz:2eb4740a:D15, medido: 36 s). */
-    suspend fun quitarDescuentoDesdeCuentas(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> = runCatching {
+    /**
+     * Lo mismo desde «Cuentas», que tiene su tope y su «en duda» (como [voidItem]): el de Mesas no se deja cortar (hz:2eb4740a:D15, medido: 36 s).
+     * [sello]: la sesión de quien lo tocó. Si mientras tanto entra otra persona, no sale a nombre de ella.
+     */
+    suspend fun quitarDescuentoDesdeCuentas(venueId: String, orderId: String, orderDiscountId: String, sello: Long): Result<Unit> = runCatching {
         detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.removeOrderDiscount(venueId, orderId, orderDiscountId)
+        apiService.removeOrderDiscount(venueId, orderId, orderDiscountId, SelloDePeticion(sello))
         Unit
     }.onFailure { Log.e(TAG, "❌ quitarDescuentoDesdeCuentas: ${it.message}") }
 

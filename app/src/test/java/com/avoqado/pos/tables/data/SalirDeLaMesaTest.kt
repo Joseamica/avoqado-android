@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
@@ -15,6 +16,7 @@ import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.esperarHasta
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -88,7 +90,7 @@ class SalirDeLaMesaTest {
             coEvery { api.updateOrderDetails(venue, any(), any()) } coAnswers { atiende(); OrderDetailsResponse() }
             coEvery { api.compOrderItem(venue, any(), any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.voidOrderItem(venue, any(), any(), any()) } coAnswers { atiende(); VoidItemResponse() }
-            coEvery { api.removeOrderDiscount(venue, any(), any()) } coAnswers { atiende(); ok }
+            coEvery { api.removeOrderDiscount(venue, any(), any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.removeServiceCharge(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.applyOrderCoupon(venue, any(), any()) } coAnswers { atiende(); ok }
             coEvery { api.redeemLoyaltyPoints(venue, any(), any()) } coAnswers { canjes += thirdArg<RedeemPointsRequest>(); atiende(); RedeemPointsResponse(data = RedeemPointsData(100, 10.0)) }
@@ -479,11 +481,12 @@ class SalirDeLaMesaTest {
     @Test fun `desde Cuentas, quitar un descuento si se deja cortar y no le avisa al plano`() = runTest {
         val m = Mundo()
         m.contesta = { kotlinx.coroutines.awaitCancellation() }
-        assertNull(kotlinx.coroutines.withTimeoutOrNull(15_000) { m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1") })
+        assertNull(kotlinx.coroutines.withTimeoutOrNull(15_000) { m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1", 7L) })
         assertEquals(15_000L, testScheduler.currentTime)
         assertEquals(emptyList<Pair<String, AvisosDeMesa.Tipo>>(), m.avisos())
         m.contesta = {}
-        assertTrue("y el siguiente toque sale", m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1").isSuccess)
+        assertTrue("y el siguiente toque sale", m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1", 7L).isSuccess)
         assertEquals(2, m.peticiones)
+        coVerify(exactly = 2) { m.api.removeOrderDiscount(venue, "o1", "od1", SelloDePeticion(7L)) }
     }
 }

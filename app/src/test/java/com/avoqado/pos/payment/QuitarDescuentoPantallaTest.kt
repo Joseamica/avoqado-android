@@ -39,7 +39,7 @@ class QuitarDescuentoPantallaTest {
         items = listOf(OrderDetailItem(id = "i-1", productName = "Corte", total = 300.0), OrderDetailItem(id = "i-2", productName = "Shampoo", total = 100.0)))
     private var cuenta by mutableStateOf(conEl)
     private val estado = MutableStateFlow<Estado?>(null)
-    private val quitado = MutableStateFlow<String?>(null)
+    private val quitado = MutableStateFlow<QuitarDescuentoViewModel.Quitado?>(null)
     private var porQueNo: String? = null
     private val vm = mockk<QuitarDescuentoViewModel>(relaxed = true).also {
         every { it.estado } returns estado
@@ -104,7 +104,15 @@ class QuitarDescuentoPantallaTest {
         assertEquals(1, vueltas)
         verify(exactly = 1) { vm.cuentaAlDia() }
         estado.value = null
-        quitado.value = "o1"
+        quitado.value = QuitarDescuentoViewModel.Quitado("o1", alDia = true)
         rule.onNodeWithText("Descuento quitado").assertExists()
+        rule.onNodeWithText(TextosDeQuitarDescuento.SIN_TOTAL_NUEVO).assertDoesNotExist()
+    }
+
+    @Test fun `ya quitado y sin poder leer la cuenta, avisa que el total de atras es el de antes`() {
+        pintar()
+        quitado.value = QuitarDescuentoViewModel.Quitado("o1", alDia = false)
+        rule.onNodeWithText("Descuento quitado").assertExists()
+        rule.onNodeWithText("Vuelve a abrir la cuenta para ver el total nuevo.").assertExists()
     }
 }

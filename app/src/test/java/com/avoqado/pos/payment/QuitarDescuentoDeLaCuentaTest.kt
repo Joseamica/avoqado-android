@@ -66,7 +66,7 @@ class QuitarDescuentoDeLaCuentaTest {
     private var cobroSinSubir: Boolean? = false
     private val cobrosLocales = mockk<CobrosLocalesDeLaCuenta> { coEvery { hayPendiente("v1", "o1") } answers { cobroSinSubir ?: throw IOException("disco") } }
     private fun vm() = QuitarDescuentoViewModel(repo, storage, planes, mockk(relaxed = true), cobrosLocales)
-    private fun contesta(respuesta: suspend () -> Result<Unit>) = coEvery { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1") } coAnswers { respuesta() }
+    private fun contesta(respuesta: suspend () -> Result<Unit>) = coEvery { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1", 1L) } coAnswers { respuesta() }
     private fun alReleer(cuenta: OrderDetail?) = coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } returns cuenta
     private fun QuitarDescuentoViewModel.mandar() = apply { abrir("o1", martes); quitar() }
 
@@ -102,8 +102,8 @@ class QuitarDescuentoDeLaCuentaTest {
         assertNull("con el total viejo a la vista no se dice nada", m.quitado.value)
         m.cuentaAlDia()
         assertNull(m.estado.value)
-        assertEquals("o1", m.quitado.value)
-        coVerify(exactly = 1) { repo.quitarDescuentoDesdeCuentas(any(), any(), any()) }
+        assertEquals(QuitarDescuentoViewModel.Quitado("o1", alDia = true), m.quitado.value)
+        coVerify(exactly = 1) { repo.quitarDescuentoDesdeCuentas(any(), any(), any(), any()) }
         coVerify(exactly = 0) { repo.cuentaEnSegundoPlano(any(), any()) }
     }
 
@@ -112,7 +112,17 @@ class QuitarDescuentoDeLaCuentaTest {
         val m = vm().mandar(); advanceTimeBy(4_999); runCurrent()
         assertNull(m.quitado.value)
         advanceUntilIdle()
-        assertEquals("o1", m.quitado.value)
+        assertEquals("y que el total de atrás es el de antes", QuitarDescuentoViewModel.Quitado("o1", alDia = false), m.quitado.value)
+    }
+
+    @Test fun `P1 si entra otra persona mientras se lee la cola, sale con la sesion de quien lo toco`() = runTest(reloj) {
+        val cola = CompletableDeferred<Boolean>()
+        coEvery { cobrosLocales.hayPendiente("v1", "o1") } coAnswers { cola.await() }
+        contesta { Result.success(Unit) }
+        vm().mandar(); runCurrent()
+        sesion.value = 2; runCurrent()
+        cola.complete(false); advanceUntilIdle()
+        coVerify(exactly = 1) { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1", 1L) }
     }
 
     @Test fun `D14 con un cobro de esta caja sin subir, o sin poder leerlo, no sale`() = runTest(reloj) {
@@ -122,7 +132,7 @@ class QuitarDescuentoDeLaCuentaTest {
             assertEquals(TextosDeQuitarDescuento.COBRO_SIN_SUBIR, m.estado.value!!.aviso)
             assertFalse(m.estado.value!!.enviando)
         }
-        coVerify(exactly = 0) { repo.quitarDescuentoDesdeCuentas(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.quitarDescuentoDesdeCuentas(any(), any(), any(), any()) }
     }
 
     @Test fun `P1 se perdio la respuesta o lo quito otra caja - si la cuenta ya no lo trae, quedo`() = runTest(reloj) {
@@ -131,7 +141,7 @@ class QuitarDescuentoDeLaCuentaTest {
             contesta { Result.failure(error) }
             val m = vm().mandar(); advanceUntilIdle()
             assertNull(m.estado.value)
-            assertEquals("o1", m.quitado.value)
+            assertEquals("o1", m.quitado.value?.orderId)
         }
     }
 
@@ -142,8 +152,8 @@ class QuitarDescuentoDeLaCuentaTest {
         val m = vm().mandar(); advanceUntilIdle()
         assertEquals("No sabemos si se quitó. Tócalo otra vez: no se quita dos veces.", m.estado.value!!.aviso)
         m.quitar(); advanceUntilIdle()
-        coVerify(exactly = 2) { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1") }
-        assertEquals("o1", m.quitado.value)
+        coVerify(exactly = 2) { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1", 1L) }
+        assertEquals("o1", m.quitado.value?.orderId)
     }
 
     @Test fun `en duda, un no al segundo toque solo cuenta si se pudo leer la cuenta`() = runTest(reloj) {
@@ -170,7 +180,7 @@ class QuitarDescuentoDeLaCuentaTest {
         permisos.clear()
         contesta { delay(90_000); Result.success(Unit) }
         val m = vm().mandar(); advanceUntilIdle()
-        assertEquals("o1", m.quitado.value)
+        assertEquals("o1", m.quitado.value?.orderId)
     }
 
     @Test fun `el no del SERVIDOR se dice con su motivo, y se puede volver a intentar`() = runTest(reloj) {
