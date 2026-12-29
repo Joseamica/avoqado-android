@@ -79,6 +79,7 @@ import com.avoqado.pos.pos.presentation.checkout.CheckoutLayoutPrefs
 import com.avoqado.pos.pos.presentation.product.CuadriculaDeProductos
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductsGrid
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import com.avoqado.pos.pos.presentation.product.variantes.EntradaDeCatalogo
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.HojaDeVariantes
@@ -228,7 +229,8 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                     PanelDeLaCuenta(estado, enLinea, viewModel, onNota = { notaDe = it }, llenar = false, modifier = Modifier.heightIn(max = altoDelPanel))
                 }
             }
-            ficha?.let { producto ->
+            ficha?.let { elegido ->
+                val producto = productoDeLaFicha(elegido)
                 BackHandler { fichaDe = null }
                 // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
                 val automatico = remember(producto.id) { viewModel.automaticoDe(producto) }

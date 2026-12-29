@@ -127,6 +127,7 @@ import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -1137,7 +1138,8 @@ fun TableOrderScreen(
     }
 
     // Product detail (modifiers/notes) — adds land on the SELECTED course.
-    selectedProduct?.let { product ->
+    selectedProduct?.let { elegido ->
+        val product = productoDeLaFicha(elegido)
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
         val automatico = remember(product.id) { viewModel.automaticoDe(product) }
         ProductDetailPanel(

@@ -252,6 +252,13 @@ fun ProductDetailPanel(
     }
 }
 
+/**
+ * hz:2790c379:D8: la ficha abierta se queda con el producto con que se abrió. La lista se refresca sola, y releerlo con la pistola o tocarlo
+ * otra vez traía el precio nuevo con los extras ya elegidos en el viejo: el mismo extra a dos precios, y se cobraba más de lo que se veía.
+ */
+@Composable
+internal fun productoDeLaFicha(elegido: Product): Product = remember(elegido.id) { elegido }
+
 // MARK: - Sub-view navigation state
 
 private enum class DetailSubView {

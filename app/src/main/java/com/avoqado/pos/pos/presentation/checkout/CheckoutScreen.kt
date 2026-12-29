@@ -115,6 +115,7 @@ import com.avoqado.pos.pos.presentation.product.NoteSubView
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.product.WeightCapturePanel
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import com.avoqado.pos.pos.presentation.promotions.PromotionSheet
 import com.avoqado.pos.pos.presentation.promotions.PromotionsPanel
 import com.avoqado.pos.pos.presentation.promotions.PromotionsPanelViewModel
@@ -1362,7 +1363,8 @@ fun CheckoutScreen(
     }
 
     // Product detail panel overlay
-    selectedProduct?.let { product ->
+    selectedProduct?.let { elegido ->
+        val product = productoDeLaFicha(elegido)
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
@@ -1927,7 +1929,7 @@ fun CheckoutScreen(
                     handleProductTap(
                         result.product,
                         cartViewModel,
-                        { selectedProduct = fichaTrasElDisparo(selectedProduct, it) },
+                        { selectedProduct = it },
                         abrirCapturaDePeso,
                     )
                 is ScannedBarcodeResult.WeightedProductFound -> {
@@ -3960,9 +3962,6 @@ internal fun disparoEntraConPanel(panelEncima: Boolean, esProducto: Boolean): Bo
  */
 internal fun borraLoEscrito(fichaAMedias: Boolean, isTablet: Boolean, abreLaFicha: Boolean): Boolean =
     fichaAMedias && (!isTablet || abreLaFicha)
-
-/** hz:2790c379:D8: leer otra vez el producto cuya ficha está abierta la deja como está, con los precios que ya enseñó. PURA. */
-internal fun fichaTrasElDisparo(abierta: Product?, leido: Product): Product = if (abierta?.id == leido.id) abierta else leido
 
 /** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
 internal data class PremioTocado(

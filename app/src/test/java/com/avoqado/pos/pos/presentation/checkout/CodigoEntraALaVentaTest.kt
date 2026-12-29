@@ -1,8 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
-import com.avoqado.pos.pos.data.model.Product
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,16 +50,5 @@ class CodigoEntraALaVentaTest {
     @Test fun `sin panel entra todo`() {
         assertTrue(disparoEntraConPanel(panelEncima = false, esProducto = true))
         assertTrue(disparoEntraConPanel(panelEncima = false, esProducto = false))
-    }
-
-    // hz:2790c379:D8 (Codex r2 #2): la lista se refrescó con la ficha abierta. Si volver a leer el MISMO producto cambiara la ficha, un
-    // extra elegido dos veces quedaría a dos precios, no se le diría al SERVIDOR lo que se vio y el vale saldría más caro que la pantalla.
-    @Test fun `P1 D8 leer otra vez el producto de la ficha abierta no le cambia el precio`() {
-        val vista = Product(id = "queso", name = "Queso", priceValue = 50.0)
-        val refrescada = vista.copy(priceValue = 60.0)
-        assertSame(vista, fichaTrasElDisparo(abierta = vista, leido = refrescada))
-        val otro = Product(id = "jamon", name = "Jamón", priceValue = 80.0)
-        assertSame(otro, fichaTrasElDisparo(abierta = vista, leido = otro))
-        assertSame(refrescada, fichaTrasElDisparo(abierta = null, leido = refrescada))
     }
 }
