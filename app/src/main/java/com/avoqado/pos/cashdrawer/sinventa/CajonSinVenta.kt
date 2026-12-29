@@ -79,6 +79,8 @@ class CajonSinVenta @Inject constructor(
     /** Cuánto se espera a la impresora: la integrada puede no contestar nunca si su servicio se cae (Codex r2 #2). */
     internal var esperaMs = 30_000L
 
+    internal var reloj: () -> Long = System::currentTimeMillis
+
     /** Con el proceso, no con la pantalla: cerrarla no corta la orden. */
     internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -109,8 +111,7 @@ class CajonSinVenta @Inject constructor(
     suspend fun abrir(impresora: SavedPrinter): AvisoDelCajon? {
         if (!_abriendo.compareAndSet(expect = false, update = true)) return AvisoDelCajon(EN_CAMINO, error = false)
         val localId = UUID.randomUUID().toString()
-        // La del toque, no la del PIN: el gerente puede tardar dos minutos en llegar (Codex r4 #1).
-        val ocurrioAt = System.currentTimeMillis()
+        val toque = System.nanoTime()
         val llave = "cajon:$localId"
         var mandada = false
         try {
@@ -121,6 +122,9 @@ class CajonSinVenta @Inject constructor(
             }
             val venueId = almacen.venueId ?: return null
             val staffId = almacen.userId ?: return null
+            // La hora del toque, no la del PIN: el gerente puede tardar dos minutos en llegar (Codex r4 #1). La espera se mide con el cronómetro:
+            // si el reloj del aparato se ajusta mientras tanto, restar dos horas distintas daría otra (Codex r5 #1).
+            val ocurrioAt = reloj() - (System.nanoTime() - toque) / 1_000_000
             val fila = AperturaSinVentaEntity(localId, venueId, staffId, ocurrioAt)
             // Desde aquí lo suelta la orden, no la pantalla: salir de la mesa con la impresora lenta no deja mandar otra (Codex r1 #2).
             mandada = true

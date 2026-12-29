@@ -584,6 +584,7 @@ fun PrinterConfigContent(
         // Open cash drawer
         TextButton(
             onClick = {
+                feedbackMessage = null // el mismo aviso dos veces también se trae a la vista
                 cajon.abrir(printerEditado()) { feedbackMessage = if (it.error) "Error: ${it.texto}" else it.texto }
             },
             enabled = !abriendoCajon,

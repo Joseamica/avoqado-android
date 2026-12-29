@@ -129,15 +129,22 @@ class CajonSinVentaTest {
         assertEquals("cajon:" + (disco.filas.keys + mandadas.map { it.getValue("localId") }).first(), pedidos.single().second)
     }
 
-    @Test fun `la hora es la del toque, no la del PIN (Codex r4 #1)`() = runBlocking {
+    @Test fun `la hora es la del toque, no la del PIN, aunque el reloj se ajuste mientras tanto (Codex r4 #1, r5 #1)`() = runBlocking {
         sesion("WAITER"); internet.value = true
         contesta = { 500 to "" }
-        var teclado = 0L
-        val caja = caja().apply {
-            pin = PinAtado({ true }, { _, _, _ -> teclado = System.currentTimeMillis(); Thread.sleep(50); "tok" }, { "ana" }, { 1L }, { internet.value })
+        for (ajuste in listOf(0L, 120_000L, -120_000L)) {
+            disco.filas.clear()
+            var corrido = 0L
+            val caja = caja().apply {
+                reloj = { System.currentTimeMillis() + corrido }
+                pin = PinAtado({ true }, { _, _, _ -> Thread.sleep(300); corrido = ajuste; "tok" }, { "ana" }, { 1L }, { internet.value })
+            }
+            val antes = System.currentTimeMillis()
+            caja.abrir(impresora)
+            // En la hora ya ajustada: así el SERVIDOR, que compara con la hora de envío del mismo reloj, ve la espera de verdad.
+            val diferencia = disco.filas.values.single().ocurrioAt - ajuste - antes
+            assertTrue("ajuste=$ajuste diferencia=$diferencia", diferencia in -5..200)
         }
-        caja.abrir(impresora)
-        assertTrue("Se guardó la hora en que se autorizó", disco.filas.values.single().ocurrioAt <= teclado)
     }
 
     @Test fun `el mesero sin internet, sin PIN prendido o con el teclado cerrado no abre`() = runBlocking {
