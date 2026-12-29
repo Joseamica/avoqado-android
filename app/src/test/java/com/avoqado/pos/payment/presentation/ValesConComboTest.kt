@@ -235,20 +235,72 @@ class ValesConComboTest {
 
     // MARK: - Lo que se cobra: lo que debe la cuenta
 
-    @Test
-    fun `P1 con tarjeta se cobra lo que debe la cuenta recien armada, no lo que decia el carrito`() = runTest {
-        alArmar("170.00") // el dueño retiró el combo: entró a precio de lista
-        vm.startPaymentFlow(carrito(combo("i1")))
+    private fun cobrarConTarjeta() {
         vm.selectPaymentMethod(PaymentMethod.CARD)
         vm.selectTerminalAndPay("t1")
+    }
+
+    private fun mandadoALaTerminal(veces: Int, centavos: Int) = coVerify(exactly = veces) {
+        terminal.sendPaymentToTerminal(
+            terminalId = "t1", amountCents = centavos, tipCents = any(), rating = any(), orderId = "orden-1",
+            processedByStaffId = any(), customerId = any(), deLaBandeja = any(), expectedBalanceBeforeCents = centavos,
+        )
+    }
+
+    @Test
+    fun `P1 con tarjeta, si la cuenta salio por mas de lo que se veia, primero se avisa y nada va a la terminal`() = runTest {
+        alArmar("170.00") // el dueño retiró el combo: entró a precio de lista
+        vm.startPaymentFlow(carrito(combo("i1")))
+        cobrarConTarjeta()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) {
-            terminal.sendPaymentToTerminal(
-                terminalId = "t1", amountCents = 17_000, tipCents = any(), rating = any(), orderId = "orden-1",
-                processedByStaffId = any(), customerId = any(), deLaBandeja = any(), expectedBalanceBeforeCents = 17_000,
-            )
-        }
+        // Codex r3 #2: el cliente autorizaba $20 más de lo que había visto, sin que nadie se lo dijera.
+        mandadoALaTerminal(0, 17_000)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(17_000), vm.state.value)
+        assertTrue(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains("$170.00"))
+
+        cobrarConTarjeta()
+        advanceUntilIdle()
+        mandadoALaTerminal(1, 17_000)
+    }
+
+    @Test
+    fun `P1 con tarjeta, si la cuenta salio por menos se cobra lo que debe, sin pasos de mas`() = runTest {
+        alArmar("145.00")
+        vm.startPaymentFlow(carrito(combo("i1")))
+        cobrarConTarjeta()
+        advanceUntilIdle()
+
+        mandadoALaTerminal(1, 14_500)
+    }
+
+    @Test
+    fun `P1 con el efectivo en la mano no hay «Cancelar» mientras se arma la cuenta, como en Cobrar`() = runTest {
+        // Codex r1 #2, r2 #1 y r3 #1: salir a media armada dejaba el efectivo de esta venta sin nadie que viera el cambio correcto.
+        alArmar("150.00")
+        coEvery { vales.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        pagarEnEfectivo(carrito(combo("i1")), 20_000)
+        advanceUntilIdle()
+
+        assertTrue((vm.state.value as PaymentFlowState.Processing).efectivoEnVuelo)
+    }
+
+    @Test
+    fun `P1 con la cuenta de los vales ya armada no se divide - se dice que hacer`() = runTest {
+        // Codex r3 #3: dividir abría otro cobro con el total viejo y cancelaba la cuenta después de recibir la primera parte.
+        alArmar("170.00")
+        every { vales.session.cobroQueLaArmo } returns null
+        vm.startPaymentFlow(carrito(combo("i1")))
+        assertNull("antes de armarla sí se puede dividir", vm.motivoSinDividir())
+
+        val armada = cuenta("170.00")
+        every { vales.session.current() } returns armada
+        assertEquals(VALES_YA_ARMADOS, vm.motivoSinDividir())
+        every { vales.session.current() } returns armada.copy(order = null)
+        every { vales.session.cobroQueLaArmo } returns "este" // se pidió y se perdió la respuesta: también se cancelaría
+        assertEquals(VALES_YA_ARMADOS, vm.motivoSinDividir())
+        every { vales.session.current() } returns armada.copy(order = armada.order?.copy(paidAmount = "50.00", paymentStatus = "PARTIAL"))
+        assertNull("con un abono la venta sigue por su saldo", vm.motivoSinDividir())
     }
 
     @Test

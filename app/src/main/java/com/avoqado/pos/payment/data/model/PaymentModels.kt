@@ -603,6 +603,10 @@ fun avisoDeEfectivoCortoPorLaCuenta(totalRealCents: Int, recibidoCents: Int): St
     "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
         "faltan ${com.avoqado.pos.core.util.formatMoney((totalRealCents - recibidoCents).coerceAtLeast(0) / 100.0)}."
 
+/** Lo mismo con tarjeta: todavía no se cobró nada y la cajera se lo dice al cliente antes de volver a elegir. */
+fun avisoDeTotalNuevoDeLaCuenta(totalRealCents: Int): String =
+    "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}. No se cobró nada."
+
 /** El renglón que explica por qué se cobra otro total que el de los productos del carrito. No es un producto: en pantalla va con cantidad 0. */
 const val CAMBIO_DE_PRECIO = "Cambio de precio"
 

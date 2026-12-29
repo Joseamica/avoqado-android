@@ -2731,7 +2731,7 @@ fun CheckoutScreen(
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{ _, _ ->
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
-                    if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
+                    if (paymentFlowViewModel.motivoSinDividir() != null) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
                     if (!paymentFlowViewModel.cobroDeMesa && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false

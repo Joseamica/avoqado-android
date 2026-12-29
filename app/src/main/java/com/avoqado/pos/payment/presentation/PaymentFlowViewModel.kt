@@ -78,6 +78,7 @@ import com.avoqado.pos.payment.data.model.MENSAJE_CUPON_SIN_RED
 import com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED
 import com.avoqado.pos.payment.data.model.avisoDeEfectivoCortoPorCupon
 import com.avoqado.pos.payment.data.model.avisoDeEfectivoCortoPorLaCuenta
+import com.avoqado.pos.payment.data.model.avisoDeTotalNuevoDeLaCuenta
 import com.avoqado.pos.payment.data.model.avisoDeEfectivoCortoPorPremio
 import com.avoqado.pos.payment.data.model.avisoDePagoPorFueraConOtroTotal
 import com.avoqado.pos.payment.data.model.cobroConPremio
@@ -242,6 +243,9 @@ const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
 
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
+
+/** hz:afea9bc6:D2: por qué «Dividir importe» va en gris con la cuenta de los vales ya armada ([PaymentFlowViewModel.motivoSinDividir]). */
+const val VALES_YA_ARMADOS = "Para dividir, cierra el cobro y vuelve a escanear el vale"
 
 internal const val VALES_CAMBIARON_SIN_RELEER =
     "Los vales cambiaron y no se cobró nada. No pudimos leer cómo quedaron: inténtalo otra vez con conexión."
@@ -2119,6 +2123,19 @@ class PaymentFlowViewModel @Inject constructor(
     /** Un solo pago (fase 2): con un combo que aplica no se divide ni se paga mixto. */
     fun unSoloPagoPorCombo(): Boolean = cartState?.comboQueAplica == true || ventaConCombo
 
+    /**
+     * Por qué «Dividir importe» va en gris; null = se puede. 🔴 DINERO (hz:afea9bc6:D2, Codex r3 #3): con la cuenta de los vales ya armada (o
+     * pedida, si se perdió la respuesta), dividir abre OTRO cobro: parte el total viejo y [AreaTicketRepository.materialize] cancela la
+     * cuenta con la primera parte ya recibida. Con un abono no: la venta sigue por su saldo.
+     */
+    fun motivoSinDividir(): String? = when {
+        unSoloPagoPorCombo() -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+        esCobroDeVales() && areaTicketRepository.session.let { s ->
+            s.current()?.let { (it.order != null || s.cobroQueLaArmo != null) && !it.tieneAbono() } == true
+        } -> VALES_YA_ARMADOS
+        else -> null
+    }
+
     /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
     private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
 
@@ -2413,7 +2430,7 @@ class PaymentFlowViewModel @Inject constructor(
             esPagoCompleto = esPagoCompleto(),
             montoACobrarCents = currentBaseAmount(),
         ).let {
-            val ajuste = ajusteDeLosVales()
+            val ajuste = ajusteDePrecio()
             if (ajuste == 0) it else it.copy(
                 totalCents = it.totalCents + ajuste, subtotalCents = it.subtotalCents + ajuste,
                 renglones = it.renglones + com.avoqado.pos.customerdisplay.RenglonCliente("cambio-de-precio", 0, CAMBIO_DE_PRECIO, null, ajuste),
@@ -6712,7 +6729,7 @@ class PaymentFlowViewModel @Inject constructor(
         val continuaCapturada = continuaVentaPartida
         // Ronda 1 (M1): el `/pay` legado de «Confirmar» en efectivo también es un POST de efectivo: sin «Cancelar» mientras viaja.
         val ultimoDeMesa = (_state.value as? PaymentFlowState.Processing)?.ultimoPagoDeMesa
-        _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = metodoCapturado == PaymentMethod.CASH && valesCapturados == null,
+        _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = metodoCapturado == PaymentMethod.CASH,
             ultimoPagoDeMesa = ultimoDeMesa)
         // 🔴 La generación con la que entró este cobro. Crear la orden tarda, y en ese rato el
         // cajero puede tocar «Cancelar»: si cuando vuelve la creación la generación cambió, el
@@ -6751,6 +6768,13 @@ class PaymentFlowViewModel @Inject constructor(
                     }
                     val enPantalla = !otraVenta(venta)
                     val cobrar = importeDeLosVales(ordenDeLosVales, total, tipCapturado, pagoCompletoCapturado, cobradoPorFuera(manualCapturado, tenderCapturado), enPantalla)
+                    if (enPantalla && !conBilleteEnMano && cobrar > total) {
+                        // Codex r3 #2: nada va a la terminal por más de lo que se veía. Se dice y se vuelve a elegir, como en Cobrar.
+                        _avisoDePrecio.value = avisoDeTotalNuevoDeLaCuenta(cobrar)
+                        isProcessingPayment = false
+                        _state.value = PaymentFlowState.SelectingPaymentMethod(cobrar)
+                        return@launch
+                    }
                     if (enPantalla && (conBilleteEnMano || cobrar != total)) {
                         _state.value = PaymentFlowState.Processing(cobrar, efectivoEnVuelo = conBilleteEnMano)
                     }
@@ -7612,8 +7636,9 @@ class PaymentFlowViewModel @Inject constructor(
             is CashPaymentResult.Success -> {
                 viewModelScope.launch(alFallarElEfectivo(generacion)) {
                     if (bloqueoDelSaldoActual()) { isProcessingPayment = false; return@launch }
-                    // 🔴 D2 v6 punto 5: mientras el efectivo viaja no hay «Cancelar» (como iOS en `.processing`).
-                    _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = valesCapturados == null,
+                    // 🔴 D2 v6 punto 5: mientras el efectivo viaja no hay «Cancelar» (como iOS en `.processing`). También al armar la cuenta de
+                    // los vales (hz:afea9bc6:D2): quien salía a media armada ya no veía el cambio correcto si salió por otro total.
+                    _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = true,
                         ultimoPagoDeMesa = ultimoConfirmado)
                     val cajaCapturada = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
                     if (efectivoConPremioAnulado(toqueDelAlta, venta)) return@launch // D7 v19 (r20 #2)
@@ -10655,7 +10680,7 @@ class PaymentFlowViewModel @Inject constructor(
             )
 
         val splitTypeValue = _splitType.value
-        val ajuste = ajusteDeLosVales()
+        val ajuste = ajusteDePrecio()
         // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
         // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
         // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
@@ -11064,11 +11089,11 @@ class PaymentFlowViewModel @Inject constructor(
 
         return when (splitTypeValue) {
             "FULLPAYMENT" -> PaymentContext(
-                subtotalCents = cart.subtotalMostradoCents + ajusteDeLosVales(),
+                subtotalCents = cart.subtotalMostradoCents + ajusteDePrecio(),
                 discountCents = cart.descuentosMostradosCents + premioEnLaCuenta(cart),
                 taxCents = cart.taxCents,
                 tipCents = currentTipCents,
-                totalCents = cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents + ajusteDeLosVales(),
+                totalCents = cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents + ajusteDePrecio(),
                 rating = currentRating,
                 items = visibleItems,
                 splitType = splitTypeValue,
@@ -11413,12 +11438,17 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * Lo que se cobra de más o de menos que el carrito porque la cuenta de los vales salió por otro total. Va como un renglón «Cambio de
-     * precio» en el desglose, la pantalla del cliente y el ticket: así sus renglones suman lo que se cobra (Codex r1 #3).
+     * Lo que se cobra de más o de menos que el carrito porque la cuenta salió por otro total: los vales o, en Cobrar, un combo que el dueño
+     * retiró o cambió a media venta (hz:afea9bc6:D4). Va como un renglón «Cambio de precio» en el desglose, la pantalla del cliente y el
+     * ticket: así sus renglones suman lo que se cobra (Codex r1 #3). El premio ya trae el suyo; con cupón la diferencia puede ser su propio
+     * descuento, y unos centavos son el reparto del combo: esas dos se quedan como estaban.
      */
-    private fun ajusteDeLosVales(): Int {
+    private fun ajusteDePrecio(): Int {
         val cart = cartState?.takeIf { serverTotalOverrideCents != null && esPagoCompleto() } ?: return 0
-        return (saldoEsperadoDeLosVales(createdOrderId) ?: return 0) - cart.totalCents
+        saldoEsperadoDeLosVales(createdOrderId)?.let { return it - cart.totalCents }
+        if (cart.couponCode != null) return 0
+        val ajuste = currentBaseAmount() - (cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart))
+        return if (kotlin.math.abs(ajuste) < 10) 0 else ajuste
     }
 
     private fun valesDelCobro(): ValesDelCobro? = areaTicketRepository.session.current()?.takeIf { esCobroDeVales() }
@@ -11612,7 +11642,7 @@ class PaymentFlowViewModel @Inject constructor(
                 note = item.itemNote,
                 isCortesia = item.isCortesia,
             )
-        } + listOfNotNull(ajusteDeLosVales().takeIf { it != 0 }?.let { PaymentItem(CAMBIO_DE_PRECIO, 0, it, it) })
+        } + listOfNotNull(ajusteDePrecio().takeIf { it != 0 }?.let { PaymentItem(CAMBIO_DE_PRECIO, 0, it, it) })
     }
 
     /** D4: lo elegido más todas las piezas de sus combos (`promotionInstanceId`): un combo se paga completo o no se paga. */

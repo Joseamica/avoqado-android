@@ -731,6 +731,72 @@ class OrderRequestPromotionTest {
         assertTrue("subtotal − descuento + IVA + propina = TOTAL", cuadra(r))
     }
 
+    // MARK: - El dueño retiró el combo a media venta (hz:afea9bc6:D4): lo que se lee suma lo que se cobra
+
+    /** El combo de $99 ya no está publicado: el SERVIDOR lo registra a precio de lista, $120. */
+    private fun elServidorCobra(pesos: Double) {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = pesos)))
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers { CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>()) }
+    }
+
+    private fun TestScope.ticketEnEfectivo(carrito: CartState, recibido: Int): ReceiptData {
+        val impreso = slot<ReceiptData>()
+        coEvery { printerService.autoPrintReceipt(capture(impreso)) } returns Unit
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(recibido)
+        advanceUntilIdle()
+        return impreso.captured
+    }
+
+    @Test
+    fun `P1 con el combo retirado a media venta, el ticket trae «Cambio de precio» y sus renglones suman el total`() = runTest {
+        elServidorCobra(120.0)
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo()), 20000)
+
+        assertEquals("Cambio de precio" to 2100, r.items.last().let { it.name to it.totalPrice })
+        assertEquals(12000, r.items.sumOf { it.totalPrice })
+        assertEquals(12000 to 12000, r.subtotal to r.total)
+        assertNull(r.discountAmount)
+    }
+
+    @Test
+    fun `P1 con el combo retirado, el Desglose y Ver productos suman lo que se va a cobrar`() = runTest {
+        elServidorCobra(120.0)
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            com.avoqado.pos.payment.data.TerminalPaymentResult.Error("Terminal offline")
+        paymentViewModel.startPaymentFlow(CartState(items = lineasDelCombo()))
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        val desglose = paymentViewModel.buildPaymentContext()
+        assertEquals(12000 to 12000, desglose.subtotalCents to desglose.totalCents)
+        assertEquals(12000, desglose.items.sumOf { it.lineTotal })
+        assertEquals("Cambio de precio" to 0, desglose.items.last().let { it.name to it.quantity })
+    }
+
+    @Test
+    fun `los centavos del reparto de un combo no son un cambio de precio`() = runTest {
+        elServidorCobra(99.01)
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo()), 10000)
+        assertFalse(r.items.any { it.name == "Cambio de precio" })
+        assertEquals(9901, r.total)
+    }
+
+    @Test
+    fun `con un cupon la diferencia la explica su descuento, no otro renglon`() = runTest {
+        elServidorCobra(99.0) // el cupón venció entre validarlo y crear la venta: el SERVIDOR no lo aplicó
+        val cupon = com.avoqado.pos.pos.data.model.Discount(id = "c1", name = "BIENVENIDA", type = "FIXED", value = 10.0, couponCode = "BIENVENIDA")
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo(), orderDiscount = cupon), 10000)
+        assertFalse(r.items.any { it.name == "Cambio de precio" })
+        assertEquals(9900, r.total)
+        assertTrue(cuadra(r))
+    }
+
     @Test
     fun `control - el cobro completo de una mesa con cargo imprime el renglon unico de hoy y el mismo total (7a no empeora)`() = runTest {
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
@@ -770,7 +836,7 @@ class OrderRequestPromotionTest {
         // Cuenta de $99 con un descuento de orden de $10; se cobran $50 de ella.
         paymentViewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 5000)
         paymentViewModel.startPaymentFlow(
-            CartState(items = lineasDelCombo(), orderDiscount = Discount(id = "d-10", name = "Diez", type = "FIXED_AMOUNT", value = 10.0)),
+            CartState(items = lineasDelCombo(), orderDiscount = Discount(id = "d-10", name = "Diez", type = "FIXED", value = 10.0)),
         )
         paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
         paymentViewModel.processCashPayment(5000)
