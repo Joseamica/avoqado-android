@@ -105,6 +105,18 @@ class ReportsRepositoryResumenTest {
     }
 
     @Test
+    fun `la venta promedio divide entre ventas y no entre cobros`() {
+        // Una venta de $1,000 pagada en dos cobros.
+        body = """{"success":true,"data":{"summary":{"netSales":1000,"transactionCount":2,"orderCount":1}}}"""
+        val summary = requireNotNull(leer()?.first)
+        assertEquals(1000.0, summary.averageTicket, 0.001)
+        assertEquals(2, summary.transactionCount)
+        // Con un SERVIDOR que todavía no manda orderCount, como antes.
+        body = """{"success":true,"data":{"summary":{"netSales":1000,"transactionCount":2}}}"""
+        assertEquals(500.0, requireNotNull(leer()?.first).averageTicket, 0.001)
+    }
+
+    @Test
     fun `salesByPaymentMethod vacio es autoritativo y no revive las cargas`() {
         body = """{"success":true,"data":{"summary":{"grossSales":0,"giftCardLoads":500,"giftCardLoadsCount":1},"salesByPaymentMethod":[],"byPaymentMethod":[{"method":"CASH","amount":500,"count":1,"percentage":100}]}}"""
         val (summary, methods) = requireNotNull(leer())
