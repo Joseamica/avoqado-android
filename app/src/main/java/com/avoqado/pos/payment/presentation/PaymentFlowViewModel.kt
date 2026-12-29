@@ -11306,9 +11306,13 @@ class PaymentFlowViewModel @Inject constructor(
      * La venta de puros importes crea su orden por su descuento de cuenta: D6, el que autorizó un gerente (su PIN viaja), o f998c8, el que
      * lleva motivo. `/fast` no lleva ninguno de los dos. Sin «Crear órdenes» el SERVIDOR la rechazaría: sigue por `/fast`, en línea y en la
      * cola. Quien tiene «Aplicar descuentos», sin motivo, también (Codex D6 r4 #7).
+     *
+     * Con TARJETA el motivo no la crea (hz:6944c202:D1, Codex r1 #1 y #2): la tarjeta no pasa por la cola, así que no hay regla que
+     * igualar, y una cuenta creada antes de mandar el cobro a la terminal se queda abierta si se pierde su respuesta y la cajera cancela.
      */
     private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
-        (cart.pinDeCuentaVigente || cart.motivoDeCuentaQueViaja != null) && rolesDeSaldo?.hasVenuePermission("orders:create") != false
+        (cart.pinDeCuentaVigente || (cart.motivoDeCuentaQueViaja != null && selectedMethod != PaymentMethod.CARD)) &&
+            rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()

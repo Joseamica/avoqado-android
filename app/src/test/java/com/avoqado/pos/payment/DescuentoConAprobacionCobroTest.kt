@@ -474,6 +474,15 @@ class DescuentoConAprobacionCobroTest {
         advanceUntilIdle()
 
         nadaPorFast()
+        // Lo que se APARTA en el aparato antes de mandar es la misma cuenta: si la app muere, la cola no la guarda como cobro rápido.
+        coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(
+                match { OrderRepository.aceptaCrearOrden(it) && it.orderDiscountReason == "Queja del cliente" },
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(), lineasDelTicket = any(),
+                restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
+            )
+        }
         assertEquals("Queja del cliente", pedidos.single().orderDiscountReason)
         assertEquals(1000, pedidos.single().discount)
         coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
@@ -496,14 +505,44 @@ class DescuentoConAprobacionCobroTest {
         }
     }
 
-    @Test
-    fun `D1 Teclado con motivo - con tarjeta la cuenta nace antes de mandar el cobro a la terminal`() = runTest {
-        vm.startPaymentFlow(conMotivo())
+    private fun cobrarConTarjeta(carrito: CartState) {
+        vm.startPaymentFlow(carrito)
         vm.selectPaymentMethod(PaymentMethod.CARD)
         vm.selectTerminalAndPay("t1")
+    }
+
+    private fun mandadoALaTerminal(orden: String?) = coVerify(exactly = 1) {
+        terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), orden, any())
+    }
+
+    @Test
+    fun `D1 Teclado con motivo - con tarjeta sigue directo a la terminal, sin crear una cuenta que pueda quedar abierta`() = runTest {
+        cobrarConTarjeta(conMotivo())
         advanceUntilIdle()
 
+        nadaSeCreo()
+        mandadoALaTerminal(orden = null)
+    }
+
+    @Test
+    fun `D1 Teclado con motivo - la tarjeta no paso y paga en efectivo, una sola cuenta`() = runTest {
+        cobrarConTarjeta(conMotivo())
+        advanceUntilIdle()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(9000)
+        advanceUntilIdle()
+
+        nadaPorFast()
         coVerify(exactly = 1) { orderRepository.createOrder(match { it.orderDiscountReason == "Queja del cliente" }, any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D1 Teclado con el PIN del gerente y motivo - con tarjeta crea su cuenta como hoy`() = runTest {
+        cobrarConTarjeta(conPinDelGerente(listOf(otroImporte)).copy(orderDiscountReason = "Queja del cliente"))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        mandadoALaTerminal(orden = "order-1")
     }
 
     @Test
