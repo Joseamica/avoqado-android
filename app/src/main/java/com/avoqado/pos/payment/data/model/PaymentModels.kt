@@ -603,6 +603,17 @@ fun avisoDeEfectivoCortoPorLaCuenta(totalRealCents: Int, recibidoCents: Int): St
     "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
         "faltan ${com.avoqado.pos.core.util.formatMoney((totalRealCents - recibidoCents).coerceAtLeast(0) / 100.0)}."
 
+/** El renglón que explica por qué se cobra otro total que el de los productos del carrito ([avisoDeEfectivoCortoPorLaCuenta]). */
+const val CAMBIO_DE_PRECIO = "Cambio de precio"
+
+/** hz:afea9bc6:D2: el cliente ya pagó por fuera (transferencia, otra terminal) y la cuenta salió por otro total. null = es el mismo. */
+fun avisoDePagoPorFueraConOtroTotal(totalRealCents: Int, pagadoCents: Int): String? {
+    fun pesos(cents: Int) = com.avoqado.pos.core.util.formatMoney(cents / 100.0)
+    if (totalRealCents == pagadoCents) return null
+    val diferencia = if (totalRealCents > pagadoCents) "faltan ${pesos(totalRealCents - pagadoCents)}" else "son ${pesos(pagadoCents - totalRealCents)} de más"
+    return "Un precio de la cuenta cambió. El total es ${pesos(totalRealCents)} y el cliente ya pagó ${pesos(pagadoCents)}: $diferencia."
+}
+
 /** Lo que se cobra en una venta con premio de cartilla, y qué hay que decirle al cajero. */
 data class CobroConPremio(val totalCents: Int, val aviso: String?)
 

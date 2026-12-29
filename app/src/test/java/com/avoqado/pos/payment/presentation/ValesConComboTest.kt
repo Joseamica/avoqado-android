@@ -63,6 +63,7 @@ class ValesConComboTest {
     private val terminal = mockk<TerminalPaymentService>(relaxed = true)
     private val ajustes = mockk<TpvSettingsRepository>(relaxed = true)
     private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // usa `Dispatchers.Main`, que pone el setUp
+    private val impresora = mockk<com.avoqado.pos.printing.data.PrinterService>(relaxed = true)
     private lateinit var vm: PaymentFlowViewModel
 
     private val delVale = CartItem(
@@ -129,7 +130,7 @@ class ValesConComboTest {
             cashDrawerRepository = mockk(relaxed = true),
             kdsRepository = mockk(relaxed = true),
             kdsOrderBus = mockk(relaxed = true),
-            printerService = mockk(relaxed = true),
+            printerService = impresora,
             secureStorage = storage,
             comandasPendientesStore = mockk(relaxed = true),
             replayDeComandas = mockk(relaxed = true),
@@ -275,6 +276,11 @@ class ValesConComboTest {
         assertEquals(17_000 to 17_000, desglose.subtotalCents to desglose.totalCents)
         val cliente = pantallaDelCliente.content.value as com.avoqado.pos.customerdisplay.CustomerContent.Total
         assertEquals(17_000 to 17_000, cliente.subtotalCents to cliente.totalCents)
+        // Codex r1 #3: y los RENGLONES también, con la diferencia a la vista.
+        assertEquals("Cambio de precio" to 2_000, desglose.items.last().let { it.name to it.lineTotal })
+        assertEquals(17_000, desglose.items.sumOf { it.lineTotal })
+        assertEquals("Cambio de precio" to 2_000, cliente.renglones.last().let { it.nombre to it.precioCents })
+        assertEquals(17_000, cliente.renglones.sumOf { it.precioCents ?: 0 })
 
         vm.confirmCashCustom(17_000)
         advanceUntilIdle()
@@ -288,6 +294,58 @@ class ValesConComboTest {
         advanceUntilIdle()
 
         registradoEnEfectivo(14_500)
+    }
+
+    @Test
+    fun `P1 el ticket en papel suma lo cobrado - de mas y de menos`() = runTest {
+        listOf("170.00" to 2_000, "145.00" to -500).forEach { (debe, cambio) ->
+            val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+            coEvery { impresora.autoPrintReceipt(capture(impreso)) } returns Unit
+            alArmar(debe)
+            pagarEnEfectivo(carrito(combo("i1")), 20_000)
+            advanceUntilIdle()
+
+            val cobrado = 15_000 + cambio
+            assertEquals(cobrado, impreso.captured.total)
+            assertEquals(cobrado, impreso.captured.subtotal)
+            assertEquals("Cambio de precio" to cambio, impreso.captured.items.last().let { it.name to it.totalPrice })
+            assertEquals(cobrado, impreso.captured.items.sumOf { it.totalPrice })
+        }
+    }
+
+    @Test
+    fun `P1 lo que ya pago por fuera se registra completo aunque la cuenta salga por otro total, y se dice la diferencia`() = runTest {
+        // Codex r1 #1: con la transferencia de $150 ya hecha, registrar $145 y pedir $5 de cambio esconde dinero que sí entró.
+        listOf("145.00" to "de más", "170.00" to "faltan $20.00").forEach { (debe, aviso) ->
+            io.mockk.clearMocks(ordenes, answers = false)
+            alArmar(debe)
+            vm.startPaymentFlow(carrito(combo("i1")))
+            vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+            advanceUntilIdle()
+
+            registradoEnEfectivo(15_000)
+            assertTrue(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains(aviso))
+            assertFalse(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains("ambio de")) // nunca «Devuelve … de cambio»
+        }
+    }
+
+    @Test
+    fun `P1 si ya hay otra venta en pantalla, la de los vales se cobra igual por lo que debe`() = runTest {
+        // Codex r1 #2: el billete de $200 ya estaba en la mano y la cuenta de $170 quedaba debiendo $20.
+        alArmar("170.00")
+        val armada = kotlinx.coroutines.CompletableDeferred<AreaTicketCheckout>()
+        coEvery { vales.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armada.await() }
+        pagarEnEfectivo(carrito(combo("i1")), 20_000)
+        advanceUntilIdle()
+        vm.startPaymentFlow(CartState(items = listOf(refresco)))
+        val deLaOtra = vm.state.value
+        armada.complete(cuenta("170.00"))
+        advanceUntilIdle()
+
+        registradoEnEfectivo(17_000)
+        assertEquals("la otra venta no se entera", deLaOtra, vm.state.value)
+        assertNull(vm.avisoDePrecio.value)
+        assertEquals(3_000, vm.buildPaymentContext().totalCents)
     }
 
     @Test

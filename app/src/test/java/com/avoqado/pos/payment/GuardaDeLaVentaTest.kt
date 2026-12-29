@@ -240,7 +240,7 @@ class GuardaDeLaVentaTest {
             AreaTicketCheckout(
                 id = "sesion", status = "OPEN", version = 1, expiresAt = "x", createdAt = "x",
                 tickets = sesionConVale("sesion", "a1").tickets,
-                order = AreaTicketCheckoutOrder(id = "orden-vales-A", orderNumber = "77", paymentStatus = "PENDING", status = "PENDING", total = "100.00"),
+                order = AreaTicketCheckoutOrder(id = "orden-vales-A", orderNumber = "77", paymentStatus = "PENDING", status = "PENDING", total = "100.00", remainingBalance = "100.00"),
                 totals = AreaTicketCheckoutTotals("100.00", "0.00", "100.00"),
             ),
         )
@@ -248,7 +248,7 @@ class GuardaDeLaVentaTest {
 
         assertNull("la orden de A no es la de B", campo("createdOrderId"))
         assertEquals(deB, vm.state.value)
-        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-vales-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-vales-A", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
     }
 
     // MARK: - La venta B no lleva datos de A (folio de la comanda)
