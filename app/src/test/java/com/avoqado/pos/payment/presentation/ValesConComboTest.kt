@@ -279,6 +279,7 @@ class ValesConComboTest {
         // Codex r1 #3: y los RENGLONES también, con la diferencia a la vista.
         assertEquals("Cambio de precio" to 2_000, desglose.items.last().let { it.name to it.lineTotal })
         assertEquals(17_000, desglose.items.sumOf { it.lineTotal })
+        assertEquals("no es un producto más (Codex r2 #4)", 2 to 0, desglose.items.sumOf { it.quantity } to cliente.renglones.last().cantidad)
         assertEquals("Cambio de precio" to 2_000, cliente.renglones.last().let { it.nombre to it.precioCents })
         assertEquals(17_000, cliente.renglones.sumOf { it.precioCents ?: 0 })
 
@@ -330,8 +331,33 @@ class ValesConComboTest {
     }
 
     @Test
-    fun `P1 si ya hay otra venta en pantalla, la de los vales se cobra igual por lo que debe`() = runTest {
-        // Codex r1 #2: el billete de $200 ya estaba en la mano y la cuenta de $170 quedaba debiendo $20.
+    fun `P1 una parte pagada por fuera que pasa de lo que debe la cuenta se registra completa y se dice cuanto sobra`() = runTest {
+        // Codex r2 #2: ya transfirió $140 de $150 y la cuenta salió en $130.
+        alArmar("130.00")
+        vm.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 14_000)
+        vm.startPaymentFlow(carrito(combo("i1")))
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        registradoEnEfectivo(14_000)
+        assertTrue(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains("$10.00 de más"))
+    }
+
+    @Test
+    fun `lo pagado por fuera no avisa de una parte que cabe ni de un centavo que el SERVIDOR da por pagado`() = runTest {
+        listOf("150.01" to null, "170.00" to 5_000).forEach { (debe, parte) ->
+            alArmar(debe)
+            if (parte != null) vm.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = parte)
+            vm.startPaymentFlow(carrito(combo("i1")))
+            vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+            advanceUntilIdle()
+            assertNull(vm.avisoDePrecio.value)
+        }
+    }
+
+    @Test
+    fun `P1 si ya hay otra venta en pantalla, se registra lo que vio la cajera con el cambio que ya dio, como en Cobrar`() = runTest {
+        // Codex r2 #1: con $200 en la mano la caja dijo «Cambio: $50.00». En el cajón quedaron $150; registrar $170 inventaba un faltante.
         alArmar("170.00")
         val armada = kotlinx.coroutines.CompletableDeferred<AreaTicketCheckout>()
         coEvery { vales.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armada.await() }
@@ -342,7 +368,7 @@ class ValesConComboTest {
         armada.complete(cuenta("170.00"))
         advanceUntilIdle()
 
-        registradoEnEfectivo(17_000)
+        registradoEnEfectivo(15_000)
         assertEquals("la otra venta no se entera", deLaOtra, vm.state.value)
         assertNull(vm.avisoDePrecio.value)
         assertEquals(3_000, vm.buildPaymentContext().totalCents)

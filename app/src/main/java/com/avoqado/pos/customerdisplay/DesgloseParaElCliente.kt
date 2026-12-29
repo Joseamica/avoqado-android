@@ -19,6 +19,7 @@ import com.avoqado.pos.printing.data.model.ComboPrintLines
 /** Un renglón de la lista de productos, tal como lo ve el cliente. */
 data class RenglonCliente(
     val key: String,
+    /** 0 = no es un producto («Cambio de precio»): se pinta sin «1×». */
     val cantidad: Int,
     val nombre: String,
     /** Debajo del nombre, más chico: modificadores, peso, cortesía, descuento, nota. */

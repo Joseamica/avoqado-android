@@ -627,7 +627,7 @@ private fun ReceiptBreakdown(
                              else MaterialTheme.typography.titleMedium
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
-                        text = if (renglon.esComponente) "" else "${renglon.cantidad}×",
+                        text = if (renglon.esComponente || renglon.cantidad == 0) "" else "${renglon.cantidad}×",
                         style = estilo,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(52.dp),

@@ -2416,7 +2416,7 @@ class PaymentFlowViewModel @Inject constructor(
             val ajuste = ajusteDeLosVales()
             if (ajuste == 0) it else it.copy(
                 totalCents = it.totalCents + ajuste, subtotalCents = it.subtotalCents + ajuste,
-                renglones = it.renglones + com.avoqado.pos.customerdisplay.RenglonCliente("cambio-de-precio", 1, CAMBIO_DE_PRECIO, null, ajuste),
+                renglones = it.renglones + com.avoqado.pos.customerdisplay.RenglonCliente("cambio-de-precio", 0, CAMBIO_DE_PRECIO, null, ajuste),
             )
         }
     }
@@ -6754,7 +6754,7 @@ class PaymentFlowViewModel @Inject constructor(
                     if (enPantalla && (conBilleteEnMano || cobrar != total)) {
                         _state.value = PaymentFlowState.Processing(cobrar, efectivoEnVuelo = conBilleteEnMano)
                     }
-                    val papel = if (cobrar == total || !enPantalla) papelCapturado else papelDeLaParte()
+                    val papel = if (cobrar == total) papelCapturado else papelDeLaParte()
                     processPaymentMethod(cobrar, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeLosVales.id, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papel, cajaDelAparato = cajaDelAparatoCapturada)
                     return@launch
                 }
@@ -7640,18 +7640,17 @@ class PaymentFlowViewModel @Inject constructor(
                         val porFuera = cobradoPorFuera(manualCapturado, tenderCapturado)
                         val debe = importeDeLosVales(ordenDeLosVales, total, tipCapturado, pagoCompletoCapturado, porFuera, enPantalla)
                         val decision = if (debe == total) null else decidirTrasCorreccion(total, debe, cashReceivedCents, modoDelIntento)
-                        if (porFuera && enPantalla && pagoCompletoCapturado) {
-                            _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal((ordenDeLosVales.debeCents ?: (total - tipCapturado)) + tipCapturado, total)
+                        if (porFuera && enPantalla) {
+                            _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal((ordenDeLosVales.debeCents ?: (total - tipCapturado)) + tipCapturado, total, pagoCompletoCapturado)
                         }
-                        // Con otra venta en pantalla no hay a quién preguntarle: se registra lo que vio la cajera, como en Cobrar.
-                        if (decision != null && decision.faltanCents > 0 && enPantalla) {
+                        if (decision != null && decision.faltanCents > 0) {
                             // No se registra un cobro corto: la cuenta ya existe y el siguiente intento la cobra completa.
                             _avisoDePrecio.value = avisoDeEfectivoCortoPorLaCuenta(cashReceivedCents + decision.faltanCents, cashReceivedCents)
                             isProcessingPayment = false
                             _state.value = PaymentFlowState.SelectingPaymentMethod(debe)
                             return@launch
                         }
-                        if (decision != null && decision.diferenciaDeCambioCents != 0 && enPantalla) {
+                        if (decision != null && decision.diferenciaDeCambioCents != 0) {
                             publicarAvisoDePrecio(decision.amountCents, decision.diferenciaDeCambioCents, decision.cambioCents)
                         }
                         val cobrado = decision?.amountCents ?: total
@@ -7681,7 +7680,7 @@ class PaymentFlowViewModel @Inject constructor(
                             conApartado = false, // vales: su cobro no se encola ni se aparta
                             mesaCapturada = mesaCapturada,
                             precioAceptadoEnPantalla = cobrado != total,
-                            papel = if (decision == null || !enPantalla) papelCapturado else papelDeLaParte(),
+                            papel = if (decision == null) papelCapturado else papelDeLaParte(),
                             capturaPrevia = origenCapturado.esCapturaPrevia,
                             cajaParaElServidor = cajaParaElServidor,
                             restanteEsperadoCents = restanteEsperadoCapturado,
@@ -11390,8 +11389,7 @@ class PaymentFlowViewModel @Inject constructor(
         saldoAlArmarLosVales?.takeIf { it.cobroId == cobroDeValesId && it.orderId == orderId }?.cents
 
     /**
-     * La orden que armó ESTE intento y lo que debe según el SERVIDOR (sin propina; null si no consta). Viajan juntas: cuando vuelve la
-     * respuesta, en pantalla puede haber ya otra venta (Codex r1 #2).
+     * La orden que armó ESTE intento y lo que debe según el SERVIDOR (sin propina; null si no consta).
      */
     private class OrdenDeLosVales(val id: String, val debeCents: Int?)
 
@@ -11399,15 +11397,17 @@ class PaymentFlowViewModel @Inject constructor(
      * 🔴 DINERO (hz:afea9bc6:D2). El importe de este cobro salió del carrito; la cuenta de los vales, del SERVIDOR. Casi siempre es el mismo:
      * cambia si el dueño retiró el combo o cambió un precio que ya no se respeta. Como en Cobrar ([adoptarTotalDelServer]), el pago
      * completo cobra lo que debe la cuenta (si no, queda debiendo o se cobra de más), y una parte se queda como la eligió el cajero sin
-     * pasar de eso. Lo que entró [porFuera] ya entró: se registra completo (Codex r1 #1). [estimado] y lo que devuelve llevan la propina.
+     * pasar de eso. Lo que entró [porFuera] ya entró: se registra completo (Codex r1 #1). Con otra venta [enPantalla], lo que vio la cajera
+     * con el cambio que ya dio, como en Cobrar: así cuadra el cajón (Codex r2 #1). [estimado] y lo que devuelve llevan la propina.
      */
     private fun importeDeLosVales(
         orden: OrdenDeLosVales, estimado: Int, propina: Int, pagoCompleto: Boolean, porFuera: Boolean, enPantalla: Boolean,
     ): Int {
         val debe = (orden.debeCents ?: return estimado) + propina
-        if (enPantalla) serverOrderTotalCents = debe
+        if (!enPantalla) return estimado
+        serverOrderTotalCents = debe
         if (porFuera || estimado == debe || (!pagoCompleto && estimado < debe)) return estimado
-        if (enPantalla) serverTotalOverrideCents = debe
+        serverTotalOverrideCents = debe
         Log.d("💰", "La cuenta de los vales debe $debe ≠ carrito $estimado — se cobra lo que debe")
         return debe
     }
@@ -11612,7 +11612,7 @@ class PaymentFlowViewModel @Inject constructor(
                 note = item.itemNote,
                 isCortesia = item.isCortesia,
             )
-        } + listOfNotNull(ajusteDeLosVales().takeIf { it != 0 }?.let { PaymentItem(CAMBIO_DE_PRECIO, 1, it, it) })
+        } + listOfNotNull(ajusteDeLosVales().takeIf { it != 0 }?.let { PaymentItem(CAMBIO_DE_PRECIO, 0, it, it) })
     }
 
     /** D4: lo elegido más todas las piezas de sus combos (`promotionInstanceId`): un combo se paga completo o no se paga. */
