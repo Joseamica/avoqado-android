@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,8 @@ fun TerminalSelectionScreen(
     /** B7b-5 / N6: la lista no cargó (sin red —estado normal, no error— o error del servidor) o vino vacía. Se dice con «Reintentar». */
     sinLista: String? = null,
     onReintentar: () -> Unit = {},
+    /** hz:9934d7f6:D2: corre mientras se ve [sinLista] porque no hay terminales; null si es por otra cosa (un error, sin red). */
+    alFaltarTerminal: (suspend () -> Unit)? = null,
     cuentaDeTarjetas: Boolean = false,
     conectado: Boolean = true,
     servidor: Boolean = true,
@@ -120,6 +123,7 @@ fun TerminalSelectionScreen(
         }
 
         if (sinLista != null) {
+            if (alFaltarTerminal != null) LaunchedEffect(Unit) { alFaltarTerminal() }
             // B7b-5: tranquilo, sin rojo y sin «Error en el pago»; las líneas ámbar de arriba se quedan.
             Spacer(modifier = Modifier.weight(1f))
             Icon(

@@ -6341,6 +6341,27 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:9934d7f6:D2: la terminal que se prende (o que vuelve tras publicar el SERVIDOR) con «No hay terminales conectadas» a la vista se
+     * ofrece sola. La corre el propio aviso y sólo mientras se ve. A los 5 min se rinde y queda «Reintentar». No pasa por CHECKING (la fila
+     * no parpadea), no cuenta como consulta (nunca le gana a una que pidió el cajero) ni opina sobre la conexión.
+     */
+    suspend fun esperarQueVuelvaUnaTerminal() {
+        kotlinx.coroutines.withTimeoutOrNull(5 * 60_000L) {
+            while (true) {
+                delay(5_000)
+                val consulta = consultaDeTerminales
+                val terminales = (terminalPaymentService.fetchOnlineTerminals(background = true, sinOpinar = true) as? TerminalListResult.Success)
+                    ?.terminals
+                if (terminales.isNullOrEmpty() || consulta != consultaDeTerminales) continue
+                publicarTerminales(terminales)
+                (_state.value as? PaymentFlowState.SelectingTerminal)?.takeIf { it.sinLista == SIN_TERMINALES_CONECTADAS }
+                    ?.let { _state.value = it.copy(sinLista = null) }
+                break
+            }
+        }
+    }
+
     private fun publicarTerminales(terminales: List<OnlineTerminal>) {
         hayListaDeTerminales = true
         _onlineTerminals.value = terminales
@@ -6370,7 +6391,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // otras ventas: se dice en lugar de la lista, con «Reintentar».
                     if (result.terminals.isEmpty()) {
                         (_state.value as? PaymentFlowState.SelectingTerminal)?.let {
-                            _state.value = it.copy(sinLista = "No hay terminales conectadas")
+                            _state.value = it.copy(sinLista = SIN_TERMINALES_CONECTADAS)
                         }
                     }
                 }
@@ -11731,6 +11752,8 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 }
+
+internal const val SIN_TERMINALES_CONECTADAS = "No hay terminales conectadas"
 
 /** D68 #12: «No hay terminales conectadas» (en gris) sólo si la sonda lo supo y el aparato SIGUE con red. PURA. */
 internal fun terminalesNoConectadasCon(
