@@ -256,7 +256,7 @@ internal fun cashDrawerSecureStorage(): SecureStorage = mockk(relaxed = true) {
     every { userId } returns "staff-1"
     every { userFirstName } returns "Ana"
     every { userLastName } returns "Ruiz"
-    every { selloDe(any(), any()) } answers { secondArg() } // nadie más conserva su sesión en esta caja
+    every { selloDe(any(), any(), any()) } answers { secondArg() } // nadie más conserva su sesión en esta caja
 }
 
 /**
@@ -581,7 +581,7 @@ internal class AlmacenDelCierre {
         every { st.userId } returns "staff-1"
         every { st.userFirstName } returns "Ana"
         every { st.userLastName } returns "Ruiz"
-        every { st.selloDe(any(), any()) } answers { secondArg() }
+        every { st.selloDe(any(), any(), any()) } answers { secondArg() }
         every { st.pendingDrawerOpsJson(any()) } answers { cola }
         every { st.setPendingDrawerOpsJson(any(), any()) } answers { cola = secondArg() }
         every { st.drawerAdoptionNoticesJson(any()) } answers { avisos }

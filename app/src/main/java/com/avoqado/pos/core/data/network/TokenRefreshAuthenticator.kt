@@ -343,7 +343,10 @@ class TokenRefreshAuthenticator @Inject constructor(
             secureStorage.clearSessionSiSigue(null) -> RefreshOutcome.Rejected(httpCode = 0)
             else -> RefreshOutcome.SesionCambiada
         }
-        return when (val r = refreshTokens(refreshToken)) {
+        // hz:4c6cc82a:D19: sólo la caja sabe en qué sucursal está (pudo cambiarse sin internet y su llave seguir en la anterior). Con eso el
+        // SERVIDOR cierra a quien le quitaron ésa y no saca a quien ya se fue a otra suya. Una guardada sigue en la de su llave.
+        val caja = (if (suya.staffId == secureStorage.userId) secureStorage.venueId else suya.sucursal)?.takeIf { it.isNotBlank() }
+        return when (val r = refreshTokens(refreshToken, caja = caja)) {
             is RefreshOutcome.Success -> {
                 // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
                 secureStorage.anotarMarcas(r.marcasDeSucursal)
@@ -355,7 +358,7 @@ class TokenRefreshAuthenticator @Inject constructor(
                 if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
                     Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
                     RefreshOutcome.SesionCambiada
-                } else if (secureStorage.clearSessionSiSigue(refreshToken, r.motivo)) r
+                } else if (secureStorage.clearSessionSiSigue(refreshToken, r.motivo, en = caja)) r
                 else RefreshOutcome.SesionCambiada
             else -> r
         }
@@ -555,10 +558,11 @@ class TokenRefreshAuthenticator @Inject constructor(
         (refreshTokens(refreshToken, venueId, conElAparato = true) as? RefreshOutcome.Success)
             ?.let { com.avoqado.pos.auth.data.model.RefreshResponse(it.accessToken, it.refreshToken, it.marcasDeSucursal) }
 
-    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false): RefreshOutcome {
+    /** [venueId]: a cuál se cambia. [caja]: en cuál está quien sólo renueva. */
+    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false, caja: String? = null): RefreshOutcome {
         val body = json.encodeToString(
             TokenRefreshRequest.serializer(),
-            TokenRefreshRequest(refreshToken, venueId),
+            TokenRefreshRequest(refreshToken, venueId, caja),
         ).toRequestBody("application/json".toMediaType())
 
         val request = Request.Builder()
@@ -646,7 +650,7 @@ internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
 }
 
 @Serializable
-private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null)
+private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null, val sucursalDeLaCaja: String? = null)
 
 /** hz:45c542ef:D4 · `switch-user` sin PIN: con una credencial el SERVIDOR nunca cierra la sesión con que se pide. */
 @Serializable

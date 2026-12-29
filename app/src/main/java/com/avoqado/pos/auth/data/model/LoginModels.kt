@@ -74,6 +74,8 @@ data class RefreshRequest(
     // Sólo se manda al CAMBIAR de local: ata la sesión renovada al venue nuevo.
     // Sin él el server conserva el que ya traía el token.
     val venueId: String? = null,
+    /** hz:4c6cc82a:D19: la que pinta la caja, sin cambiarla. Si ya no es de esa persona, el SERVIDOR lo niega en vez de darle la llave de otra. */
+    val sucursalDeLaCaja: String? = null,
 )
 
 /** hz:4e87da3e:D7 · «Cerrar sesión» del POS: con la llave de renovación, el SERVIDOR cierra también la sesión de su lado. */

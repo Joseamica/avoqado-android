@@ -70,6 +70,10 @@ abstract class CajaConVariasSesiones {
         val esDeOtraSucursal = mutableSetOf<String>()
         /** El `code` con que `switch-user` dice que en esta sucursal ya no entra nadie. */
         var sucursalCerrada: String? = null
+        /** En qué sucursal dijo la caja que estaba cada sesión, en cada renovación (hz:4c6cc82a:D19). */
+        val renovoEn: MutableList<String?> = Collections.synchronizedList(mutableListOf())
+        /** Las sucursales que ya le quitaron a Ana. */
+        val yaNoSonDeAna = mutableSetOf<String>()
         /** Qué contesta a lo que sí atiende. */
         var respuesta: (ruta: String, quien: String, cuerpo: String) -> MockResponse = { _, _, _ -> MockResponse().setBody("{}") }
         /** Lo que sí se atendió: «ruta persona». */
@@ -111,6 +115,8 @@ abstract class CajaConVariasSesiones {
             return when {
                 ruta.endsWith("/auth/refresh") -> {
                     val refresh = Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1]
+                    val en = Regex(""""sucursalDeLaCaja":"([^"]+)"""").find(cuerpo)?.groupValues?.get(1).also { renovoEn += it }
+                    if (deQuienEsElRefresh[refresh] == "ana" && en in yaNoSonDeAna) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Ya no tienes acceso a esta sucursal."}""")
                     if (deQuienEsElRefresh[refresh] in tropiezaCon) return no(503, "{}")
                     if (suspendida && (esDeOtraSucursal.isEmpty() || deQuienEsElRefresh[refresh] in esDeOtraSucursal)) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Tu sucursal está suspendida."}""")
                     val de = deQuienEsElRefresh.remove(refresh)

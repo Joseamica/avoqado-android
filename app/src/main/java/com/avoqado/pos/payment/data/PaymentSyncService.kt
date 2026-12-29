@@ -384,7 +384,20 @@ class PaymentSyncService @Inject constructor(
     /** hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre. */
     private fun Request.Builder.conLaSesionDe(payment: PendingPaymentEntity): Request.Builder = apply {
         val pasada = selloDeLaPasada ?: return@apply
-        conSello(secureStorage.selloDe(quienCobro(payment), pasada))
+        conSello(secureStorage.selloDe(quienCobro(payment), pasada, en = payment.venueId))
+    }
+
+    /**
+     * hz:a50287d5:D1: lo cobrado en una sucursal donde no trabaja quien está adentro (a la cajera se la quitaron y volvió a entrar en la otra)
+     * espera a alguien de ahí. Se mandaba, el SERVIDOR contestaba 403 y quedaba «por revisar»: ya no subía solo aunque entrara quien sí podía.
+     * Mientras, «Operaciones por revisar» lo enseña con su sucursal.
+     */
+    private fun esperaASuSucursal(payment: PendingPaymentEntity): Boolean {
+        if (payment.venueId.isBlank() || payment.venueId == secureStorage.venueId) return false
+        val autor = quienCobro(payment)
+        if (secureStorage.sesionesGuardadas.any { it.staffId == autor && it.sirveEn(payment.venueId) }) return false // sale con la suya
+        val suyas = secureStorage.venuesList
+        return suyas.isNotEmpty() && suyas.none { it.id == payment.venueId }
     }
 
     private var pendingCountJob: Job? = null
@@ -1146,6 +1159,7 @@ class PaymentSyncService @Inject constructor(
                     esperan += payment.id
                     continue
                 }
+                if (esperaASuSucursal(payment)) { esperan += payment.id; continue }
                 if (intentados >= MAX_PAYMENTS_PER_SYNC) break // lote lleno: se relee la cola
                 // Visitar también avanza cuando su apertura/dependencia/backoff todavía impide consultar.
                 val consultarResultadoQ15 = payment.id in seleccionadasQ15
@@ -1686,12 +1700,12 @@ class PaymentSyncService @Inject constructor(
      * una persona («Ya pagó de otra forma» a medias, uno de la app de antes) ya no lo frena: no sale solo y el gerente tiene que poder
      * entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
      */
-    // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
-    // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
     suspend fun sinEnviarParaElRelevo(): Int = losQueVanASalirSolos().size + cashPaymentRepository.enVueloQueSeResuelveSolo()
 
     private suspend fun losQueVanASalirSolos(): List<PendingPaymentEntity> =
-        dao.getUnsyncedPayments().filter { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) }
+        dao.getUnsyncedPayments().filter {
+            PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) && !esperaASuSucursal(it)
+        }
 
     /** hz:45c542ef:D4: los cobros en efectivo que van en camino ahora mismo: nadie entra encima de ellos. */
     suspend fun enCaminoParaElRelevo(): Int = cashPaymentRepository.enVueloQueSeResuelveSolo()

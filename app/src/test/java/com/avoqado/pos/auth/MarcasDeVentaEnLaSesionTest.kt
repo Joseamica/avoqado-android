@@ -110,7 +110,7 @@ class MarcasDeVentaEnLaSesionTest {
         val guardada = StoredVenue(id = "venue-almacen", name = "Almacén")
         every { secureStorage.biometricUserId } returns "staff-1"
         every { secureStorage.restoreBiometricSession(guardada) } returns true
-        coEvery { apiService.refreshToken(RefreshRequest("huella-1")) } returns
+        coEvery { apiService.refreshToken(RefreshRequest("huella-1", sucursalDeLaCaja = guardada.id)) } returns
             RefreshResponse(accessToken = "a", refreshToken = "huella-2", marcasDeSucursal = listOf(almacen))
 
         assertTrue(repository.entrarConHuella("huella-1", guardada, 9L))

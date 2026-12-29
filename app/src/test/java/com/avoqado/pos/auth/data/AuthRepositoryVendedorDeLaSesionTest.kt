@@ -118,7 +118,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
         every { secureStorage.restoreBiometricSession(venue) } returns true
         every { secureStorage.userId } returns "staff-cajera"
         every { secureStorage.userEmail } returns "cashier@cashier.com"
-        coEvery { apiService.refreshToken(RefreshRequest("huella-1")) } returns
+        coEvery { apiService.refreshToken(RefreshRequest("huella-1", sucursalDeLaCaja = venue.id)) } returns
             RefreshResponse(accessToken = "access-2", refreshToken = "huella-2")
 
         assertTrue(repository.entrarConHuella("huella-1", venue, 9L))

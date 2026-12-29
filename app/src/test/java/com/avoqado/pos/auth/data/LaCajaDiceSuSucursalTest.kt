@@ -1,0 +1,170 @@
+package com.avoqado.pos.auth.data
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.core.data.local.StoredVenue
+import com.avoqado.pos.core.data.local.database.PendingPaymentDao
+import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
+import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.util.Collections
+
+/**
+ * hz:4c6cc82a:D19 · A Ana le quitan una de sus dos sucursales con la caja abierta. Sólo la caja sabe en cuál está (pudo cambiarse sin
+ * internet): lo dice en cada renovación, y así el SERVIDOR cierra a quien se quedó en la que perdió y deja trabajar a quien ya se fue a la otra.
+ */
+class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
+
+    @get:Rule val main = MainDispatcherRule()
+
+    private val norte = StoredVenue("v2", "Norte", role = "CASHIER")
+
+    @Test fun `P1 se cambio sin internet y le quitan la anterior - renueva en la suya y sigue`() {
+        assertTrue(almacen.switchVenue(norte))
+        servidor.yaNoSonDeAna += "v1"
+        servidor.vence("ana")
+        assertEquals(200, pedir("/ana-1"))
+        assertEquals(listOf<String?>("v2"), servidor.renovoEn.toList())
+        assertEquals("staff-ana", almacen.userId)
+    }
+
+    @Test fun `P1 sigue en la que le quitaron - se cierra y le dice por que`() {
+        servidor.yaNoSonDeAna += "v1"
+        servidor.vence("ana")
+        assertEquals(401, pedir("/ana-1"))
+        assertNull(almacen.userId)
+        assertEquals("Ya no tienes acceso a esta sucursal.", almacen.motivoDelCierre)
+    }
+
+    @Test fun `P1 el rechazo de la anterior llega cuando ya se cambio - no la saca y renueva en la nueva`() {
+        servidor.yaNoSonDeAna += "v1"
+        servidor.vence("ana")
+        val llego = retener(renovar)
+        val tardia = pedirAparte("/ana-1")
+        esperar(llego)
+        assertTrue(almacen.switchVenue(norte))
+        soltar(renovar)
+        assertEquals(401, tardia.codigo())
+        assertEquals("staff-ana", almacen.userId)
+        assertEquals(200, pedir("/ana-2"))
+        assertEquals(listOf<String?>("v1", "v2"), servidor.renovoEn.toList())
+    }
+
+    @Test fun `una sesion guardada dice la de su llave y no la que pinta la caja`() {
+        val deAna = almacen.generacion
+        entraSinRed("beto")
+        assertTrue(almacen.switchVenue(norte))
+        servidor.vence("ana")
+        assertEquals(200, pedir("/ana-1", deAna))
+        assertEquals(listOf<String?>("v1"), servidor.renovoEn.toList())
+    }
+
+    // MARK: - hz:a50287d5:D1 · El efectivo que Ana cobró sin internet en Centro, y le quitaron Centro
+
+    private val centro = StoredVenue("v1", "Centro", role = "CASHIER")
+    private val guardados: MutableList<PendingPaymentEntity> = Collections.synchronizedList(mutableListOf())
+    /** «cobro persona», en el orden en que los recibió el SERVIDOR. */
+    private val subieron: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    private val dao = mockk<PendingPaymentDao>(relaxed = true).also { dao ->
+        coEvery { dao.getPendingCount() } returns flowOf(0)
+        coEvery { dao.getFailedCount() } returns flowOf(0)
+        coEvery { dao.findForVenue(any(), any()) } returns null
+        coEvery { dao.insert(any(), any()) } answers { guardados += firstArg<PendingPaymentEntity>() }
+        coEvery { dao.getPendingPayments(any()) } answers { guardados.toList() }
+        coEvery { dao.getUnsyncedPayments() } answers { guardados.toList() }
+        coEvery { dao.enVueloDelVenue(any()) } returns emptyList()
+        coEvery { dao.registrarResultadoQ15(any(), any(), any(), any(), any(), any()) } returns 1
+    }
+
+    private suspend fun cobra(llave: String) {
+        val venta = CreateOrderRequest(items = emptyList(), subtotal = 10_000, total = 10_000, paymentMethod = "CASH")
+        CashPaymentRepository(almacen, dao).queueCashPayment(venta, "staff-ana", 10_000, 0, null, idempotencyKey = llave)
+    }
+
+    private fun entra(quien: String, en: StoredVenue) {
+        almacen.clearSession()
+        val (access, refresh) = servidor.abrir(quien)
+        assertTrue(almacen.saveLogin("staff-$quien", "$quien@x.com", quien, null, en.id, en.name, null, "CASHIER", access, refresh))
+        almacen.venuesList = listOf(en)
+    }
+
+    private fun cola(): PaymentSyncService {
+        val conRed = mockk<ConnectivityMonitor>(relaxed = true) {
+            every { isConnected } returns MutableStateFlow(true)
+            every { isServerReachable } returns MutableStateFlow(true)
+        }
+        val cajon = mockk<CashDrawerRepository>(relaxed = true)
+        coEvery { cajon.sincronizarCajonPrimero() } returns true
+        val mesas = mockk<SyncOutbox>(relaxed = true)
+        coEvery { mesas.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+        return PaymentSyncService(dao, almacen, cliente, conRed, cajon, mesas, CashPaymentRepository(almacen, dao))
+    }
+
+    private fun subir(cuantos: Int) {
+        servidor.respuesta = { ruta, quien, cuerpo ->
+            val fila = guardados.first { it.id in cuerpo }.also { guardados.remove(it) }
+            subieron += "${fila.id} $quien"
+            val sucursal = Regex("/venues/([^/]+)/").find(ruta)!!.groupValues[1]
+            MockResponse().setBody("""{"success":true,"data":{"id":"pago-1","orderId":"orden-1","venueId":"$sucursal","status":"COMPLETED","amount":"100.00","tipAmount":"0.00","method":"CASH"}}""")
+        }
+        val cola = cola()
+        try {
+            cola.start()
+            val hasta = System.nanoTime() + 10_000_000_000L
+            while (subieron.size < cuantos && System.nanoTime() < hasta) Thread.sleep(10)
+            Thread.sleep(300) // por si algo de más venía detrás
+        } finally { cola.stop() }
+    }
+
+    @Test fun `P1 el efectivo de la que le quitaron espera a alguien de ahi - ni sale con ella ni detiene lo demas`() = runTest {
+        cobra("en-centro")
+        entra("ana", norte)
+        cobra("en-norte")
+        subir(1)
+        assertEquals(listOf("en-norte ana"), subieron.toList())
+        assertEquals("Sigue guardado, sin quedar por revisar", listOf("en-centro"), guardados.map { it.id })
+
+        entra("carla", centro)
+        subir(2)
+        assertEquals(listOf("en-norte ana", "en-centro carla"), subieron.toList())
+    }
+
+    @Test fun `quien trabaja en las dos lo sube desde cualquiera, como siempre`() = runTest {
+        cobra("en-centro")
+        entra("ana", norte)
+        almacen.venuesList = listOf(norte, centro)
+        subir(1)
+        assertEquals(listOf("en-centro ana"), subieron.toList())
+    }
+
+    @Test fun `P1 Ana sale con su sesion de Norte guardada - lo de Centro lo sube Carla y no esa sesion`() = runTest {
+        cobra("en-centro")
+        servidor.esDeOtraSucursal += "ana"
+        entra("ana", norte)
+        assertEquals("Lo que espera a otra persona no le guarda la sesión", false, cola().faltaSubirDe("staff-ana"))
+        assertEquals("ni frena «Cambiar usuario»", 0, cola().sinEnviarParaElRelevo())
+
+        entraSinRed("carla")
+        almacen.venuesList = listOf(centro)
+        assertTrue(almacen.tieneSesion("staff-ana"))
+        subir(1)
+        assertEquals(listOf("en-centro carla"), subieron.toList())
+    }
+}

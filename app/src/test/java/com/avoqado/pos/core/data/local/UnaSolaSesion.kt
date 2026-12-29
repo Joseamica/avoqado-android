@@ -10,7 +10,7 @@ import io.mockk.every
 internal fun SecureStorage.conUnaSolaSesion(): SecureStorage = also { caja ->
     every { caja.sesionesGuardadas } returns emptyList()
     every { caja.firmaSinSesion } returns null
-    every { caja.selloDe(any(), any()) } answers { secondArg() }
+    every { caja.selloDe(any(), any(), any()) } answers { secondArg() }
     every { caja.tieneSesion(any()) } answers { firstArg<String>() == caja.userId }
     every { caja.accessSiSigue(any()) } answers { caja.selloYAccess().let { (sello, access) -> access.takeIf { sello == firstArg<Long>() } } }
     every { caja.sesionDe(any()) } answers { caja.userId?.let { SesionGuardada(it, caja.accessToken, caja.refreshToken) } }
