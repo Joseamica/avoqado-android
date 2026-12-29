@@ -140,4 +140,40 @@ class CableadoDelCobroAbiertoTest {
         val delCobro = pantalla.substringAfter("onPaymentCommitted={completion->")
         assertTrue(delCobro.contains("takeIf{!paymentFlowViewModel.cobroDeMesa&&completion.remainingBalanceCents>0}"))
     }
+
+    /** hz:f240839f:D18 (Codex r2 #2): al cambiar de pestaña, F12 todavía entraba en la «Cobrar» que se va y soltaba la mesa que se cobra en «Mesas». */
+    @Test fun `F12 no cobra en la Cobrar que se va`() {
+        val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
+        val f12 = pantalla.substringAfter("AtajoDeTeclado(Key.F12,").substringBefore("AtajoDeTeclado(")
+        assertTrue(f12.contains("&&!seVa,")&&pantalla.contains("LifecycleResumeEffect(Unit){seVa=false;onPauseOrDispose{seVa=true}}"))
+    }
+
+    /** …y «Dividir la cuenta» no sobrevive a pasar a otra cuenta: «En partes iguales» cobraba la otra (Codex r6 #1). */
+    @Test fun `Dividir la cuenta se cierra al cambiar de cuenta`() {
+        val mesa = fuente("app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt")
+        assertTrue(mesa.contains("AlCambiarDeCuenta(viewModel){session=it.sesion;showSplitModes=false;if(it.cobrar)firePagar()}"))
+        // …y ni ese último toque ni «Pagar» cobran otra que la que se ve (Codex r7 #1).
+        assertTrue(mesa.contains("valvale=showSplitModes&&viewModel.esLaCuentaALaVista(session)"))
+        assertTrue(mesa.contains("onPartesIguales={alElegir{cobrarLaMesa(viewModel){firePartesIguales()}}}"))
+        assertTrue(mesa.contains("funfirePagar(){if(viewModel.esLaCuentaALaVista(session))cobrarLaMesa(viewModel){abrirElCobro()}}"))
+        // …ni un toque que atraviesa el cambio, en teléfono y tableta (Codex r8 #1).
+        assertTrue(mesa.contains("valcambiandoDeCuenta=cambiaraDeCuenta||activa?.idsDeLaOrden?.none{itinactive.idsDeLaOrden}==true"))
+        assertEquals(2, mesa.veces("cambiandoDeCuenta=cambiandoDeCuenta,"))
+    }
+
+    /** …y el aviso de cuenta cerrada no abre «Ver cuenta» al salir de la mesa por gusto («Guardar», «Listo»). */
+    @Test fun `la cuenta cerrada se avisa en el telefono, pero no al salir de la mesa`() {
+        val mesa = fuente("app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt")
+        assertTrue(mesa.contains("if(activa==null&&!showPayment&&!exited){showPhoneCheck=true;viewModel.showBlockedReason(CUENTA_CERRADA)}"))
+    }
+
+    /** hz:f240839f:D18: sin su mesa, el cobro abierto en «Mesas» entraba como venta suelta. Una sola lectura decide. */
+    @Test fun `el cobro de una mesa no arranca sin ella`() {
+        val flujo = fuente("app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt")
+        val puerta = flujo.indexOf("if(!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro))return@LaunchedEffect")
+        val mesa = flujo.indexOf("valmesa=if(cobroDesdeMesa)viewModel.mesaPorCobrar()?:run{onCancel();return@LaunchedEffect}elsenull")
+        val arranque = flujo.indexOf("viewModel.startPaymentFlow(")
+        assertTrue(puerta in 0 until mesa && mesa < arranque)
+        assertTrue("con la misma lectura", flujo.substring(arranque).substringBefore("aperturaIniciada=true").contains("mesa=mesa,"))
+    }
 }

@@ -197,7 +197,7 @@ class EmparejamientoDeLaMaquina @Inject constructor(
                 val cuerpo = r.body?.string().orEmpty()
                 when {
                     r.isSuccessful -> runCatching { leer(cuerpo) }
-                    r.code == 403 -> Result.failure(IllegalStateException(TEXTO_SIN_PERMISO))
+                    r.code == 403 -> Result.failure(IllegalStateException(ServerErrorText.sinAcceso(cuerpo) ?: TEXTO_SIN_PERMISO))
                     r.code == 409 && codigoDe(cuerpo) == CODIGO_FOLIOS_PENDIENTES -> Result.failure(IllegalStateException(conFoliosAMedias))
                     else -> Result.failure(IllegalStateException(ServerErrorText.fromResponseBody(cuerpo, "No se pudo. Inténtalo de nuevo.")))
                 }

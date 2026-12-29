@@ -248,6 +248,19 @@ class MoreMenuViewModel @Inject constructor(
     // cambia de rama tablet/teléfono y lo guardado por posición se pierde (como «Clientes», hz:95925cb6:D10).
     var cierreDelDiaAbierto by mutableStateOf(false)
 
+    // hz:ddb06eb6:D6: lo mismo para las demás pantallas de «Más» que girar cerraba.
+    var articulosAbiertos by mutableStateOf(false)
+    var mermasPorSubirAbiertas by mutableStateOf(false)
+    var informesAbiertos by mutableStateOf(false)
+    var cuentasAbiertas by mutableStateOf(false)
+    var filtroDeCuentas by mutableStateOf<String?>(null)
+    var presupuestosAbiertos by mutableStateOf(false)
+    var soporteAbierto by mutableStateOf(false)
+    var cambioDeModoAbierto by mutableStateOf(false)
+    var cocinaAbierta by mutableStateOf(false)
+    var servicioYEntregasAbierto by mutableStateOf(false)
+    var entregasPorAreaAbiertas by mutableStateOf(false)
+
     /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
     /** ¿Puede operar el cajón AHORA? Se lee al tocar «Caja»: la lista pudo cambiar con la pantalla abierta (Codex 4c r2 #4). */
     val puedeOperarCajon: Boolean

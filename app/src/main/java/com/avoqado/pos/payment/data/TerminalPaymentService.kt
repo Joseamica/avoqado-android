@@ -686,8 +686,9 @@ class TerminalPaymentService @Inject constructor(
      * el mismo camino de siempre ([TerminalListResult.Error] → fail-open) sin
      * interrumpir a nadie. En `false` —el usuario eligió "Cobrar con terminal"—
      * el "no" SÍ tiene que verse: es justo lo que pidió.
+     * @param sinOpinar la búsqueda que se repite sola: no dice si hay conexión ([com.avoqado.pos.core.data.network.SinOpinar]).
      */
-    suspend fun fetchOnlineTerminals(background: Boolean = false): TerminalListResult {
+    suspend fun fetchOnlineTerminals(background: Boolean = false, sinOpinar: Boolean = false): TerminalListResult {
         val venueId = secureStorage.venueId ?: return TerminalListResult.Error("No venue selected")
         val token = secureStorage.accessToken ?: return TerminalListResult.Error("Not authenticated")
 
@@ -699,6 +700,7 @@ class TerminalPaymentService @Inject constructor(
                     if (background) {
                         header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                     }
+                    if (sinOpinar) tag(com.avoqado.pos.core.data.network.SinOpinar::class.java, com.avoqado.pos.core.data.network.SinOpinar)
                 }
                 .get()
                 .build()

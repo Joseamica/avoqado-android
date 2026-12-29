@@ -2,6 +2,7 @@ package com.avoqado.pos.giftcards
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
@@ -424,6 +425,14 @@ class VenderTarjetaViewModelTest {
         val peticion = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("El 403 tampoco abre el teclado genérico", "1", peticion.getHeader("X-Avoqado-Local-Error"))
         assertNull(autorizacionDelCuerpo(peticion.body.readUtf8()))
+    }
+
+    @Test fun `D14 a quien ya dieron de baja se le dice eso, y la venta se suelta igual que con cualquier 403`() = runBlocking {
+        puedeVender = true
+        server.enqueue(responde(403, """{"error":"Forbidden","message":"No access to this venue"}"""))
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL), vm.estado.value)
+        assertTrue(teclados.isEmpty()); assertTrue(store.delNegocio("a").isEmpty())
     }
 
     @Test fun `cambia el formulario después del PIN - llave nueva y PIN nuevo`() = runBlocking {

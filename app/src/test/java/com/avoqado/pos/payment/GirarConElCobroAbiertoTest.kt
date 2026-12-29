@@ -57,7 +57,7 @@ class GirarConElCobroAbiertoTest {
     @Test fun `Cuentas se sigue viendo despues de girar`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
         for (estado in listOf("showOrders", "ordersInitialStatusFilter")) {
-            assertTrue(estado, Regex("""var $estado by rememberSaveable\b""").containsMatchIn(pantalla))
+            assertTrue(estado, Regex("""var $estado by viewModel::""").containsMatchIn(pantalla))
         }
     }
 }

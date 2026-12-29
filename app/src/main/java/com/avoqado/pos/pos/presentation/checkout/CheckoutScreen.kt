@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -147,6 +149,19 @@ enum class InputTab(val label: String) {
 private enum class CustomerSelectionContext {
     GENERAL,
     PAY_LATER,
+}
+
+/**
+ * 🔴 DINERO (hz:f240839f:D18). Regresa al piso la mesa que se quedó cobrándose: al llegar a «Cobrar» y mientras está al frente. Al irse no: esta
+ * pantalla convive ~700 ms con «Mesas», y si ahí ya tocaron «Pagar» le quitaba la cuenta a ese cobro (los $30 entraron como venta suelta).
+ * [mesa] es la sesión entera (hz:f240839f:D15): si algo de ella cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
+ */
+@Composable
+internal fun SoltarLaMesaPegada(mesa: Any?, soltar: () -> Unit) {
+    val alSoltar by rememberUpdatedState(soltar)
+    LaunchedEffect(Unit) { alSoltar() }
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(ciclo, mesa) { ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { alSoltar() } }
 }
 
 @Composable
@@ -357,10 +372,7 @@ fun CheckoutScreen(
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
-    // La sesión entera (hz:f240839f:D15): si algo de la mesa cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
-    LaunchedEffect(tableSessionActive) {
-        cartViewModel.consumePendingTableCobrar()
-    }
+    SoltarLaMesaPegada(tableSessionActive) { cartViewModel.consumePendingTableCobrar() }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
     var fichaAMedias by remember { mutableStateOf(false) }   // la nota, la cortesía o el motivo de esa ficha, a medio escribir
@@ -555,8 +567,8 @@ fun CheckoutScreen(
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
-        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let { session ->
-            tablesViewModel.tableSession.start(session.copy(openSplitOnArrival = false))
+        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let {
+            tablesViewModel.tableSession.cambiar { it.copy(openSplitOnArrival = false) }
             showSplitPayment = true
         }
     }
@@ -900,11 +912,14 @@ fun CheckoutScreen(
     // Teclas del POS de Windows (founder, 19-oct): F12 = el botón Cobrar (como Eleventa) y F3 = Buscar (la tecla de
     // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
     // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
+    // Al irse de «Cobrar» ya no (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
+    var seVa by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { seVa = false; onPauseOrDispose { seVa = true } }
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
-            cuentaDelAtajo == null,
+            cuentaDelAtajo == null && !seVa,
     ) {
         runPrimaryAction(closePhoneCart = true)
     }

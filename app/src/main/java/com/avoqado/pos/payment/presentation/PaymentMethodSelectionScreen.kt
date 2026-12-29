@@ -123,6 +123,8 @@ fun PaymentMethodSelectionScreen(
     /** na8a23ce (0199df): el aparato está sin red; el subtítulo lo dice en vez de mandar a una terminal. */
     sinRed: Boolean = false,
     onRetryTerminals: () -> Unit = {},
+    /** hz:9934d7f6:D2: corre mientras sólo falte una terminal para cobrar con tarjeta, y se cancela al dejar de ser así. */
+    alFaltarTerminal: suspend () -> Unit = {},
     /** Link "Dividir importe" arriba (Mesas y tienda, como Square) — null lo oculta. */
     onSplitImporte: (() -> Unit)? = null,
     /** Fase 2 (hz:ca384958:D3): «Dividir importe» en gris con este motivo (el premio combo se cobra en un solo pago). null = como hoy. */
@@ -333,6 +335,9 @@ fun PaymentMethodSelectionScreen(
     }
     // R2#1: con un intento de ESTA venta en la máquina, la tarjeta tampoco sale (el ViewModel lo vuelve a revisar en disco).
     val tarjetaBloqueada = motivoSinTarjeta != null || conMaquina && maquina?.ventaEnDuda == true
+    if (sinTerminal && metodosHabilitados && !saldoSinActualizar && !tarjetaBloqueada && ultimoPago == null && !registrando) {
+        LaunchedEffect(Unit) { alFaltarTerminal() }
+    }
     val tarjetaDisponible = !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada && (pagoMixto == null || !sinRed)
     fun elegirTarjeta() {
         if (!metodosVigentes || !tarjetaDisponible || enVentanaDeEfectivo) return
@@ -882,7 +887,7 @@ fun PaymentMethodSelectionScreen(
                     } else if (terminalsUnavailable && metodosHabilitados) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "No hay terminales conectadas · ",
+                                text = "$SIN_TERMINALES_CONECTADAS · ",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
