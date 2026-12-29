@@ -250,4 +250,12 @@ class ReporteDeComandasTest {
 
         coVerify(exactly = 0) { apiService.syncPrintJobs(any(), any()) }
     }
+
+    /** hz:2eb4740a:D9: la caja reporta sola cada comanda; un 403 no abre «No tienes permiso» ni el PIN del gerente a media ronda. */
+    @Test
+    fun `el reporte de comandas va de fondo`() {
+        val encabezados = com.avoqado.pos.core.data.network.ApiService::class.java.methods.single { it.name == "syncPrintJobs" }
+            .getAnnotation(retrofit2.http.Headers::class.java)?.value.orEmpty().toList()
+        assertEquals(listOf("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1"), encabezados)
+    }
 }

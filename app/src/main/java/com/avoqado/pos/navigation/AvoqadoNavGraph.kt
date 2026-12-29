@@ -124,6 +124,7 @@ interface FormatterEntryPoint {
     fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
     /** El lector de códigos: la ventana del candado de ANDROID le pasa sus teclas para descartar la pistola. */
     fun lectorHidBus(): com.avoqado.pos.pos.data.LectorHidBus
+    fun pantallaDelCliente(): com.avoqado.pos.customerdisplay.CustomerDisplayState
 }
 
 @Composable
@@ -484,6 +485,13 @@ private fun MainScaffold(
         )
     }
     val formatter = remember { entryPoint.formatter() }
+    val pantallaDelCliente = remember { entryPoint.pantallaDelCliente() }
+    // hz:2eb4740a:D8. Por la ruta y no por el ciclo de vida de la pantalla: al cambiar de pestaña las dos conviven ~700 ms.
+    LaunchedEffect(currentDestination?.route, carritoVivo) {
+        val ruta = currentDestination?.route ?: return@LaunchedEffect
+        pantallaDelCliente.atiendeMesas(esDeMesas(ruta))
+        if (ruta == MainTab.CHECKOUT.route) carritoVivo?.alVolverACobrar()
+    }
     val solicitudesDeTarjetas = remember { entryPoint.solicitudesDeTarjetas() }
     val resolutorDeTarjetas = remember { entryPoint.resolutorDeTarjetas() }
     val pendientesDeTarjetas by solicitudesDeTarjetas.solicitudes.collectAsState()

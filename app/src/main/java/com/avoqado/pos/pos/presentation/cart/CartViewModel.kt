@@ -2122,6 +2122,15 @@ class CartViewModel @Inject constructor(
         customerDisplay.showCart(_cartState.value)
     }
 
+    /**
+     * hz:2eb4740a:D8: la caja regresa a «Cobrar». Si la pantalla del cliente quedó en la marca o en el «Gracias» (venía de «Mesas»), enseña
+     * otra vez la venta que quedó a medias: el carrito no cambió, así que nadie más la pinta. El cobro y la sugerencia pintan lo suyo.
+     */
+    fun alVolverACobrar() {
+        val c = customerDisplay.content.value
+        if (!cobroAbierto && (c is com.avoqado.pos.customerdisplay.CustomerContent.Idle || c is com.avoqado.pos.customerdisplay.CustomerContent.Done)) refreshCustomerDisplay()
+    }
+
     /** El catálogo completo, para buscar por id o por código. Lo que se OFRECE es [enVenta]. */
     val products = productsRepository.products
 

@@ -748,4 +748,37 @@ class CarritoConCobroAbiertoTest {
         val vieja = json.decodeFromString(com.avoqado.pos.giftcards.domain.FotoDeLaVenta.serializer(), "{}")
         assertFalse(vieja.minimoConocido)
     }
+
+    /**
+     * hz:2eb4740a:D8: la CAJERA deja un café a medias, atiende una mesa y regresa. La mesa trae SU carrito, vacío, que dejaba la pantalla
+     * del cliente en la marca; y al volver a «Cobrar» nadie pintaba otra vez la venta.
+     */
+    @Test
+    fun `al volver de Mesas a Cobrar el cliente ve otra vez la venta que quedo a medias`() {
+        val vm = carrito().apply { addProduct(cafe) }
+        val deLaVenta = pantallaDelCliente.content.value
+        assertTrue(deLaVenta is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
+
+        pantallaDelCliente.atiendeMesas(true)
+        carrito() // el de la cuenta de la mesa
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+
+        pantallaDelCliente.atiendeMesas(false)
+        vm.alVolverACobrar()
+        assertEquals(deLaVenta, pantallaDelCliente.content.value)
+    }
+
+    @Test
+    fun `al volver a Cobrar no se tapa la sugerencia ni el cobro que siguen a la vista`() {
+        val vm = carrito().apply { addProduct(cafe) }
+        val sugerencia = com.avoqado.pos.customerdisplay.CustomerContent.Upsell(emptyList(), 3500)
+        pantallaDelCliente.show(sugerencia)
+        vm.alVolverACobrar()
+        assertEquals(sugerencia, pantallaDelCliente.content.value)
+
+        vm.abrirCobro()
+        pantallaDelCliente.idle()
+        vm.alVolverACobrar()
+        assertEquals("con el cobro abierto la pantalla es del cobro", com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+    }
 }
