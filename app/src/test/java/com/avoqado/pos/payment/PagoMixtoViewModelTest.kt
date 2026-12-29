@@ -3465,6 +3465,7 @@ class PagoMixtoViewModelTest {
             habilitarPagoMixtoDeMesa = desdeMesa,
             continuacionDePagoMixto = continuacion,
             prepararMediosDeMesa = prepararMedios,
+            mesa = modelo.mesaPorCobrar(),
         )
     }
 
@@ -3531,6 +3532,18 @@ class PagoMixtoViewModelTest {
             devolverFoto.complete(Unit)
             runCurrent()
         }
+    }
+
+    /** hz:f240839f:D18 (Codex r2 #2): la mesa se cerró recién abierto el cobro; la lectura se tiraba y se quedaba en «Leyendo la cuenta…». */
+    @Test fun `D18 si la mesa se cierra mientras se lee la cuenta, el cobro lo dice y deja salir`() = runTest {
+        val vm = modelo()
+        abrir(vm, obtenerDetalle = {
+            sesion.finalizar("venue-1", setOf("orden-1"))
+            Result.success(cuenta(pagado = 0, falta = 100_000))
+        })
+        runCurrent()
+
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
     }
 
     @Test fun `P1 la lectura de una tarjeta heredada sin identidad comprobable conserva su marca`() = runTest {

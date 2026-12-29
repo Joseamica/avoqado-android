@@ -98,7 +98,7 @@ class SelloDeLaVentaTest {
 
     /** Cobro rápido en efectivo de $100; el servidor lo registra como `pago-1`. */
     private fun cobrar(customerId: String? = null, customerName: String? = null) {
-        viewModel.startPaymentFlow(otroImporte(), customerId = customerId, customerName = customerName)
+        viewModel.startPaymentFlow(otroImporte(), customerId = customerId, customerName = customerName, mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashCustom(10_000)
     }
 

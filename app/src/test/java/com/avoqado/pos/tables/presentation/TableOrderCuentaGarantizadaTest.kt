@@ -79,6 +79,32 @@ class TableOrderCuentaGarantizadaTest {
             mockk(relaxed = true), connectivity, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), draftStore = drafts)
     }
 
+    /** hz:f240839f:D18 (Codex r2 #1): su efectivo sube y la cierra mientras «Pagar» se prepara: lo dice, y no la vuelve a poner cobrándose. */
+    @Test fun `D18 la mesa que se cierra mientras Pagar se prepara no revive`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+                session.finalizar("v-cuenta-garantizada", setOf("o1")); empty
+            }
+            assertFalse(subject.preparePagar())
+            assertNull(session.current())
+            assertEquals(CUENTA_CERRADA, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** …y si se cierra en otro hilo justo antes de escribirla: `start` a secas, con una copia, la revivía ya cerrada (Codex r2 #1 y r3 #1). */
+    @Test fun `D18 la pantalla de la mesa nunca escribe una copia de la cuenta sin comparar`() {
+        assertFalse(File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt").readText().contains("tableSession.start("))
+        session.start(TableSession.Active("t1", "5", null, "o1", "ORD-1", 3, 10000, TableSession.Mode.PAYING))
+        session.cambiar { it.copy(mode = TableSession.Mode.ORDERING) }
+        assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+        session.finalizar("v-cuenta-garantizada", setOf("o1"))
+        session.cambiar { it.copy(serviceChargeCents = 0) }
+        assertNull(session.current())
+    }
+
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {
         val subject = vm()
         val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()

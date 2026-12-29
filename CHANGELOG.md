@@ -4,6 +4,10 @@
 
 ### Fixed
 - **Girar la tablet ya no cierra «Cierre del día» (ANDROID y WINDOWS, hz:ddb06eb6:D5).** Al girar, la pantalla se cerraba y quedaba «Más». Ahora sigue donde estaba, también en un teléfono. Al cambiar de pestaña se comporta como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
+- **El cobro de una mesa ya no puede quedarse sin su cuenta (ANDROID y WINDOWS, hz:f240839f:D18).** Al volver de «Cobrar» a «Mesas» y tocar «Pagar»
+  antes de medio segundo, el dinero entraba como venta suelta y la mesa seguía debiendo. Ahora entra a su cuenta; si la mesa se cerró antes de empezar,
+  el cobro no abre y dice «Esta cuenta ya se cerró». Y lo que se cobra en «Cobrar» nunca se lo lleva una mesa, ni
+  «Pagar» termina en otra cuenta de la misma mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
   salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

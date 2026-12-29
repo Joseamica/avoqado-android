@@ -4646,7 +4646,7 @@ class PaymentFlowViewModelTest {
     @Test fun `cached web balance cannot start a card charge`() = runTest {
         sesionDeMesa.start(mesaCobrando())
         viewModel.startPaymentFlow(carritoDelPedidoWeb(20000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA_SIN_SALDO_ACTUALIZADO)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA_SIN_SALDO_ACTUALIZADO, mesa = viewModel.mesaPorCobrar())
         advanceUntilIdle()
         val before = viewModel.state.value
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
@@ -4790,7 +4790,7 @@ class PaymentFlowViewModelTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns respuesta
         sesionDeMesa.start(mesa)
-        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
@@ -5053,7 +5053,7 @@ class PaymentFlowViewModelTest {
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
 
         viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA, mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
@@ -5067,7 +5067,7 @@ class PaymentFlowViewModelTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), capture(ordenALaTerminal), any(), any(), any())
         } returns TerminalPaymentResult.Error("Terminal timeout")
         viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA, mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
@@ -5134,17 +5134,17 @@ class PaymentFlowViewModelTest {
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
 
         // Split de mostrador, sin mesa: la parte 2 cobra contra la orden de la parte 1.
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
         // Mesa en PAYING: como hoy, el cobro liquida la orden de la mesa.
         sesionDeMesa.start(mesaCobrando())
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000))
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
         // Y con una orden de mostrador a medias, también como hoy: la mesa en PAYING gana (origen NORMAL).
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
@@ -6878,7 +6878,7 @@ class PaymentFlowViewModelTest {
 
         viewModel.startPaymentFlow(CartState(items = listOf(
             CartItem(id = "mesa-5", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 30000),
-        )))
+        )), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         assertEquals(PaymentFlowViewModel.TARJETA_SIN_RED, (viewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
@@ -6904,7 +6904,7 @@ class PaymentFlowViewModelTest {
 
         viewModel.startPaymentFlow(CartState(items = listOf(
             CartItem(id = "mesa-5", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 30000),
-        )))
+        )), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         viewModel.cancelarVenta()
@@ -8364,7 +8364,7 @@ class PaymentFlowViewModelTest {
         coEvery {
             orderRepository.recordCashPayment(capture(cobradas), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
