@@ -418,7 +418,7 @@ class CreateReservationViewModel @Inject constructor(
             guestName = r.guestName,
             guestPhone = r.guestPhone,
             guestEmail = r.guestEmail,
-            isGuest = r.customerId == null && !r.guestName.isNullOrBlank(),
+            isGuest = r.customerId == null,
             productId = r.productId,
             productName = r.product?.name,
             durationMinutes = r.duration,

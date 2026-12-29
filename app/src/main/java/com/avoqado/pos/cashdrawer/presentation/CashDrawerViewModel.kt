@@ -1,5 +1,15 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import com.avoqado.pos.cashdrawer.data.ahoraMs
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
@@ -71,6 +81,12 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 private const val TAG = "💰 CashDrawerVM"
 
 private const val LO_QUE_TARDA_UN_GIRO_MS = 10_000L
+
+/** hz:ddb06eb6:D3: lo más que «Caja» dice «Cargando la caja…» mientras le pregunta al SERVIDOR. */
+internal const val TOPE_PREGUNTANDO_POR_LA_CAJA_MS = 5_000L
+
+/** El ViewModel pregunta al nacer, un instante antes de que exista la pantalla: esa pregunta es de su visita. */
+internal const val MARGEN_AL_ENTRAR_MS = 250L
 
 /** El corte en pantalla: el de la caja recién cerrada o el que se tocó en Historial. Se lee de UNA fuente ([CashDrawerViewModel.corte]). */
 data class CorteALaVista(
@@ -429,6 +445,9 @@ class CashDrawerViewModel @Inject constructor(
     /** De una en una (Codex r1 #5): la última en empezar es la última en pintar, y una lectura vieja no tapa a la nueva. Antes del `init`, que ya relee. */
     private val candadoDeLaRelectura = Mutex()
 
+    /** Lo que se le preguntó al SERVIDOR en la última entrada; termina aunque no conteste. Antes del `init`, que ya pregunta. */
+    private var consultaAlEntrar: Job? = null
+
     init {
         alEntrar()
     }
@@ -442,6 +461,9 @@ class CashDrawerViewModel @Inject constructor(
 
     fun alCambiarLasMarcas() {
         mostrarElSiguienteAvisoDeCajaYaCerrada()
+        // hz:ddb06eb6:D3: la caja que otro abrió se ve en cuanto queda guardada, sin esperar al historial: también si contestó tarde o
+        // si lo preguntó otra ventana de la app.
+        if (_currentSession.value == null && !_abriendoCaja.value) viewModelScope.launch { releerSinTronar(sinPonerAviso = true) }
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
         // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
@@ -461,8 +483,8 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /** Sólo lo guardado en el aparato, sin red. */
-    suspend fun releerSinTronar() {
-        runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+    suspend fun releerSinTronar(sinPonerAviso: Boolean = false) {
+        runCatching { releerLaCaja(sinPonerAviso) }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
@@ -498,12 +520,39 @@ class CashDrawerViewModel @Inject constructor(
         _avisoDelRetiro.value = null
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
-        viewModelScope.launch {
+        consultaAlEntrar = viewModelScope.launch {
             sincronizarOUsarLaQueVa()
             // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
             // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
             mostrarElSiguienteAvisoDeCajaYaCerrada()
             loadCurrentSession()
+        }
+    }
+
+    /** Sin red, con el SERVIDOR caído o en «Ninguna» no se espera a nadie: vale lo guardado. */
+    fun hayAQuienPreguntarPorLaCaja(): Boolean = conectividad.isOnline() && !aparatoEnNinguna
+
+    /**
+     * hz:ddb06eb6:D3: la espera de UNA visita a «Caja», que entró a las [entroA] ([ahoraMs]). Regresa cuando ya se puede decir «No hay
+     * caja abierta»: el SERVIDOR contestó algo que se le preguntó desde entonces, ya nadie está preguntando, se fue la red o pasaron
+     * 5 s. Vive en la pantalla y aquí no guarda nada: este ViewModel lo comparten «Cierre del día» y todas las visitas, y ésas no pueden
+     * terminarla.
+     */
+    suspend fun esperarSiHayCaja(entroA: Long) {
+        // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(entroA + TOPE_PREGUNTANDO_POR_LA_CAJA_MS - ahoraMs()) {
+                val yaNoHayQueEsperar = merge(
+                    repository.respuestaDeLaCaja.filterNotNull()
+                        .filter { repository.esDeEstaCaja(it) && it.preguntadaA >= entroA - MARGEN_AL_ENTRAR_MS }.map { },
+                    flow { consultaAlEntrar?.join(); emit(Unit) }, // no contestó, o ya nadie está preguntando
+                )
+                merge(
+                    // Antes de decir que no hay se relee: la caja que llegó ya está guardada. Si a media lectura se va la red, no se espera.
+                    yaNoHayQueEsperar.take(1).map { releerSinTronar(sinPonerAviso = true) },
+                    conectividad.isConnected.filter { !it }.map { },
+                ).first()
+            }
         }
     }
 
@@ -545,8 +594,12 @@ class CashDrawerViewModel @Inject constructor(
             }
     }
 
-    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
-    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+    /**
+     * Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto.
+     * [alVolver] en otra visita y sin saber de ninguna caja, esa lectura es de antes: se pregunta igual (hz:ddb06eb6:D3).
+     */
+    fun puedePonerseAlDia(alVolver: Boolean = false): Boolean = pausas == 0 && errorMessage.value == null &&
+        (!candadoDelSync.isLocked || (alVolver && _currentSession.value == null)) &&
         _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
         printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
         conectividad.isConnected.value && conectividad.isServerReachable.value
@@ -1081,17 +1134,23 @@ class CashDrawerViewModel @Inject constructor(
         _corteALaVista.value = null
     }
 
-    private var seGiroA = 0L
+    private var seGiroA: Long? = null
+
+    /** La pantalla que nace es la misma visita, girada. `false`: es otra visita, aunque traiga guardado lo de antes. */
+    fun acabaDeGirar(): Boolean = seGiroA?.let { SystemClock.elapsedRealtime() - it <= LO_QUE_TARDA_UN_GIRO_MS } == true
 
     /** La pantalla se va: al [gira]r, la que nace enseguida encuentra todo; si no, se olvida. */
-    fun cajaSeVa(gira: Boolean) { if (gira) seGiroA = SystemClock.elapsedRealtime() else olvidarElCierre() }
+    fun cajaSeVa(gira: Boolean) {
+        seGiroA = if (gira) SystemClock.elapsedRealtime() else null
+        if (!gira) olvidarElCierre()
+    }
 
     /**
      * La pantalla nace; [restaurada] = con lo que otra guardó. 🔴 Un teléfono acostado no enseña «Caja» y al enderezarlo, quizá horas
      * después, la restaura: para entonces el corte ya no se enseña (Opus r4 #1).
      */
     fun cajaALaVista(restaurada: Boolean) {
-        if (!restaurada) olvidarElCierre() else if (SystemClock.elapsedRealtime() - seGiroA > LO_QUE_TARDA_UN_GIRO_MS) _corteALaVista.value = null
+        if (!restaurada) olvidarElCierre() else if (!acabaDeGirar()) _corteALaVista.value = null
     }
 
     /**

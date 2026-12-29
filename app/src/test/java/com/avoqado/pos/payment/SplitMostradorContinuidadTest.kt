@@ -43,6 +43,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -338,6 +340,59 @@ class SplitMostradorContinuidadTest {
 
         coVerify(exactly = 1) {
             orderRepository.recordCashPayment("order-mesa", 5000, any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    // hz:f240839f:D15: la mesa recién cobrada sigue «cobrando» mientras su «liberar» va por la red (o si se rechaza). Lo que la
+    // cajera elige en «Más › Cuentas» se cobra a ESA cuenta, nunca a la mesa.
+    private fun mesaQueSigueCobrando() = tableSession.start(
+        TableSession.Active(
+            tableId = "mesa-1", tableNumber = "4", areaName = null, orderId = "order-mesa", orderNumber = "A-4",
+            version = 1, totalCents = 5000, mode = TableSession.Mode.PAYING, localOrderId = "local-mesa",
+        ),
+    )
+
+    @Test
+    fun `D15 en efectivo, la cuenta elegida en Cuentas se cobra a ella y no a la mesa que sigue cobrando`() = runTest {
+        mesaQueSigueCobrando()
+
+        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida", desdeCuentasAbiertas = true)
+        assertFalse(viewModel.cobroDeMesa)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(7000)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("cuenta-elegida", 7000, any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+        coVerify(exactly = 0) {
+            orderRepository.recordCashPayment("order-mesa", any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+        assertEquals("order-mesa", tableSession.current()?.orderId) // la mesa la suelta su propio «liberar», no este cobro
+    }
+
+    @Test
+    fun `D15 con tarjeta, a la terminal va la cuenta elegida en Cuentas`() = runTest {
+        mesaQueSigueCobrando()
+        val orden = slot<String>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), capture(orden), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida", desdeCuentasAbiertas = true)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("cuenta-elegida", orden.captured)
+    }
+
+    @Test
+    fun `D15 si la cuenta elegida ES la de la mesa que cobra, sigue siendo cobro de mesa`() = runTest {
+        for (id in listOf("order-mesa", "local-mesa")) {
+            mesaQueSigueCobrando()
+            viewModel.startPaymentFlow(carritoDeSaldo(5000), resumeOrderId = id, desdeCuentasAbiertas = true)
+            assertTrue(viewModel.cobroDeMesa)
         }
     }
 
