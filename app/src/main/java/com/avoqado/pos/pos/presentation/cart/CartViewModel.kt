@@ -51,8 +51,9 @@ import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
 import com.avoqado.pos.pos.presentation.product.variantes.familiasDe
+import com.avoqado.pos.pos.presentation.promotions.importesDePromocion
 import com.avoqado.pos.pos.presentation.promotions.opcionesElegidas
-import com.avoqado.pos.pos.presentation.promotions.preciosUnitariosDePromocion
+import com.avoqado.pos.pos.presentation.promotions.unitarioDePromocion
 import com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta
 import com.avoqado.pos.referrals.domain.model.ValidationResult as ReferralValidationResult
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
@@ -2696,7 +2697,7 @@ class CartViewModel @Inject constructor(
      *   agrega nada y se devuelve `false`.
      *
      * El precio de las líneas es el estimado local
-     * ([preciosUnitariosDePromocion]) — que además es lo que se cobra en la
+     * ([importesDePromocion]) — que además es lo que se cobra en la
      * venta rápida. El precio del PEDIDO lo calcula el server al aplicar.
      *
      * @return `true` sólo si de verdad entró — la UI celebra con eso, así que un
@@ -2713,7 +2714,7 @@ class CartViewModel @Inject constructor(
             return false
         }
         if (times.isNotEmpty() && elegidas.any { times[it.grupo.id] == null }) return false
-        val precios = preciosUnitariosDePromocion(promotion, elegidas)
+        val importes = importesDePromocion(promotion, elegidas)
         val instanceId = UUID.randomUUID().toString()
         val nuevas = elegidas.mapIndexed { index, elegida ->
             CartItem(
@@ -2725,8 +2726,9 @@ class CartViewModel @Inject constructor(
                 // El carrito ya pinta `subtitle` bajo el nombre: es donde se lee
                 // "Combo del día" sin volver al catálogo.
                 subtitle = times[elegida.grupo.id]?.let { "${promotion.name} · ${it.label}" } ?: promotion.name,
-                unitPrice = precios.getOrElse(index) { elegida.opcion.productPriceCents },
+                unitPrice = unitarioDePromocion(importes[index], elegida.opcion.quantity.coerceAtLeast(1)),
                 quantity = elegida.opcion.quantity.coerceAtLeast(1),
+                importeDelCombo = importes[index],
                 promotionInstanceId = instanceId,
                 promotionName = promotion.name,
                 promotionId = promotion.id,
@@ -3319,6 +3321,7 @@ class CartViewModel @Inject constructor(
                     promotionId = item.promotionId,
                     promotionGroupId = item.promotionGroupId,
                     promotionOptionId = item.promotionOptionId,
+                    importeDelCombo = item.importeDelCombo,
                     comboConExtras = item.comboConExtras,
                     serviceCourse = item.serviceCourse,
                     catalogAt = item.catalogAt,
@@ -4777,6 +4780,7 @@ class CartViewModel @Inject constructor(
                 promotionId = savedItem.promotionId,
                 promotionGroupId = savedItem.promotionGroupId,
                 promotionOptionId = savedItem.promotionOptionId,
+                importeDelCombo = savedItem.importeDelCombo,
                 comboConExtras = savedItem.comboConExtras,
                 serviceCourse = savedItem.serviceCourse,
                 catalogAt = savedItem.catalogAt,

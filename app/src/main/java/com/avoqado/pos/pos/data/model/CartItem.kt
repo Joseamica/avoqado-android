@@ -66,6 +66,9 @@ data class CartItem(
      *  líneas se pueden agrupar pero no se pueden mandar. */
     val promotionGroupId: String? = null,
     val promotionOptionId: String? = null,
+    /** Lo que cobra este renglón de combo por TODAS sus piezas, sin extras: «3 por $100» son $100.00, no 3 × $33.33 (hz:2790c379:D4).
+     *  Manda sobre `unitPrice × quantity`; la cantidad y el precio de un combo no se editan. null = línea normal o guardada antes. */
+    val importeDelCombo: Int? = null,
     /** Esta pieza del combo manda su lista de extras (`modifierIds`, aunque vacía) y el SERVIDOR la revisa. false = como antes, sin la llave. */
     val comboConExtras: Boolean = false,
     val serviceCourse: ServiceCourseSnapshot? = null,
@@ -161,7 +164,7 @@ data class CartItem(
             // aritmética que el server (price × kg a 2 dec). quantity queda en 1 en líneas pesadas.
             weightKg != null ->
                 (weightKg * effectiveUnitPrice).roundToInt() + selectedModifiers.sumOf { it.priceInCents }
-            else -> (effectiveUnitPrice + selectedModifiers.sumOf { it.priceInCents }) * quantity
+            else -> (importeDelCombo ?: (effectiveUnitPrice * quantity)) + modifiersPrice
         }
 
     /** hz:f240839f:D14: lo mismo que [grossPrice], en 64 bits: si pasa de `Int.MAX_VALUE`, la caja enseña otro número, mucho más chico. */
@@ -169,7 +172,8 @@ data class CartItem(
         get() {
             if (isCortesia) return 0
             val extras = selectedModifiers.sumOf { it.priceInCents.toLong() }
-            return weightKg?.let { (it * effectiveUnitPrice).roundToLong() + extras } ?: ((effectiveUnitPrice + extras) * quantity)
+            return weightKg?.let { (it * effectiveUnitPrice).roundToLong() + extras }
+                ?: ((importeDelCombo?.toLong() ?: (effectiveUnitPrice.toLong() * quantity)) + extras * quantity)
         }
 
     /**
