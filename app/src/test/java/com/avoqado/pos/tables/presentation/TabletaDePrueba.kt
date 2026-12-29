@@ -284,6 +284,9 @@ internal class TabletaDePrueba {
     val cambios = AvisosDeCambioDeMesa()
     var colaDeCobros: CashPaymentRepository? = null
     var tiempos: KitchenPreparationRepository? = null
+    /** hz:3d4be3d8:D3: el descuento automático del catálogo; y el piloto de mesas sin red, que cobra con las [fotos] de las del SERVIDOR. */
+    var ponAutomaticos: com.avoqado.pos.pos.domain.PonAutomaticos? = null
+    var piloto = false
     private val trabajos = mutableListOf<Job>()
     /** Los saldos guardados del piloto sin red; sin ninguno, la cola se comporta como en un negocio que no lo tiene. */
     val fotos = com.avoqado.pos.core.data.sync.FotosDeMesas(File(carpeta, "fotos"))
@@ -366,7 +369,8 @@ internal class TabletaDePrueba {
         every { impresion.getCurrentConfig() } returns PrintConfig()
         return TableOrderViewModel(repo, sesion, impresion, impresora, impresoras, storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
-            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also {
+            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos, ponAutomaticos = ponAutomaticos,
+            fotos = fotos.takeIf { piloto }, planManager = mockk { every { concedidaPorAvoqado(TableOrderViewModel.CODIGO_PILOTO_SIN_RED) } returns piloto }).also {
             // Con `Dispatchers.IO` este disco en memoria a veces contesta antes de que la pantalla alcance a suspenderse: se salta la fila y pasa
             // a la cuenta nueva con la relectura de la anterior sin empezar, que luego deja «cargando» prendido para siempre. En la app no
             // pasa (`Main.immediate` la empieza en el acto); aquí la lectura se forma detrás de ella.

@@ -56,6 +56,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.core.util.aCentavos
 
 // MARK: - Split Payment Types
@@ -312,14 +314,16 @@ private fun ByProductContent(
                         modifier = Modifier.size(24.dp),
                     )
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${item.name} x${item.quantity}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        LineaDelAutomatico(item)
+                    }
                     Text(
-                        text = "${item.name} x${item.quantity}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = formatMoney(item.totalPrice / 100.0),
+                        text = formatMoney(item.precioSobreSuRebaja / 100.0),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

@@ -271,6 +271,10 @@ class RoleManager internal constructor(
     val canApplyServiceCharge: Boolean
         get() = hasVenuePermission("orders:update", fallbackRoles = KDS_RESPALDO)
 
+    /** Quitar un descuento ya puesto en la cuenta — espejo EXACTO de `orders:update` (`DELETE …/orders/:orderId/discounts/:orderDiscountId`). */
+    val canRemoveOrderDiscounts: Boolean
+        get() = hasVenuePermission("orders:update", fallbackRoles = KDS_RESPALDO)
+
     /**
      * Cancelar un pedido en línea que aún no tiene dinero — espejo EXACTO de `orders:cancel-unpaid`. Con la lista real: WAITER,
      * CASHIER, MANAGER (ADMIN y OWNER por `*:*`). Sin lista, el respaldo es el piso completo. Espejo de iOS.

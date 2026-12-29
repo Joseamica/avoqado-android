@@ -10,6 +10,11 @@
 - **El efectivo cobrado sin internet en una sucursal espera a alguien de esa sucursal (ANDROID y WINDOWS, hz:a50287d5:D1).** Si a la cajera se la quitaban y
   volvía a entrar en la otra, el cobro quedaba «por revisar» y ya no subía solo. Ahora se queda guardado, se ve en «Operaciones por revisar» y sube solo
   en cuanto entra quien trabaja ahí. iOS: misma ficha.
+- **Un descuento con días u horas ya no se da fuera de su horario (ANDROID y WINDOWS, hz:2eb4740a:D2).** «Hora feliz» se podía poner a mano a cualquier
+  hora. Ahora sale al final de «Descuentos» (toda la venta, un producto y la cuenta de una mesa), en gris, con «Fuera de horario · lun a vie, de 5:00 pm a
+  7:00 pm» o «Empieza el vie 2 de enero», con y sin internet; el que ya terminó no sale. Con la lista abierta, la fila se prende o se apaga sola
+  sin moverse de lugar. El que ya estaba puesto se queda, se cobra igual y se puede quitar. Las sugerencias de venta tampoco lo ofrecen fuera de su
+  hora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Girar la tablet ya no borra lo que se iba tecleando (ANDROID, hz:254955fc:D1).** La pantalla ya no se rehace al girar, sólo se reacomoda:
   se conservan el efectivo y los importes tecleados, lo que estaba abierto y la cuenta apartada sin red. En un teléfono, al pasar a la vista ancha,
   algo de lo abierto todavía puede cerrarse. iOS: no aplica.
@@ -602,6 +607,11 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Un descuento se puede poner solo en la caja (ANDROID y WINDOWS, hz:3d4be3d8:D3).** El dueño marca en el panel un descuento de porcentaje con «Se pone
+  solo en la caja» y, al agregar un producto que participa, en su día y su hora, entra ya rebajado y con su nombre: en Cobrar, en Mesas y al agregar
+  productos a la cuenta de una cita, con y sin internet. La ficha y la ventana de peso dicen antes de agregar con cuánto entra. Lo agregado
+  en la hora conserva su descuento aunque se cobre después, también si se cambia la cantidad de ese renglón; al tocar el producto otra vez, cuenta la
+  hora de ese momento. Se quita con «Quitar», y no regresa solo. Nada cambia hasta que el dueño marque uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cambiar de persona sin internet, con el mismo PIN (ANDROID y WINDOWS, hz:45c542ef:D4).** «Cambiar usuario» y la pantalla bloqueada pedían
   internet: si se caía, todo quedaba a nombre de quien ya estaba adentro. Ahora entra quien ya había entrado antes en ese aparato, con sus permisos, y
   cada venta, ronda, merma y movimiento de caja se sube después a nombre de quien lo hizo. Quien nunca ha entrado ahí necesita internet la primera

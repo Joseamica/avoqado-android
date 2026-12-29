@@ -981,6 +981,9 @@ private fun CartItemRow(
                 )
             }
 
+            // hz:3d4be3d8:D3: el descuento que se puso solo. El precio de la derecha sigue bruto y la resta va junto al total.
+            LineaDelAutomatico(item)
+
             // Item note preview (matching iOS: warning color)
             item.itemNote?.let { note ->
                 if (note.isNotEmpty()) {

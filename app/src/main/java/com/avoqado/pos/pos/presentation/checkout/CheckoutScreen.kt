@@ -95,10 +95,13 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.PaymentFlowScreen
 import com.avoqado.pos.payment.presentation.SplitConfig
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.Promotion
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
@@ -904,7 +907,7 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio) != null) return
 
         proceedToPayment()
     }
@@ -961,8 +964,8 @@ fun CheckoutScreen(
                             viewModel = cartViewModel,
                             focusRequester = cursorDeBuscar,
                             teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                            onProductTap = { product ->
-                                handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)
+                            onProductTap = { product, automatico ->
+                                handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso, automatico)
                                 showSearch = false
                             },
                             onCreateProduct = if (roleManager?.canCreateProducts != false) {
@@ -1032,12 +1035,13 @@ fun CheckoutScreen(
                                     ProductGridView(
                                         viewModel = cartViewModel,
                                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                                        onProductTap = { product ->
+                                        onProductTap = { product, automatico ->
                                             handleProductTap(
                                                 product,
                                                 cartViewModel,
                                                 { selectedProduct = it },
                                                 abrirCapturaDePeso,
+                                                automatico,
                                             )
                                         },
                                         onPackTap = if (vendeMembresias) {
@@ -1228,8 +1232,8 @@ fun CheckoutScreen(
                         viewModel = cartViewModel,
                         focusRequester = cursorDeBuscar,
                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                        onProductTap = { product ->
-                            handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)
+                        onProductTap = { product, automatico ->
+                            handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso, automatico)
                             showSearch = false
                         },
                         onCreateProduct = if (roleManager?.canCreateProducts != false) {
@@ -1303,12 +1307,13 @@ fun CheckoutScreen(
                                 ProductGridView(
                                     viewModel = cartViewModel,
                                     teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                                    onProductTap = { product ->
+                                    onProductTap = { product, automatico ->
                                         handleProductTap(
                                             product,
                                             cartViewModel,
                                             { selectedProduct = it },
                                             abrirCapturaDePeso,
+                                            automatico,
                                         )
                                     },
                                     onPackTap = if (vendeMembresias) ({ cartViewModel.addCreditPack(it) }) else null,
@@ -1363,12 +1368,16 @@ fun CheckoutScreen(
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
         // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             lugar = -1, // se pinta debajo de los demás paneles y del peso, aunque la pistola la abra después
             // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
             discounts = discounts.filter { it.seOfreceEnCaja },
+            ahora = cartViewModel::ahoraDelNegocio,
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
@@ -1394,6 +1403,7 @@ fun CheckoutScreen(
                     // lista mientras la orden quedaba rebajada.
                     discount = discountId?.let { id -> discounts.firstOrNull { it.id == id } },
                     motivo = motivo,
+                    automatico = automatico,
                 )
                 selectedProduct = null
             },
@@ -1415,9 +1425,12 @@ fun CheckoutScreen(
         LaunchedEffect(captura.apertura, areaOperationsState.settings?.scaleIntegration) {
             scaleCaptureViewModel.start(areaOperationsState.settings?.scaleIntegration)
         }
+        // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember { cartViewModel.automaticoDe(product) }
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             lugar = 0, // encima de la ficha, debajo de los demás
             scaleState = scaleState,
             avisoDeEtiqueta = captura.avisoDeEtiqueta,
@@ -1427,7 +1440,7 @@ fun CheckoutScreen(
                 // entra al carrito ya fotografiado; la captura se cierra como siempre y se pesa otra vez al terminar.
                 // D7 (Codex D7 r2 #2): sólo la captura que sigue abierta (el panel de una apertura vieja sigue un cuadro en pantalla).
                 if (!cartViewModel.cobroAbierto && capturaDePeso?.apertura == captura.apertura) {
-                    cartViewModel.addProductByWeight(product, weightKg)
+                    cartViewModel.addProductByWeight(product, weightKg, automatico)
                 }
             },
             onDismiss = {
@@ -1793,6 +1806,11 @@ fun CheckoutScreen(
                 // Refresh state
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
+            // Con el cobro abierto o una parte ya cobrada el precio no se mueve: sin botón, como el premio y el descuento del cliente.
+            onCambiarAutomatico = { quitar: Boolean ->
+                if (quitar) cartViewModel.quitarAutomatico(item.id) else cartViewModel.volverAPonerAutomatico(item.id)
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            }.takeIf { !cartViewModel.cobroAbierto && !cartViewModel.precioYaDecidido() },
             onUpdateNote = { note ->
                 cartViewModel.updateItemNote(item.id, note)
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
@@ -3153,6 +3171,7 @@ private fun handleProductTap(
     cartViewModel: CartViewModel,
     onSelectForDetail: (Product) -> Unit,
     onSelectForWeight: (Product) -> Unit,
+    automatico: AutomaticoDelRenglon? = cartViewModel.automaticoDe(product),
 ) {
     // D8 (Codex r2): todos los toques de producto del cobro pasan por aquí (cuadrícula, Buscar y su Enter de WINDOWS, la hoja de
     // tallas, un código leído, un producto recién creado). Con el cobro abierto, nada entra al carrito ya fotografiado ni abre
@@ -3164,7 +3183,7 @@ private fun handleProductTap(
         // peso, nunca el panel de modificadores, aunque el producto tenga grupos.
         product.soldByWeight -> onSelectForWeight(product)
         product.hasModifiers -> onSelectForDetail(product)
-        else -> cartViewModel.addProduct(product)
+        else -> cartViewModel.addProduct(product, automatico)
     }
 }
 
@@ -3341,6 +3360,8 @@ internal fun CartItemDetailPanel(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    /** hz:3d4be3d8:D3: quitar el descuento que se puso solo (true) o volverlo a poner; null = el precio ya no se puede mover: sin botón. */
+    onCambiarAutomatico: ((quitar: Boolean) -> Unit)? = null,
 ) {
     // Ni el panel de tablet ni el de teléfono son una hoja: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2).
     BackHandler(onBack = onDismiss)
@@ -3378,6 +3399,7 @@ internal fun CartItemDetailPanel(
                     onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                     onDelete = onDelete,
                     onDismiss = onDismiss,
+                    onCambiarAutomatico = onCambiarAutomatico,
                 )
             }
         }
@@ -3404,6 +3426,7 @@ internal fun CartItemDetailPanel(
                 onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
+                onCambiarAutomatico = onCambiarAutomatico,
             )
         }
     }
@@ -3419,6 +3442,7 @@ private fun CartItemDetailContent(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    onCambiarAutomatico: ((quitar: Boolean) -> Unit)?,
 ) {
     // Se reinicia al cambiar de articulo: sin la llave, tocar otra linea del
     // carrito con la nota abierta editaria la nota del articulo equivocado.
@@ -3455,7 +3479,7 @@ private fun CartItemDetailContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = formatMoney(item.totalPrice / 100.0),
+                    text = formatMoney(item.precioSobreSuRebaja / 100.0),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (item.isCortesia) Color(0xFF34C759)
@@ -3500,6 +3524,8 @@ private fun CartItemDetailContent(
         }
 
         HorizontalDivider()
+
+        AutomaticoEnElDetalle(item, onCambiarAutomatico)
 
         // Quantity selector — oculto en líneas por peso (D9: cada pesada es 1 línea con cantidad 1)
         // y en líneas de promoción (la cantidad es parte del combo: un 2x1 ES

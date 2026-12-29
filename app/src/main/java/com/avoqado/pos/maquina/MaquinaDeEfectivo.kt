@@ -119,13 +119,14 @@ data class FilaDeLaMaquina(val visible: Boolean, val habilitada: Boolean, val mo
  * Codex código POS r8 #2 (F3): LA regla de qué venta nunca va a la máquina por lo que ES (no por cómo está la máquina). La usan la fila
  * ([filaDeLaMaquina]), el toque que aparta ([CajaConMaquina.apartar]) y el cobro con el carrito VIVO al tocar. Primero la que no es venta nueva
  * y completa (mesa, cuenta, dividida: su texto es el que la explica); luego «restaurada» —todo carrito que no nació en esta caja: copia
- * guardada, venta por recuperar, la foto de un rechazo de saldo, de cualquier versión—, la tarjeta ya mandada y la reserva. null = puede.
+ * guardada, venta por recuperar, la foto de un rechazo de saldo, de cualquier versión—, la tarjeta ya mandada, la reserva y el descuento. null = puede.
  */
-fun motivoSinMaquina(ventaNueva: Boolean, restaurada: Boolean, intentoConTarjeta: Boolean, conReserva: Boolean): String? = when {
+fun motivoSinMaquina(ventaNueva: Boolean, restaurada: Boolean, intentoConTarjeta: Boolean, conReserva: Boolean, conDescuento: Boolean): String? = when {
     !ventaNueva -> TEXTO_SOLO_VENTA_COMPLETA
     restaurada -> TEXTO_VENTA_RESTAURADA
     intentoConTarjeta -> TEXTO_VENTA_CON_TARJETA
     conReserva -> TEXTO_RESERVA_EN_CAJA
+    conDescuento -> TEXTO_CON_DESCUENTO
     else -> null
 }
 
@@ -146,10 +147,12 @@ fun filaDeLaMaquina(
     restaurada: Boolean = false,
     /** Decisión B (Codex código POS r6): va ligada a una reserva o a una clase. */
     conReserva: Boolean = false,
+    /** Trae cualquier descuento ([pedidoConDescuento]): la máquina no la cobra y el botón lo dice antes de tocarlo. */
+    conDescuento: Boolean = false,
 ): FilaDeLaMaquina {
     val motivo = when {
         ventaEnDuda -> TEXTO_VENTA_EN_DUDA
-        else -> motivoSinMaquina(ventaNueva, restaurada, intentoConTarjeta, conReserva)
+        else -> motivoSinMaquina(ventaNueva, restaurada, intentoConTarjeta, conReserva, conDescuento)
             ?: when {
                 ahora.conexion != Conexion.CONECTADA -> TEXTO_NO_RESPONDE
                 ahora.ocupada || cobroVivo -> TEXTO_OCUPADA
@@ -164,26 +167,31 @@ fun filaDeLaMaquina(
     )
 }
 
+private fun texto(o: JSONObject, llave: String) = !o.isNull(llave) && o.optString(llave).isNotBlank()
+
 /**
  * R5#4 y la decisión «a»: lo que la máquina NO cobra, leído del MISMO pedido que sube, con la regla de `pedidoConDescuento` del
  * SERVIDOR (premio de sellos, descuento de cuenta o de renglón, cupón, descuento del cliente o del catálogo, cortesía, ajuste de
  * precio, promoción). Se revisa ANTES de la red: sin red tampoco sale nada que al subir sería incidencia. null = se puede.
  */
 fun motivoSinMaquinaDelPedido(pedido: JSONObject): String? {
-    fun texto(o: JSONObject, llave: String) = !o.isNull(llave) && o.optString(llave).isNotBlank()
     // Decisión B (Codex código POS r6): una reserva o una clase se cobra en caja o con tarjeta, con o sin red. Antes de cotizar.
     if (texto(pedido, "reservationId")) return TEXTO_RESERVA_EN_CAJA
     if (texto(pedido, "stampRewardId")) return TEXTO_CON_PREMIO
+    return TEXTO_CON_DESCUENTO.takeIf { pedidoConDescuento(pedido) }
+}
+
+/** Cualquier descuento del pedido, de la cuenta o de un renglón. El premio de sellos no cuenta aquí: tiene su propio texto. */
+internal fun pedidoConDescuento(pedido: JSONObject): Boolean {
     val items = pedido.optJSONArray("items")
     val renglonConDescuento = (0 until (items?.length() ?: 0)).any { i ->
         val r = items!!.optJSONObject(i) ?: return@any false
         texto(r, "discountId") || r.optBoolean("isCortesia") || (r.has("adjustedUnitPrice") && !r.isNull("adjustedUnitPrice")) ||
-            (r.has("promotionRef") && !r.isNull("promotionRef"))
+            (r.has("promotionRef") && !r.isNull("promotionRef")) || (r.has("autoDiscount") && !r.isNull("autoDiscount"))
     }
-    val conDescuento = pedido.optInt("discount", 0) > 0 || renglonConDescuento ||
+    return pedido.optInt("discount", 0) > 0 || renglonConDescuento ||
         listOf("orderDiscountId", "couponCode", "descuentoDeCatalogoId").any { texto(pedido, it) } ||
         (pedido.has("descuentoDelCliente") && !pedido.isNull("descuentoDelCliente"))
-    return TEXTO_CON_DESCUENTO.takeIf { conDescuento }
 }
 
 /** El `motivo` de la cotización (`cotizacionDeLaMaquina.ts`) en palabras de la pantalla. */

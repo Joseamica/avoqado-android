@@ -57,6 +57,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.avoqado.pos.pos.domain.VigenciaDelDescuento
+import com.avoqado.pos.pos.domain.paraOfrecer
+import com.avoqado.pos.pos.domain.vigencia
+import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
+import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +95,8 @@ import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.pos.presentation.cart.Restauracion
 import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
 import com.avoqado.pos.designsystem.theme.Warning
@@ -611,14 +618,18 @@ internal fun OrderDiscountsContent(
     // hz:3f9045b4:D2: la lista se vuelve a pedir al abrir, para que un cupón puesto en el panel en pleno turno ya no salga aquí
     // (lo que ya está en el carrito se queda, como Square). Sin red sigue la guardada.
     LaunchedEffect(Unit) { discountsRepository.fetchDiscounts(enFondo = true) }
+    var ahora by rememberAhoraDelNegocio(cartViewModel::ahoraDelNegocio)
     // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
-    val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    val deCuenta = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    val orderDiscounts = remember(deCuenta) { deCuenta.paraOfrecer(ahora, setOfNotNull(cartState.orderDiscount?.id)) }
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }
     // hz:427d8cf9:D1: con una parte ya cobrada no se pone ni se quita ninguno; se dice desde que se abre la hoja.
     val parteCobrada = cartViewModel.precioYaDecidido()
     fun aplicar(discount: Discount) {
+        ahora = cartViewModel.ahoraDelNegocio()
+        if (discount.vigencia(ahora) != VigenciaDelDescuento.Disponible) return // su hora terminó con la hoja abierta: la fila ya lo dice
         if (cartViewModel.motivosDeDescuento.sePide && !parteCobrada) esperandoMotivo = discount else cartViewModel.applyOrderDiscount(discount)
     }
 
@@ -756,6 +767,7 @@ internal fun OrderDiscountsContent(
                         discount = puesto ?: discount,
                         isApplied = puesto != null,
                         faltaParaElMinimoCents = if (puesto != null) cartState.faltaParaElMinimoDeCuentaCents else cartState.faltaParaElMinimoCents(discount),
+                        fueraDeHora = if (puesto != null) null else discount.vigencia(ahora).razon,
                         onClick = {
                             if (puesto != null) {
                                 cartViewModel.applyOrderDiscount(null)
@@ -775,7 +787,7 @@ internal fun OrderDiscountsContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No hay descuentos predefinidos",
+                        text = if (deCuenta.isEmpty()) "No hay descuentos predefinidos" else NINGUN_DESCUENTO_AHORA,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -931,8 +943,12 @@ private fun DiscountCard(
     onClick: () -> Unit,
     /** D19: con la venta de ahora no llega a su «Compra mínima»: en gris y sin tocar (puesto, sí se puede quitar). */
     faltaParaElMinimoCents: Long = 0L,
+    /** hz:2eb4740a:D2: por qué no toca ahora; gana a la compra mínima. */
+    fueraDeHora: String? = null,
 ) {
-    val noLlega = faltaParaElMinimoCents > 0 && !isApplied
+    // Fuera de su hora sale en gris y el SERVIDOR no lo rechaza (28-dic): docs/decisiones-de-producto/precedentes.md
+    val gris = Modifier.alpha(if (fueraDeHora != null) 0.5f else 1f) // la razón no: se tiene que leer
+    val noLlega = faltaParaElMinimoCents > 0 && !isApplied && fueraDeHora == null
     // Puesto pero dormido: el marco dice «es el elegido» en ámbar, no en verde de «aplicado».
     val tono = if (faltaParaElMinimoCents > 0) Warning else Success
     Row(
@@ -949,7 +965,7 @@ private fun DiscountCard(
                 color = if (isApplied) tono else Color.Transparent,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
-            .clickable(enabled = !noLlega, onClick = onClick)
+            .clickable(enabled = !noLlega && fueraDeHora == null, onClick = onClick)
             .padding(AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -958,9 +974,10 @@ private fun DiscountCard(
                 text = discount.name,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
+                modifier = gris,
             )
             Text(
-                text = if (faltaParaElMinimoCents > 0) {
+                text = fueraDeHora ?: if (faltaParaElMinimoCents > 0) {
                     com.avoqado.pos.pos.data.model.textoDeCompraMinima(discount, faltaParaElMinimoCents)
                 } else {
                     when (discount.discountScope) {
@@ -970,7 +987,7 @@ private fun DiscountCard(
                     }
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (faltaParaElMinimoCents > 0) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (faltaParaElMinimoCents > 0 && fueraDeHora == null) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Text(
@@ -978,6 +995,7 @@ private fun DiscountCard(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = if (isApplied) tono else MaterialTheme.colorScheme.onSurface,
+            modifier = gris,
         )
     }
 }
@@ -1246,7 +1264,7 @@ private fun VoidItemsSubView(
 }
 
 @Composable
-private fun VoidItemRow(
+internal fun VoidItemRow(
     item: CartItem,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -1280,9 +1298,11 @@ private fun VoidItemRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            // En gris: el verde no se lee bien sobre estos fondos (4.46:1).
+            LineaDelAutomatico(item, colorDelImporte = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(
-            text = formatMoney(item.totalPrice / 100.0),
+            text = formatMoney(item.precioSobreSuRebaja / 100.0),
             style = MaterialTheme.typography.bodyMedium,
             color = if (isSelected) ActionRed else MaterialTheme.colorScheme.onSurface,
         )

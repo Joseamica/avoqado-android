@@ -51,6 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -67,10 +68,13 @@ import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.LectorIntegradoSunmi
 import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
+import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
 import com.avoqado.pos.pos.presentation.checkout.CheckoutLayoutPrefs
 import com.avoqado.pos.pos.presentation.product.CuadriculaDeProductos
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
@@ -157,7 +161,10 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
     val vendeComida = remember { viewModel.vendeComida }
     val lineaConNota = notaDe?.let { id -> estado.lineas.firstOrNull { it.id == id } }
 
-    val tocar: (Product) -> Unit = { if (estado.congelado) Unit else if (it.hasModifiers) fichaDe = it.id else viewModel.tocar(it) }
+    val agregar: (Product, AutomaticoDelRenglon?) -> Unit = { p, automatico ->
+        if (estado.congelado) Unit else if (p.hasModifiers) fichaDe = p.id else viewModel.tocar(p, automatico)
+    }
+    val tocar: (Product) -> Unit = { agregar(it, viewModel.automaticoDe(it)) }
     val salir = { if (!estado.enviando) { if (estado.lineas.isEmpty()) viewModel.cerrar() else preguntaSalir = true } }
     // La pistola: un código de un solo producto entra directo; los demás se quedan escritos en el buscador, a la vista. Con una hoja encima
     // la CAJERA está eligiendo: se ignora, como en «Cambio».
@@ -223,11 +230,13 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
             }
             ficha?.let { producto ->
                 BackHandler { fichaDe = null }
+                // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+                val automatico = remember(producto.id) { viewModel.automaticoDe(producto) }
                 ProductDetailPanel(
-                    product = producto, isTablet = tableta, soloOpciones = true,
+                    product = producto, isTablet = tableta, soloOpciones = true, automatico = automatico,
                     onAddToCart = { cantidad, opciones, nota, _, _, _, _, _ ->
                         fichaDe = null
-                        viewModel.agregarConOpciones(producto, cantidad, opciones, nota)
+                        viewModel.agregarConOpciones(producto, cantidad, opciones, nota, automatico)
                     },
                     onDismiss = { fichaDe = null },
                     teclasDeLaHoja = viewModel::procesarTecla,
@@ -235,7 +244,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                 )
             }
             familia?.let { f ->
-                HojaDeVariantes(familia = f, onElegir = { familiaDe = null; tocar(it) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
+                HojaDeVariantes(familia = f, automaticoDe = viewModel::automaticoDe, onElegir = { p, automatico -> familiaDe = null; agregar(p, automatico) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
             }
             lineaConNota?.let { linea ->
                 NotaDeLineaPendiente(isTablet = tableta, nota = linea.itemNote.orEmpty(),
@@ -293,12 +302,14 @@ private fun PanelDeLaCuenta(estado: AgregarProductosViewModel.Estado, enLinea: B
             item { Text("Por agregar", style = MaterialTheme.typography.labelLarge, color = gris) }
             if (estado.lineas.isEmpty()) item { Text("Toca o escanea un producto.", style = MaterialTheme.typography.bodyMedium, color = gris) }
             items(estado.lineas, key = { it.id }) { linea ->
-                RenglonPorAgregar(linea, activo = !estado.congelado, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) })
+                RenglonPorAgregar(linea, activo = !estado.congelado, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) },
+                    onAutomatico = { quitar -> if (quitar) viewModel.quitarAutomatico(linea.id) else viewModel.volverAPonerAutomatico(linea.id) })
             }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             item { Text("Ya en la cuenta", style = MaterialTheme.typography.labelLarge, color = gris) }
             items(cuenta.items, key = { "cuenta:" + it.id }) { item ->
                 Importe("${item.quantity} × ${item.productName.orEmpty()}", formatMoney(item.total), gris)
+                cuenta.discounts.filter { it.itemId == item.id }.forEach { LineaDeRebaja(it.name, it.amount.aCentavos()) }
             }
             restanteCents(cuenta)?.let { porCobrar -> item { Importe("Por cobrar", formatMoneyFromCents(porCobrar), MaterialTheme.colorScheme.onSurface) } }
         }
@@ -322,7 +333,7 @@ private fun Importe(que: String, cuanto: String, color: Color) = Row(Modifier.fi
 }
 
 @Composable
-private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int) -> Unit, onNota: () -> Unit) {
+private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int) -> Unit, onNota: () -> Unit, onAutomatico: (quitar: Boolean) -> Unit) = Column {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(enabled = activo, onClick = onNota)) {
             Text(linea.name, style = MaterialTheme.typography.bodyLarge)
@@ -335,6 +346,8 @@ private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int
         }
         Text("${linea.quantity}", style = MaterialTheme.typography.titleMedium)
         IconButton(onClick = { onCantidad(linea.quantity + 1) }, enabled = activo) { Icon(Icons.Filled.Add, contentDescription = "Más ${linea.name}") }
-        Text(formatMoneyFromCents(linea.totalPrice), style = MaterialTheme.typography.bodyLarge)
+        // El de lista, como en Cobrar y como ya en la cuenta: la rebaja se lee en su propia línea (hz:3d4be3d8:D3).
+        Text(formatMoneyFromCents(linea.grossPrice), style = MaterialTheme.typography.bodyLarge)
     }
+    AutomaticoEnElDetalle(linea, onAutomatico.takeIf { activo }, enElRenglon = true)
 }

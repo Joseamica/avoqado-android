@@ -113,7 +113,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
             }
         }
         hojaDeTallas?.let { family ->
-            HojaDeVariantes(familia = family, onElegir = { viewModel.addTaken(it, sourceId); familyId = null },
+            HojaDeVariantes(familia = family, automaticoDe = { null }, onElegir = { p, _ -> viewModel.addTaken(p, sourceId); familyId = null },
                 onCerrar = { familyId = null }, struckProductIds = struckProductIds, disableOutOfStock = true)
         }
         if (scanner) {

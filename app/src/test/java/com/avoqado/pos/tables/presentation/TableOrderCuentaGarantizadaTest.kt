@@ -1139,9 +1139,9 @@ class TableOrderCuentaGarantizadaTest {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         assertTrue(source.contains("} else if (showSearch && !showCombos) {"))
-        assertEquals(1, source.componentsCount("onProductTap = { handleProductTap(it); catalogViewModel.updateSearchQuery(\"\"); showSearch = false }"))
+        assertEquals(1, source.componentsCount("onProductTap = { p, automatico -> handleProductTap(p, automatico); catalogViewModel.updateSearchQuery(\"\"); showSearch = false }"))
         // En tableta el campo conserva el texto a propósito: la cajera agrega varios productos de la misma búsqueda.
-        assertEquals(1, source.componentsCount("onProductTap = { handleProductTap(it); showSearch = false }"))
+        assertEquals(1, source.componentsCount("onProductTap = { p, automatico -> handleProductTap(p, automatico); showSearch = false }"))
         // hz:cc708532:D3: también en tableta el buscador ocupa todo su panel (ya no va metido debajo de la barra y las pestañas).
         assertEquals(2, source.componentsCount("if (showSearch && !showCombos) {"))
         assertEquals(0, source.componentsCount("} else if (showSearch) {"))

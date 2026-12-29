@@ -144,8 +144,10 @@ data class DescuentoCongelado(val cents: Int, val huellas: Map<String, String>) 
     fun vigentePara(items: List<CartItem>): Boolean = items.all { huellas[it.id] == huella(it) }
 
     companion object {
+        /** El automático sólo se suma si lo hay: sin él, la huella es la misma de las ventas congeladas por versiones anteriores. */
         fun huella(item: CartItem): String =
-            with(item) { "$quantity|$unitPrice|$priceAdjustment|$itemDiscountId|$weightKg|$isCortesia" }
+            with(item) { "$quantity|$unitPrice|$priceAdjustment|$itemDiscountId|$weightKg|$isCortesia" } +
+                item.automaticoVigente?.let { "|${it.id}|${it.porcentaje}" }.orEmpty()
 
         fun de(cents: Int, items: List<CartItem>) = DescuentoCongelado(cents, items.associate { it.id to huella(it) })
     }

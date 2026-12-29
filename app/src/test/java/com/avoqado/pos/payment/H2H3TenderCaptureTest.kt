@@ -1323,6 +1323,27 @@ class H2H3TenderCaptureTest {
         assertNull("sin descuento inventado", papel.discountAmount)
     }
 
+    /** hz:3d4be3d8:D3: con un descuento automático en la ronda por subir, el papel trae el producto a su precio, lo rebajado y lo cobrado. */
+    @Test fun `D3 el papel de una cuenta sin red lleva sus productos y el nombre de su descuento automatico`() = runTest {
+        tableSession.start(cuentaSinRed())
+        val limonada = CartItem(id = "limonada", type = CartItemType.ProductItem("p-limonada"), name = "Limonada", unitPrice = 6250,
+            automatico = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma-hora", "2026-12-29T00:30:00Z"))
+        val papel = cobrarEnEfectivoSinRedEImprimir(CartState(
+            items = listOf(CartItem(id = "mesa", type = CartItemType.CustomAmount, name = "Cuenta Cliente", unitPrice = 6250)),
+            renglonesDelPapel = listOf(limonada),
+            descuentosDelPapel = listOf(com.avoqado.pos.printing.receiptlayout.ReceiptDiscount("Hora feliz", 1250)),
+            orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "order-discount", name = "Hora feliz", value = 12.5, type = "FIXED"),
+        ))
+
+        assertEquals(listOf("Limonada" to 6250), papel.items.map { it.name to it.totalPrice })
+        assertEquals(6250, papel.subtotal)
+        assertEquals(1250, papel.discountAmount)
+        assertEquals(listOf("Hora feliz" to 1250), papel.discounts?.map { it.name to it.cents.toInt() })
+        assertEquals(5000, papel.total)
+        // El dinero no cambia: un PAY_CASH de $50 a la cuenta local.
+        assertEquals(5000, Json.parseToJsonElement(intents.single().payloadJson).jsonObject.getValue("amountCents").jsonPrimitive.int)
+    }
+
     /** Codex r1 #3: un combo sale como en cualquier ticket (nombre del combo con su precio y las piezas debajo en $0). */
     @Test fun `D14 un combo de la cuenta sin red sale agrupado en el papel`() = runTest {
         tableSession.start(cuentaSinRed())
