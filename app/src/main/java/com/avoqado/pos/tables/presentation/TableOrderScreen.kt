@@ -76,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -537,6 +538,9 @@ fun TableOrderScreen(
     val activa by viewModel.tableSession.active.collectAsState()
     // Con la sesión VIVA: a una cuenta que nació sin red, su acuse le cambia el id mientras se está viendo.
     val idsDeLaCuenta = active.idsDeLaOrden + activa?.idsDeLaOrden.orEmpty()
+    // La caja está por regresar sola a la otra cuenta, o ya regresó y la pantalla no se entera: «Pagar» no se toca (hz:f240839f:D18).
+    val cambiaraDeCuenta by viewModel.cambiaraDeCuenta.collectAsState()
+    val cambiandoDeCuenta = cambiaraDeCuenta || activa?.idsDeLaOrden?.none { it in active.idsDeLaOrden } == true
     val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
@@ -552,7 +556,10 @@ fun TableOrderScreen(
         showSearch = false
     }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
-    LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
+    // En el teléfono el aviso vive en «Ver cuenta», y «Pagar» la cerró: se vuelve a abrir (hz:f240839f:D18).
+    LaunchedEffect(activa == null, showPayment) {
+        if (activa == null && !showPayment && !exited) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) }
+    }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
     fun blockIfReadOnly(): Boolean {
@@ -579,7 +586,7 @@ fun TableOrderScreen(
     fun prepararPago(dividir: Boolean = false, onReady: () -> Unit) {
         if (preparandoPago) return
         preparandoPago = true
-        pagarScope.launch {
+        pagarScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { // desde este toque ya no se cambia de cuenta (hz:f240839f:D18)
             // hz:fa553db3:D1: con algo sin liberar, primero sale el aviso; lo que elija la cajera vuelve a pasar por aquí.
             try { if (!viewModel.avisarSinLiberar(dividir)) prepararPagoDeMesa(viewModel, onReady) }
             finally { preparandoPago = false }
@@ -623,9 +630,10 @@ fun TableOrderScreen(
         // no hacer nada.
     }
 
-    fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }
+    fun firePagar() { if (viewModel.esLaCuentaALaVista(session)) cobrarLaMesa(viewModel) { abrirElCobro() } }
 
-    AlCambiarDeCuenta(viewModel) { session = it.sesion; if (it.cobrar) firePagar() }
+    // «Dividir la cuenta» se abrió para la otra: se cierra, o «En partes iguales» cobraba ésta (hz:f240839f:D18).
+    AlCambiarDeCuenta(viewModel) { session = it.sesion; showSplitModes = false; if (it.cobrar) firePagar() }
     val separarEnGris = motivoDeSepararEnGris(splittableItems.size, cuentaSinLeer, viewModel.motivoParaNoSeparar)
 
     fun firePartesIguales() {
@@ -762,6 +770,7 @@ fun TableOrderScreen(
                                 cuentaCompletaAqui = cuentaCompletaAqui,
                                 cargandoCuenta = cargandoCuenta,
                                 motivoCobradaAqui = viewModel.motivoCobradaAqui,
+                                cambiandoDeCuenta = cambiandoDeCuenta,
                                 motivoSinCargos = viewModel.motivoParaNoPagarSinCargos(cargandoCuenta),
                                 onEnviar = { fireSend() },
                                 onPrintCuenta = { viewModel.printPreBill() },
@@ -961,6 +970,7 @@ fun TableOrderScreen(
                                 cuentaCompletaAqui = cuentaCompletaAqui,
                                 cargandoCuenta = cargandoCuenta,
                                 motivoCobradaAqui = viewModel.motivoCobradaAqui,
+                                cambiandoDeCuenta = cambiandoDeCuenta,
                                 motivoSinCargos = viewModel.motivoParaNoPagarSinCargos(cargandoCuenta),
                                 onEnviar = { showPhoneCheck = false; fireSend() },
                                 onPrintCuenta = { viewModel.printPreBill() },
@@ -1584,22 +1594,27 @@ fun TableOrderScreen(
     }
 
     if (showSplitModes) {
+        // Un último toque en esta ventana, ya cerrada o con otra cuenta activa, no hace nada (hz:f240839f:D18).
+        fun alElegir(hacer: () -> Unit) {
+            val vale = showSplitModes && viewModel.esLaCuentaALaVista(session)
+            showSplitModes = false
+            if (vale) hacer()
+        }
         SplitModesDialog(
             seatsWithItems = viewModel.seatsWithItems,
             motivoParaNoSeparar = separarEnGris,
             onDismiss = { showSplitModes = false },
             onPorPuesto = {
-                showSplitModes = false
-                viewModel.splitBySeat { ok, msg ->
-                    viewModel.mostrarResultado(ok, msg)
-                    if (ok) exitOnce()
+                alElegir {
+                    viewModel.splitBySeat { ok, msg ->
+                        viewModel.mostrarResultado(ok, msg)
+                        if (ok) exitOnce()
+                    }
                 }
             },
-            onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
-            onPartesIguales = {
-                showSplitModes = false
-                cobrarLaMesa(viewModel) { firePartesIguales() } // con esta ventana abierta la mesa pudo pasar a otro mesero
-            },
+            onPorArticulo = { alElegir { showSplitCheckDialog = true } },
+            // con esta ventana abierta la mesa pudo pasar a otro mesero
+            onPartesIguales = { alElegir { cobrarLaMesa(viewModel) { firePartesIguales() } } },
         )
     }
 
@@ -1943,6 +1958,8 @@ internal fun TableCheckPanel(
     cargandoCuenta: Boolean,
     /** 9b / B2b: ya se cobró aquí y falta subirla; el aviso del toque (ver `TableOrderViewModel.motivoCobradaAqui`). Null = no. */
     motivoCobradaAqui: String? = null,
+    /** La pantalla está pasando a otra cuenta: «Pagar» apagado, y un toque empezado antes no cuenta. */
+    cambiandoDeCuenta: Boolean = false,
     /** A3: por qué «Pagar» sigue en gris sin cargos a la vista (ver `TableOrderViewModel.motivoParaNoPagarSinCargos`). */
     motivoSinCargos: String = motivoSinArticulos(cuentaCompletaAqui, cargandoCuenta),
     onEnviar: () -> Unit,
@@ -2176,20 +2193,24 @@ internal fun TableCheckPanel(
                 // 9b: ya cobrada aquí sin internet, no se ofrece cobrarla otra vez.
                 val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
                     ?: motivoCobradaAqui
-                BlockedTapOverlay(
-                    reason = motivoParaNoPagar,
-                    onBlocked = onBlocked,
-                    // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
-                    modifier = Modifier.weight(if (angosta) 1f else 0.5f),
-                ) {
-                    PrimaryButton(
-                        text = textoDePagar(motivoCobradaAqui,
-                            conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
-                        onClick = onPagar,
-                        enabled = motivoParaNoPagar == null,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
-                    )
+                    ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
+                // `key`: tras cambiar de cuenta es otro botón. Apagarlo y prenderlo no cancelaba el toque que ya había empezado, y cobraba la otra.
+                key(cambiandoDeCuenta) {
+                    BlockedTapOverlay(
+                        reason = motivoParaNoPagar,
+                        onBlocked = onBlocked,
+                        // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
+                        modifier = Modifier.weight(if (angosta) 1f else 0.5f),
+                    ) {
+                        PrimaryButton(
+                            text = textoDePagar(motivoCobradaAqui,
+                                conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
+                            onClick = onPagar,
+                            enabled = motivoParaNoPagar == null,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = onGuardar,

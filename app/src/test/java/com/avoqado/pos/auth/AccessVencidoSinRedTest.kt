@@ -1,6 +1,7 @@
 package com.avoqado.pos.auth
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.data.network.TokenRefreshAuthenticator
@@ -42,10 +43,10 @@ class AccessVencidoSinRedTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        secureStorage = mockk(relaxed = true)
+        secureStorage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
         every { secureStorage.refreshToken } returns "refresh-viejo"
         every { secureStorage.updateTokensSiSigue(any(), any(), any()) } returns true
-        every { secureStorage.clearSessionSiSigue(any()) } returns true
+        every { secureStorage.clearSessionSiSigue(any(), any()) } returns true
         every { secureStorage.clearSessionSiSigueElAccess(any()) } returns true
         authenticator = TokenRefreshAuthenticator(secureStorage, RefrescoExclusivo())
         authenticator.refreshBaseUrl = server.url("/").toString().removeSuffix("/")
@@ -87,7 +88,7 @@ class AccessVencidoSinRedTest {
         // La sesión local sigue viva: nunca se limpia el storage por un
         // tropiezo de transporte. El outbox no es responsabilidad de esta
         // clase, pero vive exactamente de esto — de que la sesión no muera.
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
         verify(exactly = 0) { secureStorage.updateTokensSiSigue(any(), any(), any()) }
     }
 
@@ -104,7 +105,7 @@ class AccessVencidoSinRedTest {
         val retry = authenticator.authenticate(null, original401())
 
         assertNull(retry)
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo", any()) }
     }
 
     @Test
@@ -121,7 +122,7 @@ class AccessVencidoSinRedTest {
         )
 
         assertThrows(SesionSinRenovar::class.java) { authenticator.authenticate(null, original401()) }
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -131,7 +132,7 @@ class AccessVencidoSinRedTest {
         )
 
         assertThrows(SesionSinRenovar::class.java) { authenticator.authenticate(null, original401()) }
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -141,7 +142,7 @@ class AccessVencidoSinRedTest {
         )
 
         assertThrows(SesionSinRenovar::class.java) { authenticator.authenticate(null, original401()) }
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -156,7 +157,7 @@ class AccessVencidoSinRedTest {
         assertEquals("Bearer access-nuevo", retry?.header("Authorization"))
         assertEquals("true", retry?.header("X-Retry-After-Refresh"))
         verify(exactly = 1) { secureStorage.updateTokensSiSigue("refresh-viejo", "access-nuevo", "refresh-nuevo") }
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -167,7 +168,7 @@ class AccessVencidoSinRedTest {
         val retry = authenticator.authenticate(null, original401())
 
         assertNull(retry)
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue(null) }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue(null, any()) }
     }
 
     @Test
@@ -180,7 +181,7 @@ class AccessVencidoSinRedTest {
         val retry = authenticator.authenticate(null, original401())
 
         assertNull(retry)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSession() }
     }
 
@@ -223,16 +224,16 @@ class AccessVencidoSinRedTest {
 
         assertNull(retry)
         assertEquals(0, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
     fun `un rechazo que llega tarde no expulsa a quien entro despues (Codex D9 r2)`() {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"invalid refresh token"}"""))
-        every { secureStorage.clearSessionSiSigue(any()) } returns false // B ya guardó su sesión
+        every { secureStorage.clearSessionSiSigue(any(), any()) } returns false // B ya guardó su sesión
 
         assertNull(authenticator.authenticate(null, original401()))
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo", any()) }
         verify(exactly = 0) { secureStorage.clearSession() }
     }
 

@@ -111,6 +111,10 @@ class TerminalPaymentService @Inject constructor(
          */
         const val RECONCILE_CEILING_MS = 35_000L
 
+        /** Quien cobra entró sin internet y el SERVIDOR todavía no le abre su sesión (hz:45c542ef:D4). */
+        const val SIN_SESION_TODAVIA =
+            "Este cobro no se envió: todavía no hay conexión con Avoqado. Vuelve a intentarlo en unos segundos o cobra en efectivo."
+
         /**
          * Cuántas veces se repite el POST cuando el servidor contesta que la ADMISIÓN está ocupada
          * (503 `TERMINAL_PAYMENT_ADMISSION_RETRY`). Acotado: si no cede, se cae al camino de
@@ -686,8 +690,9 @@ class TerminalPaymentService @Inject constructor(
      * el mismo camino de siempre ([TerminalListResult.Error] → fail-open) sin
      * interrumpir a nadie. En `false` —el usuario eligió "Cobrar con terminal"—
      * el "no" SÍ tiene que verse: es justo lo que pidió.
+     * @param sinOpinar la búsqueda que se repite sola: no dice si hay conexión ([com.avoqado.pos.core.data.network.SinOpinar]).
      */
-    suspend fun fetchOnlineTerminals(background: Boolean = false): TerminalListResult {
+    suspend fun fetchOnlineTerminals(background: Boolean = false, sinOpinar: Boolean = false): TerminalListResult {
         val venueId = secureStorage.venueId ?: return TerminalListResult.Error("No venue selected")
         val token = secureStorage.accessToken ?: return TerminalListResult.Error("Not authenticated")
 
@@ -699,6 +704,7 @@ class TerminalPaymentService @Inject constructor(
                     if (background) {
                         header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                     }
+                    if (sinOpinar) tag(com.avoqado.pos.core.data.network.SinOpinar::class.java, com.avoqado.pos.core.data.network.SinOpinar)
                 }
                 .get()
                 .build()
@@ -776,6 +782,8 @@ class TerminalPaymentService @Inject constructor(
         requestIdPreparado: String? = null,
         /** hz:736a17d8:D1: true = la calificación es cosa de esta caja y la terminal no la pide. null = decide la terminal, como siempre. */
         posHandlesReview: Boolean? = null,
+        /** hz:f0195707:D2: quien recomendó a esa clienta, sólo en un cobro sin orden (con orden viaja en ella). La terminal no lo conoce. */
+        referralCode: String? = null,
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
@@ -837,6 +845,7 @@ class TerminalPaymentService @Inject constructor(
                     // Un id en blanco NO es un cliente: se descarta aquí para que el cuerpo
                     // quede idéntico al de una venta anónima.
                     customerId = customerId?.trim()?.takeIf { it.isNotEmpty() },
+                    referralCode = referralCode?.takeIf { it.isNotBlank() },
                     expectedBalanceBeforeCents = expectedBalanceBeforeCents,
                     expectedRemainingCents = expectedRemainingCents,
                 ),
@@ -1034,6 +1043,13 @@ class TerminalPaymentService @Inject constructor(
         } catch (e: Exception) {
             clearCurrent(requestId)
             recoveredPost(requestId)?.let { return it }
+            // hz:45c542ef:D4: quien cobra entró sin internet y el SERVIDOR todavía no le abre su sesión: esta petición nunca llevó una llave
+            // que él conozca, así que no pudo crear el cobro. No hay duda que resolver.
+            if (e is com.avoqado.pos.core.data.network.SesionSinRenovar && token.startsWith(SecureStorage.SIN_ABRIR)) {
+                Log.w("💳", "La sesión de quien cobra todavía no se abre: el cobro NO se envió")
+                clearMatching(requestId)
+                return TerminalPaymentResult.Error(SIN_SESION_TODAVIA, requestId = requestId, noSeCreo = true)
+            }
             // Corte de red / timeout del cliente / plazo vencido = desenlace DESCONOCIDO.
             // Se le pregunta al server qué pasó de verdad antes de rendirse — es lo que evita
             // el falso "falló" (y el doble cobro que provocaría un reintento a ciegas).
@@ -1761,6 +1777,8 @@ private data class TerminalPaymentRequest(
      * hubiera elegido cliente (el de efectivo sí lo mandaba desde su propio fix).
      */
     val customerId: String? = null,
+    /** hz:f0195707:D2: quien recomendó; con `explicitNulls = false` la llave no aparece en los demás cobros. */
+    val referralCode: String? = null,
     /** D53: sólo en el cobro de vales; con `explicitNulls = false` la llave no aparece en los demás. */
     val expectedBalanceBeforeCents: Int? = null,
     /** hz:bdd815fd:D5: sólo en «Pedidos → Cobrar» de una cuenta abierta; con `explicitNulls = false` la llave no aparece en los demás. */

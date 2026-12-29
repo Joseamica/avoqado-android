@@ -154,7 +154,7 @@ internal fun cuerpoDeLaCotizacion(s: CartState, staffId: String, customerId: Str
 internal fun huellaDelCombo(s: CartState): String {
     val premio = s.pendingStampReward
     val cuerpo = OrderRepository.buildCreateOrderPayload(
-        request = s.pedidoDelAlta(totalCents = 0).copy(note = null),
+        request = s.pedidoDelAlta(totalCents = 0).copy(note = null, referralCode = null),
         staffId = s.selectedStaffId,
         orderType = s.orderType,
         stampRewardId = premio?.id,

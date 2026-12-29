@@ -11,6 +11,7 @@ import com.avoqado.pos.inventory.waste.data.EstadoMerma
 import com.avoqado.pos.inventory.waste.data.PendingWasteEntity
 import com.avoqado.pos.inventory.waste.data.TransporteDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
+import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.presentation.PendingWasteViewModel
 import com.avoqado.pos.inventory.waste.presentation.TonoDeAviso
 import com.avoqado.pos.inventory.waste.presentation.explicacionDeFila
@@ -69,6 +70,7 @@ class PendingWasteViewModelTest {
         val almacen = mockk<SecureStorage> {
             every { venueId } returns VENUE
             every { userId } returns staffId
+            every { tieneSesion(any()) } answers { firstArg<String>() == staffId }
             every { venuesConMermaBloqueada } returns emptySet()
             every { venuesConMermaBloqueada = any() } just Runs
             every { planSnapshot } returns null
@@ -102,6 +104,20 @@ class PendingWasteViewModelTest {
 
         assertEquals(listOf("a"), cajero.filas.value.map { it.folio })
         assertEquals(listOf("a", "b"), gerente.filas.value.map { it.folio })
+    }
+
+    /** hz:45c542ef:D4: a quien la capturó le cambiaron el PIN o ya no trabaja aquí: su merma no sale sola y la lista dice qué hacer. */
+    @Test
+    fun `P1 la de quien ya no tiene su sesion en esta caja dice que hacer, y se puede descartar`() = runTest {
+        cola.encolar(fila(folio = "a", staffId = YO, creadaEn = 1))
+        cola.encolar(fila(folio = "b", staffId = "otra-persona", creadaEn = 2))
+        cola.encolar(fila(folio = "c", staffId = "otra-persona", creadaEn = 3, estado = EstadoMerma.PLAN_BLOCKED))
+
+        val gerente = vmDe(esGerente = true).apply { cargar() }
+
+        val espera = TextosMerma.ESPERA_A_QUIEN_LA_CAPTURO
+        assertEquals("Aunque vuelva el plan", listOf(TextosMerma.EN_ESPERA, espera, espera), gerente.filas.value.map { it.explicacion })
+        assertTrue(gerente.filas.value.last().sePuedeDescartar)
     }
 
     /**

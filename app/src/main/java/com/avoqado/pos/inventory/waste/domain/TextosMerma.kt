@@ -73,6 +73,9 @@ object TextosMerma {
     const val SIN_PENDIENTES = "No hay mermas por subir."
     const val EN_ESPERA = "Espera su turno para subir."
     const val SE_REINTENTARA = "No se pudo subir todavía; se reintentará sola."
+    /** hz:45c542ef:D4: la merma sólo sube con la sesión de quien la capturó, y esa persona ya no la tiene en este aparato. */
+    const val ESPERA_A_QUIEN_LA_CAPTURO =
+        "Se sube cuando quien la capturó vuelva a entrar en este aparato. Si ya no puede, descártala y regístrala de nuevo."
     const val SUBIENDO = "Se está subiendo."
     const val NO_SE_PUDO_REGISTRAR = "No se pudo registrar {articulos}: revísala en «Mermas por subir»."
     const val NO_SE_PUDIERON_REGISTRAR = "No se pudieron registrar {articulos}: revísalas en «Mermas por subir»."

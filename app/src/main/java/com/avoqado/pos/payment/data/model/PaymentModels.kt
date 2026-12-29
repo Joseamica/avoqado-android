@@ -330,6 +330,12 @@ data class CreateOrderRequest(
     /** D5: el cupón validado ([com.avoqado.pos.pos.data.model.Discount.couponCode]). El SERVIDOR lo revalida y calcula el monto. */
     val couponCode: String? = null,
     /**
+     * hz:f0195707:D2: el código de quien recomendó a la clienta. El SERVIDOR lo registra al crear la venta y nunca la rechaza por él.
+     * Null = sin referido, o una venta guardada por una versión anterior: el cuerpo no cambia. Vacío = esta misma venta ya se intentó y
+     * ahora va sin referido: el SERVIDOR anula el que hubiera guardado (Codex r1 #3).
+     */
+    val referralCode: String? = null,
+    /**
      * D2: el `discountId` del descuento que el negocio le asignó al cliente, cuando ESE es el descuento de cuenta ([discount] > 0).
      * Viaja como etiqueta `descuentoDelCliente {discountId, montoCents = discount}` y hace que la venta lleve ORDEN aunque sean puros
      * importes ([com.avoqado.pos.payment.data.OrderRepository.aceptaCrearOrden]). Null = sin descuento del cliente: el cuerpo no cambia.

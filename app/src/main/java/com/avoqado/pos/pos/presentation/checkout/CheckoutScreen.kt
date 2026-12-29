@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -152,6 +154,19 @@ enum class InputTab(val label: String) {
 private enum class CustomerSelectionContext {
     GENERAL,
     PAY_LATER,
+}
+
+/**
+ * 🔴 DINERO (hz:f240839f:D18). Regresa al piso la mesa que se quedó cobrándose: al llegar a «Cobrar» y mientras está al frente. Al irse no: esta
+ * pantalla convive ~700 ms con «Mesas», y si ahí ya tocaron «Pagar» le quitaba la cuenta a ese cobro (los $30 entraron como venta suelta).
+ * [mesa] es la sesión entera (hz:f240839f:D15): si algo de ella cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
+ */
+@Composable
+internal fun SoltarLaMesaPegada(mesa: Any?, soltar: () -> Unit) {
+    val alSoltar by rememberUpdatedState(soltar)
+    LaunchedEffect(Unit) { alSoltar() }
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(ciclo, mesa) { ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { alSoltar() } }
 }
 
 @Composable
@@ -362,10 +377,7 @@ fun CheckoutScreen(
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
-    // La sesión entera (hz:f240839f:D15): si algo de la mesa cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
-    LaunchedEffect(tableSessionActive) {
-        cartViewModel.consumePendingTableCobrar()
-    }
+    SoltarLaMesaPegada(tableSessionActive) { cartViewModel.consumePendingTableCobrar() }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
     var fichaAMedias by remember { mutableStateOf(false) }   // la nota, la cortesía o el motivo de esa ficha, a medio escribir
@@ -558,8 +570,8 @@ fun CheckoutScreen(
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
-        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let { session ->
-            tablesViewModel.tableSession.start(session.copy(openSplitOnArrival = false))
+        tableSessionActive?.takeIf { it.openSplitOnArrival }?.let {
+            tablesViewModel.tableSession.cambiar { it.copy(openSplitOnArrival = false) }
             showSplitPayment = true
         }
     }
@@ -903,11 +915,14 @@ fun CheckoutScreen(
     // Teclas del POS de Windows (founder, 19-oct): F12 = el botón Cobrar (como Eleventa) y F3 = Buscar (la tecla de
     // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
     // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
+    // Al irse de «Cobrar» ya no (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
+    var seVa by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { seVa = false; onPauseOrDispose { seVa = true } }
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
-            cuentaDelAtajo == null,
+            cuentaDelAtajo == null && !seVa,
     ) {
         runPrimaryAction(closePhoneCart = true)
     }
@@ -1183,11 +1198,6 @@ fun CheckoutScreen(
                         onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
                         onValidateReferral = { cartViewModel.validateReferralCode() },
                         onClearReferral = { cartViewModel.clearReferral() },
-                        onForceOverrideReferral = {
-                            // v1: placeholder hook — the manager-PIN dialog lands in v2.
-                            // Disabled at the button level, but keep the lambda wired
-                            // so future work just flips the `enabled` flag.
-                        },
                         referralPlanAllowed = cartViewModel.referralPlanAllowed,
                         referralPlanLabel = cartViewModel.referralPlanLabel,
                         referralPlanTier = cartViewModel.referralPlanTier,
@@ -1770,7 +1780,6 @@ fun CheckoutScreen(
             onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
             onValidateReferral = { cartViewModel.validateReferralCode() },
             onClearReferral = { cartViewModel.clearReferral() },
-            onForceOverrideReferral = { /* v1 placeholder */ },
             referralPlanAllowed = cartViewModel.referralPlanAllowed,
             referralPlanLabel = cartViewModel.referralPlanLabel,
             referralPlanTier = cartViewModel.referralPlanTier,
@@ -2675,55 +2684,6 @@ fun CheckoutScreen(
                     completion.parteEnCola
                         ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                         ?.let(cartViewModel::esperarParteEnCola)
-                    // Referral is real now: capture on actual payment success
-                    // (a cancelled payment no longer leaves a dangling referral).
-                    //
-                    // 🔴 Se le pasa el referido CONGELADO antes de tocar el carrito.
-                    // Esto corre en un `launch` asíncrono, y para cuando el cuerpo
-                    // corre, cerrar la venta ya borró la validación, el código y el
-                    // staff — la captura salía sin llamar al server y el que refirió
-                    // no recibía su crédito, sin que nadie se enterara.
-                    //
-                    // 🔴 Congelar sólo el `customerId` NO alcanzaba y era un adorno:
-                    // `setSelectedCustomer(null)` llama a `clearReferral()`, que deja
-                    // la validación en `Idle`, y la función salía en su PRIMERA línea
-                    // sin llegar nunca a leer ese id. El problema no era el cliente,
-                    // era la validación. Ver `CartViewModel.ReferralPendiente`.
-                    // 🔴 El `orderId` VA, en las tres ramas — antes iba `null` y eso
-                    // apagaba dos candados del server a la vez:
-                    //
-                    // 1. El índice único parcial de `Referral` está declarado sobre
-                    //    `qualifyingOrderId` ("an Order can qualify at most ONE active
-                    //    Referral"). Con `null` el índice NO aplica y `captureReferral`
-                    //    hace un `create()` pelón. Y sí hay captura doble: el split POR
-                    //    PRODUCTO no pasa por `clearCart()`, así que la validación sigue
-                    //    `Valid` y cada parte vuelve a capturar — 3 productos cobrados
-                    //    uno por uno son 3 intentos por UNA venta.
-                    // 2. Sin `qualifyingOrderId` la fila PENDING **nunca puede pasar a
-                    //    QUALIFIED** por el camino de la orden pagada: quedaría inerte
-                    //    aunque se creara.
-                    //
-                    // En las tres ramas es la orden de ESTA venta; no hay ambigüedad.
-                    //
-                    // ⚠️ OJO — esto NO basta para que el referido funcione hoy, y el
-                    // dato es fácil de celebrar de más: **el server RECHAZA toda captura
-                    // post-cobro con `EXISTING_CUSTOMER`.** Su regla 4 exige que el
-                    // cliente no tenga ninguna orden previa en el venue, y esto corre en
-                    // `onPaymentCommitted`, o sea DESPUÉS de que la orden de esta venta
-                    // ya existe con ese cliente. Es una contradicción preexistente entre
-                    // tres documentos: el KDoc de la función dice "right before the
-                    // payment is sent", el del server dice "before payment", y este
-                    // sitio dispara en el éxito a propósito, para que un cobro cancelado
-                    // no deje un referido colgado. Moverla o relajar la regla es
-                    // decisión de producto y está anotada aparte. Congelar el referido y
-                    // mandar el `orderId` son **prerequisito** de cualquier solución —
-                    // no son la solución.
-                    checkoutScope.launch {
-                        cartViewModel.captureReferralOnPayment(
-                            orderId = completion.orderId,
-                            pendiente = cobro.referralPendiente,
-                        )
-                    }
                     // Upsell: el momento terminó en venta PAGADA. Sólo aquí, en el
                     // éxito real — una impresión sin esto aporta $0 al reporte, y
                     // marcarla antes contaría como venta algo que se canceló.
@@ -3280,7 +3240,6 @@ internal fun IPhoneCartSheet(
     onReferralCodeChange: (String) -> Unit = {},
     onValidateReferral: () -> Unit = {},
     onClearReferral: () -> Unit = {},
-    onForceOverrideReferral: () -> Unit = {},
     referralPlanAllowed: Boolean = true,
     referralPlanLabel: String = "Pro",
     referralPlanTier: PlanTier? = null,
@@ -3375,7 +3334,6 @@ internal fun IPhoneCartSheet(
                 onReferralCodeChange = onReferralCodeChange,
                 onValidateReferral = onValidateReferral,
                 onClearReferral = onClearReferral,
-                onForceOverrideReferral = onForceOverrideReferral,
                 referralPlanAllowed = referralPlanAllowed,
                 referralPlanLabel = referralPlanLabel,
                 referralPlanTier = referralPlanTier,

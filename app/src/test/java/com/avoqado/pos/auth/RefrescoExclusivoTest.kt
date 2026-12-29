@@ -1,6 +1,7 @@
 package com.avoqado.pos.auth
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.SesionGuardada
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import com.avoqado.pos.core.data.network.TokenRefreshAuthenticator
 import io.mockk.every
@@ -47,6 +48,7 @@ class RefrescoExclusivoTest {
         server.start()
         secureStorage = mockk(relaxed = true)
         every { secureStorage.refreshToken } returns "refresh-viejo"
+        every { secureStorage.sesionDe(any()) } returns SesionGuardada("staff-ana", "access-vencido", "refresh-viejo")
         exclusivo = RefrescoExclusivo()
         authenticator = TokenRefreshAuthenticator(secureStorage, exclusivo)
         authenticator.refreshBaseUrl = server.url("/").toString().removeSuffix("/")
@@ -94,7 +96,7 @@ class RefrescoExclusivoTest {
 
         // Camino B: lo que hace AuthRepository.repairCurrentVenueBinding().
         val inicioB = System.currentTimeMillis()
-        exclusivo.enExclusiva { /* aquí iría el POST /auth/refresh de Retrofit */ }
+        exclusivo.enExclusiva("staff-ana") { /* aquí iría el POST /auth/refresh de Retrofit */ }
         val esperaB = System.currentTimeMillis() - inicioB
 
         assertTrue("A debio terminar", terminoA.await(5, TimeUnit.SECONDS))

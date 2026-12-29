@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.presentation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +62,8 @@ import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.PrinterStatus
 import com.avoqado.pos.printing.data.model.SavedPrinter
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.cashdrawer.sinventa.CajonSinVentaViewModel
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -94,6 +101,7 @@ fun PrinterConfigSheet(
  * «Configurar impresora»: el cuerpo de la hoja con su diálogo «Eliminar impresora». `onListo` = la impresora se borró.
  * Al salir guarda lo que hay en pantalla y cuelga las conexiones (hoja o página de Ajustes, igual).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PrinterConfigContent(
     printer: SavedPrinter,
@@ -104,6 +112,8 @@ fun PrinterConfigContent(
     val statuses by printerService.printerStatuses.collectAsState()
     val status = statuses[printer.id] ?: PrinterStatus.Disconnected
     val scope = rememberCoroutineScope()
+    val cajon: CajonSinVentaViewModel = hiltViewModel()
+    val abriendoCajon by cajon.abriendo.collectAsState()
 
     // 🔴 La conexion con la impresora NO se queda abierta al salir. Muchas impresoras de
     // puerto 9100 aceptan UNA sola conexion: dejarla colgada es el telefono descolgado, y la
@@ -574,15 +584,10 @@ fun PrinterConfigContent(
         // Open cash drawer
         TextButton(
             onClick = {
-                scope.launch {
-                    try {
-                        printerService.openCashDrawer(printerEditado())
-                        feedbackMessage = "Orden enviada al cajón"
-                    } catch (e: Exception) {
-                        feedbackMessage = "Error: ${e.message}"
-                    }
-                }
+                feedbackMessage = null // el mismo aviso dos veces también se trae a la vista
+                cajon.abrir(printerEditado()) { feedbackMessage = if (it.error) "Error: ${it.texto}" else it.texto }
             },
+            enabled = !abriendoCajon,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -592,12 +597,18 @@ fun PrinterConfigContent(
 
         // Feedback message
         feedbackMessage?.let { msg ->
+            // Los botones quedan al ras de la pantalla y el aviso salía debajo, sin verse: la cajera no sabía si la orden salió.
+            val aLaVista = remember { BringIntoViewRequester() }
+            LaunchedEffect(msg) {
+                withFrameNanos { } // sin medidas todavía no se desliza
+                aLaVista.bringIntoView()
+            }
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
                 text = msg,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (msg.startsWith("Error")) MaterialTheme.colorScheme.error else Success,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(aLaVista),
             )
         }
 

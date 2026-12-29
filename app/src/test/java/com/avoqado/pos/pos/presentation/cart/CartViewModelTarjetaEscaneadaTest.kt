@@ -22,7 +22,6 @@ import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.loyalty.data.LecturaDeTarjeta
@@ -78,7 +77,6 @@ class CartViewModelTarjetaEscaneadaTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
     private val validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true)
-    private val captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true)
     private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
 
     private val wallet = mockk<com.avoqado.pos.loyalty.data.WalletScanRepository>(relaxed = true)
@@ -128,7 +126,6 @@ class CartViewModelTarjetaEscaneadaTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

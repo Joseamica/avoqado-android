@@ -19,7 +19,6 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.coEvery
 import io.mockk.every
@@ -60,7 +59,6 @@ class CarritoConCobroAbiertoTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
     private val validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true)
-    private val captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true)
     private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
     private val apartadoDeVales = MutableStateFlow<AreaTicketCheckout?>(null)
 
@@ -108,7 +106,6 @@ class CarritoConCobroAbiertoTest {
         staffRepository = staffRepository,
         classCheckoutSeed = semilla,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = pantallaDelCliente,

@@ -1262,6 +1262,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/credit-packs/$packId/sell")
                 .tag(com.avoqado.pos.core.data.network.ColaConReloj::class.java, com.avoqado.pos.core.data.network.ColaConReloj)
+                .conSello(com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso())
                 .markBackground(background)
                 .post(payload.toRequestBody(JSON_MEDIA))
                 .build()

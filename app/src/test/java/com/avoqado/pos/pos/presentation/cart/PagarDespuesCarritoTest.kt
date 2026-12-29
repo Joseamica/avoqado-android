@@ -74,6 +74,7 @@ class PagarDespuesCarritoTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val ordenes = mockk<OrderRepository>(relaxed = true)
     private val vales = mockk<com.avoqado.pos.areatickets.data.AreaTicketRepository>(relaxed = true)
+    private val validarReferido = mockk<com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase>(relaxed = true)
     private val disco = PrefsEnMemoria()
     private val copias = PrefsEnMemoria()
     private val guardados by lazy { SavedCartsRepository(copias.context) }
@@ -113,8 +114,7 @@ class PagarDespuesCarritoTest {
         orderRepository = repository,
         staffRepository = staffRepository,
         classCheckoutSeed = semilla,
-        validateReferralUseCase = mockk(relaxed = true),
-        captureReferralUseCase = mockk(relaxed = true),
+        validateReferralUseCase = validarReferido,
         planManager = PlanManager(secureStorage),
         tableSession = mesa,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -1882,6 +1882,128 @@ class PagarDespuesCarritoTest {
         assertTrue("el cuerpo lleva el cupón", enviados.single().contains("\"couponCode\":\"DESC10\""))
         assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
         assertEquals("DESC10", vm.cartState.value.couponCode)
+    }
+
+    // ── hz:f0195707:D2: el código de quien recomendó viaja con la cuenta ─────────────────────────
+
+    private fun validaReferidos() {
+        coEvery { validarReferido(any(), any(), any()) } returns
+            Result.success(com.avoqado.pos.referrals.domain.model.ValidationResult.Valid("Beto", 15, "c-beto"))
+    }
+
+    private fun CartViewModel.conCodigo(codigo: String) { onReferralCodeChange(codigo); validateReferralCode() }
+
+    private fun codigoEn(cuerpo: String) = JSONObject(cuerpo).optString("referralCode")
+
+    @Test
+    fun `D2 Pagar despues manda el codigo del referido, en linea y en la fila sin red`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.conCodigo("BETO-2026")
+        sinRed()
+
+        vm.createPayLaterOrder("cli-1")
+
+        val guardada = fila.filas.value.single()
+        assertEquals("BETO-2026", codigoEn(enviados.single()))
+        assertEquals("BETO-2026", codigoEn(guardada.cuerpo))
+        for (cuerpo in listOf(enviados.single(), guardada.cuerpo)) {
+            assertEquals("cli-1", JSONObject(cuerpo).getString("customerId"))
+            assertEquals("staff-1", JSONObject(cuerpo).getString("staffId"))
+        }
+        assertNull("la venta siguiente nace sin él", vm.cartState.value.referido)
+    }
+
+    /** Error ya quemado en la terminal: es la MISMA venta con el código nuevo; con otra llave quedaban dos cuentas por cobrar. */
+    @Test
+    fun `D2 respuesta perdida y otro codigo - la misma llave con el codigo nuevo`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        ventaDeAna(vm)
+        vm.conCodigo("BETO-2026")
+        vm.setPendingStampReward(com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Un café gratis", "FREE_PRODUCT", null))
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+        assertFalse("con premio la venta se queda en el carrito", vm.cartState.value.isEmpty)
+
+        vm.clearReferral()
+        vm.conCodigo("CARO-2026")
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals(listOf("BETO-2026", "CARO-2026"), enviados.map(::codigoEn))
+        assertEquals(1, enviados.map { JSONObject(it).getString("externalId") }.toSet().size)
+    }
+
+    /** Codex r1 #3: el SERVIDOR ya guardó el de antes; sin decirle que se quitó, quien recomendó sumaba sin que tocara. */
+    @Test
+    fun `D2 respuesta perdida y codigo quitado - la misma llave le dice al SERVIDOR que ya no hay referido`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        ventaDeAna(vm)
+        vm.conCodigo("BETO-2026")
+        vm.setPendingStampReward(com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Un café gratis", "FREE_PRODUCT", null))
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+
+        vm.clearReferral()
+        vm.createPayLaterOrder("cli-1")
+
+        val segunda = JSONObject(enviados.last())
+        assertTrue("viaja vacío, no se omite", segunda.has("referralCode"))
+        assertEquals("", segunda.getString("referralCode"))
+        assertEquals(1, enviados.map { JSONObject(it).getString("externalId") }.toSet().size)
+    }
+
+    /** El descuento del referido no vuelve sin validarse en vivo; su código tampoco. */
+    @Test
+    fun `D2 un carrito guardado y restaurado vuelve sin el codigo ni su descuento`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.conCodigo("BETO-2026")
+        assertTrue(vm.saveCurrentCart("Ana"))
+        vm.restoreSavedCart(guardados.savedCarts.value.single())
+        responde(201, creada(100.0))
+
+        assertNull(vm.cartState.value.referido)
+        assertNull(vm.cartState.value.orderDiscount)
+        vm.createPayLaterOrder("cli-1")
+        assertFalse(JSONObject(enviados.single()).has("referralCode"))
+    }
+
+    @Test
+    fun `D2 un rechazo devuelve la venta al carrito con su referido`() = runTest {
+        validaReferidos()
+        val vm = createViewModel()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.conCodigo("BETO-2026")
+        responde(409, """{"message":"Algo cambió"}""")
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("BETO-2026", vm.cartState.value.referido?.codigo)
+        assertTrue(vm.referralValidation.value is com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Valid)
+    }
+
+    /** Codex r2 #6: «Pagar después» con el código todavía validándose y un rechazo: nadie terminaría ese «Validando». */
+    @Test
+    fun `D2 un rechazo mientras se validaba devuelve la tarjeta lista para validar otra vez`() = runTest {
+        coEvery { validarReferido(any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val vm = createViewModel()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.conCodigo("BETO-2026")
+        assertEquals(com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Validating, vm.referralValidation.value)
+        responde(409, """{"message":"Algo cambió"}""")
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("BETO-2026", vm.referralCode.value)
+        assertEquals(com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Idle, vm.referralValidation.value)
     }
 
     /** 🔴 DINERO (Codex r3 y r4): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contesta la de Ana. */

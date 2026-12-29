@@ -410,9 +410,11 @@ class CashPaymentRepository @Inject constructor(
     fun seResuelveSolo(fila: PendingPaymentEntity, venueId: String): Boolean = fila.id in reservasDeEsteProceso || seDaPorCobrada(fila, venueId)
 
     /** D53: cuántos apartados del local actual se resuelven solos ([seResuelveSolo]). Éstos sí frenan «Cambiar usuario» (D28). */
-    suspend fun enVueloQueSeResuelveSolo(): Int {
-        val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return 0
-        return pendingPaymentDao.enVueloDelVenue(venueId).count { seResuelveSolo(it, venueId) }
+    suspend fun enVueloQueSeResuelveSolo(): Int = losQueSeResuelvenSolos().size
+
+    suspend fun losQueSeResuelvenSolos(): List<PendingPaymentEntity> {
+        val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return pendingPaymentDao.enVueloDelVenue(venueId).filter { seResuelveSolo(it, venueId) }
     }
 
     /**
@@ -768,13 +770,15 @@ class CashPaymentRepository @Inject constructor(
             cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
             cambioEnsenadoCents = cambioEnsenadoCents?.takeIf { it != entity.changeCents },
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
+            referralCode = orderRequest.referralCode?.takeUnless { hasOrderItems || orderId != null || it.isBlank() },
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.
             daPorCobradaAlAbandonar = true.takeIf { estado == PaymentSyncStatus.EN_VUELO && daPorCobradaAlAbandonar },
             // Codex r11 #1: la hora de ESTE intento; si ya había captura en disco, `filaAlReemplazar` conserva la del primero.
             primeraCapturaEn = capturadaEn,
             ventasYaEnLaCaja = ventasYaEnLaCaja,
-            restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio)
+            restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio,
+            operadorId = secureStorage.userId?.takeIf { it.isNotBlank() })
         return entity.copy(q15CaptureJson = ConciliacionDelCobro.guardarCaptura(capture),
             capturedOrderRef = entity.orderId ?: if (hasOrderItems) orderExternalId ?: "offline-order:$localId" else null)
     }

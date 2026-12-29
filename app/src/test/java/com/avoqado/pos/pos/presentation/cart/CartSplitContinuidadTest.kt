@@ -88,7 +88,6 @@ class CartSplitContinuidadTest {
         staffRepository = staffRepository,
         classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
         validateReferralUseCase = mockk(relaxed = true),
-        captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

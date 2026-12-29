@@ -45,8 +45,10 @@ import com.avoqado.pos.reservations.data.PendingReservationActionEntity
         com.avoqado.pos.maquina.CobroEnMaquinaEntity::class,
         // v29 — las checadas guardadas sin internet (hz:45c542ef:D4); la tabla ES su cola
         com.avoqado.pos.timeclock.data.ChecadaPendienteEntity::class,
+        // v31 — quién abrió el cajón sin una venta (hz:e255fb63:D1); la tabla ES su cola
+        com.avoqado.pos.cashdrawer.sinventa.AperturaSinVentaEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = true,
 )
 abstract class AvoqadoDatabase : RoomDatabase() {
@@ -64,4 +66,5 @@ abstract class AvoqadoDatabase : RoomDatabase() {
     abstract fun kdsTicketsLocalesDao(): KdsTicketsLocalesDao
     abstract fun cobrosEnMaquinaDao(): com.avoqado.pos.maquina.CobroEnMaquinaDao
     abstract fun checadasPendientesDao(): com.avoqado.pos.timeclock.data.ChecadasPendientesDao
+    abstract fun aperturasSinVentaDao(): com.avoqado.pos.cashdrawer.sinventa.AperturasSinVentaDao
 }

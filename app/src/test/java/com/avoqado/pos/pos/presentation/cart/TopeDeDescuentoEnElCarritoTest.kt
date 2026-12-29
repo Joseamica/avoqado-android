@@ -17,7 +17,6 @@ import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.coEvery
 import io.mockk.every
@@ -81,7 +80,6 @@ class TopeDeDescuentoEnElCarritoTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
-        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

@@ -42,6 +42,8 @@ fun com.avoqado.pos.pos.presentation.cart.CartState.pedidoDelAlta(
     personasDeLaCita = personasQueViajan,
     orderType = orderType,
     couponCode = couponCode,
+    // hz:f0195707:D2: quien recomendó viaja con la venta, en línea y en la cola.
+    referralCode = referido?.codigo,
     // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.
     descuentoDelClienteId = descuentoDelClienteQueViaja,
     autorizacionDelDescuento = autorizacionQueViaja,

@@ -60,9 +60,8 @@ import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
 import com.avoqado.pos.pos.presentation.product.variantes.familiasDe
 import com.avoqado.pos.pos.presentation.promotions.opcionesElegidas
 import com.avoqado.pos.pos.presentation.promotions.preciosUnitariosDePromocion
+import com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta
 import com.avoqado.pos.referrals.domain.model.ValidationResult as ReferralValidationResult
-import com.avoqado.pos.referrals.domain.repository.ReferralValidationException
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -248,6 +247,11 @@ data class CartState(
     val generacionDelPinDeCuenta: Int = 0,
     /** hz:08ce1314:D1: si el último cobro de esta venta fue una de «Partes iguales», las personas que faltan y lo que quedó debiéndose. */
     val restoDeLaDivision: RestoDeLaDivision? = null,
+    /**
+     * hz:f0195707:D2: el referido validado de esta venta. Su código viaja en la creación de la orden, aunque otro descuento haya
+     * reemplazado al suyo (founder, 18-ago: «capturar siempre»). Se va con la clienta, con el código y con la venta.
+     */
+    val referido: ReferidoDeLaVenta? = null,
 ) {
     /** Las de la hoja «Dividir»: sólo si se debe exactamente lo que quedó. Si la venta cambió, se vuelve a preguntar (founder, 16-dic). */
     val personasQueFaltan: Int? get() = restoDeLaDivision?.takeIf { it.saldoCents == totalCents }?.personas
@@ -1114,7 +1118,6 @@ class CartViewModel @Inject constructor(
     private val staffRepository: StaffRepository,
     private val classCheckoutSeed: ClassCheckoutSeed,
     private val validateReferralUseCase: ValidateReferralUseCase,
-    private val captureReferralUseCase: CaptureReferralUseCase,
     private val planManager: PlanManager,
     private val tableSession: com.avoqado.pos.tables.data.TableSession,
     private val customerDisplay: com.avoqado.pos.customerdisplay.CustomerDisplayState,
@@ -2055,6 +2058,9 @@ class CartViewModel @Inject constructor(
 
     private val _referralValidation = MutableStateFlow<ReferralCaptureUiState>(ReferralCaptureUiState.Idle)
     val referralValidation: StateFlow<ReferralCaptureUiState> = _referralValidation.asStateFlow()
+
+    /** Sólo la última validación pedida cuenta. */
+    private var validacionDelReferido = 0
 
     init {
         // 🔴 DINERO (D1, 20-oct). Los renglones de vale son la copia del apartado del servidor: cuando el apartado se suelta
@@ -3407,8 +3413,7 @@ class CartViewModel @Inject constructor(
         // Referral capture state is per-order, so wiping the cart must wipe
         // the code + validation too. The discount referenced by the validation
         // already lives on cartState.orderDiscount and is dropped above.
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        tarjetaDelReferido()
         // 🔴 DINERO. Vaciar el carrito es el fin de la venta, así que el vínculo
         // con la orden a medio cobrar muere aquí. Es el camino por el que pasa
         // *casi* todo arranque de venta nueva (cobro completo, guardar carrito,
@@ -3493,13 +3498,6 @@ class CartViewModel @Inject constructor(
          * los últimos renglones cierra la venta desde [RamaCobro.RENGLONES_PAGADOS].
          */
         val ventaTerminada: Boolean,
-        /**
-         * 🔴 El referido capturable, **congelado antes de tocar el carrito**. Cerrar
-         * la venta borra la validación, el código y el staff, y la captura corre
-         * después en un `launch` asíncrono: sin esta foto se perdía en silencio y el
-         * que refirió nunca recibía su crédito. `null` = no había referido válido.
-         */
-        val referralPendiente: ReferralPendiente?,
         val aplicadoAlCarritoActual: Boolean = true,
     )
 
@@ -3542,8 +3540,6 @@ class CartViewModel @Inject constructor(
         /** hz:fb02e3e1:D6: el cobro ya mandó a cocina todo el carrito (`PaymentCompletion.comandaMandada`). */
         comandaMandada: Boolean = false,
     ): CobroAplicado = delCobro {
-        // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
-        // el código y el staff, y la captura corre después. Ver [ReferralPendiente].
         val identidadOriginal = _cartState.value.identidadDeVenta
         val creacionOriginal = _cartState.value.creacionIncierta
         val vinoDeGuardado = _cartState.value.vinoDeCarritoGuardado
@@ -3563,9 +3559,8 @@ class CartViewModel @Inject constructor(
         val esLaMismaVenta = identidadDeVentaDelCobro?.let { it == identidadOriginal }
             ?: (carritoGuardadoDelCobro == _cartState.value.carritoGuardadoId)
         if (!esLaMismaVenta) {
-            return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, null, aplicadoAlCarritoActual = false)
+            return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, aplicadoAlCarritoActual = false)
         }
-        val referralPendiente = snapshotReferralPendiente()
         val restoDeLaDivision = personasQueFaltan?.let { RestoDeLaDivision(it, remainingBalanceCents) }
         _cartState.update { it.copy(carritoGuardadoId = null, restoDeLaDivision = restoDeLaDivision) }
         // 🔴 «Se cobra el precio que vio el cliente»: el carrito de ESTA venta queda con el precio de la orden, y su descuento de
@@ -3642,7 +3637,7 @@ class CartViewModel @Inject constructor(
             setSelectedCustomer(null)
             Log.d("🛒", "Venta cerrada ($rama) — se suelta el cliente")
         }
-        CobroAplicado(rama = rama, ventaTerminada = ventaTerminada, referralPendiente = referralPendiente)
+        CobroAplicado(rama = rama, ventaTerminada = ventaTerminada)
     }
 
     /**
@@ -4477,6 +4472,8 @@ class CartViewModel @Inject constructor(
             current !is ReferralCaptureUiState.Validating
         ) {
             _referralValidation.value = ReferralCaptureUiState.Idle
+            // hz:f0195707:D2: el de antes ya no viaja, ni su descuento: el nuevo no se ha validado.
+            quitarElReferidoDeLaVenta()
         }
     }
 
@@ -4503,6 +4500,7 @@ class CartViewModel @Inject constructor(
         if (code.isBlank()) return
         if (parteCobradaLoImpide()) return
 
+        val intento = ++validacionDelReferido
         viewModelScope.launch {
             _referralValidation.value = ReferralCaptureUiState.Validating
             val resultado = validateReferralUseCase(
@@ -4510,6 +4508,8 @@ class CartViewModel @Inject constructor(
                 referralCode = code,
                 newCustomerId = customerId,
             )
+            // hz:f0195707:D2 (Codex r1 #5): ya se pidió otra (quizá de la misma clienta y el mismo código): ésta no toca nada.
+            if (intento != validacionDelReferido) return@launch
             // 🔴 La respuesta es del cliente y del código de ANTES: si mientras tanto quitaron al cliente (aunque lo hayan
             // vuelto a elegir, Codex r2 #1), lo cambiaron o editaron el código, no se aplica. Quitar al cliente vacía el
             // código (`clearReferral()`), así que una respuesta vieja nunca coincide (Codex r1 #2: el descuento volvía a una
@@ -4538,10 +4538,15 @@ class CartViewModel @Inject constructor(
                                 discountPercent = result.discountPercent,
                                 referrerName = result.referrerName,
                             )
+                            // hz:f0195707:D2: desde aquí el código viaja con la venta, también con un programa en 0 %. Escrito como lo
+                            // guarda el SERVIDOR (igual que al validarlo).
+                            _cartState.update {
+                                it.copy(referido = ReferidoDeLaVenta(code.uppercase(), result.referrerName, result.discountPercent))
+                            }
                         }
                         is ReferralValidationResult.Invalid -> {
                             _referralValidation.value = ReferralCaptureUiState.Invalid(result.reason)
-                            clearReferralDiscountOnly()
+                            quitarElReferidoDeLaVenta()
                         }
                     }
                 },
@@ -4550,7 +4555,7 @@ class CartViewModel @Inject constructor(
                     _referralValidation.value = ReferralCaptureUiState.Invalid(
                         ReferralValidationResult.Reason.UNKNOWN,
                     )
-                    clearReferralDiscountOnly()
+                    quitarElReferidoDeLaVenta()
                 },
             )
         }
@@ -4566,8 +4571,26 @@ class CartViewModel @Inject constructor(
     /** Resets referral state and any discount it had applied. */
     private fun soltarReferido() {
         if (cobroLoImpide()) return
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        tarjetaDelReferido()
+        quitarElReferidoDeLaVenta()
+    }
+
+    /**
+     * hz:f0195707:D2: la tarjeta del referido pasa a otra venta u otra clienta: la respuesta de una validación pedida antes ya no toca nada
+     * (Codex r1 #5 y r2 #5), y un «Validando» que se había copiado no vuelve, porque nadie lo terminaría (Codex r2 #6).
+     */
+    private fun tarjetaDelReferido(codigo: String = "", estado: ReferralCaptureUiState = ReferralCaptureUiState.Idle) {
+        validacionDelReferido++
+        _referralCode.value = codigo
+        _referralValidation.value = estado.takeUnless { it is ReferralCaptureUiState.Validating } ?: ReferralCaptureUiState.Idle
+    }
+
+    /**
+     * hz:f0195707:D2: el código deja de viajar y su descuento se quita. El código se va siempre, también con una parte cobrada: su orden ya
+     * nació con él y no es de la clienta que elijan después. El descuento, en ese caso, se queda ([clearReferralDiscountOnly]).
+     */
+    private fun quitarElReferidoDeLaVenta() {
+        _cartState.update { if (it.referido == null) it else it.copy(referido = null) }
         clearReferralDiscountOnly()
     }
 
@@ -4576,7 +4599,7 @@ class CartViewModel @Inject constructor(
      * Leaves a manual/coupon discount alone — the cashier may have applied
      * one independently before the referral validation kicked in.
      */
-    private fun clearReferralDiscountOnly(reponerElDelCliente: Boolean = true) {
+    private fun clearReferralDiscountOnly() {
         // hz:427d8cf9:D1: con una parte cobrada la orden ya lo lleva; quitarlo aquí subía el total y trababa el siguiente cobro.
         if (precioYaDecidido()) return
         _cartState.update { state ->
@@ -4586,9 +4609,8 @@ class CartViewModel @Inject constructor(
                 state
             }
         }
-        // D2: sin el referido, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). No tras el cobro
-        // (la captura que falla corre cuando la venta ya cerró o sigue a medias: su orden ya decidió).
-        if (reponerElDelCliente) ponerDescuentoDelClienteSiToca()
+        // D2: sin el referido, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó).
+        ponerDescuentoDelClienteSiToca()
     }
 
     /**
@@ -4613,94 +4635,6 @@ class CartViewModel @Inject constructor(
         // D2: el referido tampoco se suma al descuento del cliente.
         quitarElDelClientePorOtro()
         _cartState.update { it.copy(orderDiscount = discount, descuentoDeCuentaCongelado = null) }
-    }
-
-    /**
-     * Persists the PENDING Referral row right before the payment is sent.
-     * No-op unless [referralValidation] is currently
-     * [ReferralCaptureUiState.Valid]. Returns true on a happy-path capture
-     * (or no-op), false on transport failure or validation reject — the
-     * caller should NOT block the payment on a false result, since the
-     * cashier already saw a Valid banner and the discount was visible.
-     */
-    /**
-     * 🔴 Todo lo que hace falta para capturar el referido, **congelado antes de que
-     * el cobro toque nada**.
-     *
-     * Existe porque cerrar la venta destruye las TRES piezas de la captura, y la
-     * captura corre después, en un `launch` asíncrono:
-     * - `setSelectedCustomer(null)` → `clearReferral()` → la validación cae a `Idle`
-     *   (y `captureReferralOnPayment` salía en su primera línea) y el código a `""`.
-     * - `clearCart()` → borra también el `selectedStaffId`.
-     *
-     * Congelar SÓLO el `customerId` no alcanzaba: la función ya había salido antes
-     * de llegar a leerlo. El id no era el problema — lo era la validación.
-     */
-    data class ReferralPendiente(
-        val code: String,
-        val customerId: String,
-        val staffId: String,
-        /** D9 (Codex r2 #4): la venta de la que es (`identidadDeVenta` antes de cerrarla); null en copias viejas. */
-        val venta: String? = null,
-    )
-
-    /**
-     * Fotografía el referido capturable AHORA, o `null` si no hay uno válido.
-     *
-     * NOTA: el campo del backend es `capturedByStaffVenueId` y espera un id de
-     * StaffVenue. El POS guarda el userId a nivel usuario en SecureStorage y el
-     * staff elegido por el cajero en `cartState.selectedStaffId`. Se sigue el patrón
-     * del TPV (Plan 5A), que manda `secureStorage.getStaffId()` — ver CONCERNS.
-     */
-    private fun snapshotReferralPendiente(): ReferralPendiente? {
-        if (_referralValidation.value !is ReferralCaptureUiState.Valid) return null
-        val code = _referralCode.value.trim().takeIf { it.isNotEmpty() } ?: return null
-        val customerId = _selectedCustomer.value?.id ?: return null
-        val staffId = _cartState.value.selectedStaffId.takeIf { it.isNotBlank() }
-            ?: secureStorage.userId
-            ?: return null
-        return ReferralPendiente(code = code, customerId = customerId, staffId = staffId, venta = _cartState.value.identidadDeVenta)
-    }
-
-    suspend fun captureReferralOnPayment(
-        orderId: String? = null,
-        pendiente: ReferralPendiente? = null,
-    ): Boolean {
-        // Nada válido que capturar —ni congelado ni vivo— no es un fallo.
-        if (pendiente == null && _referralValidation.value !is ReferralCaptureUiState.Valid) return true
-
-        val venueId = secureStorage.venueId ?: return false
-        // 🔴 Se prefiere el snapshot CONGELADO: esto corre en un `launch` asíncrono
-        // y para entonces el estado vivo puede estar ya borrado. Ver
-        // [ReferralPendiente]. Sin snapshot se lee el estado vivo, que es lo
-        // correcto para cualquier otro llamador.
-        val captura = pendiente ?: snapshotReferralPendiente() ?: return false
-
-        val result = captureReferralUseCase(
-            venueId = venueId,
-            referralCode = captura.code,
-            newCustomerId = captura.customerId,
-            capturedByStaffVenueId = captura.staffId,
-            intendedOrderId = orderId,
-        )
-
-        return result.fold(
-            onSuccess = { true },
-            onFailure = { e ->
-                (e as? ReferralValidationException)?.let { ex ->
-                    // D9 (Codex r1 #7): el rechazo es de ESTA captura. Si el carrito ya trae otro referido u otro cliente (la venta
-                    // siguiente), no se le toca; si es el mismo, es el desenlace de su propio cobro.
-                    val esElMismo = _referralCode.value.trim() == captura.code && _selectedCustomer.value?.id == captura.customerId &&
-                        (captura.venta == null || captura.venta == _cartState.value.identidadDeVenta)
-                    if (esElMismo) {
-                        _referralValidation.value = ReferralCaptureUiState.Invalid(ex.reason)
-                        clearReferralDiscountOnly(reponerElDelCliente = false)
-                    }
-                }
-                Log.e("🎁", "captureReferralOnPayment failed", e)
-                false
-            },
-        )
     }
 
     /**
@@ -5274,6 +5208,8 @@ class CartViewModel @Inject constructor(
             // ligada, quitarle la clase dejaría la cuenta de la cita sin ella.
             val request = venta.copy(reservationId = venta.reservationId.takeIf { venta.productoDeLaCita != null })
                 .pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
+                // hz:f0195707:D2 (Codex r1 #3): esta misma cuenta ya se intentó y quizá se guardó con un referido que ya no trae: se le dice.
+                .let { if (it.referralCode == null && venta.llavePagarDespues != null) it.copy(referralCode = "") else it }
             // El carrito ya enseñó el total con el premio: la cuenta que queda abierta tiene que ser ésa (se canjea al crearla).
             val premio = venta.pendingStampRewardId?.takeIf { venta.premioAplica }
             // D5: el cupón, igual que el premio, sólo se aplica con el SERVIDOR enfrente: nunca a la fila de reenvío.
@@ -5559,8 +5495,7 @@ class CartViewModel @Inject constructor(
         // Directo y en este orden: `setSelectedCustomer` le quitaría el premio a la venta que vuelve.
         _selectedCustomer.value = s.cliente
         _cartState.value = venta
-        _referralCode.value = s.referralCode
-        _referralValidation.value = s.referralValidation
+        tarjetaDelReferido(s.referralCode, s.referralValidation)
         return motivo
     }
 
@@ -5602,6 +5537,12 @@ class CartViewModel @Inject constructor(
         // D19 (Codex r7 #5): como «Carritos guardados», la venta que vuelve toma el mínimo que la caja ya conoce.
         // D19 (Codex r8 #2): sólo una foto de la app de antes toma el mínimo del catálogo; la de esta versión vuelve tal cual (D13).
         _cartState.value = foto.aCartState().let { if (foto.minimoConocido) it else it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
+        // hz:f0195707:D2: con su código vuelve la tarjeta «Referido por …», para que se vea y se pueda quitar. Sin él, la tarjeta queda
+        // vacía: la que hubiera en pantalla era de otra venta (Codex r1 #6).
+        tarjetaDelReferido(
+            foto.referido?.codigo.orEmpty(),
+            foto.referido?.let { ReferralCaptureUiState.Valid(it.nombre, it.porcentaje) } ?: ReferralCaptureUiState.Idle,
+        )
         _pendingSplitOrder.value = null
         return true
     }

@@ -256,7 +256,7 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
         else {avisoImpresion=null;avisoValor.value=null}
     }
     private fun fallo(f: FalloDeTarjeta, gerente: Boolean = false) {
-        avisoValor.value = if (gerente && f.http == 403 && f.code == null) null else if (f.http == 403 && f.code == null) TextosDeTarjetas.SIN_PERMISO_CONSULTAR else f.message ?: TextosDeTarjetas.SIN_RED
+        avisoValor.value = if (gerente && f.http == 403 && f.code == null) null else if (f.http == 403 && f.code == null && !f.sinAcceso) TextosDeTarjetas.SIN_PERMISO_CONSULTAR else f.message ?: TextosDeTarjetas.SIN_RED
     }
     fun abrirDialogo(id: String, accion: String) {
         cerrarDialogo(); dialogo = id to accion; llaveDeDialogo = UUID.randomUUID().toString(); exitoValor.value=null; avisoValor.value=null

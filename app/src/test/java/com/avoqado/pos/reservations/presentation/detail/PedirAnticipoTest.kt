@@ -77,7 +77,7 @@ class PedirAnticipoTest {
         coEvery { api.get("r1", any(), any()) } returns Result.success(r)
         return ReservationDetailViewModel(
             repo, { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), mockk(),
         )
     }
 

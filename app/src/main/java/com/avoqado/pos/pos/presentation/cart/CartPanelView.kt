@@ -200,7 +200,6 @@ fun CartPanelView(
     onReferralCodeChange: (String) -> Unit = {},
     onValidateReferral: () -> Unit = {},
     onClearReferral: () -> Unit = {},
-    onForceOverrideReferral: () -> Unit = {},
     // Plan gate (REFERRAL_PROGRAM, Pro). Default true = fail-open.
     referralPlanAllowed: Boolean = true,
     referralPlanLabel: String = "Pro",
@@ -463,10 +462,10 @@ fun CartPanelView(
                         onCodeChange = onReferralCodeChange,
                         onValidate = onValidateReferral,
                         onClear = onClearReferral,
-                        onForceOverride = onForceOverrideReferral,
                         planAllowsReferrals = referralPlanAllowed,
                         planLabel = referralPlanLabel,
                         planTier = referralPlanTier,
+                        descuentoEnLaCuenta = cartState.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE && cartState.orderDiscountCents > 0,
                         modifier = Modifier.padding(
                             horizontal = AvoqadoTheme.spacing.xl,
                             vertical = AvoqadoTheme.spacing.md,

@@ -2,6 +2,7 @@ package com.avoqado.pos.customers.data
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ErrorNotifier
@@ -41,7 +42,7 @@ class AltaConCandadoRedTest {
 
     private lateinit var server: MockWebServer
     private lateinit var repo: CustomersRepository
-    private val storage = mockk<SecureStorage>(relaxed = true)
+    private val storage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
     private val avisos = ErrorNotifier()
 
     /** La generación de la sesión; el access es de esa sesión. */

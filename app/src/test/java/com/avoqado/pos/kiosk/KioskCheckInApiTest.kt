@@ -1,6 +1,7 @@
 package com.avoqado.pos.kiosk
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeRequest
 import com.avoqado.pos.kiosk.data.PackCheckout
@@ -573,7 +574,7 @@ class KioskCheckInApiTest {
         val storage = mockk<SecureStorage> {
             every { venueId } returns "v1"
             every { selloYAccess() } returns (2L to "token-del-gerente") // ya terminó «Cambiar usuario»
-        }
+        }.conUnaSolaSesion()
         val conInterceptor = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.AuthInterceptor(storage)).build()
         val api = KioskCheckInApi(storage, conInterceptor) { server.url("/api/v1").toString().trimEnd('/') }
 

@@ -1,6 +1,7 @@
 package com.avoqado.pos.customers.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ErrorNotifier
@@ -26,7 +27,7 @@ import org.junit.Test
 class SellosConCandadoRedTest {
     private lateinit var server: MockWebServer
     private lateinit var repo: SellosRepository
-    private val storage = mockk<SecureStorage>(relaxed = true)
+    private val storage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
     private val avisos = ErrorNotifier()
     private val vista = TarjetaDeSellos(3, 8, "Cafe", 0, "card-1", 4, true)
 

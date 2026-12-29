@@ -251,7 +251,7 @@ class H2H3TenderCaptureTest {
             CartItem(id = "p60", type = CartItemType.ProductItem("product-60"), name = "Producto B", unitPrice = 6000),
         )) else otroImporte()
         viewModel.setSplitConfig("CUSTOMAMOUNT", customAmountCents = part)
-        viewModel.startPaymentFlow(cart, customerId = "customer-A", resumeOrderId = orderId)
+        viewModel.startPaymentFlow(cart, customerId = "customer-A", resumeOrderId = orderId, mesa = viewModel.mesaPorCobrar())
         viewModel.submitTip(tip)
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
     }
@@ -811,6 +811,18 @@ class H2H3TenderCaptureTest {
         assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
     }
 
+    /** hz:f240839f:D18: subió el efectivo guardado de la mesa mientras salía «Abrir caja»; al abrir, el cobro seguía con el importe y sin la cuenta. */
+    @Test fun `P1 la mesa que se cerro mientras se abria la caja ya no esta cobrandose`() = runTest {
+        val mesa = TableSession.Active("table-A", "5", null, "order-R", "R-7", 3, 4000, TableSession.Mode.PAYING)
+        tableSession.sincronizarContexto("staff-1", "venue-1")
+        tableSession.start(mesa)
+        assertEquals(mesa, viewModel.mesaPorCobrar())
+        tableSession.finalizar("venue-1", mesa.idsDeLaOrden)
+        assertNull(viewModel.mesaPorCobrar())
+        tableSession.start(mesa.copy(mode = TableSession.Mode.ORDERING))
+        assertNull(viewModel.mesaPorCobrar())
+    }
+
     @Test fun `P1 si no se pudo guardar la apertura la hoja lo dice y no arranca el cobro`() = runTest {
         coEvery { puerta.revisar() } returns pedirAbrir
         coEvery { puerta.abrir(any()) } throws com.avoqado.pos.cashdrawer.data.AperturaNoGuardada()
@@ -1270,7 +1282,7 @@ class H2H3TenderCaptureTest {
     )
 
     private suspend fun TestScope.cobrarEnEfectivoSinRedEImprimir(cart: CartState): com.avoqado.pos.printing.data.model.ReceiptData {
-        viewModel.startPaymentFlow(cart)
+        viewModel.startPaymentFlow(cart, mesa = viewModel.mesaPorCobrar())
         viewModel.submitTip(0)
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         viewModel.processCashPayment(5000); finishCash()
@@ -1350,7 +1362,7 @@ class H2H3TenderCaptureTest {
     /** Codex r2 #1: si el acuse de la apertura llega antes de armar el papel, el SERVIDOR ya la conoce: vuelve «Cuenta X» (D4). */
     @Test fun `D14 cuenta sin red promovida antes del papel vuelve a un renglon`() = runTest {
         tableSession.start(cuentaSinRed())
-        viewModel.startPaymentFlow(cuentaDeMesa("Cliente", aguaYCafe))
+        viewModel.startPaymentFlow(cuentaDeMesa("Cliente", aguaYCafe), mesa = viewModel.mesaPorCobrar())
         viewModel.submitTip(0)
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         tableSession.promoteProvisional("local-12e4", "order-real", "ORD-0099", 2)

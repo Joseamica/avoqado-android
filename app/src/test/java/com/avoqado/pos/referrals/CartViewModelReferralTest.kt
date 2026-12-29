@@ -19,9 +19,8 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta
 import com.avoqado.pos.referrals.domain.model.ValidationResult
-import com.avoqado.pos.referrals.domain.repository.ReferralValidationException
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 import io.mockk.coEvery
@@ -42,7 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Unit tests for the Plan 5B referrals capture wiring on [CartViewModel].
+ * Unit tests for the Plan 5B referrals wiring on [CartViewModel].
  *
  * Covers the V1 surface:
  * - happy path (Valid response → state + discount applied)
@@ -52,11 +51,7 @@ import org.junit.Test
  * - clearReferral wipes the discount when source matches, leaves manual
  *   discounts alone
  * - editing the code after a result resets state to Idle
- * - captureReferralOnPayment no-ops when state isn't Valid
- * - captureReferralOnPayment surfaces ReferralValidationException as Invalid
- *
- * Note on the forceOverride affordance: v1 keeps the UI button disabled, so
- * there's no ViewModel surface yet. Those tests will land with v2.
+ * - the code travels with the sale only while the referral is valid for it (hz:f0195707:D2)
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CartViewModelReferralTest {
@@ -74,7 +69,6 @@ class CartViewModelReferralTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
     private val validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true)
-    private val captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true)
 
     private val venueSwitchedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -123,7 +117,6 @@ class CartViewModelReferralTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         // Relaxed SecureStorage mock → planTier null → fail-open (allowed).
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
@@ -426,90 +419,207 @@ class CartViewModelReferralTest {
         assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Idle)
     }
 
-    // MARK: - captureReferralOnPayment
+    // MARK: - hz:f0195707:D2 · el código viaja con la venta
+
+    private fun valida(nombre: String = "Ana López", porcentaje: Int = 15) {
+        coEvery { validateReferralUseCase(any(), any(), any()) } returns
+            Result.success(ValidationResult.Valid(nombre, porcentaje, "cust-ana"))
+    }
+
+    /** Una venta de un importe con la clienta elegida y el código ya validado. */
+    private fun kotlinx.coroutines.test.TestScope.ventaConReferido(codigo: String = "ANA-2026"): CartViewModel {
+        val viewModel = createViewModel()
+        viewModel.addCustomAmount("Corte", 10_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange(codigo)
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        return viewModel
+    }
 
     @Test
-    fun `captureReferralOnPayment is a no-op when state is not Valid`() = runTest {
-        val viewModel = createViewModel()
-        selectCustomer(viewModel)
-        // referralValidation stays Idle
+    fun `D2 un codigo valido entra a la venta como lo guarda el SERVIDOR`() = runTest {
+        valida()
+        assertEquals(ReferidoDeLaVenta("ANA-2026", "Ana López", 15), ventaConReferido(" ana-2026 ").cartState.value.referido)
+    }
 
-        val ok = viewModel.captureReferralOnPayment(orderId = "order-1")
+    @Test
+    fun `D2 con un programa en 0 por ciento el codigo viaja aunque no haya descuento`() = runTest {
+        valida(porcentaje = 0)
+        val venta = ventaConReferido().cartState.value
+        assertEquals("ANA-2026", venta.referido?.codigo)
+        assertNull(venta.orderDiscount)
+    }
 
-        assertTrue(ok)
-        coVerify(exactly = 0) {
-            captureReferralUseCase(any(), any(), any(), any(), any())
+    @Test
+    fun `D2 un codigo rechazado o sin respuesta no viaja`() = runTest {
+        for (respuesta in listOf(
+            Result.success<ValidationResult>(ValidationResult.Invalid(ValidationResult.Reason.EXISTING_CUSTOMER)),
+            Result.failure(RuntimeException("sin red")),
+        )) {
+            valida()
+            val viewModel = ventaConReferido()
+            coEvery { validateReferralUseCase(any(), any(), any()) } returns respuesta
+            viewModel.validateReferralCode()
+            advanceUntilIdle()
+            assertNull(viewModel.cartState.value.referido)
+            assertNull(viewModel.cartState.value.orderDiscount)
         }
     }
 
     @Test
-    fun `captureReferralOnPayment calls use case when state is Valid`() = runTest {
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ValidationResult.Valid(
-                referrerName = "Ana",
-                discountPercent = 10,
-                referrerCustomerId = "cust-ana",
-            ),
-        )
-        coEvery {
-            captureReferralUseCase(any(), any(), any(), any(), any())
-        } returns Result.success("ref-id-123")
+    fun `D2 editar un codigo ya validado lo saca de la venta con su descuento`() = runTest {
+        valida()
+        val viewModel = ventaConReferido()
 
-        val viewModel = createViewModel()
-        selectCustomer(viewModel, id = "cust-7")
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
+        viewModel.onReferralCodeChange("ANA-2027")
 
-        val ok = viewModel.captureReferralOnPayment(orderId = "order-1")
-
-        assertTrue(ok)
-        coVerify {
-            captureReferralUseCase(
-                venueId = "venue-1",
-                referralCode = "ANA-2026",
-                newCustomerId = "cust-7",
-                capturedByStaffVenueId = any(), // staff-99 (selectedStaffId) or userId fallback
-                intendedOrderId = "order-1",
-            )
-        }
-    }
-
-    @Test
-    fun `captureReferralOnPayment surfaces ReferralValidationException as Invalid state`() = runTest {
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ValidationResult.Valid(
-                referrerName = "Ana",
-                discountPercent = 10,
-                referrerCustomerId = "cust-ana",
-            ),
-        )
-        coEvery {
-            captureReferralUseCase(any(), any(), any(), any(), any())
-        } returns Result.failure(
-            ReferralValidationException(ValidationResult.Reason.EXISTING_CUSTOMER),
-        )
-
-        val viewModel = createViewModel()
-        selectCustomer(viewModel)
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
-
-        val ok = viewModel.captureReferralOnPayment(orderId = "order-1")
-
-        assertFalse(ok)
-        val state = viewModel.referralValidation.value
-        assertTrue(state is ReferralCaptureUiState.Invalid)
-        assertEquals(
-            ValidationResult.Reason.EXISTING_CUSTOMER,
-            (state as ReferralCaptureUiState.Invalid).reason,
-        )
+        assertNull(viewModel.cartState.value.referido)
         assertNull(viewModel.cartState.value.orderDiscount)
+    }
+
+    @Test
+    fun `D2 quitar el codigo, cambiar de clienta o quitarla lo saca de la venta`() = runTest {
+        valida()
+        val acciones = listOf<(CartViewModel) -> Unit>({ it.clearReferral() }, { it.setSelectedCustomer("cust-8", "Eva") }, { it.setSelectedCustomer(null) })
+        for (accion in acciones) {
+            val viewModel = ventaConReferido()
+            accion(viewModel)
+            assertNull(viewModel.cartState.value.referido)
+            assertNull(viewModel.cartState.value.orderDiscount)
+        }
+    }
+
+    /** La orden ya nació con su referido y su descuento; el código no pasa a la clienta que eligieron después. */
+    @Test
+    fun `D2 con una parte cobrada, cambiar de clienta saca el codigo aunque el descuento se quede`() = runTest {
+        valida()
+        val viewModel = ventaConReferido()
+        viewModel.markPendingSplitOrder("order-1")
+
+        viewModel.setSelectedCustomer("cust-8", "Eva")
+
+        assertNull(viewModel.cartState.value.referido)
+        assertEquals("REFERRAL_NEW_CUSTOMER", viewModel.cartState.value.orderDiscount?.source)
+    }
+
+    /** Founder, 18-ago: «capturar siempre». La tarjeta sigue diciendo «Referido por …», como en la terminal. */
+    @Test
+    fun `D2 si otro descuento reemplaza al del referido, el codigo sigue viajando`() = runTest {
+        valida()
+        val viewModel = ventaConReferido()
+
+        viewModel.applyOrderDiscount(Discount(id = "manual-1", name = "Promo casa", value = 20.0, type = "PERCENTAGE", scope = "ORDER"))
+
+        assertEquals("ANA-2026", viewModel.cartState.value.referido?.codigo)
+        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
+        assertEquals("manual-1", viewModel.cartState.value.orderDiscount?.id)
+    }
+
+    @Test
+    fun `D2 la venta siguiente nace sin el codigo - cobro completo, por producto o con saldo`() = runTest {
+        valida()
+        for ((tipo, saldo) in listOf("FULLPAYMENT" to 0, "BYPRODUCT" to 0, "EQUALPARTS" to 4_250)) {
+            val viewModel = ventaConReferido()
+            val pagados = viewModel.cartState.value.items.map { it.id }.toSet()
+
+            viewModel.aplicarCobroConfirmado(tipo, if (tipo == "BYPRODUCT") pagados else emptySet(), remainingBalanceCents = saldo)
+
+            assertNull(tipo, viewModel.cartState.value.referido)
+        }
+    }
+
+    /** Un cobro con saldo rechazado devuelve la foto de la MISMA venta: vuelve el descuento, su código y la tarjeta en pantalla. */
+    @Test
+    fun `D2 la venta que vuelve de su foto trae su codigo y su tarjeta`() = runTest {
+        valida()
+        val viewModel = ventaConReferido()
+        val foto = viewModel.fotoDeLaVenta()
+        viewModel.clearCart()
+        viewModel.setSelectedCustomer(null)
+
+        assertTrue(viewModel.restaurarFoto(foto))
+
+        assertEquals("ANA-2026", viewModel.cartState.value.referido?.codigo)
+        assertEquals("ANA-2026", viewModel.referralCode.value)
+        assertEquals(ReferralCaptureUiState.Valid("Ana López", 15), viewModel.referralValidation.value)
+        viewModel.clearReferral()
+        assertNull("y se puede quitar", viewModel.cartState.value.orderDiscount)
+    }
+
+    /** Codex r1 #6: la foto manda también cuando no trae referido; antes quedaba en pantalla el de la otra venta. */
+    @Test
+    fun `D2 una venta que vuelve sin referido no deja en pantalla el de la otra venta`() = runTest {
+        valida()
+        val viewModel = createViewModel()
+        viewModel.addCustomAmount("Corte", 10_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        val sinReferido = viewModel.fotoDeLaVenta()
+        viewModel.clearCart()
+        viewModel.addCustomAmount("Tinte", 20_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.removeItem(viewModel.cartState.value.items.single().id)
+
+        assertTrue(viewModel.restaurarFoto(sinReferido))
+
+        assertNull(viewModel.cartState.value.referido)
+        assertEquals("", viewModel.referralCode.value)
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+    }
+
+    /** Codex r1 #5: misma clienta y mismo código otra vez: sólo cuenta la última validación, conteste cuando conteste la vieja. */
+    @Test
+    fun `D2 una validacion vieja que falla tarde no borra la nueva ni sube el total`() = runTest {
+        val vieja = kotlinx.coroutines.CompletableDeferred<Result<ValidationResult>>()
+        val viewModel = createViewModel()
+        viewModel.addCustomAmount("Corte", 10_000)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        coEvery { validateReferralUseCase(any(), any(), any()) } coAnswers { vieja.await() }
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.setSelectedCustomer(null)
+        viewModel.setSelectedCustomer("cust-7", "Luz")
+        viewModel.onReferralCodeChange("ANA-2026")
+        valida()
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        val total = viewModel.cartState.value.totalCents
+
+        vieja.complete(Result.failure(RuntimeException("sin red")))
+        advanceUntilIdle()
+
+        assertEquals("ANA-2026", viewModel.cartState.value.referido?.codigo)
+        assertEquals(total, viewModel.cartState.value.totalCents)
+        assertEquals(ReferralCaptureUiState.Valid("Ana López", 15), viewModel.referralValidation.value)
+    }
+
+    /** Codex r2 #5: la respuesta es de la venta que se vació, aunque la nueva sea de la misma clienta y lleve el mismo código escrito. */
+    @Test
+    fun `D2 una validacion pedida para la venta que se vacio no toca la siguiente`() = runTest {
+        val tardia = kotlinx.coroutines.CompletableDeferred<Result<ValidationResult>>()
+        coEvery { validateReferralUseCase(any(), any(), any()) } coAnswers { tardia.await() }
+        val viewModel = createViewModel()
+        fun vender() {
+            viewModel.addCustomAmount("Corte", 10_000)
+            viewModel.setSelectedCustomer("cust-7", "Luz")
+            viewModel.onReferralCodeChange("ANA-2026")
+        }
+        vender()
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.clearCart()
+        vender()
+
+        tardia.complete(Result.success(ValidationResult.Valid("Ana López", 15, "cust-ana")))
+        advanceUntilIdle()
+
+        assertNull(viewModel.cartState.value.referido)
+        assertNull(viewModel.cartState.value.orderDiscount)
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
     }
 
     @Test
@@ -572,105 +682,6 @@ class CartViewModelReferralTest {
         assertTrue(viewModel.referralPlanAllowed)
     }
 
-    // MARK: - 🔴 El referido sobrevive al CIERRE de la venta
-    //
-    // Regresión real (2026-08-17): cerrar la venta suelta al cliente, y eso llama a
-    // `clearReferral()`, que deja la validación en `Idle` y el código en "". Como la
-    // captura corre DESPUÉS —en un `launch` asíncrono— salía en su primera línea sin
-    // llamar al server: el que refirió NUNCA recibía su crédito, en silencio.
-    //
-    // El camino por producto era el único que funcionaba antes (esa rama no tocaba ni
-    // al cliente ni a la validación) y fue justo el que se rompió. Por eso el snapshot
-    // se congela ANTES de tocar el carrito, y por eso congelar sólo el `customerId` no
-    // servía de nada: la función ya había salido antes de llegar a leerlo.
-
-    @Test
-    fun `cerrar la venta por producto NO mata la captura del referido`() = runTest {
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ValidationResult.Valid(
-                referrerName = "Beto",
-                discountPercent = 10,
-                referrerCustomerId = "cust-beto",
-            ),
-        )
-        coEvery {
-            captureReferralUseCase(any(), any(), any(), any(), any())
-        } returns Result.success("ref-id-123")
-
-        val viewModel = createViewModel()
-        selectCustomer(viewModel, id = "cust-7")
-        viewModel.onReferralCodeChange("BETO-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
-        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
-
-        // 🔴 Con renglones REALES: el guard es `splitType == "BYPRODUCT" &&
-        // paidItemIds.isNotEmpty()`, así que un set vacío NO entra por producto — cae
-        // en PAGO_COMPLETO y el test estaría probando otra rama de la que dice.
-        viewModel.addCustomAmount(name = "Refresco", amountCents = 3000)
-        viewModel.addCustomAmount(name = "Agua", amountCents = 2000)
-        val todos = viewModel.cartState.value.items.map { it.id }.toSet()
-
-        // Cobro POR PRODUCTO de todo el carrito: cierra la venta y suelta al cliente.
-        val cobro = viewModel.aplicarCobroConfirmado(
-            splitType = "BYPRODUCT",
-            paidItemIds = todos,
-            remainingBalanceCents = 0,
-        )
-        // Se afirma la RAMA, no sólo el efecto: es lo que garantiza que este test
-        // ejerce el camino del que habla su nombre.
-        assertEquals(CartViewModel.RamaCobro.RENGLONES_PAGADOS, cobro.rama)
-        assertTrue(cobro.ventaTerminada)
-        assertNull(viewModel.selectedCustomer.value)
-        // La validación YA murió con el cierre — que es exactamente por lo que hace
-        // falta el snapshot.
-        assertTrue(viewModel.referralValidation.value !is ReferralCaptureUiState.Valid)
-
-        val ok = viewModel.captureReferralOnPayment(orderId = "order-1", pendiente = cobro.referralPendiente)
-
-        assertTrue(ok)
-        coVerify {
-            captureReferralUseCase(
-                venueId = "venue-1",
-                referralCode = "BETO-2026",
-                newCustomerId = "cust-7",
-                capturedByStaffVenueId = any(),
-                intendedOrderId = "order-1",
-            )
-        }
-    }
-
-    @Test
-    fun `sin el snapshot congelado la captura se pierde — el bug, documentado`() = runTest {
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ValidationResult.Valid(
-                referrerName = "Beto",
-                discountPercent = 10,
-                referrerCustomerId = "cust-beto",
-            ),
-        )
-
-        val viewModel = createViewModel()
-        selectCustomer(viewModel, id = "cust-7")
-        viewModel.onReferralCodeChange("BETO-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
-
-        viewModel.addCustomAmount(name = "Refresco", amountCents = 3000)
-        val todos = viewModel.cartState.value.items.map { it.id }.toSet()
-        viewModel.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = todos, remainingBalanceCents = 0)
-
-        // Llamar SIN el snapshot es lo que hacía el código roto: la validación ya no
-        // es Valid, así que sale como no-op y el server nunca se entera.
-        viewModel.captureReferralOnPayment(orderId = "order-1")
-
-        coVerify(exactly = 0) { captureReferralUseCase(any(), any(), any(), any(), any()) }
-    }
-
     @Test
     fun `D9 el referido que termina de validarse con el cobro abierto no cambia la venta que se cobra`() = runTest {
         val respuesta = kotlinx.coroutines.CompletableDeferred<Result<ValidationResult>>()
@@ -690,56 +701,5 @@ class CartViewModelReferralTest {
         assertEquals(antes, viewModel.cartState.value)
         assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
         assertEquals(com.avoqado.pos.pos.presentation.cart.AVISO_COBRO_ABIERTO, viewModel.avisoDelCobroAbierto.value)
-    }
-
-    @Test
-    fun `D9 el rechazo tardio de la captura de la venta anterior no toca el referido de la siguiente`() = runTest {
-        coEvery { validateReferralUseCase(any(), any(), any()) } returns Result.success(
-            ValidationResult.Valid(referrerName = "Ana López", discountPercent = 10, referrerCustomerId = "cust-ana"),
-        )
-        coEvery { captureReferralUseCase(any(), any(), any(), any(), any()) } returns Result.failure(
-            ReferralValidationException(ValidationResult.Reason.EXISTING_CUSTOMER),
-        )
-        val viewModel = createViewModel()
-        // La venta siguiente ya trae otro cliente con su propio referido válido.
-        selectCustomer(viewModel, id = "cust-8")
-        viewModel.onReferralCodeChange("BETO-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
-        val antes = viewModel.cartState.value
-
-        val ok = viewModel.captureReferralOnPayment(
-            orderId = "order-A",
-            pendiente = CartViewModel.ReferralPendiente(code = "ANA-2026", customerId = "cust-7", staffId = "staff-1"),
-        )
-
-        assertFalse(ok)
-        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
-        assertEquals(antes, viewModel.cartState.value)
-    }
-
-    @Test
-    fun `D9 el rechazo de la captura de A no toca a B aunque traiga el mismo cliente y el mismo codigo`() = runTest {
-        coEvery { validateReferralUseCase(any(), any(), any()) } returns Result.success(
-            ValidationResult.Valid(referrerName = "Ana López", discountPercent = 10, referrerCustomerId = "cust-ana"),
-        )
-        coEvery { captureReferralUseCase(any(), any(), any(), any(), any()) } returns Result.failure(
-            ReferralValidationException(ValidationResult.Reason.EXISTING_CUSTOMER),
-        )
-        val viewModel = createViewModel()
-        selectCustomer(viewModel, id = "cust-7")
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-        advanceUntilIdle()
-        val antes = viewModel.cartState.value
-
-        val ok = viewModel.captureReferralOnPayment(
-            orderId = "order-A",
-            pendiente = CartViewModel.ReferralPendiente(code = "ANA-2026", customerId = "cust-7", staffId = "staff-1", venta = "venta-A"),
-        )
-
-        assertFalse(ok)
-        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
-        assertEquals(antes, viewModel.cartState.value)
     }
 }

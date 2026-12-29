@@ -1,5 +1,7 @@
 package com.avoqado.pos.inventory.waste.data
 
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
@@ -72,7 +74,11 @@ class WasteRepository @Inject constructor(
             .addNetworkInterceptor { chain ->
                 val pedida = chain.request()
                 val esperado = pedida.tag(AutorEsperado::class.java)?.staffId
-                if (esperado == null || WasteApi.autorDelToken(pedida.header("Authorization")) != esperado) {
+                val llave = pedida.header("Authorization")
+                // hz:45c542ef:D4: la llave de quien entró sin internet no dice de quién es: el SERVIDOR no la conoce, así que no registra nada con
+                // ella, y su 401 es lo que abre la sesión. El reenvío vuelve a pasar por aquí, ya con la buena.
+                val sinAbrir = llave?.startsWith("Bearer ${SecureStorage.SIN_ABRIR}") == true
+                if (esperado == null || (!sinAbrir && WasteApi.autorDelToken(llave) != esperado)) {
                     throw CredencialAjena()
                 }
                 chain.proceed(pedida)
@@ -107,6 +113,7 @@ class WasteRepository @Inject constructor(
             .url(url)
             .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
             .tag(AutorEsperado::class.java, AutorEsperado(autor))
+            .conSello(selloDeLaPasadaEnCurso())
             .post(cuerpo.toRequestBody(tipoJson))
             .build()
         return try {

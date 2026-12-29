@@ -746,6 +746,8 @@ class OrderRepository @Inject constructor(
             cashDrawerSessionId: String? = null,
             /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja ([campoDeLaCalificacion]). */
             rating: Int? = null,
+            /** hz:f0195707:D2: quien recomendó a la clienta. El SERVIDOR lo registra con el cobro y nunca lo rechaza por él. null = no viaja. */
+            referralCode: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -770,6 +772,7 @@ class OrderRepository @Inject constructor(
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
             append(campoDeLaCaja(cajaDelCobro))
             append(campoDeLaCalificacion(rating))
+            referralCode?.takeIf { it.isNotBlank() }?.let { append(",\"referralCode\":${JsonPrimitive(it)}") }
             append("}")
         }
 
@@ -1077,6 +1080,9 @@ class OrderRepository @Inject constructor(
                 }
                 // D5. ADITIVO: sin cupón el cuerpo queda byte a byte igual.
                 request.couponCode?.takeIf { it.isNotBlank() }?.let { put("couponCode", it) }
+                // hz:f0195707:D2. ADITIVO: quien recomendó a la clienta. El SERVIDOR lo registra al crear la venta (con `customerId` y
+                // `staffId`); al repetirla con la misma llave no duplica y, si el código cambió, gana el último. Vacío = se quitó.
+                request.referralCode?.let { put("referralCode", it) }
                 customerId?.takeIf { it.isNotBlank() }?.let { put("customerId", it) }
                 // «Pagar después» como Toast (founder 26-oct): el método con el que nace la cuenta. El SERVIDOR sólo cuenta como
                 // deuda del cliente lo que llega con `PAY_LATER` (`CartViewModel.createPayLaterOrder`); con otro método, un cobro
@@ -1549,6 +1555,8 @@ class OrderRepository @Inject constructor(
         cashDrawerSessionId: String? = null,
         /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja. */
         rating: Int? = null,
+        /** hz:f0195707:D2: el código de quien recomendó ([CreateOrderRequest.referralCode]). null = no viaja. */
+        referralCode: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1570,6 +1578,7 @@ class OrderRepository @Inject constructor(
                 cajaDelCobro = cajaDelCobro,
                 cashDrawerSessionId = cashDrawerSessionId,
                 rating = rating,
+                referralCode = referralCode,
             )
 
             val request = Request.Builder()

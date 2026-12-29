@@ -5,8 +5,7 @@ package com.avoqado.pos.referrals.domain.model
  *
  * Sealed so callers can `when`-exhaust the rejection reasons. The backend's
  * `ValidationReason` enum is mirrored here verbatim — UI maps each reason
- * to Spanish copy + CTA (e.g., EXISTING_CUSTOMER triggers the manager-
- * override flow).
+ * to Spanish copy.
  *
  * See: avoqado-server/src/services/referrals/referralCapture.service.ts
  */
@@ -24,7 +23,7 @@ sealed class ValidationResult {
 
     /**
      * Code was rejected for [reason]. UI shows the Spanish copy mapped from
-     * the enum and surfaces the override CTA when applicable.
+     * the enum.
      */
     data class Invalid(val reason: Reason) : ValidationResult()
 

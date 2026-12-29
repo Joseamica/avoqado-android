@@ -56,6 +56,7 @@ class ErrorNotifier @Inject constructor() {
     companion object {
         const val TITULO_SIN_PERMISO = "No tienes permiso"
         const val TITULO_VENTAS_APAGADAS = "Ventas apagadas"
+        const val TITULO_SIN_ACCESO = "Sin acceso"
         const val VENTAS_APAGADAS =
             "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
     }
@@ -306,7 +307,9 @@ class ForbiddenInterceptor(
             "403 Forbidden en ${request.url.encodedPath} — falta '${parsed.required ?: "?"}' " +
                 "(rol ${parsed.userRole ?: "?"}); en pantalla: $message",
         )
-        avisar(request, message)
+        // hz:4c6cc82a:D14: aquí no falta un permiso del puesto, y «No tienes permiso» mandaba al gerente a buscarlo.
+        val sinAcceso = message == ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL
+        avisar(request, message, if (sinAcceso) ErrorNotifier.TITULO_SIN_ACCESO else ErrorNotifier.TITULO_SIN_PERMISO)
 
         return response
     }

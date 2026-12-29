@@ -52,6 +52,7 @@ data class EstadoDeLaCuenta(
      * decide qué cobró otra persona.
      */
     val pagadoEnLineaCents: Int = 0,
+    val pagadoEnLineaEtiqueta: String? = null,
 ) {
     val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoEnLaCola == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents

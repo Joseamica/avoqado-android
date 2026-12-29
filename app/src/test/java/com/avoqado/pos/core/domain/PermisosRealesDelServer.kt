@@ -26,11 +26,11 @@ package com.avoqado.pos.core.domain
  * venue con Permission Sets (`VenueRolePermission`) manda otra cosa; aquí sale la
  * matriz por default (`customPermissions = null`), que es la de la mayoría.
  *
- * Derivado de avoqado-server · huella be15334f1d27de33.
+ * Derivado de avoqado-server · huella fedb1262f1b92a04.
  */
 object PermisosRealesDelServer {
 
-    /** VIEWER — 18 permisos efectivos (17 declarados + 1 implícito: products:read). */
+    /** VIEWER — 18 permisos efectivos (18 declarados). */
     val VIEWER = listOf(
         "analytics:read",
         "catalog-venue:read",
@@ -52,7 +52,7 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** HOST — 23 permisos efectivos (19 declarados + 4 implícitos: analytics:read, payments:read, products:read, self-service:check-in). */
+    /** HOST — 23 permisos efectivos (23 declarados). */
     val HOST = listOf(
         "analytics:read",
         "calendar:connect_self",
@@ -79,7 +79,7 @@ object PermisosRealesDelServer {
         "teams:read",
     )
 
-    /** KITCHEN — 14 permisos efectivos (10 declarados + 4 implícitos: analytics:read, inventory:read, payments:read, products:read). */
+    /** KITCHEN — 14 permisos efectivos (14 declarados). */
     val KITCHEN = listOf(
         "analytics:read",
         "area-tickets:deliver",
@@ -97,7 +97,7 @@ object PermisosRealesDelServer {
         "scale:use",
     )
 
-    /** WAITER — 53 permisos efectivos (47 declarados + 6 implícitos: analytics:read, estimates:create, inventory:read, products:read, shifts:close, shifts:create). */
+    /** WAITER — 53 permisos efectivos (53 declarados). */
     val WAITER = listOf(
         "analytics:read",
         "area-tickets:deliver",
@@ -154,11 +154,12 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** CASHIER — 56 permisos efectivos (49 declarados + 7 implícitos: analytics:read, inventory:read, orders:create, products:read, shifts:close, shifts:create, tables:update). */
+    /** CASHIER — 57 permisos efectivos (57 declarados). */
     val CASHIER = listOf(
         "analytics:read",
         "area-tickets:checkout",
         "calendar:connect_self",
+        "cash-drawer:open-no-sale",
         "cash-drawer:pos-section",
         "commissions:view_own",
         "coupons:read",
@@ -214,7 +215,7 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** MANAGER — 168 permisos efectivos (154 declarados + 14 implícitos: discounts:apply, discounts:read, estimates:create, features:update, orders:cancel-unpaid, orders:comp, orders:void, products:read, tables:pay-any, tpv-reports:read, tpv-settings:read, tpv-settings:update, tpv-shifts:close, tpv-shifts:create). */
+    /** MANAGER — 169 permisos efectivos (169 declarados). */
     val MANAGER = listOf(
         "accounting:read",
         "analytics:export",
@@ -229,6 +230,7 @@ object PermisosRealesDelServer {
         "attendance:read",
         "calendar:connect_self",
         "calendar:view_status",
+        "cash-drawer:open-no-sale",
         "cash-drawer:pay-out",
         "cash-drawer:pos-section",
         "cash-drawer:view-expected",
@@ -330,6 +332,7 @@ object PermisosRealesDelServer {
         "self-service:check-in",
         "serialized-inventory:create",
         "serialized-inventory:sell",
+        "service-charges:read",
         "settlements:read",
         "settlements:simulate",
         "shifts:close",
@@ -354,7 +357,6 @@ object PermisosRealesDelServer {
         "tpv-floor-elements:read",
         "tpv-floor-elements:write",
         "tpv-messages:read",
-        "tpv-orders:comp",
         "tpv-orders:discount",
         "tpv-orders:void",
         "tpv-payments:pay-later",
@@ -386,7 +388,7 @@ object PermisosRealesDelServer {
         "upsells:*",
     )
 
-    /** ADMIN — 155 permisos efectivos (128 declarados + 27 implícitos: analytics:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, serialized-inventory:create, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
+    /** ADMIN — 155 permisos efectivos (155 declarados). */
     val ADMIN = listOf(
         "accounting:manage",
         "accounting:read",
@@ -406,6 +408,7 @@ object PermisosRealesDelServer {
         "calendar:disconnect_staff",
         "calendar:manage_venue",
         "calendar:view_status",
+        "cash-drawer:open-no-sale",
         "cash-drawer:pay-out",
         "cash-drawer:pos-section",
         "cash-drawer:view-expected",
@@ -458,7 +461,6 @@ object PermisosRealesDelServer {
         "online-orders:manage",
         "online-orders:pause",
         "orders:*",
-        "orders:comp",
         "orders:read",
         "orders:update",
         "orders:void",
@@ -490,6 +492,7 @@ object PermisosRealesDelServer {
         "serialized-inventory:*",
         "serialized-inventory:change-category",
         "serialized-inventory:create",
+        "service-charges:*",
         "settings:manage",
         "settings:read",
         "settlements:*",
@@ -516,7 +519,6 @@ object PermisosRealesDelServer {
         "tpv-kiosk:enable",
         "tpv-messages:read",
         "tpv-messages:send",
-        "tpv-orders:comp",
         "tpv-orders:discount",
         "tpv-orders:void",
         "tpv-payments:send-receipt",
@@ -545,7 +547,7 @@ object PermisosRealesDelServer {
         "venues:read",
     )
 
-    /** OWNER — 166 permisos efectivos (139 declarados + 27 implícitos: analytics:read, commissions:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
+    /** OWNER — 166 permisos efectivos (166 declarados). */
     val OWNER = listOf(
         "accounting:manage",
         "accounting:read",
@@ -567,6 +569,7 @@ object PermisosRealesDelServer {
         "calendar:disconnect_staff",
         "calendar:manage_venue",
         "calendar:view_status",
+        "cash-drawer:open-no-sale",
         "cash-drawer:pay-out",
         "cash-drawer:pos-section",
         "cash-drawer:view-expected",
@@ -616,7 +619,6 @@ object PermisosRealesDelServer {
         "online-orders:manage",
         "online-orders:pause",
         "orders:*",
-        "orders:comp",
         "orders:read",
         "orders:update",
         "orders:void",
@@ -650,6 +652,7 @@ object PermisosRealesDelServer {
         "serialized-inventory:change-category",
         "serialized-inventory:create",
         "serialized-inventory:sell",
+        "service-charges:*",
         "settings:manage",
         "settings:read",
         "settlements:*",
@@ -685,7 +688,6 @@ object PermisosRealesDelServer {
         "tpv-kiosk:enable",
         "tpv-messages:read",
         "tpv-messages:send",
-        "tpv-orders:comp",
         "tpv-orders:discount",
         "tpv-orders:void",
         "tpv-payments:send-receipt",
@@ -743,110 +745,20 @@ object PermisosRealesDelServer {
      */
     val ImplicitosPorRol: Map<String, List<String>> = mapOf(
         "VIEWER" to listOf(
-            "products:read",
         ),
         "HOST" to listOf(
-            "analytics:read",
-            "payments:read",
-            "products:read",
-            "self-service:check-in",
         ),
         "KITCHEN" to listOf(
-            "analytics:read",
-            "inventory:read",
-            "payments:read",
-            "products:read",
         ),
         "WAITER" to listOf(
-            "analytics:read",
-            "estimates:create",
-            "inventory:read",
-            "products:read",
-            "shifts:close",
-            "shifts:create",
         ),
         "CASHIER" to listOf(
-            "analytics:read",
-            "inventory:read",
-            "orders:create",
-            "products:read",
-            "shifts:close",
-            "shifts:create",
-            "tables:update",
         ),
         "MANAGER" to listOf(
-            "discounts:apply",
-            "discounts:read",
-            "estimates:create",
-            "features:update",
-            "orders:cancel-unpaid",
-            "orders:comp",
-            "orders:void",
-            "products:read",
-            "tables:pay-any",
-            "tpv-reports:read",
-            "tpv-settings:read",
-            "tpv-settings:update",
-            "tpv-shifts:close",
-            "tpv-shifts:create",
         ),
         "ADMIN" to listOf(
-            "analytics:read",
-            "customers:read",
-            "delivery-channels:snooze",
-            "discounts:apply",
-            "discounts:read",
-            "features:read",
-            "features:update",
-            "inventory:read",
-            "menu:read",
-            "orders:comp",
-            "orders:read",
-            "orders:update",
-            "orders:void",
-            "payments:read",
-            "products:read",
-            "reservations:read",
-            "serialized-inventory:create",
-            "settings:read",
-            "shifts:close",
-            "shifts:create",
-            "shifts:read",
-            "tables:read",
-            "tables:update",
-            "teams:read",
-            "tpv:read",
-            "venues:manage",
-            "venues:read",
         ),
         "OWNER" to listOf(
-            "analytics:read",
-            "commissions:read",
-            "customers:read",
-            "delivery-channels:snooze",
-            "discounts:apply",
-            "discounts:read",
-            "features:read",
-            "features:update",
-            "inventory:read",
-            "menu:read",
-            "orders:comp",
-            "orders:read",
-            "orders:update",
-            "orders:void",
-            "payments:read",
-            "products:read",
-            "reservations:read",
-            "settings:read",
-            "shifts:close",
-            "shifts:create",
-            "shifts:read",
-            "tables:read",
-            "tables:update",
-            "teams:read",
-            "tpv:read",
-            "venues:manage",
-            "venues:read",
         ),
         "SUPERADMIN" to listOf(
         ),

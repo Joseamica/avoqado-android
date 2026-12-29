@@ -21,11 +21,11 @@ package com.avoqado.pos.core.domain
  * nombre de permiso. No salen aquí porque el modal nunca los pide; sus etiquetas
  * existen para el resto de la app, no para ese modal.
  *
- * Derivado de avoqado-server · huella be15334f1d27de33.
+ * Derivado de avoqado-server · huella fedb1262f1b92a04.
  */
 object PermisosDeRutasDelServer {
 
-    /** Los 65 permisos que un `checkPermission(...)` de `mobile.routes.ts` puede rechazar. */
+    /** Los 63 permisos que un `checkPermission(...)` de `mobile.routes.ts` puede rechazar. */
     val MOBILE: List<String> = listOf(
         "area-tickets:cancel",
         "area-tickets:checkout",
@@ -70,10 +70,8 @@ object PermisosDeRutasDelServer {
         "menu:delete",
         "menu:read",
         "menu:update",
-        "orders:cancel-unpaid",
         "orders:comp",
         "orders:create",
-        "orders:merge",
         "orders:read",
         "orders:update",
         "orders:void",
@@ -94,7 +92,7 @@ object PermisosDeRutasDelServer {
         "upsells:read",
     )
 
-    /** Los 35 permisos que un `checkPermission(...)` de `tpv.routes.ts` puede rechazar. */
+    /** Los 33 permisos que un `checkPermission(...)` de `tpv.routes.ts` puede rechazar. */
     val TPV: List<String> = listOf(
         "cash-out:view_own",
         "cash-out:withdraw",
@@ -108,7 +106,6 @@ object PermisosDeRutasDelServer {
         "orders:cancel-unpaid",
         "orders:comp",
         "orders:create",
-        "orders:merge",
         "orders:read",
         "orders:update",
         "orders:void",
@@ -124,7 +121,6 @@ object PermisosDeRutasDelServer {
         "tpv-floor-elements:write",
         "tpv-products:write",
         "tpv-reports:read",
-        "tpv-shifts:close",
         "tpv-shifts:create",
         "tpv-sim-custody:accept",
         "tpv-sim-custody:reject",

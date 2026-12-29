@@ -5,6 +5,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -13,17 +14,26 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository.CajaParaElServidor
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
+import com.avoqado.pos.reservations.data.model.AnticipoEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPagar
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
@@ -38,6 +48,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -102,7 +113,7 @@ class AnticipoDeLaCitaPantallaTest {
         pintar()
         clearMocks(vm, answers = false, childMocks = false) // la ficha también se relee al mostrarse
         boton("Pedir anticipo").performClick()
-        verify(exactly = 1) { vm.refrescar() } // el teléfono o el precio pudieron cambiar desde que se abrió la ficha
+        verify(exactly = 1) { vm.alAbrirSuVentana() } // relee la cita (su teléfono o su precio pudieron cambiar) y la caja abierta
         importe().performTextInput("100")
         enLaVentana("Pedir anticipo de \$100.00").assertIsNotEnabled()
         rule.ventanaQuieta()
@@ -111,6 +122,128 @@ class AnticipoDeLaCitaPantallaTest {
         enLaVentana("Pedir anticipo de \$100.00").performClick()
         verify(exactly = 1) { vm.pedirAnticipo("100", true) }
         rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun `D24 devolver sin respuesta - lo dice hasta arriba, en lugar de la pregunta que ya contesto`() {
+        val dejado = cita.copy(
+            status = ReservationStatus.CANCELLED, depositAmount = "300", depositStatus = DepositStatus.PAID, depositPaidWith = "CASH",
+            depositDecision = DecisionDelDeposito(amount = "300", options = listOf("KEEP")), depositRequestable = null,
+            depositAtRegister = AnticipoEnLaCaja("CASH", "Lupita", "2026-04-28T16:02:00.000Z", canPayBack = true),
+        )
+        pintar(dejado)
+        rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertIsDisplayed()
+
+        val devolver = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00", enDuda = true)
+        estado.update { it.copy(enLaCaja = devolver) }
+        rule.waitForIdle()
+        rule.onNodeWithText("¿Qué hacemos con sus \$300.00?").assertDoesNotExist()
+        val aviso = rule.onNodeWithText("No sabemos si se registró. No entregues nada todavía: toca «Revisar».").assertIsDisplayed()
+        assertTrue(aviso.getUnclippedBoundsInRoot().bottom < rule.onNodeWithText("Fecha").getUnclippedBoundsInRoot().top)
+        boton("Revisar").performClick()
+        verify(exactly = 1) { vm.revisarSiSeRegistro() }
+
+        enLinea.value = false
+        rule.waitForIdle()
+        boton("Revisar").assertIsNotEnabled()
+
+        // Codex código r2: otra ficha lo mandó y va en camino; o ya quedó, y cerraron la ventana sin entregárselos.
+        estado.update { it.copy(enLaCaja = devolver.copy(enDuda = false)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Se está registrando: \$300.00 en efectivo. Espera a que termine.").assertIsDisplayed()
+        boton("Revisar").assertDoesNotExist()
+        estado.update { it.copy(enLaCaja = devolver.copy(enDuda = false, porEntregar = true)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Falta entregarle \$300.00 en efectivo. La devolución ya quedó registrada.").assertIsDisplayed()
+        boton("Entregar").performClick()
+        verify(exactly = 1) { vm.entregarlo() }
+    }
+
+    @Test fun `D24 ya registrada la devolucion - dice cuanto y de quien, hasta tocar Listo, y solo en su sucursal`() {
+        val toque = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00")
+        var discoAcepta = true
+        val toques = ToquesEnLaCaja(guardado = null) { discoAcepta }
+        toques.empezar(toque)
+        var sucursal by mutableStateOf("v")
+        var sesion by mutableStateOf(1L)
+        rule.setContent { AvoqadoTheme { EntregarLoDevuelto(toques, sucursal, sesion) } }
+        rule.onNode(isDialog()).assertDoesNotExist()
+
+        rule.runOnIdle { toques.quedo("k1") { it.copy(porEntregar = true) } }
+        rule.onNodeWithText("Entrégale \$300.00 en efectivo").assertIsDisplayed()
+        rule.onNodeWithText("Es el anticipo de Ana (RES-ANA) y su devolución ya quedó registrada. Cuando se los des, toca «Listo». Si cierras esta ventana, queda pendiente en su cita.").assertIsDisplayed()
+        sucursal = "otra"
+        rule.onNode(isDialog()).assertDoesNotExist()
+        sucursal = "v"
+        // Codex código r2 #3: la ✕ la quita de enfrente, no la da por entregada. Vuelve desde su cita y al cambiar de persona.
+        for (vuelve in listOf({ toques.abrirVentana("k1") }, { sesion = 2L })) {
+            rule.ventanaQuieta() // la ✕ también espera
+            rule.onNodeWithContentDescription("Cerrar").performClick()
+            rule.onNode(isDialog()).assertDoesNotExist()
+            assertTrue(toques.todos.value.single().porEntregar)
+            rule.runOnIdle(vuelve)
+            rule.onNode(isDialog()).assertExists()
+        }
+        rule.ventanaQuieta()
+        discoAcepta = false
+        enLaVentana("Listo").performClick()
+        rule.onNodeWithText("No se pudo guardar en este aparato. Toca «Listo» otra vez.").assertIsDisplayed()
+        rule.ventanaQuieta()
+        discoAcepta = true
+        enLaVentana("Listo").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertTrue(toques.todos.value.isEmpty())
+    }
+
+    /** Codex código r3 #1: cerraban la ficha con la duda y la siguiente persona no tenía cómo enterarse. */
+    @Test fun `D24 la duda - con su ficha cerrada sale en una ventana, y otra vez a la siguiente persona`() {
+        val toque = ToqueEnLaCaja("v", "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "TRANSFER", null, deQuien = "Ana (RES-ANA)", cuanto = "\$300.00")
+        val toques = ToquesEnLaCaja(guardado = null) { true }
+        toques.empezar(toque)
+        var sesion by mutableStateOf(1L)
+        toques.seVe("r1")
+        rule.setContent { AvoqadoTheme { EntregarLoDevuelto(toques, "v", sesion) } }
+        rule.runOnIdle { toques.quedo("k1") { it.copy(enDuda = true) } }
+        rule.onNode(isDialog()).assertDoesNotExist() // su ficha ya lo dice
+
+        rule.runOnIdle { toques.yaNoSeVe("r1") }
+        fun sale() {
+            rule.onNodeWithText("No sabemos si se registró").assertIsDisplayed()
+            rule.onNodeWithText("La devolución del anticipo de Ana (RES-ANA): \$300.00 por transferencia. No entregues nada todavía: abre su cita y toca «Revisar».").assertIsDisplayed()
+        }
+        sale()
+        rule.ventanaQuieta()
+        enLaVentana("Entendido").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertTrue("sigue pendiente", toques.todos.value.single().enDuda)
+        rule.runOnIdle { sesion = 2L }
+        sale()
+
+        // La cerró, abrió la cita y «Revisar» dijo que sí había quedado: «Entrégale» sale aunque ésa se hubiera cerrado.
+        rule.ventanaQuieta()
+        enLaVentana("Entendido").performClick()
+        rule.runOnIdle { toques.quedo("k1") { it.copy(enDuda = false, porEntregar = true) } }
+        rule.onNodeWithText("Ahora transfiérele \$300.00").assertIsDisplayed()
+    }
+
+    /** Codex código r3 #4: desde el día de la cita, la pregunta de la caja escondía «Devolver», y contestarla marcaba su llegada. */
+    @Test fun `D24 el dia de su cita y todavia no llega - se le puede devolver sin marcar su llegada, aunque no edite citas`() {
+        val hoy = cita.copy(
+            depositAmount = "300", depositStatus = DepositStatus.PAID, depositPaidWith = "CASH", depositRequestable = null,
+            depositDecision = DecisionDelDeposito(amount = "300", options = listOf("NOT_CHARGED", "CHARGED_REMAINDER", "NO_SHOW")),
+            depositAtRegister = AnticipoEnLaCaja("CASH", "Lupita", "2026-04-28T16:02:00.000Z", canPayBack = true),
+        )
+        estado.update { it.copy(capability = ReservationsCapability(true, false, false, false), caja = CajaParaElServidor.Abierta("srv-1")) }
+        pintar(hoy)
+        rule.onNodeWithText("Pide a un gerente que conteste").assertExists()
+        boton("Devolver \$300.00").performClick()
+        rule.ventanaQuieta()
+        enLaVentana("Devolver \$300.00 en efectivo").performClick()
+        verify(exactly = 1) { vm.devolverEnLaCaja(contesta = false) }
+
+        // Si ya llegó, eso se contesta en su recuadro: devolverlo es decir que pagó completo.
+        estado.update { it.copy(reservation = hoy.copy(status = ReservationStatus.CHECKED_IN)) }
+        rule.waitForIdle()
+        boton("Devolver \$300.00").assertDoesNotExist()
     }
 
     @Test fun `un importe que no se puede no deja pedir`() {

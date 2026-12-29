@@ -85,6 +85,8 @@ object Arranque {
         inyector.getInstance(VigilanteDeImpresoras::class.java).start()
         // hz:45c542ef:D4: las checadas guardadas sin internet suben solas, haya sesión o no, espejo de AvoqadoApp.onCreate.
         inyector.getInstance(com.avoqado.pos.timeclock.data.ColaDeChecadas::class.java).start()
+        // hz:e255fb63:D1: sube quién abrió el cajón sin una venta, espejo de AvoqadoApp.onCreate.
+        inyector.getInstance(com.avoqado.pos.cashdrawer.sinventa.CajonSinVenta::class.java).start()
         inyector.getInstance(KioskDriver::class.java).attach()
         val kioskPrefs = inyector.getInstance(KioskPrefs::class.java)
         val kioskState = inyector.getInstance(KioskState::class.java)

@@ -4,6 +4,9 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** El permiso de «Abrir cajón» sin una venta (hz:e255fb63:D1). */
+internal const val ABRIR_CAJON_SIN_VENTA = "cash-drawer:open-no-sale"
+
 @Singleton
 class RoleManager internal constructor(
     private val secureStorage: SecureStorage,
@@ -433,6 +436,13 @@ class RoleManager internal constructor(
         get() = puedeOperarCajon && !aparatoEnNinguna
 
     /**
+     * «Abrir cajón» sin una venta (hz:e255fb63:D1): su casilla. Una lista que guardó la app de antes no la trae aunque nadie la haya
+     * quitado: sin [SecureStorage.listaConCajon] decide el puesto que la trae de fábrica. Quien no puede, pide el PIN de un gerente.
+     */
+    val canOpenDrawerWithoutSale: Boolean
+        get() = if (secureStorage.listaConCajon) porLista(listOf(ABRIR_CAJON_SIN_VENTA), antes = CAJERO_UP) else role in CAJERO_UP
+
+    /**
      * Quien opera el cajón, sin mirar la caja del aparato (lo de [canManageCashDrawer] antes de varias cajas). Lo usa «Más»
      * para dejar «Caja» a la vista en «Ninguna» mientras quede abierta la caja que se abrió antes de pasar a «Ninguna».
      * hz:a3cf9914:D28 (4c): la casilla «Usar Caja y Cierre del día en el punto de venta» (`cash-drawer:pos-section`), que
@@ -616,6 +626,7 @@ class RoleManager internal constructor(
         val GIFT_CARDS_PISO = setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
         /** El respaldo histórico de todo lo administrativo. */
         val MANAGER_UP = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+
         /** Quienes entraban a Transacciones y Caja antes de 4c. */
         val CAJERO_UP = setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
