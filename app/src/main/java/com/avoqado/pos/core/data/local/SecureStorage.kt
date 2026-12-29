@@ -1488,11 +1488,13 @@ class SecureStorage @Inject constructor(
     }
 
     /** Igual, para una petición ya reintentada que vuelve 401: cierra sólo si la sesión sigue con el access con que
-     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. */
+     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. [sello]: con el que salió; si la caja ya se fue a otra
+     *  sucursal, con el mismo access, ese «no» era de la anterior (hz:4c6cc82a:D19). */
     @Synchronized
-    fun clearSessionSiSigueElAccess(accessUsado: String?): Boolean {
+    fun clearSessionSiSigueElAccess(accessUsado: String?, sello: Long? = null): Boolean {
         if (accessUsado == null) return false
         if (this.accessToken != accessUsado) return cambiarGuardada({ it.access == accessUsado }) { null }
+        if (sello != null && sello != generacion) return false
         clearSession()
         return true
     }

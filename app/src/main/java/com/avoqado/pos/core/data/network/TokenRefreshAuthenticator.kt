@@ -226,16 +226,6 @@ class TokenRefreshAuthenticator @Inject constructor(
 
         val sello = response.request.sello
 
-        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba salió esa persona de esta caja, su 401
-        // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
-        // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
-        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes. hz:45c542ef:D4: si su sesión quedó guardada,
-        // sigue aquí y se renueva ésa. También la que ya se reenvió: si la caja se fue a otra sucursal, su «no» era de la anterior (hz:4c6cc82a:D19).
-        if (sello != null && !sigueEnLaCaja(sello)) {
-            Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
-            return null
-        }
-
         if (response.request.header("X-Retry-After-Refresh") != null) {
             // hz:5e806e4b:D7 (B′): renovó bien justo antes de que el SERVIDOR cerrara la sesión por un relevo en camino.
             if (rechazoPorRelevoEnCurso(response, sello)) return null
@@ -247,8 +237,18 @@ class TokenRefreshAuthenticator @Inject constructor(
             // es rechazo de negocio de verdad.
             // Sólo si la sesión sigue con el access con que salió: si mientras tanto entró otra persona, no se la expulsa.
             val accessUsado = response.request.header("Authorization")?.removePrefix("Bearer ")
-            if (secureStorage.clearSessionSiSigueElAccess(accessUsado)) Log.e("🔐", "Token refresh failed - logging out")
+            if (secureStorage.clearSessionSiSigueElAccess(accessUsado, sello)) Log.e("🔐", "Token refresh failed - logging out")
             else Log.w("🔐", "401 tras renovar, pero la sesión ya es otra: no se cierra")
+            return null
+        }
+
+        // 🔴 D4 (29-oct): la petición salió con la sesión de [sello]. Si mientras viajaba salió esa persona de esta caja, su 401
+        // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
+        // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
+        // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes. hz:45c542ef:D4: si su sesión quedó guardada,
+        // sigue aquí y se renueva ésa.
+        if (sello != null && !sigueEnLaCaja(sello)) {
+            Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
             return null
         }
 

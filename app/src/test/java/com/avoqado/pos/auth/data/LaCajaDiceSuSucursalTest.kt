@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -105,6 +106,14 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         assertEquals(200, pedir("/ana-2"))
     }
 
+    @Test fun `P1 se cambia mientras se lee ese no - tampoco la saca`() {
+        val (sello, access) = almacen.generacion to almacen.accessToken
+        assertTrue(almacen.switchVenue(norte))
+        assertFalse(almacen.clearSessionSiSigueElAccess(access, sello))
+        assertEquals("staff-ana", almacen.userId)
+        assertTrue("El de su sucursal de ahora sí la cierra", almacen.clearSessionSiSigueElAccess(access, almacen.generacion))
+    }
+
     // MARK: - hz:a50287d5:D1 · El efectivo que Ana cobró sin internet en Centro, y le quitaron Centro
 
     private val centro = StoredVenue("v1", "Centro", role = "CASHIER")
@@ -147,12 +156,14 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         return PaymentSyncService(dao, almacen, cliente, conRed, cajon, mesas, CashPaymentRepository(almacen, dao))
     }
 
-    private fun subir(cuantos: Int) {
+    private fun subir(cuantos: Int, niegan: String? = null): PaymentSyncService {
         servidor.respuesta = { ruta, quien, cuerpo ->
-            val fila = guardados.first { it.id in cuerpo }.also { guardados.remove(it) }
-            subieron += "${fila.id} $quien"
             val sucursal = Regex("/venues/([^/]+)/").find(ruta)!!.groupValues[1]
-            MockResponse().setBody("""{"success":true,"data":{"id":"pago-1","orderId":"orden-1","venueId":"$sucursal","status":"COMPLETED","amount":"100.00","tipAmount":"0.00","method":"CASH"}}""")
+            if (sucursal == niegan) negado() else {
+                val fila = guardados.first { it.id in cuerpo }.also { guardados.remove(it) }
+                subieron += "${fila.id} $quien"
+                MockResponse().setBody("""{"success":true,"data":{"id":"pago-1","orderId":"orden-1","venueId":"$sucursal","status":"COMPLETED","amount":"100.00","tipAmount":"0.00","method":"CASH"}}""")
+            }
         }
         val cola = cola()
         try {
@@ -161,6 +172,7 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
             while (subieron.size < cuantos && System.nanoTime() < hasta) Thread.sleep(10)
             Thread.sleep(300) // por si algo de más venía detrás
         } finally { cola.stop() }
+        return cola
     }
 
     @Test fun `P1 el efectivo de la que le quitaron espera a alguien de ahi - ni sale con ella ni detiene lo demas`() = runTest {
@@ -181,10 +193,38 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
     @Test fun `P1 igual si primero hay que crear su orden`() =
         niega("/orders") { cobra("con-orden", listOf(OrderItemRequest(productId = "p-1", name = "Café", quantity = 1, unitPrice = 10_000))) }
 
-    private fun niega(en: String, cobrar: suspend () -> Unit) = runTest {
+    @Test fun `P1 igual si la sesion se cierra mientras ese no viene en camino`() =
+        niega("/fast", alNegar = { almacen.clearSession() }) { cobra("en-norte") }
+
+    @Test fun `P1 le quitaron una que su lista todavia trae - ese espera sin detener lo de su sucursal ni el cambio de persona`() = runTest {
+        cobra("en-centro")
+        entra("ana", norte)
+        almacen.venuesList = listOf(norte, centro)
+        cobra("en-norte")
+        val cola = subir(1, niegan = "v1")
+        assertEquals(listOf("en-norte ana"), subieron.toList())
+        coVerify(exactly = 0) { dao.updateStatusWithError(any(), any(), any()) }
+        assertEquals(0, cola.sinEnviarParaElRelevo())
+    }
+
+    @Test fun `P1 un no de la venta se ve aunque el cambio siga sin confirmar - no se queda esperando`() = runTest {
+        assertTrue(almacen.switchVenue(norte))
+        cobra("en-norte")
+        servidor.respuesta = { _, _, _ ->
+            guardados.clear()
+            negado("""{"success":false,"code":"VENUE_SALES_DISABLED","message":"Las ventas están apagadas"}""")
+        }
+        val cola = cola()
+        try {
+            cola.start()
+            coVerify(timeout = 10_000) { dao.updateStatusWithError("en-norte", "FAILED", any()) }
+        } finally { cola.stop() }
+    }
+
+    private fun niega(en: String, alNegar: () -> Unit = {}, cobrar: suspend () -> Unit) = runTest {
         assertTrue(almacen.switchVenue(norte))
         cobrar()
-        servidor.respuesta = { _, _, _ -> negado() }
+        servidor.respuesta = { _, _, _ -> alNegar(); negado() }
         val cola = cola()
         try {
             cola.start()
@@ -197,8 +237,8 @@ class LaCajaDiceSuSucursalTest : CajaConVariasSesiones() {
         coVerify { dao.updateStatus(any(), "PENDING") }
     }
 
-    private fun negado() = MockResponse().setResponseCode(403).setHeader("X-Correlation-ID", "c-1").setHeader("Content-Type", "application/json")
-        .setBody("""{"error":"Forbidden","message":"No tienes acceso a este establecimiento"}""")
+    private fun negado(cuerpo: String = """{"error":"Forbidden","message":"No access to this venue"}""") = MockResponse().setResponseCode(403).setHeader("X-Correlation-ID", "c-1").setHeader("Content-Type", "application/json")
+        .setBody(cuerpo)
 
     @Test fun `quien trabaja en las dos lo sube desde cualquiera, como siempre`() = runTest {
         cobra("en-centro")
