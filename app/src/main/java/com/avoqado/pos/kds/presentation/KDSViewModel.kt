@@ -1213,7 +1213,7 @@ class KDSViewModel @Inject constructor(
                 .onFailure { e ->
                     // El mensaje viene del servidor y está escrito para leerse en la cocina
                     // (por ejemplo: el plazo venció y no sirve reintentar).
-                    sumarAviso(AvisoDeCocina(e.message ?: "No se pudo aceptar el pedido", esError = true))
+                    sumarAviso(AvisoDeCocina("#${comanda.orderNumber}. ${e.message ?: "No se pudo aceptar el pedido"}", esError = true))
                 }
         }
     }
@@ -1229,7 +1229,7 @@ class KDSViewModel @Inject constructor(
         viewModelScope.launch {
             kdsRepository.denyDeliveryOrder(orderId, reason)
                 .onSuccess { refrescarTablero() }
-                .onFailure { e -> sumarAviso(AvisoDeCocina(e.message ?: "No se pudo rechazar el pedido", esError = true)) }
+                .onFailure { e -> sumarAviso(AvisoDeCocina("#${comanda.orderNumber}. ${e.message ?: "No se pudo rechazar el pedido"}", esError = true)) }
         }
     }
 

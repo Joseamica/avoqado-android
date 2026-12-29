@@ -2704,6 +2704,26 @@ class KDSViewModelTest {
         coVerify(exactly = 1) { repo.bumpBatch(listOf("k2")) }
     }
 
+    /** Ronda de dirección (29-dic): la lectura que venía atrasada borraba «Esperando…», y «Marcar todas» cerraba la comanda sin advertir. */
+    @Test fun `P1 marcar todas - una lectura atrasada no le quita la duda a la comanda, y se queda`() = runTest {
+        val enDuda = deUber().let { it.copy(items = it.items.map { i -> i.copy(canReportOutOfStock = false, lineActionState = "PENDING", lineActionAttempts = 1) }) }
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.EnCurso("PENDING", 1, null)
+        coEvery { repo.bumpOrder(any()) } returns Result.success(null)
+        val vm = armar(comandas = listOf(deUber()))
+        val puerta = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { repo.fetchOrders(any()) } coAnswers {
+            if (lecturas++ == 0) { puerta.await(); Result.success(listOf(deUber())) } else Result.success(listOf(enDuda))
+        }
+        val vieja = launch { vm.refrescar() }
+        runCurrent()
+        vm.noTengo("k1", "i-k1"); runCurrent() // contesta, relee y suelta el renglón: la vieja sigue en camino
+        puerta.complete(Unit); vieja.join(); runCurrent()
+        vm.marcarTodasListas(); runCurrent()
+        coVerify(exactly = 0) { repo.bumpOrder(any()) }
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+    }
+
     // MARK: - D1 «Cancelar pedido»
 
     private val cancelable = deUber().copy(orderId = "o1", canCancelDelivery = true)
@@ -2802,12 +2822,14 @@ class KDSViewModelTest {
         assertEquals("el mismo no se repite ni borra los demás", textos, vm.avisos.value.map { it.texto })
         // r3 #6: ni lo borra otra cosa de la cocina que falle después.
         coEvery { repo.acceptDeliveryOrder(any()) } returns Result.failure(Exception("El plazo venció."))
-        vm.acceptDeliveryOrder(vm.comandas.value.first().id); advanceUntilIdle()
-        assertEquals(textos + "El plazo venció.", vm.avisos.value.map { it.texto })
+        val porAceptar = vm.comandas.value.first()
+        vm.acceptDeliveryOrder(porAceptar.id); advanceUntilIdle()
+        val vencio = "#${porAceptar.orderNumber}. El plazo venció."
+        assertEquals(textos + vencio, vm.avisos.value.map { it.texto })
         // r4 #5: «Entendido» quita el que se leyó y nada más, aunque el toque se repita antes de que la pantalla cambie.
         val leido = vm.avisos.value.first()
         vm.cerrarAviso(leido); vm.cerrarAviso(leido)
-        assertEquals(textos.drop(1) + "El plazo venció.", vm.avisos.value.map { it.texto })
+        assertEquals(textos.drop(1) + vencio, vm.avisos.value.map { it.texto })
     }
 
     /** r4 #4: juntos en un solo texto, el de «Deshacer» y el de «Sin conexión» ya no se quitaban cuando les tocaba. */
