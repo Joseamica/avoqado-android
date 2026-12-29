@@ -4690,6 +4690,9 @@ class CartViewModel @Inject constructor(
 
     private fun preguntarPor(ventas: Set<String>) = viewModelScope.launch {
         terminalPaymentService?.revisarDudasDe(ventas)
+        // hz:2eb4740a:D8 (Codex código r2 #2): la tarjeta sí la pagó: el cliente deja de verla por cobrar.
+        val laVe = customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart
+        if (!cobroAbierto && laVe && yaCobradoConTarjeta() != null) customerDisplay.idle()
         _revisionDeTarjetas.update { it + 1 }
     }
 

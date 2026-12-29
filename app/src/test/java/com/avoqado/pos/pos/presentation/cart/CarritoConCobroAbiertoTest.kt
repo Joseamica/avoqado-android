@@ -797,4 +797,23 @@ class CarritoConCobroAbiertoTest {
 
         assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
+
+    /** Codex código r2 #2: la aprobación se sabe cuando la CAJERA ya volvió y toca «Cobrar» otra vez. */
+    @Test
+    fun `si al preguntar resulta que la tarjeta si pago, el cliente deja de ver esa venta`() {
+        var contesta = false
+        var pago = false
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { pago }
+        every { terminal.ventaCobradaEn(any()) } answers { if (pago) 1_000L else null }
+        coEvery { terminal.revisarDudasDe(any()) } coAnswers { pago = contesta }
+        val vm = carrito(terminal = terminal).apply { addProduct(cafe) }
+
+        kotlinx.coroutines.runBlocking { vm.revisarCobroEnDuda() }
+        assertTrue("sin respuesta sigue por cobrar", pantallaDelCliente.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
+
+        contesta = true
+        kotlinx.coroutines.runBlocking { vm.revisarCobroEnDuda() }
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+    }
 }
