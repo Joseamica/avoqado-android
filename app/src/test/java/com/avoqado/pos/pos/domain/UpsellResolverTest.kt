@@ -121,7 +121,7 @@ class UpsellResolverTest {
         cart: Set<String> = emptySet(),
         cartCategories: Set<String> = emptySet(),
         now: LocalDateTime = lunesMediodia,
-    ) = resolveUpsellSuggestions(rules, cart, cartCategories, catalog.associateBy { it.id }, now)
+    ) = resolveUpsellSuggestions(rules, cart, cartCategories, catalog.associateBy { it.id }, now, automaticoDe = { null })
 
     // ── el camino feliz ───────────────────────────────────────────────────────
 

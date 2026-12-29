@@ -56,6 +56,9 @@ class UpsellViewModelTest {
     private fun rule(id: String = "r1", suggested: String = "galleta") =
         UpsellRule(id = id, suggestedProductId = suggested, triggerType = "ALWAYS")
 
+    /** Una venta sin descuentos automáticos: casi todos los casos de aquí. */
+    private fun UpsellViewModel.offer(cart: CartState, context: UpsellContext) = offer(cart, context, automaticoDe = { null })
+
     private fun cart(vararg productIds: String) = CartState(
         items = productIds.map {
             CartItem(type = CartItemType.ProductItem(it), name = it, unitPrice = 5000)
@@ -118,7 +121,7 @@ class UpsellViewModelTest {
         val regla = rule().copy(linkedDiscount = com.avoqado.pos.pos.data.model.LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))
         val feliz = com.avoqado.pos.pos.data.model.Discount(id = "d1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "17:00", timeUntil = "19:00")
         fun ofrecida(hora: String) = viewModel(rules = listOf(regla), descuentos = listOf(feliz))
-            .offer(cart("cafe"), UpsellContext.COUNTER) { java.time.ZonedDateTime.parse("2026-12-28T$hora:00-06:00[America/Mexico_City]") }!!.cards.single()
+            .offer(cart("cafe"), UpsellContext.COUNTER, automaticoDe = { null }) { java.time.ZonedDateTime.parse("2026-12-28T$hora:00-06:00[America/Mexico_City]") }!!.cards.single()
 
         assertEquals("-20%" to 2800, ofrecida("18:00").let { it.badge to it.displayPriceCents })
         assertEquals(null to 3500, ofrecida("20:00").let { it.badge to it.displayPriceCents })

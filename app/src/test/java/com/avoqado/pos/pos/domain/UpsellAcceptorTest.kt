@@ -439,6 +439,7 @@ class UpsellAcceptorTest {
             cartCategoryIds = emptySet(),
             catalog = mapOf("prod_agua" to agua),
             nowLocal = LocalDateTime.of(2026, 8, 17, 12, 0),
+            automaticoDe = { null },
         )
         assertEquals(1, cards.size)
         val tarjeta = cards[0]

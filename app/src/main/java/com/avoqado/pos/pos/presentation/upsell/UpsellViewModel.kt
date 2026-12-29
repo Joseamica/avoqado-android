@@ -134,7 +134,7 @@ class UpsellViewModel @Inject constructor(
     fun offer(
         cart: CartState,
         context: UpsellContext,
-        automaticoDe: (Product) -> AutomaticoDelRenglon? = { null },
+        automaticoDe: (Product) -> AutomaticoDelRenglon?,
         ahora: () -> ZonedDateTime = { VenueTimeZone.now() },
     ): Moment? = runCatching {
         // D13: una tira viva de otra venta se suelta antes de decidir nada de ésta (el grupo de control de B la pisaba).

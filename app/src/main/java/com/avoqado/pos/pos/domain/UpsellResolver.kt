@@ -47,8 +47,8 @@ fun resolveUpsellSuggestions(
     cartCategoryIds: Set<String>,
     catalog: Map<String, Product>,
     nowLocal: LocalDateTime,
+    automaticoDe: (Product) -> AutomaticoDelRenglon?,
     maxCards: Int = MAX_UPSELL_CARDS,
-    automaticoDe: (Product) -> AutomaticoDelRenglon? = { null },
 ): List<UpsellCard> {
     val applicable = rules.filter { rule ->
         val product = catalog[rule.suggestedProductId]
