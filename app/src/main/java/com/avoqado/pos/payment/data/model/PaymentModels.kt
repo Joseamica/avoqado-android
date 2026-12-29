@@ -598,6 +598,11 @@ fun avisoDeEfectivoCortoPorCupon(totalRealCents: Int, recibidoCents: Int): Strin
         "faltan ${com.avoqado.pos.core.util.formatMoney(falta / 100.0)}."
 }
 
+/** hz:afea9bc6:D2: la cuenta de los vales salió por más que el carrito (un combo retirado, un precio nuevo) y el efectivo no alcanza. */
+fun avisoDeEfectivoCortoPorLaCuenta(totalRealCents: Int, recibidoCents: Int): String =
+    "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
+        "faltan ${com.avoqado.pos.core.util.formatMoney((totalRealCents - recibidoCents).coerceAtLeast(0) / 100.0)}."
+
 /** Lo que se cobra en una venta con premio de cartilla, y qué hay que decirle al cajero. */
 data class CobroConPremio(val totalCents: Int, val aviso: String?)
 

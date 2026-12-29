@@ -23,7 +23,13 @@ class AreaTicketException(
     val retryable: Boolean,
     /** El status HTTP, si vino del servidor (Codex r8: la lectura de «Guardar» distingue el 403). */
     val status: Int? = null,
-) : Exception(message)
+) : Exception(message) {
+    /**
+     * Al armar la venta: el SERVIDOR la revisó y dijo que no (un descuento que no se comprueba, un renglón mal, sin permiso para rebajar o
+     * regalar). No nació ninguna cuenta y repetir da el mismo «no»: se corrige en el carrito, con los vales todavía en él.
+     */
+    val ventaRechazada: Boolean get() = code == DESCUENTO_SIN_COMPROBAR || status == 400 || status == 403
+}
 
 private val areaTicketErrorJson = Json { ignoreUnknownKeys = true }
 
@@ -681,7 +687,7 @@ class AreaTicketRepository @Inject constructor(
                 )
             }.checkout
         } catch (error: AreaTicketException) {
-            if (error.code == VALES_CAMBIARON || error.code == DESCUENTO_SIN_COMPROBAR) session.noSeArmo(checkout.id)
+            if (error.code == VALES_CAMBIARON || error.ventaRechazada) session.noSeArmo(checkout.id)
             throw error
         }
         session.updateIf(checkout.id, venueId, updated)

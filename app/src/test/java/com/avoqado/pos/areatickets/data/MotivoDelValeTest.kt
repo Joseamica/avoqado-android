@@ -94,12 +94,10 @@ class MotivoDelValeTest {
     }
 
     @Test
-    fun `un suelto con ajuste de precio no manda el motivo (el ajuste no viaja en el cobro de vales)`() {
+    fun `hz afea9bc6 D2 - un suelto con precio rebajado manda la rebaja y su motivo, como en Cobrar`() {
         val conAjuste = linea("s", motivo = "Producto dañado", comentario = "Bajé a $80").also { it.priceAdjustment = 8000 }
-        assertNull(conAjuste.motivoDelSuelto())
-        assertNull(conAjuste.comentarioDelSuelto())
-        val sinAjuste = linea("t", motivo = "Cliente frecuente", comentario = "Viene diario")
-        assertEquals("Cliente frecuente", sinAjuste.motivoDelSuelto())
-        assertEquals("Viene diario", sinAjuste.comentarioDelSuelto())
+        val renglon = sueltosDeLosVales(listOf(conAjuste)).single()
+        assertEquals(8000, renglon.adjustedUnitPrice)
+        assertEquals("Producto dañado" to "Bajé a $80", renglon.discountReason to renglon.discountReasonComment)
     }
 }

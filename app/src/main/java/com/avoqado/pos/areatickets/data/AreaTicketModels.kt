@@ -1,6 +1,8 @@
 package com.avoqado.pos.areatickets.data
 
 import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.buildOrderItemRequests
+import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -249,6 +251,23 @@ data class NormalCheckoutItem(
     /** hz:3d4be3d8:D3: el descuento automático del producto suelto, como en Mostrador. El vale nunca lo lleva. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val autoDiscount: com.avoqado.pos.payment.data.model.AutoDiscountRequest? = null,
+    /** hz:afea9bc6:D2: un combo viaja SOLO con su referencia, como en Cobrar: el SERVIDOR pone su precio y sus productos. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val promotionRef: com.avoqado.pos.payment.data.model.PromotionRefRequest? = null,
+    /** El precio rebajado a mano, en centavos por unidad y sin extras. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val adjustedUnitPrice: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val isCortesia: Boolean = false,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val cortesiaReason: String? = null,
+    /** El precio de catálogo que vio el cliente, el de cada extra y la hora de ese catálogo: sólo juntos. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedUnitPrice: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedModifierPrices: Map<String, Int>? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val catalogAt: String? = null,
 )
 
 /** hz:310453f8:D2: cuántas piezas QUEDAN en el renglón (0 = quitarlo). Es la cantidad final: repetirla deja lo mismo. */
@@ -352,12 +371,39 @@ internal fun CartItem.motivoQueViaja(): String? = discountReason?.takeIf { !isCo
 internal fun CartItem.comentarioQueViaja(): String? = discountReasonComment?.takeIf { motivoQueViaja() != null && it.isNotBlank() }
 
 /**
- * D4 (Codex r4 #3): el producto SUELTO del cobro de vales no manda su «Ajuste de precio» (deuda aparte, es dinero); si trae uno, el motivo
- * podría explicar esa rebaja y caer en la fila del descuento del catálogo: no viaja. Sin ajuste, la misma regla que Mostrador.
+ * 🔴 DINERO (hz:afea9bc6:D2): lo que la caja agrega a una venta de vales, con el ÚNICO mapeo de Cobrar ([buildOrderItemRequests]). Con una
+ * copia aparte se quedaban fuera los combos, el precio rebajado, la cortesía y el precio que vio el cliente: la caja cobraba una cosa y
+ * la cuenta valía otra. Fuera a propósito: los tiempos de servicio, que una venta de vales nunca mandó.
  */
-internal fun CartItem.motivoDelSuelto(): String? = motivoQueViaja()?.takeIf { priceAdjustment == null }
-
-internal fun CartItem.comentarioDelSuelto(): String? = comentarioQueViaja()?.takeIf { priceAdjustment == null }
+internal fun sueltosDeLosVales(items: List<CartItem>): List<NormalCheckoutItem> =
+    buildOrderItemRequests(items.filter { !it.locked && it.areaTicketLineId == null }).map { item ->
+        item.promotionRef?.let { ref ->
+            val sinTiempos = ref.copy(selections = ref.selections.map { it.copy(serviceCourse = null) })
+            return@map NormalCheckoutItem(productId = null, quantity = 1, promotionRef = sinTiempos)
+        }
+        val conPrecioVisto = item.displayedUnitPrice != null && item.catalogAt != null
+        NormalCheckoutItem(
+            productId = item.productId,
+            // Un producto nunca lleva precio: lo pone el SERVIDOR. Un importe libre sí, con su nombre.
+            name = item.name.takeIf { item.productId == null },
+            unitPrice = item.unitPrice.takeIf { item.productId == null },
+            quantity = item.quantity,
+            notes = item.note,
+            modifierIds = item.modifiers.map { it.modifierId },
+            modifierNotes = item.modifierNotes,
+            discountId = item.discountId,
+            weightQuantity = item.weightQuantity,
+            discountReason = item.discountReason,
+            discountReasonComment = item.discountReasonComment,
+            autoDiscount = item.autoDiscount,
+            adjustedUnitPrice = item.adjustedUnitPrice,
+            isCortesia = item.isCortesia,
+            cortesiaReason = item.cortesiaReason,
+            displayedUnitPrice = item.displayedUnitPrice.takeIf { conPrecioVisto },
+            displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { conPrecioVisto && it.isNotEmpty() },
+            catalogAt = item.catalogAt.takeIf { conPrecioVisto },
+        )
+    }
 
 /** 🔴 D5: un vale pedido en una vez anterior de la app cuya respuesta nunca llegó. Se queda su llave: «Recuperar» la reusa. */
 @Serializable

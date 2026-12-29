@@ -1113,7 +1113,7 @@ class PaymentFlowViewModelTest {
         ),
     )
 
-    private fun sesionDeVales(pagado: String, vararg vales: AreaTicket) = AreaTicketCheckout(
+    private fun sesionDeVales(pagado: String, vararg vales: AreaTicket, debe: String = "3.00") = AreaTicketCheckout(
         id = "checkout-vales",
         status = "MATERIALIZED",
         version = 2,
@@ -1125,11 +1125,11 @@ class PaymentFlowViewModelTest {
             paymentStatus = "PENDING",
             status = "OPEN",
             paidAmount = pagado,
-            total = "3.00",
-            remainingBalance = "3.00",
+            total = debe,
+            remainingBalance = debe,
         ),
         tickets = vales.toList(),
-        totals = AreaTicketCheckoutTotals(subtotal = "3.00", discountAmount = "0.00", total = "3.00"),
+        totals = AreaTicketCheckoutTotals(subtotal = debe, discountAmount = "0.00", total = debe),
     )
 
     private fun lineaDeVale(lineaId: String, centavos: Int) = CartItem(
@@ -1647,19 +1647,21 @@ class PaymentFlowViewModelTest {
     }
 
     @Test
-    fun `P1 un importe libre de cortesia junto con vales viaja en cero`() = runTest {
+    fun `P1 un importe libre de cortesia junto con vales viaja como cortesia, con lo que se regalo`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
         val enviados = slot<List<com.avoqado.pos.areatickets.data.NormalCheckoutItem>>()
         coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
-        val regalo = CartItem(id = "regalo", type = CartItemType.CustomAmount, name = "Regalo", unitPrice = 2000, isCortesia = true)
+        val regalo = CartItem(id = "regalo", type = CartItemType.CustomAmount, name = "Regalo", unitPrice = 2000, isCortesia = true, cortesiaReason = "Regalo")
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100), regalo)))
         viewModel.confirmCashCustom(100)
         advanceUntilIdle()
 
-        assertEquals(0, enviados.captured.single().unitPrice)
+        // hz:afea9bc6:D2: antes viajaba en $0 y el regalo no quedaba en ningún lado; ahora el SERVIDOR lo registra, como en Cobrar.
+        val renglon = enviados.captured.single()
+        assertEquals(Triple(2000, true, "Regalo"), Triple(renglon.unitPrice, renglon.isCortesia, renglon.cortesiaReason))
     }
 
     // D2 (20-oct, Codex r7 AJENO 4): el cajero confirma efectivo con vales y toca «Cancelar» mientras se arma la orden de los
@@ -2174,7 +2176,7 @@ class PaymentFlowViewModelTest {
 
     @Test
     fun `P1 D1 el pago de vales sin respuesta se reintenta con la misma llave aunque el latido ya olvido el apartado`() = runTest {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
@@ -2202,7 +2204,7 @@ class PaymentFlowViewModelTest {
     @Test
     fun `P1 D1 si el reenvio recibe un error temporal, el siguiente Reintentar vuelve a mandar el mismo pago`() = runTest {
         // Codex r4 #1: un 429 de un intermediario gastaba el reenvío y el siguiente toque decía «ya no están apartados».
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
@@ -2233,7 +2235,7 @@ class PaymentFlowViewModelTest {
 
     /** El primer envío se queda sin respuesta (y el latido olvida el apartado); cada reenvío recibe [rechazo]. */
     private fun reenvioDeValesRechazado(llaves: MutableList<String>, rechazo: Throwable): () -> Unit {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         coEvery {
@@ -2301,7 +2303,7 @@ class PaymentFlowViewModelTest {
     @Test
     fun `D1 el primer rechazo sin un envio perdido antes no pregunta por la llave`() = runTest {
         // Sólo el REENVÍO pregunta: un rechazo al primer envío se decide como siempre.
-        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } returns sesion
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery {
@@ -2318,7 +2320,7 @@ class PaymentFlowViewModelTest {
 
     @Test
     fun `D1 el reenvio del pago de vales no sobrevive a cancelar la venta`() = runTest {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
