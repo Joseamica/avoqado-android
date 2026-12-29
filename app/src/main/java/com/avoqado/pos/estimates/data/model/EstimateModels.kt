@@ -1,6 +1,9 @@
 package com.avoqado.pos.estimates.data.model
 
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.customers.data.model.CORREO_OCULTO
+import com.avoqado.pos.customers.data.model.ContactoOculto
+import com.avoqado.pos.customers.data.model.TELEFONO_OCULTO
 import com.avoqado.pos.customers.domain.sinAcentos
 import kotlinx.serialization.Serializable
 import java.util.Locale
@@ -31,6 +34,7 @@ data class Estimate(
     val customerName: String? = null,
     val customerEmail: String? = null,
     val customerPhone: String? = null,
+    val contactoOculto: ContactoOculto? = null,
     val notes: String? = null,
     val subtotal: Double = 0.0,
     val taxAmount: Double = 0.0,
@@ -42,6 +46,12 @@ data class Estimate(
 ) {
     val estimateStatus: EstimateStatus
         get() = EstimateStatus.entries.find { it.name == status } ?: EstimateStatus.OTRO
+
+    val telefonoVisible: String?
+        get() = customerPhone ?: TELEFONO_OCULTO.takeIf { contactoOculto?.telefono == true }
+
+    val correoVisible: String?
+        get() = customerEmail ?: CORREO_OCULTO.takeIf { contactoOculto?.correo == true }
 
     /** El SERVIDOR guarda "" cuando no se escribió cliente. */
     val nombreDelCliente: String?

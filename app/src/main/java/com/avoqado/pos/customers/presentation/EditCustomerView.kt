@@ -168,6 +168,7 @@ fun EditCustomerView(
                 onCambio = { telefono = it },
                 etiqueta = "Teléfono",
                 error = errores[CampoDeContacto.TELEFONO],
+                ayuda = AYUDA_CONTACTO_OCULTO.takeIf { cliente.contactoOculto?.telefono == true },
                 teclado = KeyboardType.Phone,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
@@ -176,12 +177,16 @@ fun EditCustomerView(
                 onCambio = { correo = it },
                 etiqueta = "Correo electrónico",
                 error = errores[CampoDeContacto.CORREO],
+                ayuda = AYUDA_CONTACTO_OCULTO.takeIf { cliente.contactoOculto?.correo == true },
                 teclado = KeyboardType.Email,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
     }
 }
+
+/** El campo sale vacío porque esta persona no lo ve, no porque falte (hz:e255fb63:D1). Sin tocarlo no se manda. */
+private const val AYUDA_CONTACTO_OCULTO = "Oculto. Pídele a un gerente si hay que cambiarlo"
 
 @Composable
 private fun CampoDeEdicion(
@@ -191,6 +196,7 @@ private fun CampoDeEdicion(
     error: String?,
     modifier: Modifier = Modifier.fillMaxWidth(),
     teclado: KeyboardType = KeyboardType.Text,
+    ayuda: String? = null,
 ) {
     OutlinedTextField(
         value = valor,
@@ -199,7 +205,7 @@ private fun CampoDeEdicion(
         modifier = modifier,
         singleLine = true,
         isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        supportingText = (error ?: ayuda)?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = teclado),
     )
 }
