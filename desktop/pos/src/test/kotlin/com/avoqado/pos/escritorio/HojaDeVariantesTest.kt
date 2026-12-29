@@ -33,6 +33,7 @@ import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.VariantOption
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
@@ -75,6 +76,8 @@ class HojaDeVariantesTest {
         playera("pl-m-az", "M" to 1, "Azul" to 0, 199.0),
         playera("pl-s-ro", "S" to 0, "Rojo" to 1, 219.0, agotado = true),
     )).getValue("g1")
+
+    private val sinAutomatico: (Product) -> AutomaticoDelRenglon? = { null }
 
     /** Una ventana de 1280×800, como la de la caja: la hoja acota su lista al 55 % del alto (con 0 no se vería nada). */
     @Composable private fun escena(oscuro: Boolean = false, content: @Composable () -> Unit) {
@@ -130,7 +133,7 @@ class HojaDeVariantesTest {
     @Test fun `el chip elegido se distingue con claridad del no elegido en tema claro y oscuro`() {
         listOf(false, true).forEach { oscuro ->
             runComposeUiTest {
-                setContent { escena(oscuro) { HojaDeVariantes(g1, onElegir = {}, onCerrar = {}) } }
+                setContent { escena(oscuro) { HojaDeVariantes(g1, sinAutomatico, onElegir = { _, _ -> }, onCerrar = {}) } }
                 onNodeWithText("M").performClick()
                 onNodeWithText("M").assertIsSelected()
                 val elegido = fondoDelChip("M")
@@ -145,7 +148,7 @@ class HojaDeVariantesTest {
     }
 
     @Test fun `sin elegir nada el boton esta apagado y explica por que`() = runComposeUiTest {
-        setContent { escena { HojaDeVariantes(g1, onElegir = {}, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(g1, sinAutomatico, onElegir = { _, _ -> }, onCerrar = {}) } }
         onNodeWithText("Playera").assertExists()
         onNodeWithText(TextosVariantes.AGREGAR).assertIsNotEnabled()
         onNodeWithText(TextosVariantes.FALTA_ELEGIR).assertExists()
@@ -153,12 +156,41 @@ class HojaDeVariantesTest {
 
     @Test fun `P1 elegir M y Azul entrega esa variante con su precio`() = runComposeUiTest {
         var elegida: Product? = null
-        setContent { escena { HojaDeVariantes(g1, onElegir = { elegida = it }, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(g1, sinAutomatico, onElegir = { p, _ -> elegida = p }, onCerrar = {}) } }
         onNodeWithText("M").performClick()
         onNodeWithText("Azul").performClick()
         onNodeWithText(TextosVariantes.FALTA_ELEGIR).assertDoesNotExist()
         onNodeWithText(TextosVariantes.agregarCon(formatMoney(199.0))).assertIsEnabled().performClick()
         runOnIdle { assertEquals("pl-m-az", elegida?.id) }
+    }
+
+    /** hz:3d4be3d8:D3 (CA2-3): el botón decía $199.00 y el renglón entraba a $159.20. Y entra con el que enseñó, aunque la hora acabe antes de tocarlo. */
+    @Test fun `P1 con un descuento automatico el boton dice con cuanto entra y entrega ese mismo`() = runComposeUiTest {
+        val feliz = AutomaticoDelRenglon("regla", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
+        var enLaHora = true
+        var entregado: Pair<String, AutomaticoDelRenglon?>? = null
+        setContent {
+            escena { HojaDeVariantes(g1, automaticoDe = { feliz.takeIf { enLaHora } }, onElegir = { p, a -> entregado = p.id to a }, onCerrar = {}) }
+        }
+        onNodeWithText("M").performClick()
+        onNodeWithText("Azul").performClick()
+        listOf(formatMoney(199.0), "Hora feliz (20 %)", "−" + formatMoney(39.8)).forEach { onNodeWithText(it, useUnmergedTree = true).assertExists() }
+        enLaHora = false
+        onNodeWithText(TextosVariantes.agregarCon(formatMoney(159.2))).assertIsEnabled().performClick()
+        runOnIdle { assertEquals("pl-m-az" to feliz, entregado) }
+    }
+
+    /** Por peso el importe lo dice su ventana: aquí sigue el precio por kilo. */
+    @Test fun `una variante por kilo sigue con su precio por kilo`() = runComposeUiTest {
+        val queso = familiasDe(listOf("Fresco" to 0, "Añejo" to 1).map { (tipo, pos) ->
+            Product(id = tipo, name = "Queso · $tipo", priceValue = 200.0, soldByWeight = true, productGroupId = "g8", productGroupName = "Queso",
+                variantOptions = listOf(op("Tipo", tipo, 0, pos)))
+        }).getValue("g8")
+        val feliz = AutomaticoDelRenglon("regla", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
+        setContent { escena { HojaDeVariantes(queso, automaticoDe = { feliz }, onElegir = { _, _ -> }, onCerrar = {}) } }
+        onNodeWithText("Fresco").performClick()
+        onNodeWithText(TextosVariantes.agregarCon(queso.variantes.first().displayPrice)).assertExists()
+        onNodeWithText("Hora feliz (20 %)", useUnmergedTree = true).assertDoesNotExist()
     }
 
     /**
@@ -168,7 +200,7 @@ class HojaDeVariantesTest {
      */
     @Test fun `P1 dos activaciones seguidas de Agregar entregan la variante una sola vez`() = runComposeUiTest {
         val entregas = mutableListOf<String>()
-        setContent { escena { HojaDeVariantes(g1, onElegir = { entregas += it.id }, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(g1, sinAutomatico, onElegir = { p, _ -> entregas += p.id }, onCerrar = {}) } }
         onNodeWithText("M").performClick()
         onNodeWithText("Azul").performClick()
         val agregar = onNodeWithText(TextosVariantes.agregarCon(formatMoney(199.0))).assertIsEnabled()
@@ -181,7 +213,7 @@ class HojaDeVariantesTest {
 
     @Test fun `un valor que no combina se elige y suelta lo demas`() = runComposeUiTest {
         var elegida: Product? = null
-        setContent { escena { HojaDeVariantes(g1, onElegir = { elegida = it }, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(g1, sinAutomatico, onElegir = { p, _ -> elegida = p }, onCerrar = {}) } }
         onNodeWithText("M").performClick()
         onNodeWithText("Rojo").performClick()   // no existe M·Rojo: Rojo se elige y M se suelta (S4)
         onNodeWithText("Rojo").assertIsSelected()
@@ -193,7 +225,7 @@ class HojaDeVariantesTest {
 
     @Test fun `P1 una variante agotada avisa y se puede agregar`() = runComposeUiTest {
         var elegida: Product? = null
-        setContent { escena { HojaDeVariantes(g1, onElegir = { elegida = it }, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(g1, sinAutomatico, onElegir = { p, _ -> elegida = p }, onCerrar = {}) } }
         onNodeWithText("S").performClick()
         onNodeWithText("Rojo").performClick()
         onNodeWithText(TextosVariantes.AGOTADO_AVISO).assertExists()
@@ -206,7 +238,7 @@ class HojaDeVariantesTest {
             Product(id = color, name = "Sudadera · $color", priceValue = 499.0, productGroupId = "g9", productGroupName = "Sudadera",
                 variantOptions = listOf(op("Color", color, 0, pos)))
         }).getValue("g9")
-        setContent { escena { HojaDeVariantes(familia, onElegir = {}, onCerrar = {}) } }
+        setContent { escena { HojaDeVariantes(familia, sinAutomatico, onElegir = { _, _ -> }, onCerrar = {}) } }
         listOf("Azul marino", "Azul cielo").forEach { valor ->
             val nodo = onNodeWithText(valor, useUnmergedTree = true)
             val layouts = mutableListOf<TextLayoutResult>()

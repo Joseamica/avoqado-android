@@ -101,6 +101,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.conDescuento
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
@@ -165,7 +166,7 @@ fun ProductDetailPanel(
     soloOpciones: Boolean = false,
     /** hz:0dc01bdd:D5: ver [NoteSubView]. */
     conNotasRapidas: Boolean = true,
-    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió. El precio que se lee aquí ya lo trae, y quien abre el panel agrega con éste. */
+    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió: con él se leen el precio y el botón, y quien abre el panel agrega con éste. */
     automatico: AutomaticoDelRenglon? = null,
 ) {
     if (isTablet) {
@@ -589,7 +590,7 @@ private fun MainDetailView(
                 Column(modifier = Modifier.weight(1f)) {
                     // Display price (large)
                     Text(
-                        text = formatMoneyFromCents(asiEntra.totalPrice),
+                        text = formatMoneyFromCents(asiEntra.precioSobreSuRebaja),
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 28.sp,
@@ -801,7 +802,12 @@ private fun MainDetailView(
             // tocar, así que sin esto parecía que la app no respondía.
             Box(modifier = Modifier.weight(1f)) {
                 PrimaryButton(
-                    text = if (soloOpciones) "Agregar" else "Agregar al carrito",
+                    text = when {
+                        // Arriba está el precio completo: con cuánto entra lo dice el botón, como al pesar (hz:3d4be3d8:D3).
+                        asiEntra.automaticoALaVista != null -> "Agregar • ${formatMoneyFromCents(asiEntra.totalPrice)}"
+                        soloOpciones -> "Agregar"
+                        else -> "Agregar al carrito"
+                    },
                     onClick = onAddToCart,
                     enabled = canAddToCart,
                     modifier = Modifier.fillMaxWidth(),

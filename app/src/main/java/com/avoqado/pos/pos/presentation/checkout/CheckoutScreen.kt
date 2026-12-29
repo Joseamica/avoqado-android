@@ -60,13 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -99,11 +95,13 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.PaymentFlowScreen
 import com.avoqado.pos.payment.presentation.SplitConfig
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
@@ -964,8 +962,8 @@ fun CheckoutScreen(
                             viewModel = cartViewModel,
                             focusRequester = cursorDeBuscar,
                             teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                            onProductTap = { product ->
-                                handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)
+                            onProductTap = { product, automatico ->
+                                handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso, automatico)
                                 showSearch = false
                             },
                             onCreateProduct = if (roleManager?.canCreateProducts != false) {
@@ -1035,12 +1033,13 @@ fun CheckoutScreen(
                                     ProductGridView(
                                         viewModel = cartViewModel,
                                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                                        onProductTap = { product ->
+                                        onProductTap = { product, automatico ->
                                             handleProductTap(
                                                 product,
                                                 cartViewModel,
                                                 { selectedProduct = it },
                                                 abrirCapturaDePeso,
+                                                automatico,
                                             )
                                         },
                                         onPackTap = if (vendeMembresias) {
@@ -1231,8 +1230,8 @@ fun CheckoutScreen(
                         viewModel = cartViewModel,
                         focusRequester = cursorDeBuscar,
                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                        onProductTap = { product ->
-                            handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)
+                        onProductTap = { product, automatico ->
+                            handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso, automatico)
                             showSearch = false
                         },
                         onCreateProduct = if (roleManager?.canCreateProducts != false) {
@@ -1306,12 +1305,13 @@ fun CheckoutScreen(
                                 ProductGridView(
                                     viewModel = cartViewModel,
                                     teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
-                                    onProductTap = { product ->
+                                    onProductTap = { product, automatico ->
                                         handleProductTap(
                                             product,
                                             cartViewModel,
                                             { selectedProduct = it },
                                             abrirCapturaDePeso,
+                                            automatico,
                                         )
                                     },
                                     onPackTap = if (vendeMembresias) ({ cartViewModel.addCreditPack(it) }) else null,
@@ -1802,12 +1802,6 @@ fun CheckoutScreen(
                 // Refresh state
                 selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
             },
-            onAbrir = cartViewModel::abrirDetalle,
-            onTeclearCantidad = { cantidad ->
-                cartViewModel.teclearCantidad(item.id, cantidad)
-                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
-            },
-            piezasAparte = cartViewModel.piezasAparte(item.id),
             // Con el cobro abierto o una parte ya cobrada el precio no se mueve: sin botón, como el premio y el descuento del cliente.
             onCambiarAutomatico = { quitar: Boolean ->
                 if (quitar) cartViewModel.quitarAutomatico(item.id) else cartViewModel.volverAPonerAutomatico(item.id)
@@ -3170,6 +3164,7 @@ private fun handleProductTap(
     cartViewModel: CartViewModel,
     onSelectForDetail: (Product) -> Unit,
     onSelectForWeight: (Product) -> Unit,
+    automatico: AutomaticoDelRenglon? = cartViewModel.automaticoDe(product),
 ) {
     // D8 (Codex r2): todos los toques de producto del cobro pasan por aquí (cuadrícula, Buscar y su Enter de WINDOWS, la hoja de
     // tallas, un código leído, un producto recién creado). Con el cobro abierto, nada entra al carrito ya fotografiado ni abre
@@ -3181,7 +3176,7 @@ private fun handleProductTap(
         // peso, nunca el panel de modificadores, aunque el producto tenga grupos.
         product.soldByWeight -> onSelectForWeight(product)
         product.hasModifiers -> onSelectForDetail(product)
-        else -> cartViewModel.addProduct(product)
+        else -> cartViewModel.addProduct(product, automatico)
     }
 }
 
@@ -3358,12 +3353,7 @@ internal fun CartItemDetailPanel(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
-    /** hz:3d4be3d8:D3: el detalle se abrió o se cerró para este renglón, y cada número que se teclea en su casilla ([CartViewModel.teclearCantidad]). */
-    onAbrir: () -> Unit = {},
-    onTeclearCantidad: (Int) -> Unit = onUpdateQuantity,
-    /** Lo que el contador mandó a otro renglón: se dice bajo él, y el «−» quita primero de ahí. */
-    piezasAparte: String? = null,
-    /** Quitar el descuento que se puso solo (true) o volverlo a poner; null = el precio ya no se puede mover: sin botón. */
+    /** hz:3d4be3d8:D3: quitar el descuento que se puso solo (true) o volverlo a poner; null = el precio ya no se puede mover: sin botón. */
     onCambiarAutomatico: ((quitar: Boolean) -> Unit)? = null,
 ) {
     // Ni el panel de tablet ni el de teléfono son una hoja: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2).
@@ -3402,9 +3392,6 @@ internal fun CartItemDetailPanel(
                     onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                     onDelete = onDelete,
                     onDismiss = onDismiss,
-                    onAbrir = onAbrir,
-                    onTeclearCantidad = onTeclearCantidad,
-                    piezasAparte = piezasAparte,
                     onCambiarAutomatico = onCambiarAutomatico,
                 )
             }
@@ -3432,9 +3419,6 @@ internal fun CartItemDetailPanel(
                 onUpdatePriceAdjustment = onUpdatePriceAdjustment,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
-                onAbrir = onAbrir,
-                onTeclearCantidad = onTeclearCantidad,
-                piezasAparte = piezasAparte,
                 onCambiarAutomatico = onCambiarAutomatico,
             )
         }
@@ -3451,18 +3435,8 @@ private fun CartItemDetailContent(
     onUpdatePriceAdjustment: (Int?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
-    onAbrir: () -> Unit,
-    onTeclearCantidad: (Int) -> Unit,
-    piezasAparte: String?,
     onCambiarAutomatico: ((quitar: Boolean) -> Unit)?,
 ) {
-    // Al abrirse y al cerrarse, no cada vez que se toca la casilla: teclear «13» dos veces son 13 piezas (hz:3d4be3d8:D3).
-    DisposableEffect(item.id) {
-        onAbrir()
-        onDispose { onAbrir() }
-    }
-    // Mientras se teclea, la casilla enseña ese número aunque las piezas de más hayan ido a otro renglón (hz:3d4be3d8:D3).
-    var tecleada by remember(item.id) { mutableStateOf<Int?>(null) }
     // Se reinicia al cambiar de articulo: sin la llave, tocar otra linea del
     // carrito con la nota abierta editaria la nota del articulo equivocado.
     var showNote by remember(item.id) { mutableStateOf(false) }
@@ -3498,7 +3472,7 @@ private fun CartItemDetailContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = formatMoney(item.totalPrice / 100.0),
+                    text = formatMoney(item.precioSobreSuRebaja / 100.0),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (item.isCortesia) Color(0xFF34C759)
@@ -3571,12 +3545,10 @@ private fun CartItemDetailContent(
                     .padding(horizontal = AvoqadoTheme.spacing.xxs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val puedeBajar = item.quantity > 1 || piezasAparte != null
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clickable(enabled = puedeBajar) {
-                            tecleada = null
+                        .clickable(enabled = item.quantity > 1) {
                             onUpdateQuantity(item.quantity - 1)
                         },
                     contentAlignment = Alignment.Center,
@@ -3585,19 +3557,15 @@ private fun CartItemDetailContent(
                         Icons.Filled.Remove,
                         contentDescription = "Menos",
                         modifier = Modifier.size(18.dp),
-                        tint = if (puedeBajar) MaterialTheme.colorScheme.onSurface
+                        tint = if (item.quantity > 1) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                     )
                 }
-                CantidadTecleable(
-                    cantidad = tecleada ?: item.quantity,
-                    onCantidad = { tecleada = it; onTeclearCantidad(it) },
-                    modifier = Modifier.onFocusChanged { tecleada = null },
-                )
+                CantidadTecleable(cantidad = item.quantity, onCantidad = onUpdateQuantity)
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clickable { tecleada = null; onUpdateQuantity(item.quantity + 1) },
+                        .clickable { onUpdateQuantity(item.quantity + 1) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -3607,17 +3575,6 @@ private fun CartItemDetailContent(
                     )
                 }
             }
-        }
-
-        piezasAparte?.let { aviso ->
-            Text(
-                text = aviso,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = AvoqadoTheme.spacing.xl, end = AvoqadoTheme.spacing.xl, bottom = AvoqadoTheme.spacing.lg)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
         }
 
         HorizontalDivider()

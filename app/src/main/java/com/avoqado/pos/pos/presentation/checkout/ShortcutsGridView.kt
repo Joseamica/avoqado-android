@@ -96,6 +96,7 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.pos.presentation.cart.Restauracion
 import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
 import com.avoqado.pos.designsystem.theme.Warning
@@ -1297,11 +1298,11 @@ internal fun VoidItemRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            // Aquí el importe ya va rebajado: se dice por qué. En gris: el verde no se lee bien sobre estos fondos (4.46:1).
+            // En gris: el verde no se lee bien sobre estos fondos (4.46:1).
             LineaDelAutomatico(item, colorDelImporte = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(
-            text = formatMoney(item.totalPrice / 100.0),
+            text = formatMoney(item.precioSobreSuRebaja / 100.0),
             style = MaterialTheme.typography.bodyMedium,
             color = if (isSelected) ActionRed else MaterialTheme.colorScheme.onSurface,
         )

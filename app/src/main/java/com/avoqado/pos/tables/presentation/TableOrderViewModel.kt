@@ -38,7 +38,6 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.domain.agregarOJuntar
-import com.avoqado.pos.pos.domain.conCantidad
 import com.avoqado.pos.pos.domain.seJuntaCon
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
@@ -1660,7 +1659,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Grid tap without modifiers. Dedupe is COURSE-aware: the same product on
      *  two courses must stay two lines (they fire at different moments). */
-    fun addProduct(product: Product) {
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (product.soldByWeight) return pedirPeso(product) // hz:a9657299:D1: nunca entra sin sus kilos
         invalidateBlockedNotice()
         if (cuentaCerrada()) return
@@ -1669,7 +1668,7 @@ class TableOrderViewModel @Inject constructor(
         if (product.isOutOfStock) {
             avisarAgotado(product)
         }
-        val nueva = renglonDe(product)
+        val nueva = renglonDe(product, automatico)
         val existing = _pending.value.firstOrNull { line ->
             // D55: sumarle al renglón que ya va en la ronda en vuelo perdía la unidad (el desenlace lo quita por id).
             !vaEnLaRonda(line.item.id) && line.course == nueva.course && line.item.serviceCourse == nueva.item.serviceCourse &&
@@ -1799,7 +1798,7 @@ class TableOrderViewModel @Inject constructor(
             automatico = automatico))
     }
 
-    private fun renglonDe(product: Product) = PendingLine(
+    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) = PendingLine(
         item = CartItem(
             type = CartItemType.ProductItem(product.id),
             name = product.name,
@@ -1809,7 +1808,7 @@ class TableOrderViewModel @Inject constructor(
             categoryId = categoriaDelCatalogo(product),
             serviceCourse = selectedSnapshot(),
             catalogAt = product.catalogAt,
-            automatico = ponAutomaticos?.para(product),
+            automatico = automatico,
         ),
         course = _selectedCourse.value,
     )
@@ -1934,18 +1933,6 @@ class TableOrderViewModel @Inject constructor(
             ),
             course = _selectedCourse.value,
         )
-    }
-
-    fun updatePendingQuantity(lineItemId: String, quantity: Int) {
-        if (quantity < 1) return removePending(lineItemId)
-        val linea = _pending.value.firstOrNull { it.item.id == lineItemId } ?: return
-        if (linea.item.promotionInstanceId != null || linea.item.weightKg != null) return
-        if (renglonEnVuelo(listOf(lineItemId))) return
-        // Como en Cobrar ([conCantidad]): si el automático ya no es el de ahora, las piezas de más van en su renglón, del mismo tiempo y asiento.
-        val juntables = _pending.value.filter { it.course == linea.course && it.seat == linea.seat && !vaEnLaRonda(it.item.id) }.map { it.item }
-        val quedan = juntables.conCantidad(lineItemId, quantity, ponAutomaticos?.para(linea.item))
-        pendingLines = _pending.value.map { line -> quedan.find { it.id == line.item.id }?.let { line.copy(item = it) } ?: line } +
-            quedan.drop(juntables.size).map { linea.copy(item = it) }
     }
 
     /** hz:3d4be3d8:D3: «Quitar» el descuento automático de un renglón sin enviar; ya no vuelve solo. */

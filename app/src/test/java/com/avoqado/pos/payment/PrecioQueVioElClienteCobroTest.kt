@@ -541,7 +541,7 @@ class PrecioQueVioElClienteCobroTest {
         carrito.aplicar(completion)
 
         assertNull(carrito.cartState.value.descuentoDeCuentaCongelado)
-        carrito.incrementQuantity(e2)
+        carrito.updateQuantity(e2, 2)
         assertEquals("el 10 % de siempre", 1000, carrito.cartState.value.orderDiscountCents)
     }
 
@@ -560,7 +560,7 @@ class PrecioQueVioElClienteCobroTest {
         carrito.aplicar(vm.consumeCompletion()!!)
 
         assertEquals("45 menos los 10 que viajaron = el saldo de la orden", 3500, carrito.cartState.value.totalCents)
-        carrito.incrementQuantity(e2)
+        carrito.updateQuantity(e2, 2)
         assertEquals("al editar vuelve el 10 %", 900, carrito.cartState.value.orderDiscountCents)
     }
 

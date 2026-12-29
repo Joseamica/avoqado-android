@@ -23,9 +23,6 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.domain.agregarOJuntar
-import com.avoqado.pos.pos.domain.conCantidad
-import com.avoqado.pos.pos.domain.deMasQue
-import com.avoqado.pos.pos.presentation.cart.avisoDePiezasAparte
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
@@ -232,8 +229,8 @@ class AgregarProductosViewModel @Inject constructor(
     fun descartarAgregado() { _agregado.value = null }
 
     /** Un toque en la cuadrícula. Agotado avisa y no bloquea, como en Mesas. */
-    fun tocar(producto: Product) =
-        cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto)) }
+    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto)) =
+        cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto, automatico = automatico)) }
 
     /** Como en Cobrar: el que se pide al abrir la ficha es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
     fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto)
@@ -243,12 +240,8 @@ class AgregarProductosViewModel @Inject constructor(
         automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
     ) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota, automatico) }
 
-    /** Como en Cobrar: si el descuento automático ya no es el de ahora, las piezas de más van aparte, y se dice. */
-    fun cambiarCantidad(id: String, cantidad: Int) {
-        val antes = _estado.value.lineas
-        val ahora = antes.find { it.id == id }?.let { ponAutomaticos?.para(it) }
-        val quedan = if (cantidad < 1) antes.filter { it.id != id } else antes.conCantidad(id, cantidad, ahora)
-        cambiar(avisoDePiezasAparte(quedan, id, quedan.deMasQue(antes))) { quedan }
+    fun cambiarCantidad(id: String, cantidad: Int) = cambiar { lineas ->
+        lineas.mapNotNull { if (it.id != id) it else it.copy(quantity = cantidad).takeIf { cantidad >= 1 } }
     }
 
     /** hz:3d4be3d8:D3: «Quitar» el descuento automático de lo que se va a agregar, o «Volver a poner» el que tenía. */

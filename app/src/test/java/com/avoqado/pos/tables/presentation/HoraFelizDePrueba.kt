@@ -39,6 +39,8 @@ internal class HoraFelizDePrueba(sucursal: String = "venue-1") {
         reloj = { transcurrido }
     }
 
+    fun empieza() { transcurrido = 0 }
+
     /** Ya son las 20:30: agregar ahora es a precio completo. */
     fun termina() { transcurrido = Duration.ofHours(2).toMillis() }
 

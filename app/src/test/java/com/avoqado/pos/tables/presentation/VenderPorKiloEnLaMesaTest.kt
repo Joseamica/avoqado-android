@@ -196,16 +196,11 @@ class VenderPorKiloEnLaMesaTest {
     }
 
     @Test
-    fun `agotado avisa y no bloquea, y la cantidad de un renglon pesado se queda en 1`() = runTest {
+    fun `agotado avisa y no bloquea`() = runTest {
         val vm = vm()
         vm.pedirPeso(arrachera.copy(trackInventory = true, availableQuantity = 0)); vm.pesar(0.850)
         assertTrue(vm.actionMessage.value.orEmpty().contains("Arrachera"))
-        val id = vm.pending.value.single().item.id
-        vm.updatePendingQuantity(id, 2)
         assertEquals(1 to 35700, vm.pending.value.single().item.let { it.quantity to it.totalPrice })
-        // Quitarlo sí se puede.
-        vm.updatePendingQuantity(id, 0)
-        assertTrue(vm.pending.value.isEmpty())
     }
 
     @Test

@@ -153,6 +153,15 @@ class TableOrderAutomaticoTest {
         assertEquals(10000, sinReglas.renglones().last().totalPrice)
     }
 
+    /** CA2-3: el botón de la hoja de tallas dijo «Agregar • $80.00»; si la hora termina antes de tocarlo, entra a $80. */
+    @Test fun `la variante entra con lo que dijo su boton`() {
+        val mesa = vm()
+        val visto = mesa.automaticoDe(limonada)
+        hora.termina()
+        mesa.addProduct(limonada, visto)
+        assertEquals(listOf(1 to 8000), mesa.cuantosYCuanto())
+    }
+
     /** CA-1: la ficha y la ventana «Peso» enseñan el precio al abrirse; si la hora termina antes de «Agregar», entra lo que se leyó. */
     @Test fun `lo que ensenaron la ficha y la ventana de peso es lo que entra`() {
         val mesa = vm()
@@ -195,38 +204,18 @@ class TableOrderAutomaticoTest {
         advanceUntilIdle()
     }
 
-    // MARK: - La cantidad de un renglón sin enviar
+    // MARK: - Un renglón, una regla (sin enviar la cantidad sube tocando otra vez el producto)
 
-    @Test fun `subir la cantidad despues de la hora separa las piezas de mas en el mismo tiempo y asiento`() {
+    @Test fun `P1 a precio completo, si empieza la hora otro toque hace un renglon rebajado, y al terminar cada uno sigue con lo suyo`() {
         val mesa = vm()
-        mesa.addProduct(limonada)
-        val id = mesa.renglones().single().id
-        mesa.cyclePendingSeat(id, 4)
-        mesa.updatePendingQuantity(id, 2)
-        assertEquals("en la hora, el mismo renglón", listOf(2 to 16000), mesa.cuantosYCuanto())
         hora.termina()
-        mesa.updatePendingQuantity(id, 5)
-        assertEquals(listOf(2 to 16000, 3 to 30000), mesa.cuantosYCuanto())
-        assertEquals(listOf(1, 1), mesa.pending.value.map { it.seat })
-        mesa.updatePendingQuantity(id, 3)
-        assertEquals("la otra se junta con las de precio completo", listOf(2 to 16000, 4 to 40000), mesa.cuantosYCuanto())
-        mesa.updatePendingQuantity(id, 1)
-        assertEquals("bajar no separa nada", listOf(1 to 8000, 4 to 40000), mesa.cuantosYCuanto())
-    }
-
-    /** CA-3: lo agregado después de la hora no hereda la rebaja vencida, ni con «Volver a poner» ni bajo una cortesía. */
-    @Test fun `con el quitado o en cortesia, las piezas de despues de la hora guardan lo suyo`() {
-        val mesa = vm()
         mesa.addProduct(limonada)
-        mesa.addProductWithModifiers(cafe, 1, emptyList(), null, isCortesia = true, cortesiaReason = "Cumpleaños")
-        val (quitado, regalado) = mesa.renglones().map { it.id }
-        mesa.quitarAutomatico(quitado)
+        hora.empieza()
+        mesa.addProduct(limonada); mesa.addProduct(limonada)
+        assertEquals(listOf(1 to 10000, 2 to 16000), mesa.cuantosYCuanto())
         hora.termina()
-        mesa.updatePendingQuantity(quitado, 2)
-        mesa.updatePendingQuantity(regalado, 2)
-        mesa.volverAPonerAutomatico(quitado)
-        assertEquals(listOf(8000, 0, 10000, 0), mesa.renglones().map { it.totalPrice })
-        assertEquals(listOf(4000, 5000), mesa.renglones().filter { it.isCortesia }.map { it.copy(isCortesia = false).totalPrice })
+        mesa.addProduct(limonada)
+        assertEquals(listOf(2 to 20000, 2 to 16000), mesa.cuantosYCuanto())
     }
 
     // MARK: - Lo que viaja y lo que se guarda

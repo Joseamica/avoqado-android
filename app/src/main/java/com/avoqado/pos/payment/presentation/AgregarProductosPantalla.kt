@@ -68,6 +68,7 @@ import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.LectorIntegradoSunmi
 import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
@@ -160,7 +161,10 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
     val vendeComida = remember { viewModel.vendeComida }
     val lineaConNota = notaDe?.let { id -> estado.lineas.firstOrNull { it.id == id } }
 
-    val tocar: (Product) -> Unit = { if (estado.congelado) Unit else if (it.hasModifiers) fichaDe = it.id else viewModel.tocar(it) }
+    val agregar: (Product, AutomaticoDelRenglon?) -> Unit = { p, automatico ->
+        if (estado.congelado) Unit else if (p.hasModifiers) fichaDe = p.id else viewModel.tocar(p, automatico)
+    }
+    val tocar: (Product) -> Unit = { agregar(it, viewModel.automaticoDe(it)) }
     val salir = { if (!estado.enviando) { if (estado.lineas.isEmpty()) viewModel.cerrar() else preguntaSalir = true } }
     // La pistola: un código de un solo producto entra directo; los demás se quedan escritos en el buscador, a la vista. Con una hoja encima
     // la CAJERA está eligiendo: se ignora, como en «Cambio».
@@ -239,7 +243,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                 )
             }
             familia?.let { f ->
-                HojaDeVariantes(familia = f, onElegir = { familiaDe = null; tocar(it) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
+                HojaDeVariantes(familia = f, automaticoDe = viewModel::automaticoDe, onElegir = { p, automatico -> familiaDe = null; agregar(p, automatico) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
             }
             lineaConNota?.let { linea ->
                 NotaDeLineaPendiente(isTablet = tableta, nota = linea.itemNote.orEmpty(),

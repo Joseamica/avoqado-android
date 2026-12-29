@@ -10,12 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -176,7 +172,6 @@ class RenglonAutomaticoPantallaTest {
         every { vales.session.current() } returns null
         val reglas = mockk<PonAutomaticos>()
         every { reglas.para(any<Product>()) } answers { ahora }
-        every { reglas.para(any<CartItem>()) } answers { ahora }
         return CartViewModel(
             productsRepository = productos,
             discountsRepository = mockk<DiscountsRepository>(relaxed = true).also { every { it.discounts } returns MutableStateFlow(emptyList()) },
@@ -188,7 +183,6 @@ class RenglonAutomaticoPantallaTest {
             staffRepository = mockk<StaffRepository>(relaxed = true).also { coEvery { it.getActiveStaff() } returns Result.success(emptyList()) },
             classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
             validateReferralUseCase = mockk(relaxed = true),
-            captureReferralUseCase = mockk(relaxed = true),
             planManager = PlanManager(memoria),
             tableSession = com.avoqado.pos.tables.data.TableSession(),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -198,24 +192,16 @@ class RenglonAutomaticoPantallaTest {
         ).apply { addProductWithModifiers(producto, quantity = piezas, modifiers = emptyList()) }
     }
 
-    private val CartViewModel.piezas get() = cartState.value.items.map { it.quantity }
-
-    private var abierto by mutableStateOf(true)
-
     /** Conectado como en `CheckoutScreen`, que no se puede montar aquí. */
     private fun detalle(vm: CartViewModel, seOfrece: Boolean = true) = compose.setContent {
         AvoqadoTheme {
-            if (!abierto) return@AvoqadoTheme
             var item by remember { mutableStateOf(vm.cartState.value.items.first()) }
             fun releer() { item = vm.cartState.value.items.first { it.id == item.id } }
             CartItemDetailPanel(
                 item = item, isTablet = false, tipoDeLaVenta = null,
                 onUpdateQuantity = { vm.updateQuantity(item.id, it); releer() },
                 onUpdateNote = {}, onToggleCortesia = { si, motivo -> vm.updateItemCortesia(item.id, si, motivo); releer() },
-                onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = { abierto = false },
-                onAbrir = vm::abrirDetalle,
-                onTeclearCantidad = { vm.teclearCantidad(item.id, it); releer() },
-                piezasAparte = vm.piezasAparte(item.id),
+                onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = {},
                 onCambiarAutomatico = { quitar: Boolean ->
                     if (quitar) vm.quitarAutomatico(item.id) else vm.volverAPonerAutomatico(item.id)
                     releer()
@@ -229,7 +215,8 @@ class RenglonAutomaticoPantallaTest {
         detalle(vm)
         cabe("Hora feliz (20 %)")
         cabe("−$10.00")
-        leer("$40.00").assertIsDisplayed()
+        leer("$50.00").assertIsDisplayed() // arriba el completo: la rebaja ya se lee abajo
+        noSeLee("$40.00")
 
         compose.onNodeWithText("Quitar").performClick()
         assertEquals(5_000, vm.cartState.value.totalCents)
@@ -262,13 +249,13 @@ class RenglonAutomaticoPantallaTest {
 
     private var suelto by mutableStateOf(corte)
 
-    private fun detalleSuelto(oscuro: Boolean = false, aparte: String? = null, onCambiar: ((Boolean) -> Unit)? = {}, fondo: (Color) -> Unit = {}) =
+    private fun detalleSuelto(oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, fondo: (Color) -> Unit = {}) =
         compose.setContent {
             AvoqadoTheme(darkTheme = oscuro) {
                 fondo(MaterialTheme.colorScheme.surface)
                 CartItemDetailPanel(
                     item = suelto, isTablet = false, tipoDeLaVenta = null, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
-                    onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = {}, piezasAparte = aparte, onCambiarAutomatico = onCambiar,
+                    onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = {}, onCambiarAutomatico = onCambiar,
                 )
             }
         }
@@ -320,13 +307,12 @@ class RenglonAutomaticoPantallaTest {
 
     private fun seLeeBien(oscuro: Boolean) {
         var fondo = Color.Unspecified
-        val aparte = "1 más va aparte, a precio completo: «Hora feliz» ya no aplica."
-        detalleSuelto(oscuro, aparte) { fondo = it }
+        detalleSuelto(oscuro) { fondo = it }
         fun revisa(vararg textos: String) = textos.forEach {
             val c = contraste(it, fondo)
             assertTrue("«$it» tiene contraste $c (oscuro=$oscuro)", c >= 4.5f)
         }
-        revisa("Hora feliz (20 %)", "−$10.00", "Quitar", aparte)
+        revisa("Hora feliz (20 %)", "−$10.00", "Quitar")
         suelto = corte.copy(automaticoQuitado = true)
         compose.waitForIdle()
         revisa("Hora feliz (20 %)", "Volver a poner")
@@ -347,118 +333,31 @@ class RenglonAutomaticoPantallaTest {
 
     @Test fun `con la letra al maximo Quitar y Quitar producto siguen a la vista`() {
         RuntimeEnvironment.setFontScale(2f)
-        val aparte = "11 más van aparte, a precio completo: «Hora feliz» ya no aplica."
-        detalleSuelto(aparte = aparte)
-        listOf("Hora feliz (20 %)", "−$10.00", "Quitar", aparte, "Quitar producto").forEach(::cabe)
+        detalleSuelto()
+        listOf("Hora feliz (20 %)", "−$10.00", "Quitar", "Quitar producto").forEach(::cabe)
         suelto = corte.copy(automaticoQuitado = true)
         listOf("Hora feliz (20 %)", "Volver a poner", "Quitar producto").forEach(::cabe)
     }
 
-    // MARK: - Las piezas que van aparte
+    // MARK: - La cantidad
 
-    private val casilla get() = compose.onNode(hasSetTextAction())
-
-    private fun teclear(digitos: String) {
+    /** La casilla avisa cada dígito, así que pasa por «1»; la hora ya terminó y el renglón sigue siendo el mismo, a su precio. */
+    @Test fun `P1 teclear 13 despues de la hora son 13 piezas del mismo renglon`() {
+        val vm = caja(piezas = 2)
+        ahora = null
+        detalle(vm)
+        val casilla = compose.onNode(hasSetTextAction())
         casilla.performClick()
-        digitos.forEach { casilla.performTextInput(it.toString()) }
-    }
+        "13".forEach { casilla.performTextInput(it.toString()) }
+        casilla.performImeAction()
+        casilla.assertTextEquals("13")
+        listOf("$650.00", "Hora feliz (20 %)", "−$130.00").forEach(::cabe)
+        assertEquals(listOf(13 to 52_000), vm.cartState.value.items.map { it.quantity to it.totalPrice })
 
-    @Test fun `P1 teclear 13, soltar la casilla y teclear 13 otra vez deja 13 piezas y lo explica`() {
-        val vm = caja(piezas = 2)
-        ahora = null
-        detalle(vm)
-        val aviso = "11 más van aparte, a precio completo: «Hora feliz» ya no aplica."
-        repeat(2) {
-            teclear("13")
-            assertEquals(listOf(2, 11), vm.piezas)
-            casilla.performImeAction() // «Listo» suelta la casilla: enseña otra vez el 2 de este renglón
-            casilla.assertTextEquals("2")
-            cabe(aviso)
-        }
-        assertEquals(listOf(2, 11), vm.piezas)
-        leer(aviso).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-    }
-
-    @Test fun `el aviso siempre dice las piezas que hay aparte`() {
-        val vm = trasLaHora(piezas = 2)
-        listOf("+" to 1, "+" to 2, "−" to 1, "−" to null, "−" to null).forEach { (toque, cuantas) ->
-            tocar(toque)
-            aparte(cuantas)
-        }
-        assertEquals("ya sin nada aparte, baja el renglón", listOf(1), vm.piezas)
-    }
-
-    @Test fun `al cerrar el detalle el aviso se va y lo que se teclee cuenta desde lo que ya hay`() {
-        val vm = caja(piezas = 2)
-        ahora = null
-        detalle(vm)
-        teclear("5")
-        leer("3 más van aparte, a precio completo: «Hora feliz» ya no aplica.").assertIsDisplayed()
-        abierto = false
-        compose.waitForIdle()
-        abierto = true
-        noSeLee("aparte")
-        teclear("4")
-        assertEquals(listOf(2, 5), vm.piezas)
-    }
-
-    /** Los toques del contador, en orden: «+», «−» o un número tecleado que termina soltando la casilla. */
-    private fun tocar(vararg pasos: String) = pasos.forEach {
-        when (it) {
-            "+" -> compose.onNodeWithContentDescription("Mas").performClick()
-            "−" -> compose.onNodeWithContentDescription("Menos").performClick()
-            else -> { teclear(it); casilla.performImeAction() }
-        }
-    }
-
-    private fun trasLaHora(piezas: Int): CartViewModel = caja(piezas).also { ahora = null; detalle(it) }
-
-    /** Lo que dice el aviso; null = no se lee ninguno. */
-    private fun aparte(cuantas: Int?) = when (cuantas) {
-        null -> noSeLee("aparte")
-        1 -> cabe("1 más va aparte, a precio completo: «Hora feliz» ya no aplica.")
-        else -> cabe("$cuantas más van aparte, a precio completo: «Hora feliz» ya no aplica.")
-    }
-
-    @Test fun `P1 tres veces el mas y luego teclear 5 son 5 piezas`() {
-        val vm = trasLaHora(piezas = 2)
-        tocar("+", "+", "+")
-        aparte(3)
-        tocar("5")
-        assertEquals(listOf(2, 3), vm.piezas)
-        aparte(3)
-    }
-
-    @Test fun `P1 teclear 13, el mas y 13 otra vez son 13 piezas`() {
-        val vm = trasLaHora(piezas = 2)
-        tocar("13", "+")
-        assertEquals(listOf(2, 12), vm.piezas)
-        aparte(12)
-        tocar("13")
-        assertEquals(listOf(2, 11), vm.piezas)
-        aparte(11)
-    }
-
-    @Test fun `P1 el menos quita primero de lo que fue aparte, y teclear 12 son 12`() {
-        val vm = trasLaHora(piezas = 2)
-        tocar("13", "−")
-        assertEquals(listOf(2, 10), vm.piezas)
-        aparte(10)
-        tocar("12")
-        assertEquals(listOf(2, 10), vm.piezas)
-    }
-
-    /** Con una sola pieza el «−» se apaga, pero no mientras haya algo aparte que quitar. Nunca borra el renglón. */
-    @Test fun `con una pieza en el renglon el menos deshace lo que el mas mando aparte y ahi se apaga`() {
-        val vm = trasLaHora(piezas = 1)
-        tocar("+", "+", "−")
-        assertEquals(listOf(1, 1), vm.piezas)
-        aparte(1)
-        tocar("−")
-        assertEquals(listOf(1), vm.piezas)
-        aparte(null)
-        tocar("−")
-        assertEquals(listOf(1), vm.piezas)
+        compose.onNodeWithContentDescription("Mas").performClick()
+        compose.onNodeWithContentDescription("Menos").performClick()
+        compose.onNodeWithContentDescription("Menos").performClick()
+        assertEquals(listOf(12 to 48_000), vm.cartState.value.items.map { it.quantity to it.totalPrice })
     }
 
     // MARK: - Dividir por producto
@@ -468,7 +367,7 @@ class RenglonAutomaticoPantallaTest {
         compose.setContent { AvoqadoTheme { SplitPaymentSheet(totalCents = 7_000, items = listOf(corte, cera), onDismiss = {}, onConfirm = {}) } }
         compose.onNodeWithText("Por producto").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
-        listOf("Corte x1", "Hora feliz (20 %)", "−$10.00", "$40.00", "Cera x1", "$30.00").forEach { leer(it).assertExists() }
+        listOf("Corte x1", "Hora feliz (20 %)", "−$10.00", "$50.00", "Cera x1", "$30.00").forEach { leer(it).assertExists() }
     }
 
     // MARK: - Cancelar productos
@@ -480,9 +379,9 @@ class RenglonAutomaticoPantallaTest {
         }
     }
 
-    @Test fun `al cancelar productos se lee por que ese importe va rebajado`() {
+    @Test fun `al cancelar productos se lee el precio completo y su rebaja abajo`() {
         filaDeCancelar(marcada = false, oscuro = false)
-        listOf("Corte", "Hora feliz (20 %)", "−$10.00", "$40.00").forEach(::cabe)
+        listOf("Corte", "$50.00", "Hora feliz (20 %)", "−$10.00").forEach(::cabe)
     }
 
     /** El fondo de esa fila no es la superficie: ahí el verde del importe se queda en 4.48. */
@@ -501,13 +400,12 @@ class RenglonAutomaticoPantallaTest {
 
     // MARK: - La pantalla de Cobrar
 
-    /** `CheckoutScreen` no se monta aquí: sin estas líneas el panel saldría sin «Quitar» y sin avisar, y ninguna otra prueba lo vería. */
+    /** `CheckoutScreen` no se monta aquí: sin estas líneas el panel saldría sin «Quitar», y ninguna otra prueba lo vería. */
     @Test fun `Cobrar conecta el detalle con el carrito`() {
         val panel = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
             .substringAfter("        CartItemDetailPanel(\n").substringBefore("onDismiss = { selectedCartItem = null }")
         listOf(
-            "cartViewModel.updateQuantity(item.id,", "cartViewModel.teclearCantidad(item.id,",
-            "onAbrir = cartViewModel::abrirDetalle", "piezasAparte = cartViewModel.piezasAparte(item.id)",
+            "cartViewModel.updateQuantity(item.id,",
             "cartViewModel.quitarAutomatico(item.id)", "cartViewModel.volverAPonerAutomatico(item.id)", "precioYaDecidido()",
         ).forEach { assertTrue("falta «$it»", it in panel) }
     }

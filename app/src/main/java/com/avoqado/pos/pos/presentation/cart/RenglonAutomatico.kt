@@ -40,26 +40,9 @@ internal val AutomaticoDelRenglon.etiqueta: String
         return if (yaLoDice) nombre else "$nombre ($porcentajeLeido %)"
     }
 
-/**
- * Lo que se lee bajo el contador de [id]: sin decirlo, su número no se mueve y parece que el toque falló. [deMas]: cuántas piezas fueron a cada
- * renglón; null = ninguna fue aparte.
- */
-internal fun avisoDePiezasAparte(items: List<CartItem>, id: String, deMas: Map<String, Int>): String? {
-    val renglon = items.find { it.id == id } ?: return null
-    fun CartItem.porPieza() = copy(quantity = 1).totalPrice
-    return items.filter { it.id != id }.mapNotNull { aparte -> deMas[aparte.id]?.let { aparte to it } }.joinToString(" ") { (aparte, cuantas) ->
-        val van = if (cuantas == 1) "1 más va aparte" else "$cuantas más van aparte"
-        val con = aparte.automaticoALaVista
-        val yaNoAplica = renglon.automaticoALaVista
-        when {
-            con != null -> "$van, con «${con.etiqueta}»."
-            yaNoAplica != null -> "$van, a precio completo: «${yaNoAplica.nombre}» ya no aplica."
-            // En cortesía, con un precio a mano o con el automático quitado; si se lo pusieron sólo al renglón, ya no valen lo mismo.
-            aparte.porPieza() == renglon.porPieza() -> "$van, al mismo precio."
-            else -> "$van."
-        }
-    }.ifEmpty { null }
-}
+/** El precio que va arriba de [LineaDelAutomatico]: el completo, porque la rebaja ya se lee abajo. Sin esa línea, lo que se cobra. */
+internal val CartItem.precioSobreSuRebaja: Int
+    get() = if (automaticoALaVista != null) grossPrice else totalPrice
 
 // `DiscountText` no se lee sobre la superficie oscura (3.4:1).
 private val colorDeLaRebaja: Color

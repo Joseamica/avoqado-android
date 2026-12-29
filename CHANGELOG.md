@@ -594,6 +594,11 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Un descuento se puede poner solo en la caja (ANDROID y WINDOWS, hz:3d4be3d8:D3).** El dueño marca en el panel un descuento de porcentaje con «Se pone
+  solo en la caja» y, al agregar un producto que participa, en su día y su hora, entra ya rebajado y con su nombre: en Cobrar, en Mesas y al agregar
+  productos a la cuenta de una cita, con y sin internet. La ficha, la ventana de peso y las tallas dicen antes de agregar con cuánto entra. Lo agregado
+  en la hora conserva su descuento aunque se cobre después, también si se cambia la cantidad de ese renglón; al tocar el producto otra vez, cuenta la
+  hora de ese momento. Se quita con «Quitar», y no regresa solo. Nada cambia hasta que el dueño marque uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cambiar de persona sin internet, con el mismo PIN (ANDROID y WINDOWS, hz:45c542ef:D4).** «Cambiar usuario» y la pantalla bloqueada pedían
   internet: si se caía, todo quedaba a nombre de quien ya estaba adentro. Ahora entra quien ya había entrado antes en ese aparato, con sus permisos, y
   cada venta, ronda, merma y movimiento de caja se sube después a nombre de quien lo hizo. Quien nunca ha entrado ahí necesita internet la primera

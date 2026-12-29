@@ -54,13 +54,14 @@ class PrecioAntesDeAgregarTest {
     private fun seLee(vararg textos: String) = textos.forEach { rule.onNodeWithText(it, useUnmergedTree = true).assertExists("«$it»") }
     private fun noSeLee(texto: String) = rule.onAllNodesWithText(texto, substring = true, useUnmergedTree = true).assertCountEquals(0)
 
-    @Test fun `la ficha ya trae el descuento, con extras y con la cantidad`() {
+    /** CA2-8: decía «$80.00 · Hora feliz −$20.00», como si faltara restarlos. Arriba el completo, y el botón dice con cuánto entra. */
+    @Test fun `la ficha ensena el precio completo, su rebaja y en el boton el resultado, con extras y con la cantidad`() {
         ficha(horaFeliz)
-        seLee("$80.00", "Hora feliz (20 %)", "−$20.00")
+        seLee("$100.00", "Hora feliz (20 %)", "−$20.00", "Agregar • $80.00")
         rule.onNodeWithText("Grande").performClick()
-        seLee("$92.00", "−$23.00")
+        seLee("$115.00", "−$23.00", "Agregar • $92.00")
         rule.onNodeWithContentDescription("Más").performClick()
-        seLee("$184.00", "−$46.00")
+        seLee("$230.00", "−$46.00", "Agregar • $184.00")
     }
 
     /** Como en el renglón: lo puesto a mano manda y el automático deja de nombrarse. */
@@ -69,20 +70,20 @@ class PrecioAntesDeAgregarTest {
         rule.onNodeWithText("Descuentos").performScrollTo().performClick()
         rule.onNodeWithText("Empleado").performClick()
         rule.onNodeWithContentDescription("Regresar").performClick()
-        seLee("$90.00")
+        seLee("$90.00", "Agregar al carrito")
         noSeLee("Hora feliz")
     }
 
     @Test fun `sin automatico la ficha se lee como siempre`() {
         ficha(automatico = null)
-        seLee("$100.00")
+        seLee("$100.00", "Agregar al carrito")
         noSeLee("−$")
     }
 
     /** Los centavos del carrito: 0.537 kg × $420 = $225.54, y 20 % son $45.11. */
-    @Test fun `el peso ensena el importe con el que entra, tambien en su boton`() {
+    @Test fun `el peso ensena el importe completo, su rebaja y en el boton el resultado`() {
         peso(horaFeliz)
-        seLee("0.537 kg × $420.00/kg", "Hora feliz (20 %)", "−$45.11", "Agregar • $180.43")
+        seLee("0.537 kg × $420.00/kg", "$225.54", "Hora feliz (20 %)", "−$45.11", "Agregar • $180.43")
     }
 
     @Test fun `sin automatico el peso se lee como siempre`() {
@@ -100,12 +101,14 @@ class PrecioAntesDeAgregarTest {
                 "val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }",
                 "                    automatico = automatico,\n                )\n                selectedProduct = null",
                 "cartViewModel.addProductByWeight(product, weightKg, automatico)",
+                "cartViewModel.addProduct(product, automatico)",
             ),
             "$app/tables/presentation/TableOrderScreen.kt" to listOf(
                 "val automatico = remember(product.id) { viewModel.automaticoDe(product) }",
                 "cortesiaReason = cortesiaReason, automatico = automatico,",
                 "val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }",
                 "viewModel.agregarPesada(apertura, kg, automatico)",
+                "viewModel.addProduct(product, automatico)",
             ),
         ).forEach { (archivo, lineas) ->
             val texto = File(archivo).readText()

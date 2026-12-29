@@ -155,17 +155,10 @@ data class CartItem(
     /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía. */
     val automaticoQuitado: Boolean = false,
 ) {
-    /**
-     * El automático cuenta aquí, o contaría al deshacer la cortesía o el precio a mano. Un descuento elegido, un combo o un vale no se
-     * quitan de su renglón: ahí ya no vuelve.
-     */
-    internal val automaticoPuedeVolver: Boolean
-        get() = itemDiscountId == null && itemDiscountType == null &&
-            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
-
     /** Nada puesto a mano (cortesía, precio, descuento), ni de un combo, ni de un vale: ésos mandan sobre el automático. */
     internal val admiteAutomatico: Boolean
-        get() = automaticoPuedeVolver && !isCortesia && priceAdjustment == null
+        get() = !isCortesia && priceAdjustment == null && itemDiscountId == null && itemDiscountType == null &&
+            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
 
     /** hz:3d4be3d8:D3: el automático que de verdad rebaja este renglón. Vuelve solo al deshacer lo puesto a mano, salvo que se quitara. */
     val automaticoVigente: AutomaticoDelRenglon?

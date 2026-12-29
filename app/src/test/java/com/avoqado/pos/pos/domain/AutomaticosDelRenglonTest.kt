@@ -27,18 +27,6 @@ class AutomaticosDelRenglonTest {
     )
 
     @Test
-    fun `las piezas de mas nunca caen en un renglon de otro tiempo`() {
-        val comoFuerte = renglon("fuerte", tiempo = fuerte)
-        val conDescuento = renglon("entrada", horaFeliz, entrada)
-
-        val uno = listOf(comoFuerte, conDescuento).conCantidad("entrada", 2, ahora = null)
-        assertEquals(listOf(fuerte to 1, entrada to 1, entrada to 1), uno.map { it.serviceCourse to it.quantity })
-
-        val dos = uno.conCantidad("entrada", 2, ahora = null)
-        assertEquals("la siguiente se junta con la de su tiempo", listOf(1, 1, 2), dos.map { it.quantity })
-    }
-
-    @Test
     fun `agregar un producto se junta sin mirar el tiempo, como siempre`() {
         assertEquals(2, listOf(renglon("a", tiempo = fuerte)).agregarOJuntar(renglon("b", tiempo = entrada)).single().quantity)
     }
@@ -56,33 +44,6 @@ class AutomaticosDelRenglonTest {
             "por peso" to pieza.copy(weightKg = 0.5),
             "de un combo" to pieza.copy(promotionInstanceId = "combo-1"),
         ).forEach { (caso, nueva) -> assertEquals(caso, listOf("a", "b"), listOf(limpio).agregarOJuntar(nueva).map { it.id }) }
-    }
-
-    /** CA-3: con algo encima del automático, cada pieza guarda el suyo: al quitarlo, la de después de la hora no hereda la rebaja vencida. */
-    @Test
-    fun `con cortesia, precio a mano o Quitar encima, la pieza de despues de la hora no hereda el de abajo`() {
-        class Encima(val poner: (CartItem) -> CartItem, val quitar: (CartItem) -> CartItem)
-        mapOf(
-            "cortesia" to Encima({ it.copy(isCortesia = true, cortesiaReason = "Demora") }, { it.copy(isCortesia = false, cortesiaReason = null) }),
-            "precio a mano" to Encima({ it.copy(priceAdjustment = 9_000) }, { it.copy(priceAdjustment = null) }),
-            "quitado" to Encima({ it.copy(automaticoQuitado = true) }, { it.copy(automaticoQuitado = false) }),
-        ).forEach { (caso, encima) ->
-            val uno = encima.poner(renglon("a", horaFeliz))
-            val enLaHora = listOf(uno).conCantidad("a", 2, ahora = horaFeliz.copy(agregadoEn = "2026-12-29T00:45:00Z"))
-            assertEquals("$caso: en la hora sube en su renglon", listOf(2), enLaHora.map { it.quantity })
-
-            val despues = enLaHora.conCantidad("a", 3, ahora = null).conCantidad("a", 3, ahora = null)
-            assertEquals("$caso: lo de despues, junto y aparte", listOf(2, 2), despues.map { it.quantity })
-            assertEquals("$caso: mientras, todas valen lo mismo", 4 * uno.totalPrice, despues.sumOf { it.totalPrice })
-            assertEquals("$caso: al quitarlo, cada una el suyo", listOf(17_000, 20_000), despues.map { encima.quitar(it).totalPrice })
-        }
-    }
-
-    /** Uno elegido a mano no se puede quitar de un renglón: el de abajo no regresa, y partir uno de monto fijo lo daría dos veces. */
-    @Test
-    fun `con un descuento elegido a mano la cantidad sube en su renglon, como siempre`() {
-        val elegido = renglon("a", horaFeliz).copy(itemDiscountId = "d1", itemDiscountType = "FIXED_AMOUNT", itemDiscountValue = 50.0)
-        assertEquals(listOf(15_000), listOf(elegido).conCantidad("a", 2, ahora = null).map { it.totalPrice })
     }
 
     @Test

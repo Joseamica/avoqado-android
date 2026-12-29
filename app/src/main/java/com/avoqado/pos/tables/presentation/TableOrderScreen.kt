@@ -117,6 +117,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
@@ -568,12 +569,12 @@ fun TableOrderScreen(
         return true
     }
 
-    fun handleProductTap(product: Product) {
+    fun handleProductTap(product: Product, automatico: AutomaticoDelRenglon? = viewModel.automaticoDe(product)) {
         // Mientras el cobro se prepara o está abierto, lo leído (cámara o pistola) no entra: el importe ya se está congelando.
         if (preparandoPago || showPayment || showSplitImporte) return
         if (blockIfReadOnly()) return
         if (product.soldByWeight) return viewModel.pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
-        if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product)
+        if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product, automatico)
     }
 
     fun fireSend() {
@@ -690,7 +691,7 @@ fun TableOrderScreen(
                     if (showSearch && !showCombos) {
                         SearchOverlayView(
                             viewModel = catalogViewModel,
-                            onProductTap = { handleProductTap(it); showSearch = false },
+                            onProductTap = { p, automatico -> handleProductTap(p, automatico); showSearch = false },
                             onDismiss = { showSearch = false },
                         )
                     } else Column(modifier = Modifier.fillMaxSize()) {
@@ -711,7 +712,7 @@ fun TableOrderScreen(
                                     TableSearchBar(onSearchTap = { showSearch = true })
                                     ProductGridView(
                                         viewModel = catalogViewModel,
-                                        onProductTap = { handleProductTap(it) },
+                                        onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                                         menuCategoryIds = menuCategoryIds,
                                         onVerTodo = verTodoDeLaCuadricula,
                                     )
@@ -872,7 +873,7 @@ fun TableOrderScreen(
             // Al elegir un producto el campo se vacía (abría con el texto viejo). En tableta NO: ahí la cajera agrega varios de una búsqueda.
             SearchOverlayView(
                 viewModel = catalogViewModel,
-                onProductTap = { handleProductTap(it); catalogViewModel.updateSearchQuery(""); showSearch = false },
+                onProductTap = { p, automatico -> handleProductTap(p, automatico); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
                 llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
             )
@@ -892,7 +893,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         ProductGridView(
                             viewModel = catalogViewModel,
-                            onProductTap = { handleProductTap(it) },
+                            onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                             menuCategoryIds = menuCategoryIds,
                             onVerTodo = verTodoDeLaCuadricula,
                         )

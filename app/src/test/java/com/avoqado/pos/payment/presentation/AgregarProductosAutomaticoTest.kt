@@ -84,47 +84,53 @@ class AgregarProductosAutomaticoTest {
         assertEquals(listOf(2 to 24_000), lineas())
     }
 
-    @Test fun `junta y sube como en Cobrar - despues de la hora, lo de mas va aparte y lo dice`() {
+    @Test fun `P1 la cantidad se mueve en su renglon aunque termine la hora, y otro toque entra a precio completo`() {
         vm.tocar(shampoo); vm.tocar(shampoo)
         assertEquals(listOf(2 to 16_000), lineas())
         hora.termina()
         val id = vm.estado.value.lineas.single().id
         vm.cambiarCantidad(id, 3)
-        assertEquals(listOf(2 to 16_000, 1 to 10_000), lineas())
-        assertEquals("1 más va aparte, a precio completo: «Hora feliz» ya no aplica.", vm.estado.value.aviso)
-        vm.tocar(shampoo)
-        assertEquals("el toque se junta con los de precio completo", listOf(2 to 16_000, 2 to 20_000), lineas())
+        assertEquals(listOf(3 to 24_000), lineas())
+        assertNull(vm.estado.value.aviso)
+        vm.tocar(shampoo); vm.tocar(shampoo)
+        assertEquals(listOf(3 to 24_000, 2 to 20_000), lineas())
         vm.cambiarCantidad(id, 1)
         assertEquals(listOf(1 to 8_000, 2 to 20_000), lineas())
         vm.cambiarCantidad(id, 0)
         assertEquals(listOf(2 to 20_000), lineas())
     }
 
-    /** CA-3: la pieza de después de la hora no hereda la rebaja al volver a ponerla en la otra. */
-    @Test fun `quitado, lo de mas va aparte al mismo precio y no hereda la rebaja`() {
+    @Test fun `P1 a precio completo, si empieza la hora el mas sigue igual y otro toque entra rebajado`() {
+        hora.termina()
+        vm.tocar(shampoo)
+        hora.empieza()
+        vm.cambiarCantidad(vm.estado.value.lineas.single().id, 2)
+        vm.tocar(shampoo)
+        assertEquals(listOf(2 to 20_000, 1 to 8_000), lineas())
+    }
+
+    @Test fun `P1 quitado, sube a precio completo, y Volver a poner es de todo el renglon`() {
         vm.tocar(shampoo)
         val id = vm.estado.value.lineas.single().id
         vm.quitarAutomatico(id)
         hora.termina()
         vm.cambiarCantidad(id, 3)
-        assertEquals("2 más van aparte, al mismo precio.", vm.estado.value.aviso)
+        assertEquals(listOf(3 to 30_000), lineas())
         vm.volverAPonerAutomatico(id)
-        assertEquals(listOf(1 to 8_000, 2 to 20_000), lineas())
+        assertEquals(listOf(3 to 24_000), lineas())
     }
 
     /** CA-1: el precio de la ficha es el que entra, aunque la hora termine con ella abierta. */
-    @Test fun `la ficha ensena el precio rebajado y asi entra`() {
+    @Test fun `la ficha dice en el boton con cuanto entra y asi entra`() {
         catalogo.value = listOf(shampoo.copy(modifierGroups = listOf(ProductModifierGroupEntry(group = ModifierGroupData("g", "Tamaño",
             modifiers = listOf(Modifier("m", "Grande", 50.0)))))))
         rule.setContent { AgregarProductosEncima("o1", true, vm, alCerrar = {}) }
         rule.onNodeWithText("Shampoo").performClick()
         rule.onNodeWithText("Grande").performClick()
-        rule.onNodeWithText("$120.00").assertExists()
-        rule.onNodeWithText("Hora feliz (20 %)").assertExists()
-        rule.onNodeWithText("−$30.00").assertExists()
+        listOf("$150.00", "Hora feliz (20 %)", "−$30.00").forEach { rule.onNodeWithText(it).assertExists("«$it»") }
         hora.termina()
         org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1)) // la ficha toma el primer toque como doble
-        rule.onNodeWithText("Agregar").performClick()
+        rule.onNodeWithText("Agregar • $120.00").performClick()
         rule.waitForIdle()
         assertEquals(listOf(1 to 12_000), lineas())
     }

@@ -63,6 +63,7 @@ import com.avoqado.pos.pos.data.model.availableWeightLabel
 import com.avoqado.pos.pos.data.model.formatWeightKg
 import com.avoqado.pos.pos.data.model.parseWeightKg
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.scale.ScaleConnectionState
 import com.avoqado.pos.scale.lecturaAlAbrir
 import com.avoqado.pos.scale.pesoEstableVigente
@@ -85,7 +86,7 @@ fun WeightCapturePanel(
     onRetryScale: () -> Unit = {},
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
-    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió. El precio que se lee aquí ya lo trae, y quien abre el panel agrega con éste. */
+    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió: con él se leen el importe y el botón, y quien abre el panel agrega con éste. */
     automatico: AutomaticoDelRenglon? = null,
 ) {
     BackHandler(onBack = onDismiss)   // como su ✕: en Cobrar «Atrás» mandaba el POS al fondo (hz:94a235df:D2)
@@ -313,7 +314,7 @@ private fun WeightCaptureContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
-                weightKg != null && totalCents != null -> Row(
+                weightKg != null && asiEntra != null -> Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -324,7 +325,7 @@ private fun WeightCaptureContent(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = money(totalCents),
+                        text = money(asiEntra.precioSobreSuRebaja),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,

@@ -1,8 +1,5 @@
 package com.avoqado.pos.pos.presentation.cart
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.giftcards.domain.aFoto
 import com.avoqado.pos.giftcards.domain.aCartState
@@ -47,13 +44,11 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.data.model.conDescuento
-import com.avoqado.pos.pos.domain.ContadorDePiezas
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.domain.agregarOJuntar
-import com.avoqado.pos.pos.domain.conCantidad
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
@@ -2950,97 +2945,26 @@ class CartViewModel @Inject constructor(
      * `quantity ≠ 1` junto a `weightQuantity`. Dos pesadas = dos renglones ([addProductByWeight]). La pantalla ya oculta el
      * selector; esto lo cierra para cualquier otro camino. **iOS** pone la misma regla en su `CartViewModel.items`.
      */
-    fun updateQuantity(itemId: String, newQuantity: Int) = ponerCantidad(itemId, newQuantity, tecleada = false)
-
-    private var contador by mutableStateOf<ContadorDePiezas?>(null)
-
-    /** El detalle de un renglón se abrió o se cerró: su contador empieza desde la venta de este momento. */
-    fun abrirDetalle() { contador = null }
-
-    /** Lo que el contador de ese renglón tiene aparte, para decirlo bajo él. null = nada, o esas piezas cambiaron por otro lado. */
-    fun piezasAparte(itemId: String): String? {
-        val items = _cartState.value.items
-        return contador?.takeIf { it.id == itemId && it.sigueEn(items) }?.let { avisoDePiezasAparte(items, itemId, it.aparte) }
-    }
-
-    /**
-     * 🔴 DINERO. La cantidad que se TECLEA es el total de ese producto, con las piezas que este mismo detalle mandó aparte
-     * (hz:3d4be3d8:D3). La casilla avisa cada dígito («1», «13»), a veces repite el mismo, y al soltarla enseña otra vez las piezas de ese
-     * renglón: quien cree que no entró teclea «13» de nuevo. Cada pieza ya vista conserva su descuento: ver [ContadorDePiezas].
-     */
-    fun teclearCantidad(itemId: String, cantidad: Int) = ponerCantidad(itemId, cantidad, tecleada = true)
-
-    private fun ponerCantidad(itemId: String, newQuantity: Int, tecleada: Boolean) {
+    fun updateQuantity(itemId: String, newQuantity: Int) {
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
-        val hoy = _cartState.value.items
-        val renglon = hoy.find { it.id == itemId } ?: return
-        val enUso = contador?.takeIf { it.id == itemId }
-        fun de(items: List<CartItem>) =
-            enUso?.takeIf { it.sigueEn(items) } ?: ContadorDePiezas(items.find { it.id == itemId } ?: renglon)
-        // «+» y «−» se mueven desde todas sus piezas: el «−» quita primero de lo que fue aparte, y el renglón se queda como está.
-        fun total(contado: ContadorDePiezas) = if (tecleada) newQuantity else contado.puestas + newQuantity - renglon.quantity
-        val deHoy = de(hoy)
-        if (total(deHoy) <= 0) {
-            // Con el contador en uso, un toque de más al «−» no borra el producto.
-            if (enUso == null) quitarPorElCajero(itemId)
+        if (newQuantity <= 0) {
+            quitarPorElCajero(itemId)
             return
         }
-        if (loQueFaltaLoImpide(itemId, quedan = deHoy.enSuRenglon(total(deHoy)))) return
-        val ahora = automaticoDeOtraPieza(itemId)
-        lateinit var nuevo: ContadorDePiezas
+        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
         _cartState.update { state ->
-            // Se cuenta aquí adentro: lo que otro hilo haya cambiado mientras tanto no se pisa.
-            val contado = de(state.items)
-            val (items, puesto) = contado.poner(state.items, total(contado).coerceAtLeast(1), ahora)
-            nuevo = puesto
-            state.copy(items = items)
+            state.copy(
+                items = state.items.map {
+                    if (it.id == itemId && it.weightKg == null) it.copy(quantity = newQuantity) else it
+                },
+            )
         }
-        contador = nuevo
     }
-
-    /** hz:3d4be3d8:D3: el descuento automático que le toca en este momento a otra pieza de ese renglón. */
-    private fun automaticoDeOtraPieza(itemId: String): AutomaticoDelRenglon? =
-        _cartState.value.items.find { it.id == itemId }?.let { ponAutomaticos?.para(it) }
 
     /** hz:2eb4740a:D2: el momento con que se ofrece un descuento con días u horas, en la zona del negocio. */
     fun ahoraDelNegocio(): java.time.ZonedDateTime =
         ponAutomaticos?.ahora() ?: java.time.Instant.now().atZone(com.avoqado.pos.core.util.VenueTimeZone.zoneIdFor(secureStorage.venueTimezone))
-
-    fun incrementQuantity(itemId: String) {
-        if (cobroLoImpide()) return
-        if (esLineaFija(itemId)) return
-        val ahora = automaticoDeOtraPieza(itemId)
-        _cartState.update { state ->
-            // D7: una pesada no sube (ver [updateQuantity]).
-            val cantidad = state.items.find { it.id == itemId }?.quantity ?: return@update state
-            state.copy(items = state.items.conCantidad(itemId, cantidad + 1, ahora))
-        }
-    }
-
-    fun decrementQuantity(itemId: String) {
-        if (cobroLoImpide()) return
-        if (esLineaFija(itemId)) return
-        // Bajar de 1 es quitar el renglón: pasa por el mismo candado que deslizar (D5).
-        val cantidad = _cartState.value.items.find { it.id == itemId }?.quantity ?: 0
-        if (cantidad <= 1) {
-            quitarPorElCajero(itemId)
-            return
-        }
-        if (loQueFaltaLoImpide(itemId, quedan = cantidad - 1)) return
-        _cartState.update { state ->
-            val item = state.items.find { it.id == itemId } ?: return@update state
-            if (item.quantity <= 1) {
-                state.conRenglones(state.items.filter { it.id != itemId })
-            } else {
-                state.copy(
-                    items = state.items.map {
-                        if (it.id == itemId) it.copy(quantity = it.quantity - 1) else it
-                    },
-                )
-            }
-        }
-    }
 
     fun applyOrderDiscount(discount: Discount?, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         if (cobroLoImpide()) return

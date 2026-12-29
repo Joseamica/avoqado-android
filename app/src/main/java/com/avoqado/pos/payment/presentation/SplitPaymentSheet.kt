@@ -57,6 +57,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
+import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
 import com.avoqado.pos.core.util.aCentavos
 
 // MARK: - Split Payment Types
@@ -319,11 +320,10 @@ private fun ByProductContent(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        // Aquí el importe ya va rebajado: se dice por qué.
                         LineaDelAutomatico(item)
                     }
                     Text(
-                        text = formatMoney(item.totalPrice / 100.0),
+                        text = formatMoney(item.precioSobreSuRebaja / 100.0),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

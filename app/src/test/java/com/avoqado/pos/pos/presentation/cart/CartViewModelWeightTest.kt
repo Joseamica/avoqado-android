@@ -203,7 +203,7 @@ class CartViewModelWeightTest {
         vm.addProduct(burger) // la tercera se suma a la que va a precio de lista
         assertEquals(listOf(1, 2), vm.cartState.value.items.map { it.quantity })
 
-        vm.incrementQuantity(vm.cartState.value.items[0].id) // «+» en el renglón rebajado sí lo repite
+        vm.updateQuantity(vm.cartState.value.items[0].id, 2) // «+» en el renglón rebajado sí lo repite
         assertEquals(24000, vm.cartState.value.items[0].totalPrice)
 
         val conPrecioAMano = createViewModel()
@@ -223,7 +223,6 @@ class CartViewModelWeightTest {
         val pieza = vm.cartState.value.items[1].id
 
         vm.updateQuantity(pesada, 2)
-        vm.incrementQuantity(pesada)
         vm.updateQuantity(pieza, 3)
 
         val items = vm.cartState.value.items
@@ -1093,7 +1092,7 @@ class CartViewModelWeightTest {
         val vm = conAbonoEnElCarrito()
         val saldo = vm.cartState.value.items.single()
 
-        vm.decrementQuantity(saldo.id)
+        vm.updateQuantity(saldo.id, 0)
 
         assertEquals(7500, vm.cartState.value.totalCents)
     }
