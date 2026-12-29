@@ -301,13 +301,15 @@ class PaymentSyncService @Inject constructor(
          * El pedido congelado de la fila con la caja de la venta para `POST /orders` (efectivo sin red en el turno correcto):
          * la orden que la cola crea al volver la red nace en el turno de su caja. Sin caja, o con un pedido ilegible, el texto
          * ORIGINAL sin tocar (una fila vieja sube byte a byte como hoy).
+         * hz:20d9a92c:D1: y con quien COBRÓ ([operador], de la captura): si su sesión ya no sirve lo sube otra persona, y el descuento es de quien cobró.
          */
-        internal fun pedidoConLaCaja(orderRequestJson: String, cajaParaElServidor: String?): String {
-            if (cajaParaElServidor == null) return orderRequestJson
+        internal fun pedidoConLaCaja(orderRequestJson: String, cajaParaElServidor: String?, operador: String? = null): String {
+            val extras = listOfNotNull(cajaParaElServidor?.let { "cashDrawerSessionId" to it }, operador?.let { "operadorId" to it })
+            if (extras.isEmpty()) return orderRequestJson
             val pedido = runCatching { RESPONSE_JSON.parseToJsonElement(orderRequestJson) as? kotlinx.serialization.json.JsonObject }
                 .getOrNull() ?: return orderRequestJson
             return kotlinx.serialization.json.JsonObject(
-                pedido + ("cashDrawerSessionId" to kotlinx.serialization.json.JsonPrimitive(cajaParaElServidor)),
+                pedido + extras.map { (campo, valor) -> campo to kotlinx.serialization.json.JsonPrimitive(valor) },
             ).toString()
         }
 
@@ -1913,7 +1915,7 @@ class PaymentSyncService @Inject constructor(
         // La orden que la cola crea nace en el turno de la caja de la venta (el pedido congelado no cambia en disco).
         val request = Request.Builder()
             .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders")
-            .post(pedidoConLaCaja(orderRequestJson, cajaParaElServidor).toRequestBody(JSON_MEDIA))
+            .post(pedidoConLaCaja(orderRequestJson, cajaParaElServidor, quienCobro(payment)).toRequestBody(JSON_MEDIA))
             .conLaSesionDe(payment)
             .build()
 

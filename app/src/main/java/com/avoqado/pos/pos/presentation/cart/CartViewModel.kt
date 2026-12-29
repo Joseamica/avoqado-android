@@ -5159,6 +5159,7 @@ class CartViewModel @Inject constructor(
                 stampRewardVersion = premio?.let { venta.pendingStampReward?.versionSiEsCombo() },
                 isOfflineReplay = reenvio,
                 createdAtLocal = capturadaEn.takeIf { reenvio },
+                operadorId = secureStorage.userId,
             )
             val s = VentaSeparada(venta.copy(llavePagarDespues = llave), cliente, _referralCode.value, _referralValidation.value)
             val idDeLaCopia = venta.carritoGuardadoId ?: UUID.randomUUID().toString()
