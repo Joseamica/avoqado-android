@@ -1927,7 +1927,7 @@ fun CheckoutScreen(
                     handleProductTap(
                         result.product,
                         cartViewModel,
-                        { selectedProduct = it },
+                        { selectedProduct = fichaTrasElDisparo(selectedProduct, it) },
                         abrirCapturaDePeso,
                     )
                 is ScannedBarcodeResult.WeightedProductFound -> {
@@ -3960,6 +3960,9 @@ internal fun disparoEntraConPanel(panelEncima: Boolean, esProducto: Boolean): Bo
  */
 internal fun borraLoEscrito(fichaAMedias: Boolean, isTablet: Boolean, abreLaFicha: Boolean): Boolean =
     fichaAMedias && (!isTablet || abreLaFicha)
+
+/** hz:2790c379:D8: leer otra vez el producto cuya ficha está abierta la deja como está, con los precios que ya enseñó. PURA. */
+internal fun fichaTrasElDisparo(abierta: Product?, leido: Product): Product = if (abierta?.id == leido.id) abierta else leido
 
 /** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
 internal data class PremioTocado(
