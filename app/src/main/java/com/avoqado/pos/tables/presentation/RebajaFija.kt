@@ -13,8 +13,11 @@ internal data class QuitarDeLaRebaja(
 )
 
 internal const val NOTA_REBAJA_FIJA = "Fija: viene del cobro de vales"
-/** El SERVIDOR deja quitar un descuento con un pago hecho, pero no poner uno nuevo ni un cupón (founder, 7 y 10-dic: precedentes.md). */
-internal const val NOTA_CON_PAGO = "Ya hay un pago: si lo quitas, no se puede poner otro."
+/**
+ * El SERVIDOR deja quitar un descuento con un pago hecho, pero no poner uno nuevo ni un cupón (founder, 7 y 10-dic: precedentes.md). Se dice
+ * siempre: otra caja pudo recibir un abono que este aparato todavía no sabe.
+ */
+internal const val NOTA_AL_QUITAR = "Si la cuenta ya tiene un pago o anticipo, el descuento que quites ya no se puede cambiar por otro."
 internal const val RAZON_REBAJA_FIJA =
     "Esta rebaja quedó fija al cobrar los vales y no se quita desde la caja. Si hay que cambiarla, avisa a un encargado."
 
@@ -23,11 +26,11 @@ internal const val RAZON_REBAJA_FIJA =
  * «Quitar» en GRIS con su nota, y tocar la fila dice sólo por qué. No manda a cancelar, cobrar ni reembolsar: con un abono o sin red esa
  * salida puede estar bloqueada (Codex r3 #1). Las demás rebajas siguen como hoy y el SERVIDOR decide al tocar «Quitar».
  */
-internal fun quitarDeLaRebaja(d: AppliedOrderDiscount, conPago: Boolean = false): QuitarDeLaRebaja =
+internal fun quitarDeLaRebaja(d: AppliedOrderDiscount): QuitarDeLaRebaja =
     if (d.congeladoPorVales) {
         QuitarDeLaRebaja(quitarActivo = false, nota = NOTA_REBAJA_FIJA, razon = RAZON_REBAJA_FIJA)
     } else {
-        QuitarDeLaRebaja(quitarActivo = true, nota = NOTA_CON_PAGO.takeIf { conPago })
+        QuitarDeLaRebaja(quitarActivo = true)
     }
 
 /**

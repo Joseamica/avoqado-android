@@ -54,7 +54,8 @@ internal object TextosDeQuitarDescuento {
     const val COBRO_SIN_SUBIR = "Esta cuenta tiene un cobro de esta caja sin subir o por revisar: quita el descuento cuando se resuelva."
     const val EN_DUDA = "No sabemos si se quitó. Tócalo otra vez: no se quita dos veces."
     const val NO_SE_PUDO = "No se pudo quitar el descuento. Inténtalo de nuevo."
-    fun pregunta(cents: Int) = "La cuenta sube ${formatMoneyFromCents(cents)}. Aquí no se puede volver a poner."
+    /** El total nuevo lo dice el SERVIDOR: con un cobro por servicio en %, la cuenta sube más que el descuento. */
+    fun pregunta(cents: Int) = "Se quitan ${formatMoneyFromCents(cents)} de descuento y la cuenta sube. Aquí no se puede volver a poner."
 }
 
 /** El descuento que la caja puso sola en ese producto de la cuenta de una cita; null en cualquier otra cuenta o ya cobrada. */

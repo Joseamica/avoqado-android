@@ -37,15 +37,6 @@ class RebajaFijaTest {
     }
 
     @Test
-    fun `con un pago se deja quitar, y dice que ya no se pone otro`() {
-        val q = quitarDeLaRebaja(AppliedOrderDiscount(id = "od-cuenta", name = "Martes de corte", amount = 5.0), conPago = true)
-        assertTrue(q.quitarActivo)
-        assertEquals("Ya hay un pago: si lo quitas, no se puede poner otro.", q.nota)
-        val fija = quitarDeLaRebaja(AppliedOrderDiscount(id = "od-vale", name = "10 %", amount = 10.0, congeladoPorVales = true), conPago = true)
-        assertEquals("la fija no se quita: conserva su nota", NOTA_REBAJA_FIJA, fija.nota)
-    }
-
-    @Test
     fun `D15 el campo llega del SERVIDOR y uno viejo sin el deja la fila como hoy`() {
         val nuevo = json.decodeFromString<AppliedOrderDiscount>("""{"id":"od-vale","name":"10 %","amount":10.0,"congeladoPorVales":true}""")
         assertTrue(nuevo.congeladoPorVales)
@@ -88,12 +79,15 @@ class RebajaFijaCopiaYCableadoTest {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
         val dialogo = pantalla.substring(pantalla.indexOf("private fun OrderDiscountsDialog("))
         val aplicados = dialogo.substring(0, dialogo.indexOf("Text(\"Disponibles\""))
-        assertTrue(aplicados.contains("val quitar = quitarDeLaRebaja(d, conPago)"))
+        assertTrue(aplicados.contains("val quitar = quitarDeLaRebaja(d)"))
         // hz:26a49023:D5: además de la regla de vales, el botón se apaga mientras otro envío va en camino.
         assertTrue(aplicados.contains("val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados"))
         assertTrue(aplicados.contains("TextButton(onClick = { onRemove(d.id) }, enabled = libre)"))
         assertTrue(aplicados.contains("quitar.nota?.let"))
         assertTrue(aplicados.contains("Modifier.clickable(onClickLabel = \"Ver por qué está fija\") { conRazon = !conRazon }"))
         assertTrue(aplicados.contains("quitar.razon?.let"))
+        // hz:2eb4740a:D15: si algo se puede quitar, se dice que con un pago ya no se pone otro; sin preguntarle el saldo a este aparato.
+        assertTrue(aplicados.contains("if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo })"))
+        assertTrue(aplicados.contains("Text(NOTA_AL_QUITAR"))
     }
 }

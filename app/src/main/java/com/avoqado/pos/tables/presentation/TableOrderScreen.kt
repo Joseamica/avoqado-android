@@ -3647,7 +3647,6 @@ internal fun DescuentosDeLaCuenta(
             applied = aplicados,
             renglones = cuenta?.items.orEmpty(),
             seVeQuitar = viewModel.seVeQuitarDescuento(),
-            conPago = viewModel.saldoDeMesa.pagadoCents > 0,
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
             onApply = { id ->
@@ -3716,7 +3715,6 @@ private fun OrderDiscountsDialog(
     /** hz:3d4be3d8:D3: los productos de la cuenta: con dos «Hora feliz», cada fila dice de cuál es. */
     renglones: List<OrderDetailItem>,
     seVeQuitar: Boolean,
-    conPago: Boolean,
     enCurso: String?,
     /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar (null = sin leerla todavía). */
     enLaCola: Set<String>?,
@@ -3750,7 +3748,7 @@ private fun OrderDiscountsDialog(
                     Text("Aplicados", fontWeight = FontWeight.SemiBold)
                     applied.forEach { d ->
                         // D15: la rebaja fija del cobro de vales enseña «Quitar» en gris con su nota; tocar la fila dice por qué.
-                        val quitar = quitarDeLaRebaja(d, conPago)
+                        val quitar = quitarDeLaRebaja(d)
                         var conRazon by remember(d.id) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
@@ -3790,6 +3788,9 @@ private fun OrderDiscountsDialog(
                                 )
                             }
                         }
+                    }
+                    if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo }) {
+                        Text(NOTA_AL_QUITAR, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 }
