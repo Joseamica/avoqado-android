@@ -329,6 +329,8 @@ interface ApiService {
         @Path("venueId") venueId: String,
     ): com.avoqado.pos.kds.data.PantallasDesconectadasResponse
 
+    /** De FONDO (hz:2eb4740a:D9): la caja lo manda sola tras cada comanda; un 403 no abre «No tienes permiso» ni pide PIN. */
+    @Headers("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1")
     @POST("mobile/venues/{venueId}/print-jobs/sync")
     suspend fun syncPrintJobs(
         @Path("venueId") venueId: String,

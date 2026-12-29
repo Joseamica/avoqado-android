@@ -20,6 +20,14 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /**
+ * Los botones de abajo del carrito y de la cuenta de una mesa, según el ancho de SU PANEL y no el de la pantalla: con la tableta parada mide la
+ * mitad, y junto a las promociones, la cuarta parte (hz:2eb4740a:D12). Desde el primero van a la mitad; entre los dos, el del importe toma lo que
+ * sobra; en uno más angosto ni así cabe «Cobrar $254.15» y van uno arriba del otro.
+ */
+internal val PANEL_DE_DOS_MITADES = 480.dp
+internal val PANEL_DE_BOTONES_APILADOS = 360.dp
+
+/**
  * Botón primario de Avoqado (píldora, alto `buttonLarge`).
  *
  * @param destructive acción que destruye o cobra de menos —anular una cuenta,
@@ -67,6 +75,7 @@ fun PrimaryButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center, // con letra grande puede salir en dos renglones
             )
             if (tecla != null) {
                 TeclaDeAtajo(tecla, Modifier.padding(start = AvoqadoTheme.spacing.sm), color = content.copy(alpha = 0.8f))
