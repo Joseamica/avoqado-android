@@ -59,6 +59,7 @@ class PaymentSyncServiceSesionDeLaPasadaTest {
         every { secureStorage.venueId } returns VENUE
         every { secureStorage.userId } returns "cajera-A"
         every { secureStorage.generacion } returns 7L
+        every { secureStorage.selloDe(any(), any()) } answers { secondArg() } // nadie más conserva su sesión en esta caja
         every { connectivityMonitor.isConnected } returns MutableStateFlow(true)
         every { connectivityMonitor.isServerReachable } returns MutableStateFlow(true)
         coEvery { dao.getPendingCount() } returns flowOf(0)

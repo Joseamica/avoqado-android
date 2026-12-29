@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.addons.domain.AddonsManager
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.SwitchUserResult
+import com.avoqado.pos.bloqueo.ParaElRelevo
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.roleDisplayName
@@ -27,6 +28,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -80,6 +83,8 @@ class MoreMenuViewModel @Inject constructor(
     val preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato? = null,
     /** El candado del modo (hz:66afeac5, Tanda B). Default para las pruebas que construyen este ViewModel a mano. */
     private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo? = null,
+    /** hz:45c542ef:D4: a quién deja entrar la caja sin internet. Default para las pruebas que construyen este ViewModel a mano. */
+    private val memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador? = null,
 ) : ViewModel() {
 
     /** Cambiar el modo de esta caja SIEMPRE por el candado; sin él (sólo en pruebas a mano) no cambia nada. */
@@ -426,9 +431,9 @@ class MoreMenuViewModel @Inject constructor(
      * Devuelve el resultado tal cual para que la hoja pinte el error INLINE: alguien que teclea
      * mal su PIN no merece una pantalla de error — va a volver a teclear.
      *
-     * 🔴 Con trabajo offline SIN ENVIAR NO se cambia: el servidor rechaza una venta cuyo autor no
-     * coincide con la sesión (`ACTOR_MISMATCH`), así que relevar con cosas en la cola las dejaría
-     * trabadas y sin dueño.
+     * 🔴 Con trabajo offline SIN ENVIAR, quien sale conserva su sesión en la caja hasta que suba (hz:45c542ef:D4): el servidor
+     * rechaza una venta cuyo autor no coincide con la sesión (`ACTOR_MISMATCH`). Con un SERVIDOR anterior no puede, y no se cambia,
+     * como antes. Lo que va en camino ahora mismo y un vale sin confirmar frenan siempre ([paraElRelevo]).
      *
      * Lo rechazado («Operaciones por revisar») NO frena (D28): no vuelve a salir solo, y sólo un
      * gerente lo resuelve EN la sesión abierta, así que frenarlo dejaba al mesero sin poder dejarlo
@@ -438,7 +443,9 @@ class MoreMenuViewModel @Inject constructor(
      * «Primera vez», lo tecleado va sin ella y se guarda si quien entró es la persona del dedo. El freno de arriba es el mismo.
      */
     suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
-        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+        val relevo =
+            paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, pendingGrantQueue)
+        val blocking = relevo.frenan
         if (blocking > 0) {
             return SwitchUserResult.Error(
                 if (blocking == 1) {
@@ -449,12 +456,13 @@ class MoreMenuViewModel @Inject constructor(
             )
         }
 
-        // Spec §5: la merma sube con la sesión de quien la capturó. El relevo mata el token de la
-        // persona que sale, así que lo suyo se intenta subir ANTES, con un plazo corto; lo que no
+        // Spec §5: la merma sube con la sesión de quien la capturó. Si el relevo mata el token de la
+        // persona que sale, lo suyo se intenta subir ANTES, con un plazo corto; lo que no
         // alcance se queda con su dueño. No bloquea el cambio (a diferencia de las ventas).
-        wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
+        if (!relevo.conservar) wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
         val venueId = secureStorage.venueId.orEmpty()   // la de antes del relevo: la del dedo
-        val result = authRepository.switchUser(pin, dedo.huellaDelPin())
+        val laCajitaSigue: (() -> Boolean)? = (dedo as? DelDedo.MandarPin)?.let { d -> { dedoAPin?.sigueGuardado(venueId, d) == true } }
+        val result = authRepository.switchUser(pin, dedo.huellaDelPin(), relevo.conservar, laCajitaSigue)
         if (result is SwitchUserResult.Success) {
             _roleLabel.value = puestoDeLaSesion()
             alEntrarConPin(posModeManager, addonsManager, avisosDeCambioDeMesa)
@@ -473,22 +481,30 @@ class MoreMenuViewModel @Inject constructor(
 }
 
 /**
- * El contador de «Cambiar usuario» de hoy: lo que frena relevar a otra persona por PIN. Lo usan Más y el candado de la pantalla
+ * Si puede entrar otra persona por PIN, y si quien sale conserva su sesión porque dejó algo por subir. Lo usan Más y el candado de la pantalla
  * (`bloqueo/FuenteRealDelCandado`), con el MISMO código.
+ *
+ * hz:45c542ef:D4: conservarla lo hace el SERVIDOR; si es uno anterior nadie ha entrado aquí con credencial ([memoria]), y lo que falta por subir
+ * frena, como antes.
  * D53: los cobros que esperan a una persona («Ya pagó de otra forma» a medias) no frenan: no salen solos y el gerente entra a resolverlos.
  */
-internal suspend fun sinEnviarParaElRelevo(
+internal suspend fun paraElRelevo(
     pagos: PaymentSyncService,
     cola: SyncOutbox,
     almacen: SecureStorage,
     cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
-): Int {
+    merma: com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator,
+    memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador?,
+    paquetes: com.avoqado.pos.customers.data.PendingGrantQueue?,
+): ParaElRelevo {
     val venueId = almacen.venueId
-    return pagos.sinEnviarParaElRelevo() +
-        (venueId?.let { cola.sinEnviarCount(it) } ?: 0) +
-        almacen.areaTicketRecoveryCount(venueId) +
-        // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
-        (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
+    val vales = almacen.areaTicketRecoveryCount(venueId)
+    val porSubir = pagos.sinEnviarParaElRelevo() + (venueId?.let { cola.sinEnviarCount(it) } ?: 0) + (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
+    val algoSuyo = porSubir > 0 || almacen.userId?.let { merma.faltaSubirDe(it) || paquetes?.faltaSubirDe(it) == true } == true
+    val puedeConservar = algoSuyo && venueId != null && !almacen.sucursalPorLigar() &&
+        withContext(Dispatchers.IO) { memoria?.accesos(venueId)?.isNotEmpty() } == true
+    if (!puedeConservar) return ParaElRelevo(frenan = vales + porSubir)
+    return ParaElRelevo(frenan = vales + pagos.enCaminoParaElRelevo() + cola.enCaminoCount(venueId!!), conservar = true)
 }
 
 /** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */

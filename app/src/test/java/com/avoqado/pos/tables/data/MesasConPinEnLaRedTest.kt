@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.data
 
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.ErrorNotifier
@@ -57,7 +58,7 @@ class MesasConPinEnLaRedTest {
     @After fun apagar() { server.shutdown() }
 
     private val repo: TableServiceRepository = run {
-        val storage = mockk<SecureStorage>(relaxed = true)
+        val storage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
         every { storage.selloYAccess() } answers { sesion to "access" }
         val teclado = object : ManagerOverrideCoordinator(mockk(relaxed = true)) {
             override fun awaitToken(permission: String, rafaga: String?, vivo: () -> Boolean): String? { tecladosViejos++; return "otro" }

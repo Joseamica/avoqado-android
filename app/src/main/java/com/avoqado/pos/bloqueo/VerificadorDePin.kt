@@ -130,8 +130,13 @@ fun versionMasNueva(conocida: String?, llega: String?): String? {
 }
 
 /** El `sid` del token (sin verificar la firma: sólo dice a qué sesión pertenece lo guardado). null = token legacy o ilegible. */
-fun sidDelToken(token: String?): String? = runCatching {
+fun sidDelToken(token: String?): String? = delToken(token, "sid")
+
+/** De qué sucursal es la sesión de ese token, también sin verificar la firma. */
+fun sucursalDelToken(token: String?): String? = delToken(token, "venueId")
+
+private fun delToken(token: String?, campo: String): String? = runCatching {
     val cuerpo = token?.split('.')?.getOrNull(1) ?: return null
     val json = String(Base64.getUrlDecoder().decode(cuerpo.trimEnd('=')), Charsets.UTF_8)
-    ((Json.parseToJsonElement(json) as? JsonObject)?.get("sid") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    ((Json.parseToJsonElement(json) as? JsonObject)?.get(campo) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }.getOrNull()?.takeIf { it.isNotBlank() }

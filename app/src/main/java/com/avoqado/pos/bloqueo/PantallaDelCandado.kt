@@ -381,7 +381,6 @@ private fun AprenderPin(onAprender: suspend (String) -> String?, onListo: () -> 
 fun ContenidoDelBloqueoDePantalla(
     ajuste: AjusteDelBloqueo,
     puedeCambiar: Boolean,
-    nombreDeLaSesion: String?,
     onGuardar: suspend (prendido: Boolean?, minutos: Int?) -> String?,
     modifier: Modifier = Modifier,
 ) {
@@ -435,8 +434,7 @@ fun ContenidoDelBloqueoDePantalla(
         )
         Text(
             "Para entrar, cada quien escribe su propio PIN: el sistema reconoce quién es y entra con su nombre y sus permisos, como " +
-                "«Cambiar usuario». Sin internet sólo entra quien tiene la sesión" +
-                (nombreDeLaSesion?.let { " (hoy, $it)." } ?: "."),
+                "«Cambiar usuario». Sin internet entra quien ya había entrado con su PIN en este aparato.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

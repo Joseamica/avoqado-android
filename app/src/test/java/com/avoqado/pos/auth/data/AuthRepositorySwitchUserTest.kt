@@ -337,7 +337,7 @@ class AuthRepositorySwitchUserTest {
 
         val r = repository.switchUser("9335")
 
-        assertEquals(SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet."), r)
+        assertEquals(SwitchUserResult.Error(com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET), r)
         assertEquals(PLAZO_DEL_PIN_MS, currentTime)
         verify(exactly = 0) { secureStorage.instalarSiSigue(any(), any()) }
     }

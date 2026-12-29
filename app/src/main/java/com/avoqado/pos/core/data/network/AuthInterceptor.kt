@@ -22,9 +22,13 @@ class AuthInterceptor @Inject constructor(
 
         // La petición sale con el sello de la sesión que la mandó, leído junto con su access (D4): si mientras viaja entra
         // o sale alguien, su 401 o su 403 no renueva ni reenvía con la sesión de otra persona. Va en un tag: no viaja.
-        val (sello, token) = secureStorage.selloYAccess()
-        // La que ya trae su sello (el toque de una persona que manda dinero) no sale con la sesión de otra (Codex apps r8 #1).
-        if (originalRequest.sello.let { it != null && it != sello }) throw SesionCambiada()
+        // La que ya trae su sello (el toque de una persona que manda dinero, o algo guardado) sale con la sesión de ESE sello, esté en la
+        // pantalla o guardada (hz:45c542ef:D4); si ya no está en la caja, no sale con la de otra (Codex apps r8 #1).
+        val pedido = originalRequest.sello
+        val (sello, token) = secureStorage.selloYAccess().let { pantalla ->
+            if (pedido == null || pedido == pantalla.first) pantalla
+            else pedido to (secureStorage.accessSiSigue(pedido) ?: throw SesionCambiada())
+        }
         requestBuilder.tag(SelloDePeticion::class.java, SelloDePeticion(sello))
 
         // Skip auth for login/refresh endpoints

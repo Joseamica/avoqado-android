@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -58,7 +59,7 @@ class ReembolsoASaldoTest {
     private var detalleSinRespuesta = false
     private var scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private lateinit var store: RefundPendingStore
-    private val secure = mockk<SecureStorage>(relaxed = true)
+    private val secure = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
     private val archivo get() = temporary.root.resolve("refund_pending.preferences_pb")
 
     private val ok = """{"success":true,"data":{"refundId":"refund","amount":500.0,"remainingRefundable":0.0,"status":"COMPLETED",""" +

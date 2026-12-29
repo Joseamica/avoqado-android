@@ -140,6 +140,9 @@ private data class OpenDrawerRequest(
      * SERVIDOR sin varias cajas no lo conoce y abre la principal, como siempre.
      */
     val cajaId: String? = null,
+    /** hz:45c542ef:D4: quién la abrió en el aparato y su firma, como en [PayInRequest]. */
+    val staffId: String? = null,
+    val firmaDelAutor: String? = null,
 )
 
 /**
@@ -171,6 +174,8 @@ private data class PayInRequest(
     val edadMs: Long? = null,
     /** hz:nube0000:na7ab987: quién lo hizo en el aparato ([autorParaElServidor]). Nulo no viaja; un SERVIDOR viejo lo ignora. */
     val staffId: String? = null,
+    /** hz:45c542ef:D4: [PendingDrawerOp.firma]. */
+    val firmaDelAutor: String? = null,
 )
 
 @Serializable
@@ -185,6 +190,8 @@ private data class PayOutRequest(
     val edadMs: Long? = null,
     /** hz:nube0000:na7ab987: quién lo hizo en el aparato ([autorParaElServidor]). Nulo no viaja; un SERVIDOR viejo lo ignora. */
     val staffId: String? = null,
+    /** hz:45c542ef:D4: [PendingDrawerOp.firma]. */
+    val firmaDelAutor: String? = null,
 )
 
 /**
@@ -231,7 +238,11 @@ internal fun instanteMonotonicoAhora(): InstanteMonotonico =
  * [localId] = la llave del cierre (el id de su evento CLOSE local; hz:de3ca3e4:D1, 4-dic). Con ella el SERVIDOR dice quién cerró
  * la caja: 200 si es este mismo cierre (también el reintento de una respuesta perdida), 409 `CAJA_YA_CERRADA` si la cerró otro.
  */
-private data class CloseDrawerRequest(val actualAmount: Double, val note: String? = null, val sessionId: String? = null, val localId: String? = null)
+private data class CloseDrawerRequest(
+    val actualAmount: Double, val note: String? = null, val sessionId: String? = null, val localId: String? = null,
+    /** hz:45c542ef:D4: quién contó y cerró en el aparato y su firma, como en [PayInRequest]. */
+    val staffId: String? = null, val firmaDelAutor: String? = null,
+)
 
 /**
  * Qué hacer con un INGRESO, un RETIRO o un CIERRE de la cola, según lo que contestó el servidor.
@@ -698,8 +709,11 @@ internal data class PendingDrawerOp(
      * operación, antes de la red. Viaja como `staffId` en todos sus envíos: si la pasada que lo sube es de otra persona (cierre
      * automático de la sesión), el SERVIDOR lo registra a nombre de quien lo hizo (si lo puede comprobar). Nulo en una cola de una
      * versión anterior (se lee igual y sube como hoy).
+     * hz:45c542ef:D4: también en la apertura y el cierre, y dice además con la sesión de quién salen ([conLaSesionDe]).
      */
     val autor: String? = null,
+    /** hz:45c542ef:D4: la prueba de que fue [autor], si entró sin internet y todavía no tenía sesión ([SecureStorage.firmaSinSesion]). */
+    val firma: String? = null,
     /**
      * hz:b258abec:D3: una entrada de efectivo encolada cuya fila todavía no está en Caja. Se quita en cuanto la fila queda guardada; si
      * el proceso murió antes, [CashDrawerRepository.reponerEntradasEncoladas] la repone con esta marca, sin adivinar por importe ni hora.
@@ -2602,7 +2616,10 @@ class CashDrawerRepository @Inject constructor(
         // FUERA de todo turno. Encolar en el `catch` habría sido tarde: el `catch` no corre si el
         // proceso ya murió. Ahora la apertura entra a la MISMA cola durable que los ingresos, los
         // retiros y el cierre, y se reproduce en cada sync y al entrar a Caja.
-        val op = PendingDrawerOp("OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis(), cajaId = session.cajaId)
+        val op = PendingDrawerOp(
+            "OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis(), cajaId = session.cajaId, autor = session.openedByStaffId,
+            firma = firmaDe(session.openedByStaffId),
+        )
         // 🔴 Task 16 (Codex r2 #7): la COLA se escribe ANTES que la fila. Si el disco no guardó la apertura, no hay caja local: una fila
         // sin su OPEN encolado era una caja que el servidor nunca iba a conocer y sus cobros salían sin turno. La cajera ve «No se pudo
         // guardar la apertura. Intenta de nuevo.» y nada quedó a medias. Bajo [candadoDeLaEntrada], con el que el replay lee la cola: nadie
@@ -2679,6 +2696,8 @@ class CashDrawerRepository @Inject constructor(
                     localId = op.localId,
                     openedAt = java.time.Instant.ofEpochMilli(horaDeLaApertura(op)).toString(),
                     cajaId = op.cajaId,
+                    staffId = autorParaElServidor(op.autor),
+                    firmaDelAutor = op.firma,
                 ),
             ).toRequestBody("application/json".toMediaType())
             val request = Request.Builder().url("$baseUrl/open").post(requestBody).conSello(selloDeLaPasadaEnCurso()).build()
@@ -2908,7 +2927,7 @@ class CashDrawerRepository @Inject constructor(
                 val instante = instanteMonotonicoAhora()
                 val op = PendingDrawerOp(
                     "PAY_IN", session.id, amountCents, note, event.id, event.createdAt,
-                    arranque = instante.arranque, atMonotonico = instante.ms, autor = quien, sinFila = true,
+                    arranque = instante.arranque, atMonotonico = instante.ms, autor = quien, firma = firmaDe(quien), sinFila = true,
                 )
                 guardarEntrada(event, op, sucursal).also { if (it.sePuedeMandar) entradasEnVuelo += claveDeLaEntrada(sucursal, it.op) }
             }
@@ -2918,7 +2937,7 @@ class CashDrawerRepository @Inject constructor(
         if (!guardada.sePuedeMandar) { alGuardar(); return event } // la manda el replay, cuando le quite la marca
         try {
             alGuardar()
-            return when (val respuesta = fireApiPayIn(amountCents, note, event.id, op.sessionId, quien, sucursal)) {
+            return when (val respuesta = fireApiPayIn(amountCents, note, event.id, op.sessionId, quien, op.firma, sucursal)) {
                 is RespuestaDeLaEntrada.Confirmada -> { quitar(op, sucursal); respuesta.event }
                 // hz:fa9f0001:D2: un «no» del SERVIDOR con la cajera enfrente (p. ej. sin permiso, tras cancelar el PIN del gerente) se
                 // deshace como el retiro (H9): la entrada sale de Caja y la cajera ve por qué. Antes se quedaba sumada al esperado y,
@@ -3072,14 +3091,16 @@ class CashDrawerRepository @Inject constructor(
     }
 
     private suspend fun fireApiPayIn(
-        amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?, sucursal: String,
+        amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?, firma: String?, sucursal: String,
     ): RespuestaDeLaEntrada {
         try {
             val dollars = amountCents / 100.0
             val requestBody = json.encodeToString(
                 PayInRequest.serializer(),
                 // La llave es el id con el que la fila YA quedó en Room, no uno nuevo.
-                PayInRequest(amount = dollars, note = note, localId = localEventId, sessionId = sessionId, staffId = autorParaElServidor(autor)),
+                PayInRequest(
+                    amount = dollars, note = note, localId = localEventId, sessionId = sessionId, staffId = autorParaElServidor(autor), firmaDelAutor = firma,
+                ),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -3206,7 +3227,7 @@ class CashDrawerRepository @Inject constructor(
                 // La MISMA hora que la fila (hz:fa9f0001:D1, Codex r1 #3): al adoptar otra caja, Room y la cola se parten con
                 // esa hora; con dos lecturas del reloj, una caja abierta entre ellas dejaba la fila en A y el envío en B.
                 "PAY_OUT", session.id, amountCents, note, event.id, event.createdAt, autorizacion = autorizacion,
-                arranque = instante.arranque, atMonotonico = instante.ms, autor = quien,
+                arranque = instante.arranque, atMonotonico = instante.ms, autor = quien, firma = firmaDe(quien),
             )
             if (!runCatching { encolar(op, sucursal) }.getOrDefault(false)) {
                 Log.e(TAG, "❌ El retiro no quedó en la cola del aparato: se deshace y no se manda")
@@ -3341,7 +3362,7 @@ class CashDrawerRepository @Inject constructor(
                 PayInRequest.serializer(),
                 PayInRequest(
                     amount = dollars, note = op.note, localId = localId, sessionId = op.sessionId, createdAt = hora?.createdAt, edadMs = hora?.edadMs,
-                    staffId = autorParaElServidor(op.autor),
+                    staffId = autorParaElServidor(op.autor), firmaDelAutor = op.firma,
                 ),
             )
         } else {
@@ -3349,7 +3370,7 @@ class CashDrawerRepository @Inject constructor(
                 PayOutRequest.serializer(),
                 PayOutRequest(
                     amount = dollars, note = op.note, localId = localId, sessionId = op.sessionId, createdAt = hora?.createdAt, edadMs = hora?.edadMs,
-                    staffId = autorParaElServidor(op.autor),
+                    staffId = autorParaElServidor(op.autor), firmaDelAutor = op.firma,
                 ),
             )
         }
@@ -3377,9 +3398,14 @@ class CashDrawerRepository @Inject constructor(
 
     fun movimientosSinSubir(venueId: String): Int = contarSinSubir(pendientesDe(venueId))
 
-    private fun contarSinSubir(cola: List<PendingDrawerOp>): Int {
+    /** hz:45c542ef:D4: ¿todavía va a salir algo de la caja que hizo [staffId]? */
+    fun faltaSubirDe(venueId: String, staffId: String): Boolean = sinSubir(pendientesDe(venueId)).any { it.autor == staffId }
+
+    private fun contarSinSubir(cola: List<PendingDrawerOp>): Int = sinSubir(cola).size
+
+    private fun sinSubir(cola: List<PendingDrawerOp>): List<PendingDrawerOp> {
         val aperturasRechazadas = cola.filter { it.kind == "OPEN" && it.rechazadaEn != null }.map { it.sessionId }.toSet()
-        return cola.count { it.rechazadaEn == null && it.sessionId !in aperturasRechazadas }
+        return cola.filter { it.rechazadaEn == null && it.sessionId !in aperturasRechazadas }
     }
 
     private val _movimientosPorSubir = MutableStateFlow(0)
@@ -3573,7 +3599,7 @@ class CashDrawerRepository @Inject constructor(
             if (!laConoceElServidor(cerrada.id)) return null
             // Este aparato la ve cerrada (el sondeo o el historial): se manda el cierre igual y el SERVIDOR decide. 409 ⇒ la marca;
             // 200 ⇒ seguía abierta y se cerró con este conteo. La fila no se toca: ya trae lo que el servidor sabe.
-            if (!encolar(PendingDrawerOp("CLOSE", cerrada.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis()))) {
+            if (!encolar(PendingDrawerOp("CLOSE", cerrada.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis(), autor = staffId, firma = firmaDe(staffId)))) {
                 throw CierreNoGuardado()
             }
             reproducirHasta(vence)
@@ -3590,7 +3616,7 @@ class CashDrawerRepository @Inject constructor(
         // Si la caja ya tiene un cierre encolado (murió entre las dos escrituras y la cajera volvió a contar), se termina ESE: un
         // segundo cierre con otra llave recibiría 409 y diría «la cerró otro aparato».
         val op = pendientes().firstOrNull { it.kind == "CLOSE" && it.rechazadaEn == null && it.sessionId in idsRelacionados(session.id) }
-            ?: PendingDrawerOp("CLOSE", session.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis())
+            ?: PendingDrawerOp("CLOSE", session.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis(), autor = staffId, firma = firmaDe(staffId))
                 // Codex llave r4 #4: si la cola no lo guardó (en WINDOWS el archivo puede negarse), no se cierra aquí: un cierre que
                 // nunca se mandará no puede verse como hecho. La caja sigue abierta y la cajera lo intenta otra vez.
                 .also { if (!encolar(it)) throw CierreNoGuardado() }
@@ -3618,8 +3644,9 @@ class CashDrawerRepository @Inject constructor(
         } ?: return@enTransaccion null
         val esperado = computeExpectedAmount(fila.id, fila.startingAmountCents)
         val cerrada = fila.copy(
-            closedByStaffId = staffId,
-            closedByName = staffName,
+            // hz:45c542ef:D4: el cierre pudo quedarse a medias y terminarlo la corrida de otra persona: es de quien contó.
+            closedByStaffId = op.autor ?: staffId,
+            closedByName = if (op.autor == null || op.autor == staffId) staffName else "",
             closedAt = op.at,
             actualAmountCents = op.amountCents,
             overShortCents = op.amountCents - esperado,
@@ -4449,6 +4476,15 @@ class CashDrawerRepository @Inject constructor(
      */
     private fun hayRedDelAparato(): Boolean = conectividad.isConnected.value
 
+    /** hz:45c542ef:D4: la firma de [staffId] si es quien está en la pantalla y todavía no tiene sesión. */
+    private fun firmaDe(staffId: String?): String? = secureStorage.firmaSinSesion?.takeIf { staffId == secureStorage.userId }
+
+    /** hz:45c542ef:D4: [envio] sale con la sesión de quien hizo [op], si la conserva en esta caja; si no, con la de la corrida, como siempre. */
+    private suspend fun <T> conLaSesionDe(op: PendingDrawerOp, envio: suspend () -> T): T {
+        val corrida = selloDeLaPasadaEnCurso() ?: secureStorage.generacion
+        return withContext(PasadaConSello(secureStorage.selloDe(op.autor, corrida))) { envio() }
+    }
+
     private suspend fun reproducirPendientesYaConElCandado(ademas: PendingDrawerOp?): ResultadoDelReplay {
         // 🔴 Las entradas legadas (sin `localId`) reciben su llave determinista ANTES de nada:
         // así se mandan como cualquier otro movimiento en vez de descartarse en silencio (P2 #6).
@@ -4535,7 +4571,7 @@ class CashDrawerRepository @Inject constructor(
                     Log.w(TAG, "⏳ La apertura de ${original.sessionId} falló hace menos de 30 s: se espera antes de reintentar")
                     break
                 }
-                when (val resultado = enviarApertura(op)) {
+                when (val resultado = conLaSesionDe(op) { enviarApertura(op) }) {
                     is ResultadoDeLaApertura.Adoptada -> {
                         // Codex a-código r1 #4: la llave del `OPEN` queda en el alias ANTES de sacarlo de la cola. Una apertura que
                         // encoló la app anterior no la guardaba, y sin ella sus cobros salían con el id local, que el SERVIDOR no
@@ -4633,14 +4669,14 @@ class CashDrawerRepository @Inject constructor(
                     Log.w(TAG, "⏱️ El cierre de ${op.sessionId} ya esperó $PASES_DEL_CIERRE pases con el servidor a $porSubir venta(s): sale igual (las tardías quedan aparte con aviso)")
                 }
             }
-            val destino = when (op.kind) {
+            val destino = conLaSesionDe(op) { when (op.kind) {
                 // 🔴 Codex t14 r1 #3: el cierre pudo encolarse con el id PROVISIONAL justo cuando la caja recibía el suyo del servidor
                 // (la cola ya se había mudado). Se manda con el id del servidor del alias, o el servidor contesta 404 y la caja real
                 // se queda abierta.
-                "CLOSE" -> fireApiClose(idDelServidor(op.sessionId), op.amountCents, op.note, op.localId).also { if (it == DestinoDeLaOperacion.RECHAZADA) marcarRechazada(op, "El servidor no aceptó el cierre de esta caja.") }
+                "CLOSE" -> fireApiClose(idDelServidor(op.sessionId), op).also { if (it == DestinoDeLaOperacion.RECHAZADA) marcarRechazada(op, "El servidor no aceptó el cierre de esta caja.") }
                 // Codex t14 r2 #5: igual que el cierre, el movimiento sale con el id del servidor si su caja ya lo tiene.
                 else -> reproducirMovimiento(op.copy(sessionId = idDelServidor(op.sessionId)))
-            }
+            } }
             // Salida A (v5, r4 #1): «gaveta X cerrada» queda en el disco ANTES de sacar el cierre de la cola (200, reintento, 404 o 409,
             // con foto o sin ella): ninguna foto la vuelve a dar por abierta. Si el disco no la guardó, el cierre se queda y se reintenta.
             val cerradaGuardada = op.kind != "CLOSE" ||
@@ -4729,12 +4765,16 @@ class CashDrawerRepository @Inject constructor(
      * 404, como en develop. YA_CERRADA = sólo el 409 `CAJA_YA_CERRADA` (otro aparato, el panel o el cierre automático): este conteo no
      * quedó y se deja aquí la marca durable antes de volver. REINTENTAR = sin red, 5xx, o 409 porque otra terminal la está cerrando.
      */
-    private suspend fun fireApiClose(sessionId: String, actualAmountCents: Int, note: String?, localId: String?): DestinoDeLaOperacion {
+    private suspend fun fireApiClose(sessionId: String, op: PendingDrawerOp): DestinoDeLaOperacion {
+        val localId = op.localId
         return try {
-            val dollars = actualAmountCents / 100.0
+            val dollars = op.amountCents / 100.0
             val requestBody = json.encodeToString(
                 CloseDrawerRequest.serializer(),
-                CloseDrawerRequest(actualAmount = dollars, note = note, sessionId = sessionId, localId = localId),
+                CloseDrawerRequest(
+                    actualAmount = dollars, note = op.note, sessionId = sessionId, localId = localId,
+                    staffId = autorParaElServidor(op.autor), firmaDelAutor = op.firma,
+                ),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()

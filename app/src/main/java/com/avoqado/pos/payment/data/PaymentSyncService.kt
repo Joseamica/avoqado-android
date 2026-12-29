@@ -11,6 +11,7 @@ import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.RevisionCanceladoCero
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.CoroutineScope
@@ -380,8 +381,10 @@ class PaymentSyncService @Inject constructor(
      */
     @Volatile private var selloDeLaPasada: Long? = null
 
-    private fun Request.Builder.conSelloDeLaPasada(): Request.Builder = apply {
-        selloDeLaPasada?.let { tag(com.avoqado.pos.core.data.network.SelloDePeticion::class.java, com.avoqado.pos.core.data.network.SelloDePeticion(it)) }
+    /** hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre. */
+    private fun Request.Builder.conLaSesionDe(payment: PendingPaymentEntity): Request.Builder = apply {
+        val pasada = selloDeLaPasada ?: return@apply
+        conSello(secureStorage.selloDe(quienCobro(payment), pasada))
     }
 
     private var pendingCountJob: Job? = null
@@ -701,7 +704,7 @@ class PaymentSyncService @Inject constructor(
             // D80: con el sello de la pasada; si entró otra persona, `AuthInterceptor` no la deja salir (⇒ Pausa, sin gastar nada).
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/${payment.venueId}/sync/recovery")
                 .post(buildJsonObject { put("externalOrderIds",kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(external)))) }.toString().toRequestBody(JSON_MEDIA))
-                .conSelloDeLaPasada().build()
+                .conLaSesionDe(payment).build()
             withContext(despachadorDeRed) { client.newCall(request).execute().use { it.code to it.body?.string() } }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) {
@@ -762,7 +765,7 @@ class PaymentSyncService @Inject constructor(
                     .addPathSegment("by-key").addPathSegment(payment.id).build()
                 val request = Request.Builder().url(url)
                     .header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "true")
-                    .conSelloDeLaPasada()
+                    .conLaSesionDe(payment)
                     .get().build()
                 client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
             }
@@ -1685,9 +1688,20 @@ class PaymentSyncService @Inject constructor(
      */
     // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
     // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
-    suspend fun sinEnviarParaElRelevo(): Int =
-        dao.getUnsyncedPayments().count { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) } +
-            cashPaymentRepository.enVueloQueSeResuelveSolo()
+    suspend fun sinEnviarParaElRelevo(): Int = losQueVanASalirSolos().size + cashPaymentRepository.enVueloQueSeResuelveSolo()
+
+    private suspend fun losQueVanASalirSolos(): List<PendingPaymentEntity> =
+        dao.getUnsyncedPayments().filter { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) }
+
+    /** hz:45c542ef:D4: los cobros en efectivo que van en camino ahora mismo: nadie entra encima de ellos. */
+    suspend fun enCaminoParaElRelevo(): Int = cashPaymentRepository.enVueloQueSeResuelveSolo()
+
+    /** hz:45c542ef:D4: ¿todavía va a salir solo algún cobro que hizo [staffId]? Lo que espera a una persona no cuenta. */
+    suspend fun faltaSubirDe(staffId: String): Boolean =
+        (losQueVanASalirSolos() + cashPaymentRepository.losQueSeResuelvenSolos()).any { quienCobro(it) == staffId }
+
+    private fun quienCobro(payment: PendingPaymentEntity): String? =
+        ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id)?.operadorId
 
     /** D53: los apartados del local que esperan a una persona ([CashPaymentRepository.enVueloPorRevisar]); el aviso los cuenta «por revisar». */
     suspend fun sinConfirmarPorRevisar(): Int = cashPaymentRepository.enVueloPorRevisar()
@@ -1806,7 +1820,7 @@ class PaymentSyncService @Inject constructor(
             val request = Request.Builder()
                 .url(url)
                 .post(bodyJson.toRequestBody(JSON_MEDIA))
-                .conSelloDeLaPasada()
+                .conLaSesionDe(payment)
                 .build()
 
             val (code, responseBody, headers) = withContext(despachadorDeRed) {
@@ -1860,7 +1874,7 @@ class PaymentSyncService @Inject constructor(
         val request = Request.Builder()
             .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders")
             .post(pedidoConLaCaja(orderRequestJson, cajaParaElServidor).toRequestBody(JSON_MEDIA))
-            .conSelloDeLaPasada()
+            .conLaSesionDe(payment)
             .build()
 
         return try {

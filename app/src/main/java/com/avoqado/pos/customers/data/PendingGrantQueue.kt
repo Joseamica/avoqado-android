@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.firmes
+import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.formatMoneyFromCents
@@ -226,6 +227,10 @@ class PendingGrantQueue @Inject constructor(
      */
     fun bloqueantes(venueId: String?): Int = filas.value.count { it.venueId == venueId && it.esperaASuSucursal }
 
+    /** hz:45c542ef:D4: ¿todavía puede entregarse solo algún paquete que vendió [staffId]? También uno cuyo cobro aún no se confirma. */
+    fun faltaSubirDe(staffId: String): Boolean =
+        filas.value.any { it.vendedorId == staffId && it.esperaASuSucursal && it.estado != PendingGrant.Estado.RECHAZADA }
+
     // MARK: - El almacén
 
     private fun leer(): List<PendingGrant> {
@@ -419,9 +424,12 @@ class PendingGrantQueue @Inject constructor(
 
     /** Manda la fila tal como está en disco y deja escrito su desenlace. Rechazada = queda con su motivo, para una persona. */
     private suspend fun enviar(fila: PendingGrant, background: Boolean = true): DesenlaceDeEntrega {
-        val r = articlesRepository.sellPackToCustomer(
-            fila.packId, fila.customerId, background, fila.id, fila.saleProof, fila.cobradaEnOrden, fila.vendedorId,
-        )
+        // hz:45c542ef:D4: con la sesión de quien lo vendió, si la conserva en esta caja: quien está ahora puede no tener permiso de venderlo.
+        val r = withContext(PasadaConSello(secureStorage.selloDe(fila.vendedorId, secureStorage.generacion))) {
+            articlesRepository.sellPackToCustomer(
+                fila.packId, fila.customerId, background, fila.id, fila.saleProof, fila.cobradaEnOrden, fila.vendedorId,
+            )
+        }
         val desenlace = clasificarEntrega(r.code)
         when (desenlace) {
             DesenlaceDeEntrega.ENTREGADA -> {

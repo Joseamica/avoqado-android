@@ -4,6 +4,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.TokenRefreshAuthenticator
@@ -47,10 +48,10 @@ class TokenRefreshSingleFlightTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        secureStorage = mockk(relaxed = true)
+        secureStorage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
         every { secureStorage.refreshToken } returns "refresh-viejo"
         every { secureStorage.updateTokensSiSigue(any(), any(), any()) } returns true
-        every { secureStorage.clearSessionSiSigue(any()) } returns true
+        every { secureStorage.clearSessionSiSigue(any(), any()) } returns true
         every { secureStorage.clearSessionSiSigueElAccess(any()) } returns true
         authenticator = TokenRefreshAuthenticator(secureStorage, RefrescoExclusivo())
         authenticator.refreshBaseUrl = server.url("/").toString().removeSuffix("/")
@@ -160,7 +161,7 @@ class TokenRefreshSingleFlightTest {
 
         assertNull(resultado)
         assertEquals(0, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
@@ -170,7 +171,7 @@ class TokenRefreshSingleFlightTest {
 
         assertNull(resultado)
         assertEquals(0, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
@@ -194,7 +195,7 @@ class TokenRefreshSingleFlightTest {
     fun `dos peticiones con 401 simultaneo disparan UN solo refresco`() {
         // La respuesta se retrasa a propósito: mantiene al líder ocupado en
         // la llamada HTTP el tiempo suficiente para que el seguidor entre a
-        // `authenticate()` mientras `isRefreshing` sigue en true.
+        // `authenticate()` mientras su sesión sigue en `enCurso`.
         server.enqueue(
             MockResponse()
                 .setBodyDelay(400, TimeUnit.MILLISECONDS)
@@ -210,7 +211,7 @@ class TokenRefreshSingleFlightTest {
         }
         leaderThread.start()
         // Espera a que el servidor RECIBA la petición del líder — garantiza
-        // que `isRefreshing` ya es `true` (se pone ANTES de mandar la
+        // que su sesión ya está en `enCurso` (se pone ANTES de mandar la
         // petición HTTP, en el mismo hilo) sin adivinar con un sleep, que
         // bajo carga puede no alcanzar y hacer que el seguidor entre creyendo
         // que no hay nadie refrescando.
@@ -277,17 +278,17 @@ class TokenRefreshSingleFlightTest {
         assertTrue("el seguidor no debe colgarse: tardo ${elapsedMs}ms", elapsedMs < 3_000)
         // Un solo cierre de sesión — el del líder. El seguidor no repite el
         // trabajo del líder ni dispara uno propio.
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo", any()) }
         assertEquals(1, server.requestCount)
     }
 
     /** hz:77a30fe8:D8: lo que se le puede enseñar a la persona de un rechazo que cierra su sesión. */
     private fun motivoDe(codigo: Int, cuerpo: String): String? {
         val motivos = mutableListOf<String?>()
-        every { secureStorage.motivoDelCierre = captureNullable(motivos) } returns Unit
+        every { secureStorage.clearSessionSiSigue("refresh-viejo", captureNullable(motivos)) } returns true
         server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
         authenticator.authenticate(null, original401())
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo", any()) }
         return motivos.last()
     }
 
@@ -326,19 +327,20 @@ class TokenRefreshSingleFlightTest {
         assertNull("con la sesión de otra persona, la petición de A no se reenvía", retry)
         verify(exactly = 1) { secureStorage.updateTokensSiSigue("refresh-viejo", "access-de-A", "refresh-de-A") }
         verify(exactly = 0) { secureStorage.updateTokens(any(), any()) }
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) } // la sesión de B sigue
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) } // la sesión de B sigue
     }
 
     @Test
     fun `D4 H1-a el 401 de A que llega despues de que entro B no renueva a B ni reenvia`() {
         // A mandó algo; B entró con su PIN mientras viajaba (la generación ya es otra); llega el 401 de A.
         every { secureStorage.siSigueLaGeneracion(1L, any()) } returns false
+        every { secureStorage.accessSiSigue(1L) } returns null // y A no dejó la suya guardada
 
         val retry = authenticator.authenticate(null, original401ConSello(1L))
 
         assertNull("lo de A no se reenvía con la sesión de B", retry)
         assertEquals("y la sesión de B no se renueva por un 401 ajeno", 0, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
         verify(exactly = 0) { secureStorage.clearSession() }
     }
 
@@ -399,12 +401,13 @@ class TokenRefreshSingleFlightTest {
     fun `D4 si entra B mientras el 401 de A espera turno, no se renueva la sesion de B`() {
         // Pasa la primera mirada, pero al tomar el candado la generación ya cambió.
         every { secureStorage.siSigueLaGeneracion(1L, any()) } returnsMany listOf(true, false)
+        every { secureStorage.sesionDe(1L) } returns null
 
         val retry = authenticator.authenticate(null, original401ConSello(1L))
 
         assertNull(retry)
         assertEquals(0, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }
     }
 
     @Test

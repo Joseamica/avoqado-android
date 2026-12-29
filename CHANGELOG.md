@@ -579,6 +579,13 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Cambiar de persona sin internet, con el mismo PIN (ANDROID y WINDOWS, hz:45c542ef:D4).** «Cambiar usuario» y la pantalla bloqueada pedían
+  internet: si se caía, todo quedaba a nombre de quien ya estaba adentro. Ahora entra quien ya había entrado antes en ese aparato, con sus permisos, y
+  cada venta, ronda, merma y movimiento de caja se sube después a nombre de quien lo hizo. Quien nunca ha entrado ahí necesita internet la primera
+  vez, y tres PIN que el aparato no conoce piden esperar 30 segundos. Al volver el internet no hay que poner el PIN otra vez, salvo que se lo hayan
+  cambiado o ya no trabaje ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El reloj checador funciona sin internet (ANDROID y WINDOWS, hz:45c542ef:D4).** Entrada, salida y regreso del descanso se guardan en la caja con la
+  hora del toque y suben solos. «Iniciar descanso» sigue pidiendo internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedir el anticipo de una cita desde la caja (ANDROID y WINDOWS, hz:0e9fdf20:D23).** En la ficha, «Pedir anticipo» manda la liga por WhatsApp o
   la deja lista para copiar; mientras no lo paguen se puede volver a mandar o quitar. Al crear la cita, un interruptor abre su ficha con esa ventana
   lista. Con la respuesta perdida, repetirlo no pide dos ni manda dos mensajes. No se ve hasta que Avoqado lo encienda en el SERVIDOR. iOS: ficha en
