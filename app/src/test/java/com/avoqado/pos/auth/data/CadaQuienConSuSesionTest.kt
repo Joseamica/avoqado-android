@@ -171,7 +171,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
     @Test fun `P1 el SERVIDOR renueva la de Ana pero su base tropieza al abrir la de Carla - Carla sigue adentro y luego se abre`() {
         val carla = entraSinRed("carla")
         servidor.baseTropieza = true
-        assertEquals(401, pedir("/carla-1"))
+        assertThrows("Falla como sin conexión", SesionSinRenovar::class.java) { pedir("/carla-1") }
         assertEquals("staff-carla", almacen.userId)
         servidor.baseTropieza = false
         hora += 60_000
@@ -210,7 +210,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
             servidor.noAbreCon["ana"] = codigo
             servidor.noAbreCon["beto"] = 503
             hora += 60_000
-            assertEquals("Ninguna pudo, pero el SERVIDOR no dijo que Carla ya no ($codigo)", 401, pedir("/carla-1"))
+            assertThrows("Ninguna pudo, pero el SERVIDOR no dijo que Carla ya no ($codigo)", SesionSinRenovar::class.java) { pedir("/carla-1") }
             assertEquals("staff-carla", almacen.userId)
         }
         servidor.noAbreCon["ana"] = 403 // es de otra sucursal
