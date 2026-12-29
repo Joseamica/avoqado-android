@@ -734,9 +734,10 @@ class OrderRequestPromotionTest {
     // MARK: - El dueño retiró el combo a media venta (hz:afea9bc6:D4): lo que se lee suma lo que se cobra
 
     /** El combo de $99 ya no está publicado: el SERVIDOR lo registra a precio de lista, $120. */
-    private fun elServidorCobra(pesos: Double) {
+    private fun elServidorCobra(pesos: Double, elCombo: Int? = null) {
+        val combos = listOfNotNull(elCombo?.let { com.avoqado.pos.payment.data.model.OrderPromotionData(instanceId = "inst-1", netCents = it) })
         coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
-            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = pesos)))
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = pesos, promotions = combos)))
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
             Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
         every { cashPaymentRepository.processCashPayment(any(), any()) } answers { CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>()) }
@@ -754,7 +755,7 @@ class OrderRequestPromotionTest {
 
     @Test
     fun `P1 con el combo retirado a media venta, el ticket trae «Cambio de precio» y sus renglones suman el total`() = runTest {
-        elServidorCobra(120.0)
+        elServidorCobra(120.0, elCombo = 12000)
         val r = ticketEnEfectivo(CartState(items = lineasDelCombo()), 20000)
 
         assertEquals("Cambio de precio" to 2100, r.items.last().let { it.name to it.totalPrice })
@@ -765,7 +766,7 @@ class OrderRequestPromotionTest {
 
     @Test
     fun `P1 con el combo retirado, el Desglose y Ver productos suman lo que se va a cobrar`() = runTest {
-        elServidorCobra(120.0)
+        elServidorCobra(120.0, elCombo = 12000)
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             com.avoqado.pos.payment.data.TerminalPaymentResult.Error("Terminal offline")
         paymentViewModel.startPaymentFlow(CartState(items = lineasDelCombo()))
@@ -779,23 +780,38 @@ class OrderRequestPromotionTest {
         assertEquals("Cambio de precio" to 0, desglose.items.last().let { it.name to it.quantity })
     }
 
+    /** Codex r4 #2: el cupón sigue vigente y además cambió el combo: cada cosa en su renglón, en el papel y en la pantalla. */
     @Test
-    fun `los centavos del reparto de un combo no son un cambio de precio`() = runTest {
-        elServidorCobra(99.01)
-        val r = ticketEnEfectivo(CartState(items = lineasDelCombo()), 10000)
-        assertFalse(r.items.any { it.name == "Cambio de precio" })
-        assertEquals(9901, r.total)
+    fun `P1 con un cupon vigente y el combo retirado, salen el cambio de precio y el cupon`() = runTest {
+        elServidorCobra(110.0, elCombo = 12000)
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo(), orderDiscount = cupon("FIXED", 10.0)), 20000)
+
+        assertEquals("Cambio de precio" to 2100, r.items.last().let { it.name to it.totalPrice })
+        assertEquals(12000, r.items.sumOf { it.totalPrice })
+        assertEquals(Triple(12000, 1000, 11000), Triple(r.subtotal, r.discountAmount, r.total))
+        val desglose = paymentViewModel.buildPaymentContext()
+        assertEquals(Triple(12000, 1000, 11000), Triple(desglose.subtotalCents, desglose.discountCents, desglose.totalCents))
     }
 
     @Test
-    fun `con un cupon la diferencia la explica su descuento, no otro renglon`() = runTest {
-        elServidorCobra(99.0) // el cupón venció entre validarlo y crear la venta: el SERVIDOR no lo aplicó
-        val cupon = com.avoqado.pos.pos.data.model.Discount(id = "c1", name = "BIENVENIDA", type = "FIXED", value = 10.0, couponCode = "BIENVENIDA")
-        val r = ticketEnEfectivo(CartState(items = lineasDelCombo(), orderDiscount = cupon), 10000)
+    fun `un cupon que el servidor no aplico no es un cambio de precio`() = runTest {
+        elServidorCobra(99.0, elCombo = 9900) // venció entre validarlo y crear la venta
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo(), orderDiscount = cupon("FIXED", 10.0)), 10000)
         assertFalse(r.items.any { it.name == "Cambio de precio" })
         assertEquals(9900, r.total)
         assertTrue(cuadra(r))
     }
+
+    @Test
+    fun `un cambio de cinco centavos tambien se dice`() = runTest {
+        elServidorCobra(99.05, elCombo = 9905)
+        val r = ticketEnEfectivo(CartState(items = lineasDelCombo()), 10000)
+        assertEquals("Cambio de precio" to 5, r.items.last().let { it.name to it.totalPrice })
+        assertEquals(9905 to 9905, r.items.sumOf { it.totalPrice } to r.total)
+    }
+
+    private fun cupon(tipo: String, valor: Double) =
+        com.avoqado.pos.pos.data.model.Discount(id = "c1", name = "BIENVENIDA", type = tipo, value = valor, couponCode = "BIENVENIDA")
 
     @Test
     fun `control - el cobro completo de una mesa con cargo imprime el renglon unico de hoy y el mismo total (7a no empeora)`() = runTest {

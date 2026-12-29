@@ -62,6 +62,13 @@ internal fun isAreaTicketCheckoutUsable(
 internal fun AreaTicketCheckout.tieneAbono(): Boolean =
     status == "PARTIALLY_PAID" || (order?.paidAmount?.moneyToCents() ?: 0) > 0
 
+/**
+ * La cuenta de estos vales ya la armó un cobro (o la pidió y se perdió la respuesta) y nadie la ha pagado. Sólo sirve dentro de ESE cobro
+ * ([AreaTicketSession.cobroQueLaArmo], regla 4): otro cobro, completo o dividido, la suelta y se vuelve a escanear.
+ */
+internal fun AreaTicketCheckout.armadaSinAbono(cobroQueLaArmo: String?): Boolean =
+    (order != null || cobroQueLaArmo != null) && !tieneAbono() && status in setOf("OPEN", "MATERIALIZED")
+
 /** La sesión cambió debajo de esta respuesta (se soltó y se abrió otra): no se aplica a la nueva (regla 3). */
 private fun sesionReemplazada() = AreaTicketException(
     "CHECKOUT_SUPERSEDED",
@@ -658,10 +665,7 @@ class AreaTicketRepository @Inject constructor(
         // el cajero salió sin red (no se pudo soltar) y luego cambió el carrito, reusarla cobraba la orden vieja y lo nuevo se
         // quedaba fuera. Otro cobro, o desconocido (tras reiniciar) ⇒ se suelta y se vuelve a escanear. Con abono no: la venta
         // sigue por su saldo (quien llama exige que el carrito continúe esa orden). Con un pago en confirmación tampoco.
-        val armadaOPedida = checkout.order != null || cobroQueLaArmo != null
-        if (armadaOPedida && cobroQueLaArmo != cobroId && !checkout.tieneAbono() &&
-            checkout.status in setOf("OPEN", "MATERIALIZED")
-        ) {
+        if (cobroQueLaArmo != cobroId && checkout.armadaSinAbono(cobroQueLaArmo)) {
             cancel(soloSi = checkout.id)
             throw AreaTicketException(
                 "CHECKOUT_CART_CHANGED",

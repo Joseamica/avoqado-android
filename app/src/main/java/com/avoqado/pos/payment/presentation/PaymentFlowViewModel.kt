@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.areatickets.data.AreaTicketCheckout
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.DESCUENTO_SIN_COMPROBAR
+import com.avoqado.pos.areatickets.data.armadaSinAbono
 import com.avoqado.pos.areatickets.data.tieneAbono
 import com.avoqado.pos.areatickets.data.RenglonEnPantalla
 import com.avoqado.pos.areatickets.data.VALES_CAMBIARON
@@ -54,6 +55,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
+import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
@@ -2130,9 +2132,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun motivoSinDividir(): String? = when {
         unSoloPagoPorCombo() -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
-        esCobroDeVales() && areaTicketRepository.session.let { s ->
-            s.current()?.let { (it.order != null || s.cobroQueLaArmo != null) && !it.tieneAbono() } == true
-        } -> VALES_YA_ARMADOS
+        esCobroDeVales() && areaTicketRepository.session.let { it.current()?.armadaSinAbono(it.cobroQueLaArmo) } == true -> VALES_YA_ARMADOS
         else -> null
     }
 
@@ -2429,13 +2429,8 @@ class PaymentFlowViewModel @Inject constructor(
             // Una parte de cuenta dividida se ve como «Tu parte» con lo que de verdad se cobra.
             esPagoCompleto = esPagoCompleto(),
             montoACobrarCents = currentBaseAmount(),
-        ).let {
-            val ajuste = ajusteDePrecio()
-            if (ajuste == 0) it else it.copy(
-                totalCents = it.totalCents + ajuste, subtotalCents = it.subtotalCents + ajuste,
-                renglones = it.renglones + com.avoqado.pos.customerdisplay.RenglonCliente("cambio-de-precio", 0, CAMBIO_DE_PRECIO, null, ajuste),
-            )
-        }
+            cambioDePrecioCents = serverTotalOverrideCents?.let { ajusteDePrecio() },
+        )
     }
     private var selectedTerminalId: String? = null
     /**
@@ -2507,6 +2502,8 @@ class PaymentFlowViewModel @Inject constructor(
      * `totalACobrarCents`), y se limpia al arrancar cada venta.
      */
     private var serverTotalOverrideCents: Int? = null
+    /** hz:afea9bc6:D4: lo que cambiaron los combos de ESTA venta entre el carrito y la cuenta ([cambioDeLosCombos]). Sólo cuenta con el total del server. */
+    private var cambioDeLosCombosCents = 0
 
     /**
      * 🔴 DINERO. Total (centavos, propina incluida) que el server le puso a la
@@ -5491,6 +5488,7 @@ class PaymentFlowViewModel @Inject constructor(
         // El total autoritativo es de la venta ANTERIOR: arrastrarlo cobraría
         // esta venta al precio de la pasada.
         serverTotalOverrideCents = null
+        cambioDeLosCombosCents = 0
         mercanciaEnCeroPorCombo = false // antes de `currentBaseAmount()`: la venta nueva no hereda el $0 del combo anterior
         serverOrderTotalCents = null
         serverRemainingBalanceCents = null
@@ -11086,14 +11084,21 @@ class PaymentFlowViewModel @Inject constructor(
         val splitTypeValue = _splitType.value
         val baseAmount = currentBaseAmount()
         val visibleItems = visiblePaymentItems(cart)
+        val segunElServidor = serverTotalOverrideCents?.let {
+            com.avoqado.pos.printing.data.model.TotalesDelTicket.desdeLoCobrado(
+                cobrado = baseAmount, propina = currentTipCents, subtotalBruto = cart.subtotalMostradoCents + ajusteDePrecio(),
+                cargo = 0, impuestoAgregado = cart.taxCents,
+            )
+        }
 
         return when (splitTypeValue) {
+            // Con el total que dijo el servidor, la misma cuenta que el papel: lo cobrado manda y el descuento (un cupón) es lo que falta.
             "FULLPAYMENT" -> PaymentContext(
-                subtotalCents = cart.subtotalMostradoCents + ajusteDePrecio(),
-                discountCents = cart.descuentosMostradosCents + premioEnLaCuenta(cart),
-                taxCents = cart.taxCents,
+                subtotalCents = segunElServidor?.subtotal ?: cart.subtotalMostradoCents,
+                discountCents = segunElServidor?.descuento ?: (cart.descuentosMostradosCents + premioEnLaCuenta(cart)),
+                taxCents = segunElServidor?.impuesto ?: cart.taxCents,
                 tipCents = currentTipCents,
-                totalCents = cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents + ajusteDePrecio(),
+                totalCents = segunElServidor?.total ?: (cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents),
                 rating = currentRating,
                 items = visibleItems,
                 splitType = splitTypeValue,
@@ -11209,6 +11214,7 @@ class PaymentFlowViewModel @Inject constructor(
         // CONFIRMÓ. Va antes que la promoción porque el total del servidor tras el canje no es
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
+        cambioDeLosCombosCents = 0
         // Fase 2 (r8 #12, r9 #7, r12 #2): con un combo en el cuerpo manda el importe del SERVIDOR (`amountDueCents`, sin propina), también si
         // rechazó el combo (se cobra su saldo sin el premio y se enseña su motivo). La propina va aparte; el override la incluye y
         // `currentBaseAmount()` la resta, así «Reintentar» cobra lo mismo sobre la MISMA venta. Un premio de una parte sigue abajo.
@@ -11221,6 +11227,7 @@ class PaymentFlowViewModel @Inject constructor(
             premioConfirmadoCents = premioDelServidor.discountCents
             serverOrderTotalCents = debe + currentTipCents
             serverTotalOverrideCents = debe + currentTipCents
+            cambioDeLosCombosCents = cambioDeLosCombos(response.data)
             return debe + currentTipCents
         }
         // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada POR EL SERVIDOR (ronda 1, C2).
@@ -11286,6 +11293,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
         if (total != estimadoLocal) {
             serverTotalOverrideCents = total
+            cambioDeLosCombosCents = cambioDeLosCombos(response.data)
             Log.d("🎁", "Total del server $total ≠ estimado del carrito $estimadoLocal — se cobra el del server")
         }
         return conTopeDelSaldo(total, saldoConfirmado)
@@ -11440,15 +11448,18 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * Lo que se cobra de más o de menos que el carrito porque la cuenta salió por otro total: los vales o, en Cobrar, un combo que el dueño
      * retiró o cambió a media venta (hz:afea9bc6:D4). Va como un renglón «Cambio de precio» en el desglose, la pantalla del cliente y el
-     * ticket: así sus renglones suman lo que se cobra (Codex r1 #3). El premio ya trae el suyo; con cupón la diferencia puede ser su propio
-     * descuento, y unos centavos son el reparto del combo: esas dos se quedan como estaban.
+     * ticket: así sus renglones suman lo que se cobra (Codex r1 #3). Sin vales sale de los combos, no de restar totales: el premio y el
+     * cupón que confirmó el servidor también lo mueven y ya tienen su descuento (Codex r4 #2).
      */
     private fun ajusteDePrecio(): Int {
         val cart = cartState?.takeIf { serverTotalOverrideCents != null && esPagoCompleto() } ?: return 0
-        saldoEsperadoDeLosVales(createdOrderId)?.let { return it - cart.totalCents }
-        if (cart.couponCode != null) return 0
-        val ajuste = currentBaseAmount() - (cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart))
-        return if (kotlin.math.abs(ajuste) < 10) 0 else ajuste
+        return saldoEsperadoDeLosVales(createdOrderId)?.let { it - cart.totalCents } ?: cambioDeLosCombosCents
+    }
+
+    /** Lo que cobró el servidor por cada combo contra lo que enseñó el carrito, sin extras. Un servidor que no los detalla: 0, como antes. */
+    private fun cambioDeLosCombos(orden: OrderData?): Int = orden?.promotions.orEmpty().sumOf { combo ->
+        val vistos = cartState?.items.orEmpty().filter { it.promotionInstanceId != null && it.promotionInstanceId == combo.instanceId }
+        if (combo.netCents == null || vistos.isEmpty()) 0 else combo.netCents - vistos.sumOf { it.lineBeforeDiscountCents - it.modifiersPrice }
     }
 
     private fun valesDelCobro(): ValesDelCobro? = areaTicketRepository.session.current()?.takeIf { esCobroDeVales() }

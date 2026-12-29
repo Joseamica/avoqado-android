@@ -1664,12 +1664,12 @@ class PaymentFlowViewModelTest {
         assertEquals(Triple(2000, true, "Regalo"), Triple(renglon.unitPrice, renglon.isCortesia, renglon.cortesiaReason))
     }
 
-    // D2 (20-oct, Codex r7 AJENO 4): el cajero confirma efectivo con vales y toca «Cancelar» mientras se arma la orden de los
-    // vales. Antes, al volver de materializar, el efectivo se registraba igual: cobro de una venta que el cajero canceló. Ahora
-    // la misma puerta que tarjeta: la generación cambió, no se registra nada y se suelta el apartado.
+    // D2 (20-oct, Codex r7 AJENO 4): efectivo con vales y «Cancelar» mientras se arma la orden. Desde el 29-dic (hz:afea9bc6:D2, Codex r3 #1)
+    // es como en Cobrar: con el billete en la mano no hay «Cancelar»; quien salía ya no veía el cambio correcto si la cuenta salía por otro
+    // total. El efectivo se registra una vez.
     @Test
-    fun `P1 cancelar mientras se arma la orden de vales no registra el efectivo`() = runTest {
-        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+    fun `P1 con el efectivo en la mano no se cancela mientras se arma la orden de vales`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         val armando = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } returns sesion
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
@@ -1682,11 +1682,11 @@ class PaymentFlowViewModelTest {
         armando.complete(Unit)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) {
+        coVerify(exactly = 1) {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         }
-        coVerify(exactly = 1) { areaTicketRepository.cancel(any()) }
-        assertTrue("regresa al carrito", viewModel.debeSalir.value)
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+        assertFalse(viewModel.debeSalir.value)
     }
 
     // Regla 9 (rediseño r7, Codex r6 #5): las tareas de salida soltaban «el apartado vigente», que pudo ser ya otra venta.
@@ -1737,7 +1737,8 @@ class PaymentFlowViewModelTest {
         }
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
-        viewModel.confirmCashCustom(100)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
         runCurrent()
         viewModel.cancelarVenta()
         armando.complete(Unit)
