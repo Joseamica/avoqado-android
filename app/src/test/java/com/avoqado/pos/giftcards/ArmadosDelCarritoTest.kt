@@ -10,9 +10,8 @@ class ArmadosDelCarritoTest {
         val armados = mapOf(
             "com/avoqado/pos/giftcards/presentation/VentaPorRecuperar.kt:recuperar:restaurarFoto" to 1,
             "com/avoqado/pos/giftcards/domain/FotoDeLaVenta.kt:<fuera>:CartState" to 1,
-            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDeCuentaScreen:CartState" to 1,
-            // D12: el cobro en efectivo sin red con la copia de «Pedidos»: el mismo «Saldo pendiente» de la cuenta.
-            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to 1,
+            // Un solo armado del «Saldo pendiente» para el cobro en línea y el de la copia sin red (hz:f240839f:D17).
+            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:carritoDelSaldo:CartState" to 1,
             // D9: el cobro devuelve su foto y vacía la venta por sus propias puertas (pasan con el cobro abierto).
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to 1,
@@ -61,8 +60,7 @@ class ArmadosDelCarritoTest {
         val manejos = mapOf(
             "com/avoqado/pos/giftcards/presentation/VentaPorRecuperar.kt:recuperar:restaurarFoto" to "regresa-foto / sin-vinculo / origen-de-foto-T1",
             "com/avoqado/pos/giftcards/domain/FotoDeLaVenta.kt:<fuera>:CartState" to "regresa-foto / sin-vinculo / origen-de-foto-T1",
-            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDeCuentaScreen:CartState" to "ninguna / cuenta-del-server / ninguna",
-            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to "ninguna / cuenta-del-server / ninguna",
+            "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:carritoDelSaldo:CartState" to "ninguna / cuenta-del-server / ninguna",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to "regresa-foto / sin-vinculo / origen-de-foto-T1",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:_cartState = MutableStateFlow" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
