@@ -82,7 +82,7 @@ class QuitarDescuentoPantallaTest {
         estado.value = Estado("o1", martes)
         rule.setContent { QuitarDescuentoEncima(cuenta, alCerrar = { vueltas++ }, viewModel = vm) }
         rule.onNodeWithText("¿Quitar «Martes de corte»?").assertExists()
-        rule.onNodeWithText("Se quitan $60.00 de descuento y la cuenta sube. Aquí no se puede volver a poner.").assertExists()
+        rule.onNodeWithText("Se quitan $60.00 de descuento. Aquí no se puede volver a poner.").assertExists()
         rule.onNodeWithText("Quitar descuento").performClick()
         verify(exactly = 1) { vm.quitar() }
         estado.value = Estado("o1", martes, enviando = true)

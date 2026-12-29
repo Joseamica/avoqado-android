@@ -86,8 +86,10 @@ class RebajaFijaCopiaYCableadoTest {
         assertTrue(aplicados.contains("quitar.nota?.let"))
         assertTrue(aplicados.contains("Modifier.clickable(onClickLabel = \"Ver por qué está fija\") { conRazon = !conRazon }"))
         assertTrue(aplicados.contains("quitar.razon?.let"))
-        // hz:2eb4740a:D15: si algo se puede quitar, se dice que con un pago ya no se pone otro; sin preguntarle el saldo a este aparato.
-        assertTrue(aplicados.contains("if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo })"))
-        assertTrue(aplicados.contains("Text(NOTA_AL_QUITAR"))
+        // hz:2eb4740a:D15: si algo se puede quitar, se dice que con un pago ya no se pone otro: sin preguntarle el saldo a este aparato y
+        // antes del primer «Quitar» (con muchos descuentos, debajo de la lista no se vería).
+        val antesDeLaLista = aplicados.substringBefore("applied.forEach")
+        assertTrue(antesDeLaLista.contains("if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo })"))
+        assertTrue(antesDeLaLista.contains("Text(NOTA_AL_QUITAR"))
     }
 }

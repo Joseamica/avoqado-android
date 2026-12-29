@@ -3746,6 +3746,9 @@ private fun OrderDiscountsDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 if (applied.isNotEmpty()) {
                     Text("Aplicados", fontWeight = FontWeight.SemiBold)
+                    if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo }) {
+                        Text(NOTA_AL_QUITAR, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     applied.forEach { d ->
                         // D15: la rebaja fija del cobro de vales enseña «Quitar» en gris con su nota; tocar la fila dice por qué.
                         val quitar = quitarDeLaRebaja(d)
@@ -3788,9 +3791,6 @@ private fun OrderDiscountsDialog(
                                 )
                             }
                         }
-                    }
-                    if (seVeQuitar && applied.any { quitarDeLaRebaja(it).quitarActivo }) {
-                        Text(NOTA_AL_QUITAR, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 }
