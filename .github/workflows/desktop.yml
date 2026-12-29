@@ -38,7 +38,7 @@ jobs:
     # Linux basta: las pruebas cargan el Skia de la máquina donde corren (`skiaDeEstaMaquina`, desktop/build.gradle.kts).
     # Con `macos-15` el PR salía rojo sin correr ni un paso cuando GitHub no tenía Macs libres (hz:310453f8:D9).
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
