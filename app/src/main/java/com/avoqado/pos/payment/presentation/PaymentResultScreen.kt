@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -813,6 +814,9 @@ private fun ReceiptOptionRow(
 
 // MARK: - Payment Processing View
 
+/** Lo que «Cancelar» tarda en aceptar toques al aparecer (Chrome espera lo mismo: precedente «Toques impacientes al cobrar», 23-dic). */
+private const val PAUSA_TOQUE_REPETIDO_MS = 500L
+
 @Composable
 fun PaymentProcessingView(
     /** Sólo con el cobro ya en la terminal. Un efectivo o una orden que se registra no espera a ninguna (iOS: «Procesando…»). */
@@ -849,7 +853,13 @@ fun PaymentProcessingView(
         if (onCancel != null) {
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
 
-            TextButton(onClick = onCancel) {
+            // hz:afea9bc6:D3: sale justo donde estaba «Reintentar»; el segundo toque de quien toca dos veces no cancela la venta.
+            var yaResponde by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(PAUSA_TOQUE_REPETIDO_MS)
+                yaResponde = true
+            }
+            TextButton(onClick = { if (yaResponde) onCancel() }) {
                 Text(
                     text = "Cancelar",
                     color = MaterialTheme.colorScheme.error,
