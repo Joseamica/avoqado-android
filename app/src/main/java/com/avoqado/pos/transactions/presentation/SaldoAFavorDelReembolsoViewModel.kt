@@ -14,6 +14,7 @@ import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.presentation.exchange.crearClienteDelSaldo
 import com.avoqado.pos.transactions.presentation.exchange.fichaDeLaClientaDeLaVenta
 import com.avoqado.pos.transactions.presentation.exchange.motivoAlGuardarTelefono
+import com.avoqado.pos.transactions.presentation.exchange.paraSaldoAFavor
 import com.avoqado.pos.transactions.presentation.exchange.pedidoDeTelefonoDelSaldo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,8 +63,7 @@ class SaldoAFavorDelReembolsoViewModel @Inject constructor(
             val encontrada = fichaDeLaClientaDeLaVenta(customers, sale) ?: return@launch
             if (miApertura != apertura || ficha != null || _guardando.value || _cliente.value?.id != encontrada.id) return@launch
             ficha = encontrada
-            _cliente.value = ExchangeStoreCreditCustomer(encontrada.id, encontrada.fullName,
-                encontrada.phone?.takeIf { it.isNotBlank() }, phoneChecked = true)
+            _cliente.value = encontrada.paraSaldoAFavor()
         }
     }
 
@@ -71,11 +71,11 @@ class SaldoAFavorDelReembolsoViewModel @Inject constructor(
         if (_guardando.value) return
         ficha = customer
         _mensaje.value = null
-        _cliente.value = ExchangeStoreCreditCustomer(customer.id, customer.fullName, customer.phone?.takeIf { it.isNotBlank() }, phoneChecked = true)
+        _cliente.value = customer.paraSaldoAFavor()
     }
 
     /** El servidor pidió el teléfono de la clienta (`STORE_CREDIT_CUSTOMER_PHONE_REQUIRED`): ahora se pide aquí antes de volver a mandar. */
-    fun pedirTelefono() { _cliente.value = _cliente.value?.copy(phone = null, phoneChecked = true) }
+    fun pedirTelefono() { _cliente.value = _cliente.value?.copy(phone = null, phoneChecked = true, telefonoOculto = false) }
 
     /** Igual que el Cambio: sin red no se guarda ni se encola; si falla, se queda lo capturado con el motivo. */
     fun guardarTelefono(phone: String) {
@@ -94,7 +94,7 @@ class SaldoAFavorDelReembolsoViewModel @Inject constructor(
                 resultado.fold(
                     onSuccess = { updated ->
                         ficha = updated
-                        _cliente.value = c.copy(phone = updated.phone?.takeIf { it.isNotBlank() }, phoneChecked = true)
+                        _cliente.value = updated.paraSaldoAFavor().copy(name = c.name)
                         _mensaje.value = null
                     },
                     onFailure = { e -> _mensaje.value = motivoAlGuardarTelefono(e) },
