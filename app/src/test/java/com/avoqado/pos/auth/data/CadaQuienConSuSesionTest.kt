@@ -191,6 +191,18 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals("Tu sucursal está suspendida.", almacen.motivoDelCierre)
     }
 
+    @Test fun `la suspendida es la sucursal de Beto y no la de Carla - no se le dice que cerraron la suya`() {
+        servidor.esDeOtraSucursal += "beto"
+        entraSinRed("beto")
+        assertEquals(200, pedir("/beto-1"))
+        servidor.cerradas += "ana"
+        entraSinRed("carla")
+        servidor.suspendida = true
+        assertEquals(401, pedir("/carla-1"))
+        assertNull(almacen.userId)
+        assertNull(almacen.motivoDelCierre)
+    }
+
     private fun laSucursalNoAbre(codigo: String) {
         entraSinRed("beto")
         assertEquals(200, pedir("/beto-1"))

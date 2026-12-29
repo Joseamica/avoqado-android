@@ -382,9 +382,11 @@ class TokenRefreshAuthenticator @Inject constructor(
             }
             quedan.forEach { (sello, suya) -> alVerla.getOrPut(sello) { suya.access } }
             var viva: RefreshOutcome? = null
+            var suSucursal: String? = null
             for ((sello, suya) in quedan) {
                 viva = refrescoExclusivo.siEstaLibre(suya.staffId) { renovarSiSigueSiendo(alVerla[sello], sello) } ?: continue
                 probadas += sello
+                suSucursal = com.avoqado.pos.bloqueo.sucursalDelToken(suya.access)
                 break
             }
             if (viva == null) {
@@ -402,7 +404,8 @@ class TokenRefreshAuthenticator @Inject constructor(
                 is RefreshOutcome.TransientServerFailure -> tropiezo = r
                 is RefreshOutcome.Rejected -> {
                     val alAbrir = viva is RefreshOutcome.Success
-                    val esDeLaSucursal = r.codigo in LA_SUCURSAL_NO_ABRE
+                    // Al renovar, la que no opera es la sucursal de ESA sesión, que puede no ser la de quien entra.
+                    val esDeLaSucursal = r.codigo in LA_SUCURSAL_NO_ABRE && (alAbrir || suSucursal == quien.venueId)
                     // Al abrir, éstos son de quien entra o de su sucursal, no de la sesión con que se pidió: con otra dirían lo mismo.
                     if (alAbrir && (esDeLaSucursal || r.httpCode == CREDENCIAL_YA_NO_VALE)) return noEntra(quien, r)
                     if (r.motivo != null && (alAbrir || esDeLaSucursal)) negada = r // lo que se le dice si ninguna sirve

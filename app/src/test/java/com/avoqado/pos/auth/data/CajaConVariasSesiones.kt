@@ -66,6 +66,8 @@ abstract class CajaConVariasSesiones {
         var baseTropieza = false
         /** La sucursal se suspendió y ya se nota al renovar. */
         var suspendida = false
+        /** Su sesión es de otra sucursal del dueño; con [suspendida], la suspendida es ésa. */
+        val esDeOtraSucursal = mutableSetOf<String>()
         /** El `code` con que `switch-user` dice que en esta sucursal ya no entra nadie. */
         var sucursalCerrada: String? = null
         /** Qué contesta a lo que sí atiende. */
@@ -93,7 +95,7 @@ abstract class CajaConVariasSesiones {
 
         @Synchronized fun abrir(quien: String): Pair<String, String> {
             val n = ++vueltas
-            val access = VerificadorDePinTest.jwt("""{"sub":"staff-$quien","sid":"sid-$quien","n":$n,"exp":${ahora + 3_600}}""")
+            val access = VerificadorDePinTest.jwt("""{"sub":"staff-$quien","sid":"sid-$quien","venueId":"${if (quien in esDeOtraSucursal) "v2" else "v1"}","n":$n,"exp":${ahora + 3_600}}""")
             val refresh = "r-$quien-$n"
             deQuienEsElAccess[access] = quien
             deQuienEsElRefresh[refresh] = quien
@@ -110,7 +112,7 @@ abstract class CajaConVariasSesiones {
                 ruta.endsWith("/auth/refresh") -> {
                     val refresh = Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1]
                     if (deQuienEsElRefresh[refresh] in tropiezaCon) return no(503, "{}")
-                    if (suspendida) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Tu sucursal está suspendida."}""")
+                    if (suspendida && (esDeOtraSucursal.isEmpty() || deQuienEsElRefresh[refresh] in esDeOtraSucursal)) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Tu sucursal está suspendida."}""")
                     val de = deQuienEsElRefresh.remove(refresh)
                     if (de == null) llavesRepetidas += refresh else renovaciones += de
                     if (de == null || de in cerradas) no(401, """{"message":"Sesión cerrada"}""")
