@@ -151,8 +151,9 @@ class TokenRefreshAuthenticator @Inject constructor(
         /** El servidor respondió 401/403: dijo explícitamente que el refresh
          *  token ya no sirve. El ÚNICO caso (junto con no tener refresh
          *  token guardado) que cierra sesión. [porRelevo]: el rechazo trae
-         *  `code: SESSION_SWITCHED_USER` (hz:5e806e4b:D7). [motivo]: lo que se le dice a la persona ([motivoParaLaPersona]). */
-        data class Rejected(val httpCode: Int, val porRelevo: Boolean = false, val motivo: String? = null) : RefreshOutcome()
+         *  `code: SESSION_SWITCHED_USER` (hz:5e806e4b:D7). [motivo]: lo que se le dice a la persona ([motivoParaLaPersona]).
+         *  [codigo]: el `code` del SERVIDOR. */
+        data class Rejected(val httpCode: Int, val porRelevo: Boolean = false, val motivo: String? = null, val codigo: String? = null) : RefreshOutcome()
 
         /** La renovación salió bien, pero mientras viajaba la sesión cambió (otra persona entró con su PIN, o se
          *  cerró): sus llaves no se guardan ni se reenvía nada con ellas (Codex, D9 del Cambio, 29-oct). */
@@ -181,6 +182,8 @@ class TokenRefreshAuthenticator @Inject constructor(
 
         /** `switch-user` con credencial: a quien entra le cambiaron el PIN, ya no trabaja aquí o la credencial es de otro aparato. */
         const val CREDENCIAL_YA_NO_VALE = 422
+        /** Los `code` con que `switch-user` dice que en esa sucursal nadie puede entrar (suspendida, cerrada o con el alta a medias). */
+        private val LA_SUCURSAL_NO_ABRE = setOf(SUCURSAL_NO_OPERA, "ALTA_SIN_TERMINAR")
         const val ESPERA_A_QUE_SE_LIBERE_MS = 50L
     }
 
@@ -364,7 +367,7 @@ class TokenRefreshAuthenticator @Inject constructor(
      *
      * Con la primera que esté libre: nadie espera lo de otra persona si hay con qué. Se vuelven a mirar en cada vuelta: mientras se pide con
      * la de Ana, la suya se puede ir y Beto ya tener la de él. Si con una no se pudo, la que sigue: ese «no» puede ser de Ana (es de otra
-     * sucursal, ya cerraron la suya) y no de quien entra. Sólo si ninguna sirve hay que iniciar sesión; el 422 sí es de quien entra.
+     * sucursal, ya cerraron la suya) y no de quien entra. Sólo si ninguna sirve hay que iniciar sesión.
      */
     private fun abrirLaDe(quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
         val alVerla = mutableMapOf<Long, String?>() // el access que traía cada una: si cambia mientras se espera, ya la renovaron
@@ -397,9 +400,13 @@ class TokenRefreshAuthenticator @Inject constructor(
             when (val r = if (viva is RefreshOutcome.Success) pedirSuSesion(viva.accessToken, quien) else viva) {
                 is RefreshOutcome.NetworkFailure -> return r
                 is RefreshOutcome.TransientServerFailure -> tropiezo = r
-                is RefreshOutcome.Rejected ->
-                    if (r.httpCode == CREDENCIAL_YA_NO_VALE) return noEntra(quien, r)
-                    else if (viva is RefreshOutcome.Success && r.motivo != null) negada = r // lo que se le dice si ninguna sirve
+                is RefreshOutcome.Rejected -> {
+                    val alAbrir = viva is RefreshOutcome.Success
+                    val esDeLaSucursal = r.codigo in LA_SUCURSAL_NO_ABRE
+                    // Al abrir, éstos son de quien entra o de su sucursal, no de la sesión con que se pidió: con otra dirían lo mismo.
+                    if (alAbrir && (esDeLaSucursal || r.httpCode == CREDENCIAL_YA_NO_VALE)) return noEntra(quien, r)
+                    if (r.motivo != null && (alAbrir || esDeLaSucursal)) negada = r // lo que se le dice si ninguna sirve
+                }
                 else -> if (viva is RefreshOutcome.Success) return r // se abrió, o quien entraba ya no está
             }
         }
@@ -416,8 +423,11 @@ class TokenRefreshAuthenticator @Inject constructor(
             .header("Authorization", "Bearer $access")
             .post(json.encodeToString(ConCredencial.serializer(), ConCredencial(quien.credencial)).toRequestBody("application/json".toMediaType()))
             .build()
-        // 401 y 403: con ESTA sesión no (la cerraron, no es de aquí) o la sucursal no opera.
-        val r = pedirLlaves(request, conElAparato = true, rechazos = setOf(401, 403, CREDENCIAL_YA_NO_VALE))
+        // 401 y 403: con ESTA sesión no (no es de aquí), o la sucursal no opera ([LA_SUCURSAL_NO_ABRE]). El 401 del TOKEN es otra cosa: se
+        // acaba de renovar, así que es el SERVIDOR que no pudo leer la sesión en su base (hz:4e87da3e:D10: contesta 401 a propósito).
+        val r = pedirLlaves(request, conElAparato = true) {
+            it.code == 403 || it.code == CREDENCIAL_YA_NO_VALE || (it.code == 401 && !esRechazoDelToken(it))
+        }
         return if (r is RefreshOutcome.Success && !secureStorage.abrirSiSigue(quien.credencial, r.accessToken, r.refreshToken)) RefreshOutcome.SesionCambiada
         else r
     }
@@ -554,11 +564,11 @@ class TokenRefreshAuthenticator @Inject constructor(
             .post(body)
             .build()
         // SÓLO 401/403 es el servidor afirmando que el refresh token murió.
-        return pedirLlaves(request, conElAparato, rechazos = setOf(401, 403))
+        return pedirLlaves(request, conElAparato) { it.code == 401 || it.code == 403 }
     }
 
-    /** Manda [request], que contesta con las llaves de una sesión. [rechazos]: los códigos con que el SERVIDOR la niega de verdad. */
-    private fun pedirLlaves(request: Request, conElAparato: Boolean, rechazos: Set<Int>): RefreshOutcome {
+    /** Manda [request], que contesta con las llaves de una sesión. [laNiega]: ¿con eso el SERVIDOR la niega de verdad? */
+    private fun pedirLlaves(request: Request, conElAparato: Boolean, laNiega: (Response) -> Boolean): RefreshOutcome {
         return try {
             refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS)
                 .apply { if (conElAparato) encabezadosDelAparato?.let { addInterceptor(it) } }.build()
@@ -576,13 +586,16 @@ class TokenRefreshAuthenticator @Inject constructor(
                         // servidor no dijo.
                         RefreshOutcome.TransientServerFailure(httpResponse.code)
                     }
-                } else if (httpResponse.code in rechazos) {
+                } else if (laNiega(httpResponse)) {
                     // Cualquier otro código (500/502/503/429…)
                     // es el servidor tropezando, no negando la sesión —
                     // clasificarlo aquí desloguearía a cualquier POS con el
                     // access vencido durante un deploy normal del backend.
                     val cuerpo = try { httpResponse.body?.string() } catch (_: IOException) { null }
-                    RefreshOutcome.Rejected(httpResponse.code, esRechazoPorRelevo(cuerpo), motivoParaLaPersona(httpResponse.code, cuerpo))
+                    RefreshOutcome.Rejected(
+                        httpResponse.code, esRechazoPorRelevo(cuerpo), motivoParaLaPersona(httpResponse.code, cuerpo),
+                        ServerErrorText.mensajeYCodigo(cuerpo).second,
+                    )
                 } else {
                     RefreshOutcome.TransientServerFailure(httpResponse.code)
                 }

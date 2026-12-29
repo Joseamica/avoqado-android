@@ -168,6 +168,40 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertNull(almacen.userId)
     }
 
+    @Test fun `P1 el SERVIDOR renueva la de Ana pero su base tropieza al abrir la de Carla - Carla sigue adentro y luego se abre`() {
+        val carla = entraSinRed("carla")
+        servidor.baseTropieza = true
+        assertEquals(401, pedir("/carla-1"))
+        assertEquals("staff-carla", almacen.userId)
+        servidor.baseTropieza = false
+        hora += 60_000
+        assertEquals(200, pedir("/carla-1"))
+        assertEquals("Sin volver a teclear su PIN", carla, almacen.generacion)
+    }
+
+    @Test fun `P1 suspenden la sucursal y otra sesion de la caja tropieza - Carla no se queda adentro`() = laSucursalNoAbre("VENUE_NOT_OPERATIONAL")
+
+    @Test fun `P1 el alta de la sucursal quedo a medias y otra sesion tropieza - Carla no se queda adentro`() = laSucursalNoAbre("ALTA_SIN_TERMINAR")
+
+    @Test fun `suspenden la sucursal y se nota al renovar la de Ana - a Carla se le dice por que salio`() {
+        entraSinRed("carla")
+        servidor.suspendida = true
+        assertEquals(401, pedir("/carla-1"))
+        assertNull(almacen.userId)
+        assertEquals("Tu sucursal está suspendida.", almacen.motivoDelCierre)
+    }
+
+    private fun laSucursalNoAbre(codigo: String) {
+        entraSinRed("beto")
+        assertEquals(200, pedir("/beto-1"))
+        entraSinRed("carla")
+        servidor.sucursalCerrada = codigo
+        servidor.noAbreCon["beto"] = 503
+        assertEquals(401, pedir("/carla-1"))
+        assertNull(almacen.userId)
+        assertEquals("Tu sucursal está suspendida.", almacen.motivoDelCierre)
+    }
+
     @Test fun `P1 el SERVIDOR no acepta abrir con la sesion de Ana - se abre con la de Beto y nadie saca a Carla`() {
         entraSinRed("beto")
         assertEquals(200, pedir("/beto-1"))
@@ -186,7 +220,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals("Carla sigue adentro", carla, almacen.generacion)
     }
 
-    @Test fun `ninguna sesion de la caja puede abrir la de Carla porque ya no trabaja aqui - vuelve a iniciar sesion`() {
+    @Test fun `ninguna sesion de la caja puede abrir la de Carla - vuelve a iniciar sesion`() {
         entraSinRed("beto")
         assertEquals(200, pedir("/beto-1"))
         entraSinRed("carla")

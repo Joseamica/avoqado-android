@@ -62,6 +62,12 @@ abstract class CajaConVariasSesiones {
         val tropiezaCon = mutableSetOf<String>()
         /** Con la sesión de estas personas no se abre la de nadie, y con qué código lo dice (403: no es de esta sucursal). */
         val noAbreCon = mutableMapOf<String, Int>()
+        /** Renueva, pero al abrir la de alguien su base no contesta: 401 del token, aunque la llave sirva. */
+        var baseTropieza = false
+        /** La sucursal se suspendió y ya se nota al renovar. */
+        var suspendida = false
+        /** El `code` con que `switch-user` dice que en esta sucursal ya no entra nadie. */
+        var sucursalCerrada: String? = null
         /** Qué contesta a lo que sí atiende. */
         var respuesta: (ruta: String, quien: String, cuerpo: String) -> MockResponse = { _, _, _ -> MockResponse().setBody("{}") }
         /** Lo que sí se atendió: «ruta persona». */
@@ -104,6 +110,7 @@ abstract class CajaConVariasSesiones {
                 ruta.endsWith("/auth/refresh") -> {
                     val refresh = Regex(""""refreshToken":"([^"]+)"""").find(cuerpo)!!.groupValues[1]
                     if (deQuienEsElRefresh[refresh] in tropiezaCon) return no(503, "{}")
+                    if (suspendida) return no(401, """{"code":"VENUE_NOT_OPERATIONAL","message":"Tu sucursal está suspendida."}""")
                     val de = deQuienEsElRefresh.remove(refresh)
                     if (de == null) llavesRepetidas += refresh else renovaciones += de
                     if (de == null || de in cerradas) no(401, """{"message":"Sesión cerrada"}""")
@@ -114,11 +121,12 @@ abstract class CajaConVariasSesiones {
                     MockResponse().setBody("{}")
                 }
                 ruta.endsWith("/auth/login") -> conSuCorreo(Regex(""""email":"([^@]+)@""").find(cuerpo)!!.groupValues[1])
-                quien == null -> no(401, """{"error":"Unauthorized","message":"Token has expired"}""")
+                quien == null || baseTropieza -> no(401, """{"error":"Unauthorized","message":"Token has expired"}""")
                 "\"pin\":" in cuerpo && (ruta.endsWith("/auth/switch-user") || ruta.endsWith("/auth/screen-unlock")) -> conSuPin(ruta, quien, cuerpo)
                 ruta.endsWith("/auth/switch-user") -> {
                     val entra = Regex(""""credencial":"credencial-([^"]+)"""").find(cuerpo)!!.groupValues[1]
                     noAbreCon[quien]?.let { return no(it, """{"message":"No tienes acceso a este establecimiento"}""") }
+                    sucursalCerrada?.let { return no(403, """{"code":"$it","message":"Tu sucursal está suspendida."}""") }
                     if (entra in credencialesMalas) return no(422, """{"code":"CREDENCIAL_YA_NO_VALE","message":"Vuelve a poner tu PIN."}""")
                     aperturas += entra
                     abrir(entra).let { (a, r) -> MockResponse().setBody("""{"success":true,"accessToken":"$a","refreshToken":"$r"}""") }
