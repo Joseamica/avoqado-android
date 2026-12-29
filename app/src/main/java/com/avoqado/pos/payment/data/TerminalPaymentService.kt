@@ -776,6 +776,8 @@ class TerminalPaymentService @Inject constructor(
         requestIdPreparado: String? = null,
         /** hz:736a17d8:D1: true = la calificación es cosa de esta caja y la terminal no la pide. null = decide la terminal, como siempre. */
         posHandlesReview: Boolean? = null,
+        /** hz:f0195707:D2: quien recomendó a esa clienta, sólo en un cobro sin orden (con orden viaja en ella). La terminal no lo conoce. */
+        referralCode: String? = null,
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
@@ -837,6 +839,7 @@ class TerminalPaymentService @Inject constructor(
                     // Un id en blanco NO es un cliente: se descarta aquí para que el cuerpo
                     // quede idéntico al de una venta anónima.
                     customerId = customerId?.trim()?.takeIf { it.isNotEmpty() },
+                    referralCode = referralCode?.takeIf { it.isNotBlank() },
                     expectedBalanceBeforeCents = expectedBalanceBeforeCents,
                     expectedRemainingCents = expectedRemainingCents,
                 ),
@@ -1761,6 +1764,8 @@ private data class TerminalPaymentRequest(
      * hubiera elegido cliente (el de efectivo sí lo mandaba desde su propio fix).
      */
     val customerId: String? = null,
+    /** hz:f0195707:D2: quien recomendó; con `explicitNulls = false` la llave no aparece en los demás cobros. */
+    val referralCode: String? = null,
     /** D53: sólo en el cobro de vales; con `explicitNulls = false` la llave no aparece en los demás. */
     val expectedBalanceBeforeCents: Int? = null,
     /** hz:bdd815fd:D5: sólo en «Pedidos → Cobrar» de una cuenta abierta; con `explicitNulls = false` la llave no aparece en los demás. */

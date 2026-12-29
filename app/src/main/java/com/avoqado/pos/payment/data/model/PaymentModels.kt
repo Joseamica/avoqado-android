@@ -355,7 +355,7 @@ data class CreateOrderRequest(
     /**
      * D6 (hz:1d10e3f9:D6), sólo en el aparato (no viaja): la venta trae un descuento de cuenta (catálogo o manual) y quien cobra puede
      * crear órdenes, así que lleva ORDEN aunque sean puros importes: `/fast` no lleva el descuento y el SERVIDOR no lo juzgaba ni lo
-     * registraba. hz:f0195707:D2: también la que trae un referido ([referralCode]) y se cobra con tarjeta en la terminal.
+     * registraba.
      */
     val descuentoDeCuentaCreaOrden: Boolean = false,
     /**

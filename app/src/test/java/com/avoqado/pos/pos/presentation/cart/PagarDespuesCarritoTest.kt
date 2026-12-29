@@ -1947,6 +1947,23 @@ class PagarDespuesCarritoTest {
         assertTrue(vm.referralValidation.value is com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Valid)
     }
 
+    /** Codex r2 #6: «Pagar después» con el código todavía validándose y un rechazo: nadie terminaría ese «Validando». */
+    @Test
+    fun `D2 un rechazo mientras se validaba devuelve la tarjeta lista para validar otra vez`() = runTest {
+        coEvery { validarReferido(any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val vm = createViewModel()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.conCodigo("BETO-2026")
+        assertEquals(com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Validating, vm.referralValidation.value)
+        responde(409, """{"message":"Algo cambió"}""")
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("BETO-2026", vm.referralCode.value)
+        assertEquals(com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Idle, vm.referralValidation.value)
+    }
+
     /** 🔴 DINERO (Codex r3 y r4): el SERVIDOR sí creó la cuenta de Ana y su respuesta se perdió; con Bea contesta la de Ana. */
     @Test
     fun `D14 tras perder la respuesta la cuenta de Ana no se da por enviada a nombre de Bea`() = runTest {

@@ -597,6 +597,31 @@ class CartViewModelReferralTest {
         assertEquals(ReferralCaptureUiState.Valid("Ana López", 15), viewModel.referralValidation.value)
     }
 
+    /** Codex r2 #5: la respuesta es de la venta que se vació, aunque la nueva sea de la misma clienta y lleve el mismo código escrito. */
+    @Test
+    fun `D2 una validacion pedida para la venta que se vacio no toca la siguiente`() = runTest {
+        val tardia = kotlinx.coroutines.CompletableDeferred<Result<ValidationResult>>()
+        coEvery { validateReferralUseCase(any(), any(), any()) } coAnswers { tardia.await() }
+        val viewModel = createViewModel()
+        fun vender() {
+            viewModel.addCustomAmount("Corte", 10_000)
+            viewModel.setSelectedCustomer("cust-7", "Luz")
+            viewModel.onReferralCodeChange("ANA-2026")
+        }
+        vender()
+        viewModel.validateReferralCode()
+        advanceUntilIdle()
+        viewModel.clearCart()
+        vender()
+
+        tardia.complete(Result.success(ValidationResult.Valid("Ana López", 15, "cust-ana")))
+        advanceUntilIdle()
+
+        assertNull(viewModel.cartState.value.referido)
+        assertNull(viewModel.cartState.value.orderDiscount)
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+    }
+
     @Test
     fun `clearCart wipes referral state too`() = runTest {
         coEvery {

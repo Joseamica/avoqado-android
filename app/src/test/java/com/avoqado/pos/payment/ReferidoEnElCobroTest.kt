@@ -287,31 +287,30 @@ class ReferidoEnElCobroTest {
         vm.selectTerminalAndPay("t1")
     }
 
-    /** La terminal registra su propio cobro y no conoce el código: con tarjeta la venta sí nace antes, con él. */
+    /**
+     * La terminal registra su propio cobro y no conoce el código: viaja en la petición, como la clienta, y el SERVIDOR lo toma de ahí. Sin
+     * crear una orden antes: dejaba una cuenta de más si se perdía la respuesta y pedía permisos que el cobro no pide (Codex r2 #2 y #4).
+     */
     @Test
-    fun `puros importes con tarjeta en la terminal - crea su orden con el codigo`() = runTest {
-        conTarjeta(venta(importe))
-        advanceUntilIdle()
-        assertEquals("ANA-2026", pedidos.single().referralCode)
-        assertEquals(1500, pedidos.single().discount)
-    }
-
-    /** Codex r1 #4: sin ningún descuento el SERVIDOR no pide ese permiso. */
-    @Test
-    fun `puros importes con tarjeta y un programa en 0 por ciento - crea su orden aunque no pueda aplicar descuentos`() = runTest {
-        permisos(descuentos = false)
-        conTarjeta(venta(importe, porcentaje = 0))
-        advanceUntilIdle()
-        assertEquals("ANA-2026", pedidos.single().referralCode)
-    }
-
-    @Test
-    fun `puros importes con tarjeta - sin permiso para la orden o el descuento se cobra como hoy, sin orden`() = runTest {
-        for ((crear, descuentos) in listOf(false to true, true to false)) {
-            permisos(crear = crear, descuentos = descuentos)
-            conTarjeta(venta(importe))
+    fun `puros importes con tarjeta en la terminal - el codigo va en la peticion y no crea orden, con o sin permisos`() = runTest {
+        for (puede in listOf(true, false)) for (porcentaje in listOf(15, 0)) {
+            permisos(crear = puede, descuentos = puede)
+            conTarjeta(venta(importe, porcentaje = porcentaje))
             advanceUntilIdle()
-            assertTrue(pedidos.isEmpty())
+        }
+        assertTrue(pedidos.isEmpty())
+        coVerify(exactly = 4) {
+            terminalPaymentService.sendPaymentToTerminal("t1", any(), any(), any(), orderId = null, any(), customerId = "cli-1", referralCode = "ANA-2026")
+        }
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `con productos y tarjeta - el codigo ya fue en la orden y no se repite en la peticion a la terminal`() = runTest {
+        conTarjeta(venta())
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            terminalPaymentService.sendPaymentToTerminal("t1", any(), any(), any(), orderId = "order-1", any(), customerId = "cli-1", referralCode = null)
         }
     }
 

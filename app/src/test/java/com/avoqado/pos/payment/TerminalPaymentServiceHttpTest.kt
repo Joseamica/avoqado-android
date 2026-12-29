@@ -759,6 +759,18 @@ class TerminalPaymentServiceHttpTest {
         assertFalse("un id en blanco no es un cliente: $cuerpo", cuerpo.contains("customerId"))
     }
 
+    /** hz:f0195707:D2: quien recomendó viaja junto a la clienta; sin él, el cuerpo no cambia. */
+    @Test
+    fun `el relay lleva el codigo de quien recomendo, y sin el no manda la llave`() = runBlocking {
+        repeat(2) { enqueue(200, """{"success":true,"status":"success","paymentId":"pay-1"}""") }
+
+        service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25, customerId = "cmcustomer123", referralCode = "ANA-2026")
+        service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25, customerId = "cmcustomer123")
+
+        assertTrue(cuerpoDelCobro().contains("\"referralCode\":\"ANA-2026\""))
+        assertFalse(cuerpoDelCobro().contains("referralCode"))
+    }
+
     // MARK: - D53: el cobro de vales lleva el saldo que la caja espera (hz:e9ce0be7:D53)
 
     @Test

@@ -3365,8 +3365,7 @@ class CartViewModel @Inject constructor(
         // Referral capture state is per-order, so wiping the cart must wipe
         // the code + validation too. The discount referenced by the validation
         // already lives on cartState.orderDiscount and is dropped above.
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        tarjetaDelReferido()
         // 🔴 DINERO. Vaciar el carrito es el fin de la venta, así que el vínculo
         // con la orden a medio cobrar muere aquí. Es el camino por el que pasa
         // *casi* todo arranque de venta nueva (cobro completo, guardar carrito,
@@ -4524,9 +4523,18 @@ class CartViewModel @Inject constructor(
     /** Resets referral state and any discount it had applied. */
     private fun soltarReferido() {
         if (cobroLoImpide()) return
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        tarjetaDelReferido()
         quitarElReferidoDeLaVenta()
+    }
+
+    /**
+     * hz:f0195707:D2: la tarjeta del referido pasa a otra venta u otra clienta: la respuesta de una validación pedida antes ya no toca nada
+     * (Codex r1 #5 y r2 #5), y un «Validando» que se había copiado no vuelve, porque nadie lo terminaría (Codex r2 #6).
+     */
+    private fun tarjetaDelReferido(codigo: String = "", estado: ReferralCaptureUiState = ReferralCaptureUiState.Idle) {
+        validacionDelReferido++
+        _referralCode.value = codigo
+        _referralValidation.value = estado.takeUnless { it is ReferralCaptureUiState.Validating } ?: ReferralCaptureUiState.Idle
     }
 
     /**
@@ -5436,8 +5444,7 @@ class CartViewModel @Inject constructor(
         // Directo y en este orden: `setSelectedCustomer` le quitaría el premio a la venta que vuelve.
         _selectedCustomer.value = s.cliente
         _cartState.value = venta
-        _referralCode.value = s.referralCode
-        _referralValidation.value = s.referralValidation
+        tarjetaDelReferido(s.referralCode, s.referralValidation)
         return motivo
     }
 
@@ -5481,9 +5488,10 @@ class CartViewModel @Inject constructor(
         _cartState.value = foto.aCartState().let { if (foto.minimoConocido) it else it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
         // hz:f0195707:D2: con su código vuelve la tarjeta «Referido por …», para que se vea y se pueda quitar. Sin él, la tarjeta queda
         // vacía: la que hubiera en pantalla era de otra venta (Codex r1 #6).
-        validacionDelReferido++
-        _referralCode.value = foto.referido?.codigo.orEmpty()
-        _referralValidation.value = foto.referido?.let { ReferralCaptureUiState.Valid(it.nombre, it.porcentaje) } ?: ReferralCaptureUiState.Idle
+        tarjetaDelReferido(
+            foto.referido?.codigo.orEmpty(),
+            foto.referido?.let { ReferralCaptureUiState.Valid(it.nombre, it.porcentaje) } ?: ReferralCaptureUiState.Idle,
+        )
         _pendingSplitOrder.value = null
         return true
     }
