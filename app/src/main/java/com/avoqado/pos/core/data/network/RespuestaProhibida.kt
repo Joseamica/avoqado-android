@@ -39,11 +39,12 @@ object RespuestaProhibida {
      * rechazo del negocio, con sus textos EXACTOS (`checkPermission`, `requireVenueMembership`, `validateVenueAccess`). Un JSON
      * cualquiera con `message` (un proxy) no cuenta: ése sigue siendo «sin red».
      */
-    fun esRechazoDeAcceso(cuerpo: String): Boolean {
-        val objeto = objeto(cuerpo) ?: return false
-        return objeto["required"] != null ||
-            (objeto["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content in RECHAZOS_DEL_NEGOCIO
-    }
+    fun esRechazoDeAcceso(cuerpo: String): Boolean = objeto(cuerpo)?.get("required") != null || esSinAccesoAlNegocio(cuerpo)
+
+    /** hz:4c6cc82a:D19: ¿el «no» es sólo porque esa persona no es de esa sucursal? No habla de la venta ni de su puesto. */
+    fun esSinAccesoAlNegocio(cuerpo: String): Boolean = objeto(cuerpo)?.let {
+        it["required"] == null && (it["message"] as? JsonPrimitive)?.takeIf { m -> m.isString }?.content in RECHAZOS_DEL_NEGOCIO
+    } == true
 
     /**
      * hz:ddfcd1d0:D5: ¿el «no» es porque la sucursal tiene las ventas apagadas? Lo dice el campo `code` (`ventasApagadas.ts` del

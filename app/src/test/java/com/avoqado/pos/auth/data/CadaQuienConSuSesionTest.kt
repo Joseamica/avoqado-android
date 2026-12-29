@@ -5,6 +5,7 @@ import com.avoqado.pos.bloqueo.VerificadorDePin
 import com.avoqado.pos.bloqueo.VerificadorDePinTest
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.EL_PIN_YA_NO_SIRVE
+import com.avoqado.pos.core.data.network.NO_SE_ABRIO_SU_SESION
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.data.network.TokenRefreshAuthenticator
@@ -212,7 +213,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         servidor.suspendida = true
         assertEquals(401, pedir("/carla-1"))
         assertNull(almacen.userId)
-        assertNull(almacen.motivoDelCierre)
+        assertEquals(NO_SE_ABRIO_SU_SESION, almacen.motivoDelCierre)
     }
 
     private fun laSucursalNoAbre(codigo: String) {

@@ -757,7 +757,7 @@ class AuthRepository @Inject constructor(
             // Antes de MANDAR la llave (Codex código r4 #1): si mientras esperaba turno ya entró alguien (por ejemplo, otro
             // toque de huella que terminó primero), esta llave puede estar consumida y mandarla revocaría la sesión nueva.
             if (!secureStorage.siSigueLaGeneracion(sello)) return@enExclusiva false
-            val response = apiService.refreshToken(RefreshRequest(refreshToken))
+            val response = apiService.refreshToken(RefreshRequest(refreshToken, sucursalDeLaCaja = venue.id))
             secureStorage.guardarRotadaDeLaHuellaSiSigue(refreshToken, response.refreshToken)
             val instalada = secureStorage.instalarSiSigue(sello) {
                 secureStorage.updateTokens(accessToken = response.accessToken, refreshToken = response.refreshToken)

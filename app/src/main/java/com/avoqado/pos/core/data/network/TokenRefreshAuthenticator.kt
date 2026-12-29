@@ -237,7 +237,7 @@ class TokenRefreshAuthenticator @Inject constructor(
             // es rechazo de negocio de verdad.
             // Sólo si la sesión sigue con el access con que salió: si mientras tanto entró otra persona, no se la expulsa.
             val accessUsado = response.request.header("Authorization")?.removePrefix("Bearer ")
-            if (secureStorage.clearSessionSiSigueElAccess(accessUsado)) Log.e("🔐", "Token refresh failed - logging out")
+            if (secureStorage.clearSessionSiSigueElAccess(accessUsado, sello)) Log.e("🔐", "Token refresh failed - logging out")
             else Log.w("🔐", "401 tras renovar, pero la sesión ya es otra: no se cierra")
             return null
         }
@@ -343,7 +343,10 @@ class TokenRefreshAuthenticator @Inject constructor(
             secureStorage.clearSessionSiSigue(null) -> RefreshOutcome.Rejected(httpCode = 0)
             else -> RefreshOutcome.SesionCambiada
         }
-        return when (val r = refreshTokens(refreshToken)) {
+        // hz:4c6cc82a:D19: sólo la caja sabe en qué sucursal está (pudo cambiarse sin internet y su llave seguir en la anterior). Con eso el
+        // SERVIDOR cierra a quien le quitaron ésa y no saca a quien ya se fue a otra suya. Una guardada sigue en la de su llave.
+        val caja = (if (suya.staffId == secureStorage.userId) secureStorage.venueId else suya.sucursal)?.takeIf { it.isNotBlank() }
+        return when (val r = refreshTokens(refreshToken, caja = caja)) {
             is RefreshOutcome.Success -> {
                 // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
                 secureStorage.anotarMarcas(r.marcasDeSucursal)
@@ -355,7 +358,7 @@ class TokenRefreshAuthenticator @Inject constructor(
                 if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
                     Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
                     RefreshOutcome.SesionCambiada
-                } else if (secureStorage.clearSessionSiSigue(refreshToken, r.motivo)) r
+                } else if (secureStorage.clearSessionSiSigue(refreshToken, r.motivo, en = caja)) r
                 else RefreshOutcome.SesionCambiada
             else -> r
         }
@@ -416,7 +419,7 @@ class TokenRefreshAuthenticator @Inject constructor(
     }
 
     private fun noEntra(quien: com.avoqado.pos.core.data.local.PorAbrir, negada: RefreshOutcome.Rejected): RefreshOutcome =
-        if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial, negada.motivo)) negada else RefreshOutcome.SesionCambiada
+        if (secureStorage.clearSessionSiSigueLaCredencial(quien.credencial, negada.motivo ?: NO_SE_ABRIO_SU_SESION)) negada else RefreshOutcome.SesionCambiada
 
     /** Pide la sesión de [quien] encima de la de [access]. Un «no» del SERVIDOR regresa tal cual: [abrirLaDe] decide de quién es. */
     private fun pedirSuSesion(access: String, quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
@@ -555,10 +558,11 @@ class TokenRefreshAuthenticator @Inject constructor(
         (refreshTokens(refreshToken, venueId, conElAparato = true) as? RefreshOutcome.Success)
             ?.let { com.avoqado.pos.auth.data.model.RefreshResponse(it.accessToken, it.refreshToken, it.marcasDeSucursal) }
 
-    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false): RefreshOutcome {
+    /** [venueId]: a cuál se cambia. [caja]: en cuál está quien sólo renueva. */
+    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false, caja: String? = null): RefreshOutcome {
         val body = json.encodeToString(
             TokenRefreshRequest.serializer(),
-            TokenRefreshRequest(refreshToken, venueId),
+            TokenRefreshRequest(refreshToken, venueId, caja),
         ).toRequestBody("application/json".toMediaType())
 
         val request = Request.Builder()
@@ -626,13 +630,25 @@ internal const val SESION_CERRADA_POR_RELEVO = "SESSION_SWITCHED_USER"
 internal const val SUCURSAL_NO_OPERA = "VENUE_NOT_OPERATIONAL"
 
 /**
- * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403 o el de su sucursal suspendida. El de una llave
- * vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae ninguno. El de una credencial
- * que ya no vale lo pone la caja: el del SERVIDOR («Escribe tu PIN para entrar.») no explica por qué salió (hz:45c542ef:D4).
+ * hz:4c6cc82a:D19: el `code` con que el SERVIDOR dice «a ESTA persona le quitaron la sucursal». No es [SUCURSAL_NO_OPERA]: a quien entró sin
+ * internet y abre su sesión con ésta no le quitaron nada.
+ */
+internal const val ACCESO_QUITADO = "VENUE_ACCESS_REVOKED"
+
+/**
+ * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403, el de su sucursal suspendida o el de que se la
+ * quitaron. El de una llave vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae
+ * ninguno. El de una credencial que ya no vale lo pone la caja: el del SERVIDOR («Escribe tu PIN para entrar.») no explica por qué salió
+ * (hz:45c542ef:D4).
  */
 internal fun motivoParaLaPersona(httpCode: Int, cuerpo: String?): String? =
     if (httpCode == TokenRefreshAuthenticator.CREDENCIAL_YA_NO_VALE) EL_PIN_YA_NO_SIRVE
-    else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) -> mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA } }
+    else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) ->
+        mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA || codigo == ACCESO_QUITADO }
+    }
+
+/** hz:4c6cc82a:D19: entró sin internet y, al volver, ninguna sesión de la caja sirvió para abrir la suya (le quitaron el acceso a la otra). */
+internal const val NO_SE_ABRIO_SU_SESION = "Volvió el internet y esta caja no pudo abrir tu sesión. Vuelve a iniciar sesión."
 
 internal const val EL_PIN_YA_NO_SIRVE =
     "Volvió el internet y el PIN con que entraste ya no sirve: te lo cambiaron o ya no tienes acceso a esta sucursal. Vuelve a iniciar sesión."
@@ -646,7 +662,7 @@ internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
 }
 
 @Serializable
-private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null)
+private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null, val sucursalDeLaCaja: String? = null)
 
 /** hz:45c542ef:D4 · `switch-user` sin PIN: con una credencial el SERVIDOR nunca cierra la sesión con que se pide. */
 @Serializable
