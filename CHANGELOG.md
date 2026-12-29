@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Girar la tablet ya no borra lo que se iba tecleando (ANDROID, hz:254955fc:D1).** La pantalla ya no se rehace al girar, sólo se reacomoda:
+  se conservan el efectivo y los importes tecleados, lo que estaba abierto y la cuenta apartada sin red. En un teléfono, al pasar a la vista ancha,
+  algo de lo abierto todavía puede cerrarse. iOS: no aplica.
 - **Girar la tablet a medio cobro ya no saca de «Cuentas» ni traba la tarjeta de regalo (ANDROID, hz:f240839f:D17).** En «Más › Cuentas» girar
   regresaba al menú. Y al cobrar una cuenta, también la de una cita, «Pagar con saldo» contestaba «No se pudo preparar el cobro» hasta cerrar el
   cobro y abrirlo otra vez. iOS: no aplica (en el iPad girar no rehace la pantalla).
