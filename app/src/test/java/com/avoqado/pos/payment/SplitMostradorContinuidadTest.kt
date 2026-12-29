@@ -307,7 +307,7 @@ class SplitMostradorContinuidadTest {
             ),
         )
 
-        viewModel.startPaymentFlow(carritoDeSaldo(5000))
+        viewModel.startPaymentFlow(carritoDeSaldo(5000), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         viewModel.processCashPayment(5000)
         advanceUntilIdle()
@@ -333,7 +333,7 @@ class SplitMostradorContinuidadTest {
             ),
         )
 
-        viewModel.startPaymentFlow(carritoDeSaldo(5000), resumeOrderId = "order-mostrador-viejo")
+        viewModel.startPaymentFlow(carritoDeSaldo(5000), resumeOrderId = "order-mostrador-viejo", mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         viewModel.processCashPayment(5000)
         advanceUntilIdle()
@@ -356,7 +356,7 @@ class SplitMostradorContinuidadTest {
     fun `D15 en efectivo, la cuenta elegida en Cuentas se cobra a ella y no a la mesa que sigue cobrando`() = runTest {
         mesaQueSigueCobrando()
 
-        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida", desdeCuentasAbiertas = true)
+        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida")
         assertFalse(viewModel.cobroDeMesa)
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         viewModel.processCashPayment(7000)
@@ -371,6 +371,34 @@ class SplitMostradorContinuidadTest {
         assertEquals("order-mesa", tableSession.current()?.orderId) // la mesa la suelta su propio «liberar», no este cobro
     }
 
+    // hz:f240839f:D18: en «Cobrar» nunca se cobra una mesa, aunque todavía no se haya soltado (F12 al llegar, Codex r1 #2).
+    @Test
+    fun `D18 lo que se cobra en Cobrar no se le paga a la mesa que sigue cobrando`() = runTest {
+        mesaQueSigueCobrando()
+
+        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "order-mostrador")
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(7000)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-mostrador", 7000, any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+        viewModel.startPaymentFlow(carritoDeSaldo(7000)) // una venta nueva, sin orden todavía
+        assertFalse(viewModel.cobroDeMesa)
+    }
+
+    @Test
+    fun `D18 la mesa que se leyo al empezar es la que se cobra, aunque se cierre enseguida`() = runTest {
+        mesaQueSigueCobrando()
+        val mesa = viewModel.mesaPorCobrar()
+        tableSession.clear()
+
+        viewModel.startPaymentFlow(carritoDeSaldo(5000), mesa = mesa)
+
+        assertTrue(viewModel.cobroDeMesa)
+    }
+
     @Test
     fun `D15 con tarjeta, a la terminal va la cuenta elegida en Cuentas`() = runTest {
         mesaQueSigueCobrando()
@@ -379,7 +407,7 @@ class SplitMostradorContinuidadTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), capture(orden), any(), any(), any())
         } returns TerminalPaymentResult.Error("Terminal timeout")
 
-        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida", desdeCuentasAbiertas = true)
+        viewModel.startPaymentFlow(carritoDeSaldo(7000), resumeOrderId = "cuenta-elegida")
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
@@ -391,7 +419,7 @@ class SplitMostradorContinuidadTest {
     fun `D15 si la cuenta elegida ES la de la mesa que cobra, sigue siendo cobro de mesa`() = runTest {
         for (id in listOf("order-mesa", "local-mesa")) {
             mesaQueSigueCobrando()
-            viewModel.startPaymentFlow(carritoDeSaldo(5000), resumeOrderId = id, desdeCuentasAbiertas = true)
+            viewModel.startPaymentFlow(carritoDeSaldo(5000), resumeOrderId = id)
             assertTrue(viewModel.cobroDeMesa)
         }
     }
@@ -798,7 +826,7 @@ class SplitMostradorContinuidadTest {
         )
 
         viewModel.setSplitConfig("EQUALPARTS", numberOfParts = 2)
-        viewModel.startPaymentFlow(carritoDeSaldo(5000))
+        viewModel.startPaymentFlow(carritoDeSaldo(5000), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
         viewModel.processCashPayment(2500)
         advanceUntilIdle()

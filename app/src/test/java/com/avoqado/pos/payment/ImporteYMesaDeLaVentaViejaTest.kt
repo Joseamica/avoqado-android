@@ -233,12 +233,12 @@ class ImporteYMesaDeLaVentaViejaTest {
         val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>().also { respuestaPendiente = it }
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers { respuesta.await() }
 
-        vm.startPaymentFlow(otroImporte(10_000)) // el cobro de la mesa 5
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar()) // el cobro de la mesa 5
         vm.selectPaymentMethod(PaymentMethod.CASH)
         vm.processCashPayment(10_000)
         advanceUntilIdle()
         tableSession.start(mesa8, VENUE)
-        vm.startPaymentFlow(otroImporte(5_000)) // B: la mesa 8, mientras la 5 espera su respuesta
+        vm.startPaymentFlow(otroImporte(5_000), mesa = vm.mesaPorCobrar()) // B: la mesa 8, mientras la 5 espera su respuesta
         respuesta.complete(Result.success(OrderRepository.CashPayResult(paymentId = "pago-5", receiptAccessKey = null, orderPaymentStatus = "PAID")))
         advanceUntilIdle()
 
@@ -258,12 +258,12 @@ class ImporteYMesaDeLaVentaViejaTest {
         val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>().also { respuestaPendiente = it }
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers { respuesta.await() }
 
-        vm.startPaymentFlow(otroImporte(10_000)) // el cobro de la mesa 5, por «Confirmar» en efectivo
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar()) // el cobro de la mesa 5, por «Confirmar» en efectivo
         vm.selectPaymentMethod(PaymentMethod.CASH)
         vm.confirmPayment()
         advanceUntilIdle()
         tableSession.start(mesa8, VENUE)
-        vm.startPaymentFlow(otroImporte(5_000)) // B
+        vm.startPaymentFlow(otroImporte(5_000), mesa = vm.mesaPorCobrar()) // B
         respuesta.complete(Result.success(OrderRepository.CashPayResult(paymentId = "pago-5", receiptAccessKey = null, orderPaymentStatus = "PAID")))
         advanceUntilIdle()
 
@@ -282,11 +282,11 @@ class ImporteYMesaDeLaVentaViejaTest {
         val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>().also { respuestaPendiente = it }
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers { respuesta.await() }
 
-        vm.startPaymentFlow(otroImporte(10_000)) // el cobro de la mesa 5
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar()) // el cobro de la mesa 5
         vm.selectPaymentMethod(PaymentMethod.CASH)
         vm.processCashPayment(10_000)
         advanceUntilIdle()
-        vm.startPaymentFlow(otroImporte(10_000)) // otra venta en pantalla, con la MISMA sesión de la mesa 5
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar()) // otra venta en pantalla, con la MISMA sesión de la mesa 5
         respuesta.complete(Result.success(OrderRepository.CashPayResult(paymentId = "pago-5", receiptAccessKey = null, orderPaymentStatus = "PAID")))
         advanceUntilIdle()
 
@@ -309,11 +309,11 @@ class ImporteYMesaDeLaVentaViejaTest {
         val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>().also { respuestaPendiente = it }
         coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers { respuesta.await() }
 
-        vm.startPaymentFlow(otroImporte(10_000))
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar())
         vm.selectPaymentMethod(PaymentMethod.CASH)
         vm.processCashPayment(10_000)
         advanceUntilIdle()
-        vm.startPaymentFlow(otroImporte(10_000))
+        vm.startPaymentFlow(otroImporte(10_000), mesa = vm.mesaPorCobrar())
         respuesta.complete(Result.success(OrderRepository.CashPayResult(paymentId = "pago-5", receiptAccessKey = null, orderPaymentStatus = "PARTIAL")))
         advanceUntilIdle()
 
@@ -355,14 +355,14 @@ class ImporteYMesaDeLaVentaViejaTest {
         fun trabajos() = vm.viewModelScope.coroutineContext.job.children.toSet()
         try {
             sesion.start(TableSession.Active("mesa-5", "5", null, "orden-mesa-5", "M5", 1, 50_000, TableSession.Mode.PAYING), VENUE)
-            vm.startPaymentFlow(otroImporte(20_000)) // $200 de la mesa 5
+            vm.startPaymentFlow(otroImporte(20_000), mesa = vm.mesaPorCobrar()) // $200 de la mesa 5
             vm.selectPaymentMethod(PaymentMethod.CASH)
             val antesDeCobrar = trabajos()
             if (porConfirmar) vm.confirmPayment() else vm.processCashPayment(20_000)
             // Antes de cobrar se revisa en disco si a la cuenta le rechazaron algo (hz:0dc01bdd:D1): fuera del reloj de la prueba.
             esperarHasta("que el cobro de la mesa salga") { salio }
             val cobro = trabajos() - antesDeCobrar
-            vm.startPaymentFlow(otroImporte(5_000)) // otra venta en pantalla
+            vm.startPaymentFlow(otroImporte(5_000), mesa = vm.mesaPorCobrar()) // otra venta en pantalla
             val conLaOtra = trabajos()
             respuesta.complete(Result.success(OrderRepository.CashPayResult("pago-5", null, remainingBalanceCents = debeCents, orderPaymentStatus = estado)))
             // Liberar la mesa lee disco, fuera del reloj de la prueba: se espera al cobro y a lo que lanzó, para que «no pidió nada» sea cierto.

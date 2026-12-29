@@ -610,7 +610,7 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
     /** `TableOrderScreen` no cabe en una prueba: se revisa que atienda [CambioDeCuenta] por «Pagar» y que mover y dividir digan lo mismo. */
     @Test fun `la pantalla cobra la cuenta nueva por «Pagar» y dice «Envía o quita»`() {
         val fuente = File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
-        assertTrue(fuente.contains("AlCambiarDeCuenta(viewModel) { session = it.sesion; if (it.cobrar) firePagar() }"))
+        assertTrue(fuente.contains("AlCambiarDeCuenta(viewModel) { session = it.sesion; showSplitModes = false; if (it.cobrar) firePagar() }"))
         assertTrue(fuente.contains("viewModel.separarYCobrar(ids)"))
         assertEquals(listOf(0, 2, 2), listOf("Envía o borra", "ENVIA_ANTES_DE_MOVER", "ENVIA_ANTES_DE_DIVIDIR").map { fuente.split(it).size - 1 })
         assertEquals("Envía o quita los productos pendientes antes de mover", ENVIA_ANTES_DE_MOVER)

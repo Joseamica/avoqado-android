@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards.data
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
@@ -116,7 +117,10 @@ data class FalloDeTarjeta(
     val http: Int, val code: String?, val message: String?, val retryAfterSeg: Int?, val saldoDisponible: Double?,
     /** `STAMP_REWARD_AMOUNT_CHANGED` (tarjeta de sellos fase 1): lo que el premio descuenta AHORA, en PESOS (`details.discount`). */
     val premioAhora: Double? = null,
-)
+) {
+    /** hz:4c6cc82a:D14: ya no tiene acceso a la sucursal. Llega como los de permiso (403 sin código) y sólo cambia lo que se LEE. */
+    val sinAcceso get() = message == ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL
+}
 sealed interface Respuesta<out T> {
     data class Ok<T>(val valor: T) : Respuesta<T>
     data class Rechazo(val fallo: FalloDeTarjeta) : Respuesta<Nothing>

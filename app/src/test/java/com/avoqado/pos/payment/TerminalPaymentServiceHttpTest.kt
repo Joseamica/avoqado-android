@@ -112,6 +112,26 @@ class TerminalPaymentServiceHttpTest {
         }
     }
 
+    // hz:9934d7f6:D2: la búsqueda que se repite sola daba por caído al SERVIDOR y le cerraba «Seleccionar terminal» a la cajera.
+    @Test
+    fun `D2 la busqueda que se repite sola no dice nada de la conexion, y las demas si`() = runBlocking {
+        val monitor = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>(relaxed = true)
+        val cliente = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.ConnectivityInterceptor(monitor))
+            .retryOnConnectionFailure(false).build()
+        val servicio = TerminalPaymentService(secureStorage, cliente).apply { baseUrl = service.baseUrl }
+        val respuestas = listOf(
+            MockResponse().setResponseCode(500),
+            MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST),
+            MockResponse().setResponseCode(200).setBody("""{"terminals":[]}"""),
+        )
+        respuestas.forEach { server.enqueue(it); servicio.fetchOnlineTerminals(background = true, sinOpinar = true) }
+        io.mockk.verify { monitor wasNot io.mockk.Called }
+
+        enqueue(500)
+        servicio.fetchOnlineTerminals(background = true) // la del arranque del cobro, igual que siempre
+        io.mockk.verify(exactly = 1) { monitor.reportServerError() }
+    }
+
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test

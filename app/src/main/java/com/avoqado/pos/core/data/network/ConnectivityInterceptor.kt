@@ -12,11 +12,15 @@ import java.io.IOException
  */
 object ColaConReloj
 
+/** hz:9934d7f6:D2: la app pregunta sola cada pocos segundos; ni su falla ni su éxito dicen si hay conexión: lo deciden las de siempre. */
+object SinOpinar
+
 class ConnectivityInterceptor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        if (chain.request().tag(SinOpinar::class.java) != null) return chain.proceed(chain.request())
         val response = try {
             chain.proceed(chain.request())
         } catch (e: IOException) {

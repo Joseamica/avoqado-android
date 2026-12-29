@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -90,6 +91,9 @@ class MesasEnPantallaAngostaTest {
         }
     }
 
+    private var cambiando by mutableStateOf(false)
+    private var cobros = 0
+
     private fun pieDeLaCuenta(total: Double, letra: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
@@ -98,7 +102,8 @@ class MesasEnPantallaAngostaTest {
                     isLoadingCheck = false, pendingLines = emptyList(), selectedCourse = null, availableCourses = emptyList(), hideSent = false,
                     isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
                     pendingCount = 0, pendingTotalCents = 0, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo((total * 100).toInt()),
-                    saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = {}, onGuardar = {},
+                    saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = { cobros++ }, onGuardar = {},
+                    cambiandoDeCuenta = cambiando,
                 )
             }
         }
@@ -123,6 +128,28 @@ class MesasEnPantallaAngostaTest {
         encabezado(seleccionando = false, letra = 1.6f)
         listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach(::enUnRenglonCompleto)
         compose.onNodeWithContentDescription("Actualizar").assertIsDisplayed()
+    }
+
+    /** 🔴 DINERO (hz:f240839f:D18, Codex r8): el dedo bajó en una cuenta, la caja pasó sola a la otra y al levantarlo se cobraba ésa. */
+    @Test
+    fun `un toque en Pagar que atraviesa el cambio de cuenta no cobra`() {
+        pieDeLaCuenta(total = 65.0)
+        val pagar = compose.onNodeWithText("Pagar $65.00")
+        // Empieza antes del cambio, o ya durante el cambio.
+        for (empiezaDurante in listOf(false, true)) {
+            cambiando = empiezaDurante
+            compose.waitForIdle()
+            pagar.performTouchInput { down(center) }
+            cambiando = true
+            compose.waitForIdle()
+            cambiando = false
+            compose.waitForIdle()
+            pagar.performTouchInput { up() }
+            compose.waitForIdle()
+            assertEquals("empieza durante: $empiezaDurante", 0, cobros)
+        }
+        pagar.performClick()
+        assertEquals("el siguiente toque sí", 1, cobros)
     }
 
     /** N86, 23-dic: «Quitar productos nue…», «Volver a imprimir co…» e «Importe personaliza…». */

@@ -195,7 +195,10 @@ class EscCierraBuscarEnMesasTest {
 
     @Test fun `con el cobro abierto, Esc es del cobro`() = enLaVentana(1280) {
         buscarCaf()
-        runOnIdle { cuenta.cobroDeLaMesa.abrir() }
+        runOnIdle {
+            cuenta.tableSession.cambiar { it.copy(mode = TableSession.Mode.PAYING) } // como `preparePagar`, que siempre va antes
+            cuenta.cobroDeLaMesa.abrir()
+        }
         cuadros()
         assertEquals(0, cuantos(hasText("Cliente") and hasClickAction()), "el cobro tapa la mesa")
         esc()

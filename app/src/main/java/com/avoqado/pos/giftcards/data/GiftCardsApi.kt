@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards.data
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import kotlinx.serialization.json.*
@@ -58,7 +59,7 @@ object GiftCardsApi {
     fun leerFallo(http: Int, body: String): FalloDeTarjeta {
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
         val details = root?.get("details") as? JsonObject
-        return FalloDeTarjeta(http, root?.texto("code"), root?.texto("message"),
+        return FalloDeTarjeta(http, root?.texto("code"), ServerErrorText.sinAcceso(body) ?: root?.texto("message"),
             (root?.get("retryAfter") as? JsonPrimitive)?.intOrNull ?: (details?.get("retryAfter") as? JsonPrimitive)?.intOrNull,
             (root?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull ?: (details?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull,
             premioAhora = if (root?.texto("code") == "STAMP_REWARD_AMOUNT_CHANGED") (details?.get("discount") as? JsonPrimitive)?.doubleOrNull else null)
