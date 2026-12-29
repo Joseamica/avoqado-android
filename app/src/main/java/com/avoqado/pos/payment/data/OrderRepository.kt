@@ -701,9 +701,7 @@ class OrderRepository @Inject constructor(
                 (request.items.isNotEmpty() && llevaDescuentoDelCliente(request)) ||
                 // D4: `/fast` no lleva descuento ni etiqueta: con un descuento que pide aprobación, la venta crea su orden.
                 (request.items.isNotEmpty() && llevaDescuentoDeCatalogo(request) && request.descuentoDeCatalogoPideAprobacion) ||
-                // f998c8: `/fast` manda el neto, sin descuento ni motivo: con un motivo en la cuenta, la venta crea su orden (como D4).
-                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank()) ||
-                // D6: tampoco lleva el descuento de cuenta: con él la venta crea su orden y el SERVIDOR lo juzga y lo registra.
+                // D6 y f998c8: tampoco lleva el descuento de cuenta ni su motivo: la venta crea su orden y el SERVIDOR los juzga y registra.
                 (request.items.isNotEmpty() && request.discount > 0 && request.descuentoDeCuentaCreaOrden)
 
         /** D2: la etiqueta del descuento del cliente sólo viaja con monto (el SERVIDOR exige `montoCents == discount`). */

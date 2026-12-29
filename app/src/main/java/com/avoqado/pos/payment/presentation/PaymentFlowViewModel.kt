@@ -93,6 +93,7 @@ import com.avoqado.pos.payment.domain.repartirParte
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
 import com.avoqado.pos.core.data.local.AVISO_VENTAS_APAGADAS
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.formatMoney
@@ -1423,7 +1424,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex r2 #3: sólo si este cobro CREA la venta con su descuento. La venta rápida de puros importes libres (`/fast`) y los
         // vales no lo mandan al servidor (fuera de la promesa, como en la TPV). D4: con un descuento que pide aprobación la venta
         // rápida sí crea su orden (`esVentaRapidaDividida`); los vales los decide el SERVIDOR (sin PIN).
-        if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return false
+        if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart))) return false
         val sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
         // La marca es de ESTA venta y del medio que se reintentó (Codex r1 #4): el efectivo tras reintentar la lista de terminales no pregunta.
         val pidioReintento = reintentoDeLaVenta == (ventaEnCurso to selectedMethod)
@@ -5747,7 +5748,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun revisarLaCitaAntesDeCobrar(cart: CartState) {
         val reserva = cart.reservationId?.takeIf { it.isNotBlank() } ?: return
-        if (createdOrderId != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return
+        if (createdOrderId != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart))) return
         if (connectivityMonitor?.isFullyConnected == false) return
         val venta = ventaEnCurso
         revisionDeLaCita = viewModelScope.launch {
@@ -6756,7 +6757,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val hasRealProducts = hasProductItems(cart)
 
                 // D2 etapa 2: una venta rápida DIVIDIDA también crea su orden («Otro importe») y las partes le abonan.
-                if (hasRealProducts || esVentaRapidaDividida(cart, splitCapturado)) {
+                if (hasRealProducts || creaOrden(pedidoCapturado)) {
                     if (ordenCapturada == null) {
                         // Create order only once per payment session.
                         val orderRequest = requireNotNull(pedidoCapturado)
@@ -7755,7 +7756,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // routes cash through the order-based path even though the
                     // seeded cart only carries the "Cuenta Mesa N" amount line.
                     // D2 etapa 2: también la venta rápida DIVIDIDA (su reserva ya es ORDER, `OrderRepository.aceptaCrearOrden`).
-                    if (hasRealProducts || ((!ordenCapturada.isNullOrBlank() || esVentaRapidaDividida(cart, splitCapturado)) && cart != null)) {
+                    if (hasRealProducts || ((!ordenCapturada.isNullOrBlank() || creaOrden(pedidoCapturado)) && cart != null)) {
                         // Order-based cash payment: create order once, then reuse it across retries.
                         val orderRequest = requireNotNull(pedidoCapturado)
                         val existingOrderId = ordenCapturada
@@ -11292,27 +11293,22 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * ¿La venta de puros importes (sin productos) crea ORDEN en vez de ir por `/fast`? Misma regla que
-     * `OrderRepository.aceptaCrearOrden`, y la usan el cobro con tarjeta, el de efectivo y el PIN de la cortesía. Sí cuando:
-     * - se cobra EN PARTES: la parte 1 crea su orden y las siguientes le abonan (D2 etapa 2);
-     * - lleva cupón (D5): un cobro rápido no tiene orden donde ligarlo y el cupón nunca contaría;
-     * - lleva el descuento del cliente (D2, spec punto 15): `/fast` no lleva descuento, etiqueta ni PIN; tampoco sin red.
-     * El nombre viene del primer caso; no se cambió para no tocar sus llamadas.
+     * 🔴 DINERO. ¿La venta de puros importes (sin productos) crea ORDEN en vez de ir por `/fast`? Es la regla con que se guarda su fila de
+     * la cola ([OrderRepository.aceptaCrearOrden]), no una copia: hz:6944c202:D1, la copia no miraba el motivo y, al perderse la
+     * respuesta, la cola creaba otra cuenta por lo ya cobrado. El nombre viene de su primer caso (cobrar EN PARTES).
      */
-    private fun esVentaRapidaDividida(cart: CartState?, split: String): Boolean =
-        cart != null && cart.items.isNotEmpty() &&
-            (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
-                // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
-                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
-                // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
-                descuentoDeCuentaCreaOrden(cart))
+    private fun esVentaRapidaDividida(cart: CartState): Boolean = creaOrden(buildOrderRequest(cart))
+
+    /** Con el pedido YA capturado de este cobro: el mismo objeto que decide su fila de la cola. */
+    private fun creaOrden(pedido: CreateOrderRequest?): Boolean = pedido != null && OrderRepository.aceptaCrearOrden(pedido)
 
     /**
-     * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
-     * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
+     * La venta de puros importes crea su orden por su descuento de cuenta: D6, el que autorizó un gerente (su PIN viaja), o f998c8, el que
+     * lleva motivo. `/fast` no lleva ninguno de los dos. Sin «Crear órdenes» el SERVIDOR la rechazaría: sigue por `/fast`, en línea y en la
+     * cola. Quien tiene «Aplicar descuentos», sin motivo, también (Codex D6 r4 #7).
      */
     private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
-        cart.pinDeCuentaVigente && rolesDeSaldo?.hasVenuePermission("orders:create") != false
+        (cart.pinDeCuentaVigente || cart.motivoDeCuentaQueViaja != null) && rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()
