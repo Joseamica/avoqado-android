@@ -1,5 +1,6 @@
 package com.avoqado.pos.auth.data
 
+import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.bloqueo.RespuestaDelServidor
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
