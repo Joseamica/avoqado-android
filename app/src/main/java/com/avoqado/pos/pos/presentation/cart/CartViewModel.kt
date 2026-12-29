@@ -4650,8 +4650,15 @@ class CartViewModel @Inject constructor(
 
     private fun cobradaEn(venta: String): Long? = terminalPaymentService?.takeIf { it.ventaYaCobrada(venta) }?.ventaCobradaEn(venta)
 
-    /** Por qué no se puede cobrar (ni dejar para después) la venta en pantalla, y qué hacer; null = sí se puede. */
-    fun avisoDeYaCobrado(): String? = yaCobradoConTarjeta()?.let(::textoVentaYaCobrada)
+    /**
+     * Por qué no se puede cobrar (ni dejar para después) la venta en pantalla, y qué hacer; null = sí se puede. Al decírselo a la cajera, el
+     * cliente deja de verla por cobrar (hz:2eb4740a:D8): aquí y no en quien preguntó, porque la aprobación tardía la confirma cualquiera.
+     */
+    fun avisoDeYaCobrado(): String? = yaCobradoConTarjeta()?.let {
+        val laVe = customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart
+        if (!cobroAbierto && laVe) customerDisplay.idle()
+        textoVentaYaCobrada(it)
+    }
 
     /**
      * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
@@ -4690,9 +4697,6 @@ class CartViewModel @Inject constructor(
 
     private fun preguntarPor(ventas: Set<String>) = viewModelScope.launch {
         terminalPaymentService?.revisarDudasDe(ventas)
-        // hz:2eb4740a:D8 (Codex código r2 #2): la tarjeta sí la pagó: el cliente deja de verla por cobrar.
-        val laVe = customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart
-        if (!cobroAbierto && laVe && yaCobradoConTarjeta() != null) customerDisplay.idle()
         _revisionDeTarjetas.update { it + 1 }
     }
 

@@ -798,22 +798,20 @@ class CarritoConCobroAbiertoTest {
         assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
 
-    /** Codex código r2 #2: la aprobación se sabe cuando la CAJERA ya volvió y toca «Cobrar» otra vez. */
+    /** Codex código r2 #2 y r3 #2: la aprobación tardía la confirma cualquiera (al tocar «Cobrar», una mesa, el segundo plano). */
     @Test
-    fun `si al preguntar resulta que la tarjeta si pago, el cliente deja de ver esa venta`() {
-        var contesta = false
+    fun `cuando la caja avisa que esa venta ya se cobro, el cliente deja de verla por cobrar`() {
         var pago = false
         val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
         every { terminal.ventaYaCobrada(any()) } answers { pago }
         every { terminal.ventaCobradaEn(any()) } answers { if (pago) 1_000L else null }
-        coEvery { terminal.revisarDudasDe(any()) } coAnswers { pago = contesta }
         val vm = carrito(terminal = terminal).apply { addProduct(cafe) }
 
-        kotlinx.coroutines.runBlocking { vm.revisarCobroEnDuda() }
-        assertTrue("sin respuesta sigue por cobrar", pantallaDelCliente.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
+        assertEquals(null, vm.avisoDeYaCobrado())
+        assertTrue("sin confirmar sigue por cobrar", pantallaDelCliente.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
 
-        contesta = true
-        kotlinx.coroutines.runBlocking { vm.revisarCobroEnDuda() }
+        pago = true
+        assertTrue(vm.avisoDeYaCobrado()!!.contains("ya se cobró con tarjeta"))
         assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
 }
