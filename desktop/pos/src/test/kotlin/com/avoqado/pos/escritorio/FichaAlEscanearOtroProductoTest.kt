@@ -24,6 +24,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -85,5 +86,39 @@ class FichaAlEscanearOtroProductoTest {
         assertTrue(onAllNodesWithText("$30.00").fetchSemanticsNodes().isNotEmpty(), "el té no empezó en su precio")
         onNodeWithText("Agregar al carrito").performClick()
         assertEquals(1 to emptyList<SelectedModifier>(), agregado)
+    }
+
+    // hz:2790c379:D8: el dueño subió precios con la ficha abierta; la pistola lee otra vez el mismo producto, o la lista se refresca sola.
+    @Test fun `el mismo producto con precio nuevo no cambia la ficha abierta`() = runComposeUiTest {
+        var elegido by mutableStateOf(conExtra("queso", "Queso", 50.0, "Corte", "Rebanado", 5.0))
+        var agregado: Pair<Double, List<Int>>? = null
+        setContent {
+            CompositionLocalProvider(
+                LocalContext provides context, LocalConfiguration provides configuracionDeAndroid(1280.dp, 800.dp, 1f),
+                LocalView provides View(context), LocalEsEscritorio provides true,
+            ) {
+                AvoqadoTheme {
+                    val producto = productoDeLaFicha(elegido)
+                    ProductDetailPanel(
+                        product = producto,
+                        isTablet = true,
+                        onAddToCart = { _, extras, _, _, _, _, _, _ -> agregado = producto.priceValue to extras.map { it.priceInCents } },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("Rebanado").performClick()
+        elegido = conExtra("queso", "Queso", 60.0, "Corte", "Rebanado", 9.0)
+        waitForIdle()
+
+        assertTrue(onAllNodesWithText("$55.00").fetchSemanticsNodes().isNotEmpty(), "la ficha abierta cambió de precio")
+        assertTrue(onAllNodesWithText("+$9.00").fetchSemanticsNodes().isEmpty(), "el extra elegido a $5 se ofrece a $9")
+        onNodeWithText("Agregar al carrito").performClick()
+        assertEquals(50.0 to listOf(500), agregado)
+
+        elegido = conExtra("otro", "Otro", 30.0, "Corte", "Entero", 1.0)
+        waitForIdle()
+        assertTrue(onAllNodesWithText("$30.00").fetchSemanticsNodes().isNotEmpty(), "otro producto sí cambia la ficha")
     }
 }

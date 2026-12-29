@@ -24,6 +24,7 @@ import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.printing.ComandaMoment
 import com.avoqado.pos.core.domain.printing.FulfillmentMode
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.AreaTicketPdfGenerator
@@ -1002,6 +1003,7 @@ internal fun avisoDeValeSinConfirmar(vale: ValeSinConfirmar, hora: String?): Str
 /** D5: lo que se manda al pedir el vale de [cart], armado una sola vez (es lo que se guarda con la llave). */
 internal fun intentoDeVale(cart: CartState, ahora: Long = System.currentTimeMillis()): IntentoDeVale = IntentoDeVale(
     lineas = cart.items.map { item ->
+        val conLista = item.catalogAt != null // el precio visto sólo viaja con la hora de su lista
         IssueAreaTicketLineRequest(
             clientLineId = item.id.ifBlank { UUID.randomUUID().toString() },
             productId = (item.type as CartItemType.ProductItem).productId,
@@ -1013,6 +1015,9 @@ internal fun intentoDeVale(cart: CartState, ahora: Long = System.currentTimeMill
             discountId = item.itemDiscountId,
             discountReason = item.motivoQueViaja(),
             discountReasonComment = item.comentarioQueViaja(),
+            displayedUnitPrice = item.unitPrice.takeIf { conLista },
+            displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { conLista && it.isNotEmpty() },
+            catalogAt = item.catalogAt,
         )
     },
     comanda = cart.items.map { item ->
