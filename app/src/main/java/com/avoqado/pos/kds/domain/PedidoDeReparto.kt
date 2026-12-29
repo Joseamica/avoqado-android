@@ -2,9 +2,9 @@ package com.avoqado.pos.kds.domain
 
 import com.avoqado.pos.kds.data.nombreDeProveedor
 
-// Los dos botones de un pedido de reparto en la pantalla de cocina: «Repartidor» y «No tengo este producto». El SERVIDOR decide
-// qué se puede y mueve el dinero; la app sólo lee sus campos. Los dos necesitan internet a propósito: la app de reparto tiene que
-// enterarse en ese momento, así que nada se guarda para después.
+// Los botones de un pedido de reparto en la pantalla de cocina: «Repartidor», «No tengo este producto» y «Cancelar pedido». El
+// SERVIDOR decide qué se puede y mueve el dinero; la app sólo lee sus campos. Necesitan internet a propósito: la app de reparto
+// tiene que enterarse en ese momento, así que nada se guarda para después.
 
 /** Quién recoge el pedido. Todo opcional: la app de reparto no siempre lo manda completo. */
 data class Repartidor(
@@ -26,19 +26,32 @@ sealed interface EstadoRepartidor {
     data class Rechazado(val mensaje: String) : EstadoRepartidor
 }
 
-/** Hoy sólo Uber le dice al SERVIDOR quién recoge; en otra app el botón sólo serviría para decir que no se puede. */
-fun sabeQuienLoRecoge(comanda: KDSOrder): Boolean = comanda.impresionReparto?.proveedor == "UBER_EATS"
+/**
+ * Hoy sólo Uber dice quién recoge y deja cancelar un pedido ya aceptado; en otra app esos botones sólo dirían que no se puede.
+ * En Rappi no se cancela desde aquí (founder, 20-oct-2026): docs/decisiones-de-producto/precedentes.md, «Cancelar un pedido de Rappi».
+ */
+fun esDeUber(comanda: KDSOrder): Boolean = comanda.impresionReparto?.proveedor == "UBER_EATS"
+
+/** De quién es el pedido: su nombre y, abajo, su teléfono con el PIN. Se lee: la tablet de la cocina no llama. */
+fun clienteDe(comanda: KDSOrder): String? = if (!esDeUber(comanda)) null
+    else listOfNotNull(comanda.customerName, comanda.customerContact).joinToString("\n").ifEmpty { null }
+
+/** Sin aceptar todavía, el botón es «No puedo»; con un producto en duda, el SERVIDOR no deja. */
+fun sePuedeCancelar(comanda: KDSOrder, avisando: Set<String>): Boolean =
+    esDeUber(comanda) && comanda.canCancelDelivery && !comanda.needsAcceptance && esperandoRetiro(comanda, avisando).isEmpty()
 
 /** Qué se sabe después de pedir que quiten un producto. */
 sealed interface RetiroRespuesta {
-    /** El SERVIDOR confirma que la app de reparto lo quitó; [comanda], como quedó. */
-    data class Retirado(val comanda: KDSOrder) : RetiroRespuesta
+    /** El SERVIDOR confirma que la app de reparto lo quitó; [item], como quedó. */
+    data class Retirado(val item: KDSOrderItem) : RetiroRespuesta
     /** Ya se le avisó y todavía no contesta: lo dice el renglón, con los mismos datos que trae el tablero. */
     data class EnCurso(val estado: String, val intentos: Int?, val canRetryAt: Long?) : RetiroRespuesta
     /** El SERVIDOR dijo que no, con su texto. */
     data class Rechazado(val mensaje: String) : RetiroRespuesta
     /** La app de reparto dijo que no. El texto lo pone la app: el del SERVIDOR trae pegado lo que contestó el proveedor, en inglés. */
     data class NoAceptado(val yaEstabaListo: Boolean) : RetiroRespuesta
+    /** No salió del aparato: no hay red. */
+    data object NoSalio : RetiroRespuesta
     /** Sin respuesta legible: no se afirma ni que sí ni que no. */
     data object Incierto : RetiroRespuesta
 }
@@ -65,8 +78,12 @@ fun retiroDelRenglon(item: KDSOrderItem, ahora: Long, avisando: Boolean): Retiro
 }
 
 /** Los productos de la comanda que esperan que la app de reparto confirme (o que siguen avisándole desde este aparato). */
-fun esperandoRetiro(comanda: KDSOrder, avisando: Set<String> = emptySet()): List<KDSOrderItem> =
+fun esperandoRetiro(comanda: KDSOrder, avisando: Set<String>): List<KDSOrderItem> =
     comanda.items.filter { it.removedAt == null && (it.id in avisando || it.lineActionState == "PENDING" || it.lineActionState == "UNCERTAIN") }
+
+/** Algo de la comanda va en camino a la app de reparto: un producto por quitar o el pedido por cancelar. No sale en montón. */
+fun esperaALaApp(comanda: KDSOrder, avisando: Set<String>): Boolean =
+    comanda.id in avisando || esperandoRetiro(comanda, avisando).isNotEmpty()
 
 /** Con el diálogo abierto, ¿lo que se va a confirmar sigue siendo lo que se ve en el tablero? */
 fun sigueIgual(comanda: KDSOrder, visto: KDSOrderItem, intento: Int?, ahora: Long): Boolean {
@@ -93,8 +110,12 @@ object TextosDeReparto {
     const val REPARTIDOR_SIN_RESPUESTA = "No se pudo saber quién lo recoge. Vuelve a preguntar."
     const val LISTA_DE_TODAS_FORMAS = "Marcar lista"
     fun listaSinConfirmar(app: String) = "$app no ha confirmado"
-    fun listaSinConfirmarDetalle(app: String, items: List<KDSOrderItem>) =
+    fun listaSinConfirmarDetalle(items: List<KDSOrderItem>) =
         "Falta saber si quitó ${items.joinToString { renglon(it) }}. Si marcas lista la comanda, ya no podrás reintentarlo desde aquí."
+    /** Se marcó lista sin saber que otra pantalla había pedido quitar un producto. */
+    fun yaListaSinConfirmar(comanda: KDSOrder, items: List<KDSOrderItem>) =
+        "#${comanda.orderNumber} · ${app(comanda)} no ha confirmado si quitó ${items.joinToString { renglon(it) }}. " +
+            "Si hace falta reintentarlo, regresa la comanda desde «${TextosDeCocina.RECIENTES}»."
 
     fun sinConexion(app: String) = "Sin conexión: $app tiene que enterarse ahora. Inténtalo cuando regrese la red."
     fun renglon(item: KDSOrderItem) = "${item.quantity}x ${item.productName}"
@@ -107,7 +128,17 @@ object TextosDeReparto {
     fun esperando(app: String) = "Esperando que $app confirme…"
     fun sinConfirmar(app: String) = "$app no confirmó"
     fun noAceptado(app: String) = "$app no aceptó quitarlo"
-    fun noAceptadoAviso(app: String) = "$app no aceptó quitarlo. Contacta al cliente o cancela el pedido en $app."
+    fun noAceptadoAviso(app: String) = "$app no aceptó quitarlo. Contacta al cliente o cancela el pedido."
     fun yaEstabaListo(app: String) = "El pedido ya se marcó listo: $app ya no deja quitar productos."
     fun retirado(app: String) = "Retirado · $app avisó al cliente"
+
+    const val CANCELAR_PEDIDO = "Cancelar pedido"
+    const val CANCELANDO = "Cancelando…"
+    const val VOLVER = "Volver"
+    fun cancelarTitulo(comanda: KDSOrder) = "¿Cancelar el pedido #${comanda.orderNumber}?"
+    fun cancelarDetalle(app: String) = "$app lo cancelará y la venta deja de contar. No se puede deshacer."
+    fun cancelado(comanda: KDSOrder) = "Pedido #${comanda.orderNumber} cancelado"
+    /** Aceptar, rechazar o cancelar sin una respuesta que lo pruebe. */
+    const val PEDIDO_SIN_CONFIRMAR = "No se pudo confirmar con la app de reparto. El tablero dirá cómo quedó el pedido."
+    const val PEDIDO_SIN_CONEXION = "Sin conexión: la app de reparto tiene que enterarse ahora. Inténtalo cuando regrese la red."
 }

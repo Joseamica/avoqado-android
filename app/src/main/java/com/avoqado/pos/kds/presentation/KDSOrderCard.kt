@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,8 +53,10 @@ import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.kds.domain.gruposPorTiempo
 import com.avoqado.pos.kds.domain.llegoTarde
 import com.avoqado.pos.kds.domain.quitado
+import com.avoqado.pos.kds.domain.clienteDe
+import com.avoqado.pos.kds.domain.esDeUber
 import com.avoqado.pos.kds.domain.retiroDelRenglon
-import com.avoqado.pos.kds.domain.sabeQuienLoRecoge
+import com.avoqado.pos.kds.domain.sePuedeCancelar
 
 // MARK: - Color Constants
 
@@ -83,9 +86,10 @@ fun KDSOrderCard(
     /** Su «Terminar» va al SERVIDOR: el botón trabaja, no acepta otro toque y los avances de cada producto esperan. */
     terminando: Boolean = false,
     onTerminar: () -> Unit = {},
-    /** Pedido de reparto: «Repartidor» y «No tengo este producto» (con el intento a la vista si es un reintento). */
+    /** Pedido de reparto: «Repartidor», «Cancelar pedido» y «No tengo este producto» (con el intento a la vista si es un reintento). */
     avisando: Set<String> = emptySet(),
     onRepartidor: () -> Unit = {},
+    onCancelar: () -> Unit = {},
     onNoTengo: (KDSOrderItem, Int?) -> Unit = { _, _ -> },
 ) {
     val isLate = (System.currentTimeMillis() - order.createdAt) > LATE_THRESHOLD_MS
@@ -103,6 +107,7 @@ fun KDSOrderCard(
     }
 
     val cardBorderColor = if (isLate) LateRedBorder else Color.Transparent
+    val cancelando = order.id in avisando
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -172,11 +177,20 @@ fun KDSOrderCard(
             ) {
                 OrderTypeBadge(orderType = order.orderType)
                 // Antes de aceptar el pedido todavía no hay quien lo recoja.
-                if (sabeQuienLoRecoge(order) && !order.needsAcceptance) OutlinedButton(
+                if (esDeUber(order) && !order.needsAcceptance) OutlinedButton(
                     onClick = onRepartidor,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("kds-repartidor-${order.id}"),
                 ) { Text(TextosDeReparto.REPARTIDOR) }
+            }
+
+            clienteDe(order)?.let { cliente ->
+                Text(
+                    text = cliente,
+                    style = if (isLargeFont) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs).testTag("kds-cliente-${order.id}"),
+                )
             }
 
             // «Sin estación» o el nombre de la estación que la mandó aquí (ya no tiene pantalla propia): la
@@ -203,7 +217,7 @@ fun KDSOrderCard(
                     KDSItemRow(
                         item = item,
                         isLargeFont = isLargeFont,
-                        retiro = retiroDelRenglon(item, System.currentTimeMillis(), item.id in avisando),
+                        retiro = if (cancelando) RetiroDeRenglon.Nada else retiroDelRenglon(item, System.currentTimeMillis(), item.id in avisando),
                         app = TextosDeReparto.app(order),
                         onNoTengo = { intento -> onNoTengo(item, intento) },
                     )
@@ -273,6 +287,7 @@ fun KDSOrderCard(
             if (order.preparationVersion == 0) PrimaryButton(
                 text = TextosDeCocina.LISTO,
                 onClick = onListo,
+                enabled = !cancelando,
                 fullWidth = true,
                 modifier = Modifier.testTag("kds-listo-${order.id}"),
             )
@@ -300,6 +315,14 @@ fun KDSOrderCard(
                     )
                 }
             }
+
+            // Abajo de «Listo» y sin relleno: no se confunde con terminarla. Siempre pregunta antes.
+            if (cancelando || sePuedeCancelar(order, avisando)) TextButton(
+                onClick = onCancelar,
+                enabled = !cancelando,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("kds-cancelar-${order.id}"),
+            ) { Text(if (cancelando) TextosDeReparto.CANCELANDO else TextosDeReparto.CANCELAR_PEDIDO) }
         }
     }
 }

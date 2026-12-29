@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.Repartidor
 import com.avoqado.pos.kds.domain.RetiroRespuesta
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -15,6 +16,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -457,7 +459,7 @@ class KDSRepositoryTest {
     @Test fun `no tengo - el primer aviso va sin cuerpo que confunda y el reintento manda el intento que se vio`() = runTest {
         contesta(200, """{"success":true,"data":${comanda(itemJson = ",\"removedAt\":\"2026-12-29T18:00:00.000Z\"")}}""")
         val quitado = repo.noTengo("k1", "i1") as RetiroRespuesta.Retirado
-        assertEquals("trae la comanda como quedó", "2026-12-29T18:00:00.000Z", quitado.comanda.items.single().removedAt)
+        assertEquals("trae el renglón como quedó", "i1" to "2026-12-29T18:00:00.000Z", quitado.item.id to quitado.item.removedAt)
         server.takeRequest(1, TimeUnit.SECONDS)!!.let {
             assertEquals("POST", it.method); assertEquals("/api/v1/mobile/venues/v1/kds/orders/k1/items/i1/out-of-stock", it.path)
             assertEquals("1", it.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
@@ -498,5 +500,58 @@ class KDSRepositoryTest {
         contesta(409, """{"success":false,"code":"RETRY_NOT_ELIGIBLE","error":"Todavía no se puede reintentar"}""")
         assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1", intentoVisto = 1))
         sinContestar(); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        server.shutdown(); assertEquals("nunca salió del aparato: no hay duda que esperar", RetiroRespuesta.NoSalio, repo.noTengo("k1", "i1"))
+    }
+
+    @Test fun `listo contesta la comanda como quedo, y una respuesta ilegible no lo vuelve un fallo`() = runTest {
+        contesta(200, """{"success":true,"data":${comanda(itemJson = ",\"lineActionState\":\"UNCERTAIN\"")}}""")
+        assertEquals("UNCERTAIN", repo.bumpOrder("k1").getOrThrow()!!.items.single().lineActionState)
+        contesta(200, """{"success":true}"""); assertEquals(null, repo.bumpOrder("k1").getOrThrow())
+    }
+
+    @Test fun `un error que no es texto no se le ensena crudo a la cocina`() = runTest {
+        contesta(409, """{"error":{"code":"x","stack":"y"}}""")
+        assertEquals("Error del servidor (409)", repo.bumpOrder("k1").exceptionOrNull()?.message)
+    }
+
+    // MARK: - D1: el cliente y «Cancelar pedido»
+
+    @Test fun `reparto - la comanda trae de quien es y si se puede cancelar`() = runTest {
+        server.enqueue(MockResponse().setBody(lista(
+            comanda(extraJson = ",\"customerName\":\"Ana\",\"customerContact\":\"+52 55 0000 0000 · PIN 123\",\"canCancelDelivery\":true"),
+            comanda(extraJson = ",\"customerName\":null,\"customerContact\":null"),
+        )))
+        val (uber, normal) = repo.fetchOrders("st-barra").getOrThrow()
+        assertEquals(listOf<Any?>("Ana", "+52 55 0000 0000 · PIN 123", true), uber.run { listOf(customerName, customerContact, canCancelDelivery) })
+        assertEquals(listOf<Any?>(null, null, false), normal.run { listOf(customerName, customerContact, canCancelDelivery) })
+    }
+
+    @Test fun `cancelar - manda SU pedido y el motivo, y solo el ok del SERVIDOR dice que si`() = runTest {
+        contesta(200, """{"ok":true,"outcome":"CANCELLED"}""")
+        assertTrue(repo.denyDeliveryOrder("o1", "TOO_BUSY").isSuccess)
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", r.method); assertEquals("/api/v1/mobile/venues/v1/orders/o1/delivery/deny", r.path)
+        assertEquals("TOO_BUSY", JSONObject(r.body.readUtf8()).getString("reason"))
+        assertEquals("1", r.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        contesta(200, "<html>portal del WiFi"); assertEquals(TextosDeReparto.PEDIDO_SIN_CONFIRMAR, repo.denyDeliveryOrder("o1").exceptionOrNull()?.message)
+        contesta(200, """{"ok":false}"""); assertTrue(repo.acceptDeliveryOrder("o1").isFailure)
+    }
+
+    @Test fun `P1 cancelar - un no se dice con su texto y lo que no se sabe no se afirma`() = runTest {
+        suspend fun fallo() = repo.denyDeliveryOrder("o1").exceptionOrNull()!!
+        contesta(409, """{"ok":false,"code":"DELIVERY_OP_IN_PROGRESS","message":"Espera: se está marcando listo el pedido."}""")
+        fallo().let { assertEquals("Espera: se está marcando listo el pedido.", it.message); assertTrue(it is KdsHttpException) }
+        contesta(502, """{"ok":false,"code":"HTTP 400","message":"No se pudo avisarle a la app de delivery. Intenta de nuevo."}""")
+        fallo().let { assertEquals("No se pudo avisarle a la app de delivery. Intenta de nuevo.", it.message); assertTrue(it is KdsHttpException) }
+        contesta(403, """{"error":"Forbidden","message":"Permission 'orders:update' required"}""")
+        assertTrue(fallo().message!!.startsWith("No tienes permiso"))
+        for (sinSaber in listOf<() -> Unit>({ contesta(500, """{"message":"Internal server error"}""") }, { contesta(502, "<html>bad gateway") }, { sinContestar() },
+            { contesta(502, """{"ok":false,"code":"RESULTADO_TARDIO","message":"No se pudo avisarle a la app de delivery. Intenta de nuevo."}""") },
+            { contesta(502, """{"ok":false,"code":"HTTP 503","message":"No se pudo avisarle a la app de delivery. Intenta de nuevo."}""") })) {
+            sinSaber()
+            fallo().let { assertEquals(TextosDeReparto.PEDIDO_SIN_CONFIRMAR, it.message); assertFalse("no es un «no» del SERVIDOR", it is KdsHttpException) }
+        }
+        server.shutdown()
+        assertEquals("ni el texto en inglés de la excepción", TextosDeReparto.PEDIDO_SIN_CONEXION, fallo().message)
     }
 }

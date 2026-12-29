@@ -92,8 +92,8 @@ const val TOPE_DEL_TABLERO = 100
  * «Marcar todas listas»: nunca un delivery que nadie ha aceptado (terminarlo le diría «listo» a Uber), ni uno con un producto que
  * la app de reparto no ha confirmado si quitó (al salir se pierde el reintento: ésa se marca una por una, con su aviso).
  */
-fun idsParaMarcarTodas(comandas: List<KDSOrder>): List<String> =
-    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 || esperandoRetiro(it).isNotEmpty() }.map { it.id }.take(TOPE_DEL_TABLERO)
+fun idsParaMarcarTodas(comandas: List<KDSOrder>, avisando: Set<String>): List<String> =
+    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 || esperaALaApp(it, avisando) }.map { it.id }.take(TOPE_DEL_TABLERO)
 
 // MARK: - D17: la comanda con tiempos sale cuando la cocina termina
 
@@ -375,10 +375,13 @@ object TextosDeCocina {
      * Título y detalle de «Marcar todas listas». Si alguna comanda se queda en la pantalla, dice cuántas entran y cuáles son
      * (hz:f9598584:D11). Sin «2 de 5»: el tablero viene por páginas de hasta 100 y ese total mentiría.
      */
-    fun preguntaMarcarTodas(comandas: List<KDSOrder>, estacion: String): Pair<String, String> {
-        val n = idsParaMarcarTodas(comandas).size
+    fun preguntaMarcarTodas(comandas: List<KDSOrder>, estacion: String, avisando: Set<String>): Pair<String, String> {
+        val n = idsParaMarcarTodas(comandas, avisando).size
         return when {
             n == comandas.size -> MARCAR_TODAS_TITULO to marcarTodasDetalle(n, estacion)
+            // Una en duda también trae «Listo»: decir «las que traen el botón» sería falso.
+            comandas.any { esperaALaApp(it, avisando) } -> (if (n == 1) "¿Marcar 1 comanda como lista?" else "¿Marcar $n comandas como listas?") to
+                "Las que esperan respuesta de la app de reparto se quedan en la pantalla. Si te equivocas, las regresas desde «$RECIENTES»."
             n == 1 -> "¿Marcar 1 comanda como lista?" to
                 "Es la que trae el botón «$LISTO». El resto se queda en la pantalla. Si te equivocas, la regresas desde «$RECIENTES»."
             else -> "¿Marcar $n comandas como listas?" to

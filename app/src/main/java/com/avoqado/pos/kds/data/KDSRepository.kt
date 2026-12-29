@@ -16,6 +16,7 @@ import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import com.avoqado.pos.kds.domain.Repartidor
 import com.avoqado.pos.kds.domain.RetiroRespuesta
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.etiquetaConTipo
@@ -77,7 +78,7 @@ class KDSRepository @Inject constructor(
         val json = runCatching { JSONObject(body) }.getOrNull()
         val codigo = json?.optString("code")?.takeIf { it.isNotBlank() && it != "null" }
         // Las rutas de reparto sólo mandan `error`.
-        val mensaje = listOf("message", "error").firstNotNullOfOrNull { k -> json?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }
+        val mensaje = listOf("message", "error").firstNotNullOfOrNull { k -> (json?.opt(k) as? String)?.takeIf { it.isNotBlank() && it != "null" } }
             ?: "Error del servidor ($code)"
         return KdsHttpException(code, codigo, mensaje, motivo = json?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" })
     }
@@ -195,10 +196,11 @@ class KDSRepository @Inject constructor(
         return ejecutar(request).mapCatching(::comandas)
     }
 
-    /** LISTO de un toque. */
-    suspend fun bumpOrder(orderId: String): Result<Unit> {
+    /** LISTO de un toque. Contesta la comanda como quedó; `null` si no se pudo leer. */
+    suspend fun bumpOrder(orderId: String): Result<KDSOrder?> {
         val (venueId, token) = sesion() ?: return sinSesion()
-        return ejecutar(accion(ruta(venueId, "kds/orders/$orderId/bump"), token, "POST")).map { }
+        return ejecutar(accion(ruta(venueId, "kds/orders/$orderId/bump"), token, "POST"))
+            .map { body -> runCatching { JSONObject(body).getJSONObject("data") }.getOrNull()?.let(::parseOrder) }
     }
 
     /**
@@ -388,6 +390,9 @@ class KDSRepository @Inject constructor(
                         empaqueEstacionId = r.optString("empaqueEstacionId", "").takeIf { it.isNotBlank() && it != "null" },
                     )
                 },
+                customerName = json.optString("customerName", "").takeIf { it.isNotBlank() && it != "null" },
+                customerContact = json.optString("customerContact", "").takeIf { it.isNotBlank() && it != "null" },
+                canCancelDelivery = json.optBoolean("canCancelDelivery", false),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse order error: ${e.message}")
@@ -508,11 +513,12 @@ class KDSRepository @Inject constructor(
                 val data = runCatching { JSONObject(body).getJSONObject("data") }.getOrNull()
                 if (data?.has("state") == true) RetiroRespuesta.EnCurso(data.optString("state"),
                     data.optInt("attempts", 0).takeIf { it >= 1 }, isoEstricto(data.optString("canRetryAt")))
-                else data?.let(::parseOrder)?.takeIf { c -> c.items.any { it.id == itemId && it.removedAt != null } }
+                else data?.let(::parseOrder)?.items?.firstOrNull { it.id == itemId && it.removedAt != null }
                     ?.let { RetiroRespuesta.Retirado(it) } ?: RetiroRespuesta.Incierto
             },
             onFailure = { e ->
                 when {
+                    nuncaSalio(e) -> RetiroRespuesta.NoSalio
                     // «Ese intento ya no es el último»: pudo ser este mismo toque, con su respuesta perdida. El tablero dice cómo quedó.
                     e !is KdsHttpException || e.codigo == "RETRY_NOT_ELIGIBLE" -> RetiroRespuesta.Incierto
                     e.codigo == "PROVIDER_REJECTED" -> RetiroRespuesta.NoAceptado(yaEstabaListo = e.motivo == "ALREADY_READY")
@@ -688,48 +694,26 @@ class KDSRepository @Inject constructor(
         }
     }
 
-    private suspend fun responderDelivery(orderId: String, accion: String, reason: String?): Result<Unit> {
-        val venueId = secureStorage.venueId
-            ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken
-            ?: return Result.failure(Exception("Not authenticated"))
-
-        return try {
-            val cuerpo = JSONObject().apply { reason?.let { put("reason", it) } }
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders/$orderId/delivery/$accion")
-                .header("Authorization", "Bearer $token")
-                .post(cuerpo.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            // Mismo patrón que el resto del archivo: se saca el valor DENTRO del
-            // `withContext` y se decide fuera. Envolver el `use { }` entero rompe la
-            // inferencia de tipos de Kotlin.
-            val (code, body) = withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { response ->
-                    response.code to response.body?.string().orEmpty()
-                }
-            }
-
-            if (code in 200..299) {
-                Log.d(TAG, "Delivery $accion OK: $orderId")
-                Result.success(Unit)
-            } else {
-                // El servidor manda un mensaje pensado para leerse EN LA COCINA — por
-                // ejemplo, que el plazo ya venció y no sirve reintentar. Se propaga tal cual
-                // en vez de inventar uno genérico que invite a picarle otra vez a un pedido
-                // que ya no existe.
-                val msg = runCatching { JSONObject(body).optString("error") }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "No se pudo avisarle a la app de reparto ($code)"
-                Log.e(TAG, "Delivery $accion falló: $code - $body")
-                Result.failure(Exception(msg))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "responderDelivery($accion) falló", e)
-            Result.failure(e)
-        }
+    /** Los «no» regresan como [KdsHttpException] con el texto del SERVIDOR, que está escrito para leerse en la cocina. */
+    private suspend fun responderDelivery(orderId: String, respuesta: String, reason: String?): Result<Unit> {
+        val (venueId, token) = sesion() ?: return sinSesion()
+        return ejecutar(accion(ruta(venueId, "orders/$orderId/delivery/$respuesta"), token, "POST", reason?.let { JSONObject().put("reason", it) })).fold(
+            // Sólo el `ok` del SERVIDOR dice que sí: un 200 de otra cosa (el portal del WiFi) no prueba nada.
+            onSuccess = { body ->
+                if (runCatching { JSONObject(body).getBoolean("ok") }.getOrDefault(false)) Result.success(Unit)
+                else Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
+            },
+            onFailure = { e ->
+                Log.e(TAG, "responderDelivery($respuesta) falló", e)
+                Result.failure(when {
+                    nuncaSalio(e) -> Exception(TextosDeReparto.PEDIDO_SIN_CONEXION)
+                    // Un 5xx sin código, uno de la propia app de reparto o una respuesta tardía no dicen si se enteró.
+                    e is KdsHttpException && (e.status < 500 || (e.codigo != null && e.codigo != "RESULTADO_TARDIO" && !e.codigo.startsWith("HTTP 5"))) ->
+                        KdsHttpException(e.status, e.codigo, enEspanol(e))
+                    else -> Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR)
+                })
+            },
+        )
     }
 }
 

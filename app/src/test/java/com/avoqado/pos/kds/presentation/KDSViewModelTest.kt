@@ -239,7 +239,7 @@ class KDSViewModelTest {
 
     @Test
     fun `LISTO con red quita la comanda y no avisa nada`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = armar()
         vm.listo("k1")
         assertEquals(listOf("k2"), vm.comandas.value.map { it.id })
@@ -654,7 +654,7 @@ class KDSViewModelTest {
 
     @Test
     fun `P1 M4 un sondeo viejo no resucita una comanda que se acaba de marcar LISTO`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = armar() // k1, k2
 
         vm.listo("k1")
@@ -674,7 +674,7 @@ class KDSViewModelTest {
 
     @Test
     fun `M4 cuando el servidor deja de mandarla ya no hace falta esperar la ventana`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = armar() // k1, k2
         vm.listo("k1")
 
@@ -723,7 +723,7 @@ class KDSViewModelTest {
 
     @Test
     fun `P1 Ronda 4 LISTO seguido de deshacer inmediato no queda tapado por el blindaje`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         coEvery { repo.recall("k1") } returns Result.success(Unit)
         // fetchOrders sigue mockeado (default de armar()) para regresar siempre [k1, k2].
         val vm = armar()
@@ -907,7 +907,7 @@ class KDSViewModelTest {
 
     @Test
     fun `P1 una comanda del WiFi marcada LISTO en linea no resucita como local`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = conCopiaDelWifiQueElServidorYaTiene()
 
         vm.listo("k1")
@@ -971,7 +971,7 @@ class KDSViewModelTest {
      */
     @Test
     fun `P1 I1 el servidor primero, luego la copia del WiFi, LISTO y una lectura sin ella - no resucita`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = armar() // el servidor ya manda k1 y k2; no hay copias locales
         val job = launch { vm.mientrasSeVe() }
         runCurrent()
@@ -1034,7 +1034,7 @@ class KDSViewModelTest {
         // D1 «B»: tras el 200 se relee el tablero y esa lectura (ya sin k1) es la foto.
         coEvery { repo.bumpOrder("k1") } coAnswers {
             coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
-            Result.success(Unit)
+            Result.success(null)
         }
         antes.listo("k1")
         runCurrent()
@@ -1262,7 +1262,7 @@ class KDSViewModelTest {
 
     @Test
     fun `P1 una venta de un solo Listo ya terminada con internet no revive por el WiFi, y Deshacer la deja volver`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         coEvery { repo.bumpBatch(any()) } returns Result.success(1)
         coEvery { repo.fetchRecientes("st-barra") } returns Result.success(listOf(comanda("k1", 1_000)))
         coEvery { repo.recall("k1", any()) } returns Result.success(Unit)
@@ -1287,7 +1287,7 @@ class KDSViewModelTest {
     /** Si otra pantalla la deshizo, el SERVIDOR la vuelve a mandar: ya no está terminada, y su copia del WiFi tampoco se esconde. */
     @Test
     fun `una terminada con internet que el SERVIDOR vuelve a mandar deja de estar terminada`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
         val vm = armar()
         conLaPantallaAbierta(vm) {
             coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
@@ -1770,7 +1770,7 @@ class KDSViewModelTest {
         val disco = prefsEnDisco()
         val vm = armar(kdsPrefs = disco)
         runCurrent()
-        val puerta = CompletableDeferred<Result<Unit>>()
+        val puerta = CompletableDeferred<Result<KDSOrder?>>()
         coEvery { repo.bumpOrder("k1") } coAnswers { puerta.await() }
         vm.listo("k1")
         runCurrent()
@@ -2523,7 +2523,7 @@ class KDSViewModelTest {
     }
 
     @Test fun `no tengo - retirado se ve aunque la relectura falle`() = runTest {
-        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada)
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada.items.single())
         val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
         coEvery { repo.fetchOrders(any()) } returns sinInternet
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
@@ -2550,7 +2550,7 @@ class KDSViewModelTest {
         assertEquals(AvisoDeCocina("#k1 · 1x Papas. Espera: se está marcando listo.", esError = true), vm.aviso.value)
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = false)
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
-        assertEquals("#k1 · 1x Papas. Uber Eats no aceptó quitarlo. Contacta al cliente o cancela el pedido en Uber Eats.", vm.aviso.value?.texto)
+        assertEquals("#k1 · 1x Papas. Uber Eats no aceptó quitarlo. Contacta al cliente o cancela el pedido.", vm.aviso.value?.texto)
         coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = true)
         vm.noTengo("k1", "i-k1"); advanceUntilIdle()
         assertEquals("#k1 · 1x Papas. El pedido ya se marcó listo: Uber Eats ya no deja quitar productos.", vm.aviso.value?.texto)
@@ -2593,7 +2593,7 @@ class KDSViewModelTest {
 
     /** Codex plan r1 #2: con red lenta un sondeo que salió ANTES del retiro llega después y volvía a pintar el producto como disponible. */
     @Test fun `P1 no tengo - una lectura que salio antes no deshace lo que ya se ve ni la foto del aparato`() = runTest {
-        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada)
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada.items.single())
         val disco = prefsEnDisco()
         val vm = armar(comandas = listOf(deUber()), kdsPrefs = disco)
         val puerta = CompletableDeferred<Unit>()
@@ -2608,5 +2608,150 @@ class KDSViewModelTest {
         puerta.complete(Unit); vieja.join(); advanceUntilIdle()
         assertEquals("2026-12-29T18:00:00.000Z", vm.comandas.value.single().items.single().removedAt)
         assertEquals("2026-12-29T18:00:00.000Z", disco.foto("v1", "st-barra").orEmpty().single().items.single().removedAt)
+    }
+
+    // MARK: - Codex, código r1 (29-dic)
+
+    private val papasYAgua = deUber().let { it.copy(items = it.items + KDSOrderItem(id = "i-agua", productName = "Agua", quantity = 1, canReportOutOfStock = true)) }
+    private fun KDSViewModel.renglon(id: String) = comandas.value.single { it.id == "k1" }.items.single { it.id == id }
+
+    /** r1 #2: el aviso se cierra y la relectura tarda; en ese rato «Listo» no advertía y el producto se volvía a ofrecer. */
+    @Test fun `P1 no tengo - sin respuesta el renglon queda en duda hasta que una lectura diga como quedo`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Incierto
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals(emptySet<String>(), vm.avisando.value)
+        assertEquals(false to "UNCERTAIN", vm.renglon("i-k1").run { canReportOutOfStock to lineActionState })
+        assertEquals("sin hora no se inventa «Reintentar»", null, vm.renglon("i-k1").canRetryAt)
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(deUber()))
+        vm.refrescar()
+        assertEquals("el SERVIDOR nunca lo recibió: se puede volver a pedir", true to null, vm.renglon("i-k1").run { canReportOutOfStock to lineActionState })
+    }
+
+    @Test fun `no tengo - si nunca salio del aparato lo dice y no deja nada en duda`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoSalio
+        val vm = armar(comandas = listOf(deUber()))
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.aviso.value)
+        assertEquals(true to null, vm.renglon("i-k1").run { canReportOutOfStock to lineActionState })
+    }
+
+    /** r1 #4: la respuesta de las papas llega después que la del agua y traía el agua como estaba antes. */
+    @Test fun `P1 no tengo - la respuesta tardia de un producto no deshace la de otro`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.noTengo("k1", "i-k1", null) } coAnswers { puerta.await(); RetiroRespuesta.Retirado(quitada.items.single()) }
+        coEvery { repo.noTengo("k1", "i-agua", null) } returns RetiroRespuesta.EnCurso("PENDING", 1, 9_000)
+        val vm = armar(comandas = listOf(papasYAgua))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); runCurrent()
+        vm.noTengo("k1", "i-agua"); runCurrent()
+        puerta.complete(Unit); advanceUntilIdle()
+        assertEquals("PENDING", vm.renglon("i-agua").lineActionState)
+        assertEquals("2026-12-29T18:00:00.000Z", vm.renglon("i-k1").removedAt)
+    }
+
+    /** r1 #5: se marcó lista con el retiro en camino y el cierre falló; regresaba la copia de antes del retiro. */
+    @Test fun `P1 listo que falla regresa la comanda como esta ahora, no como estaba al tocar`() = runTest {
+        val retiro = CompletableDeferred<Unit>(); val cierre = CompletableDeferred<Unit>()
+        coEvery { repo.noTengo("k1", "i-k1", null) } coAnswers { retiro.await(); RetiroRespuesta.EnCurso("UNCERTAIN", 1, 9_000) }
+        coEvery { repo.bumpOrder("k1") } coAnswers { cierre.await(); Result.failure(IOException("timeout")) }
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); runCurrent()
+        vm.listo("k1"); runCurrent()
+        retiro.complete(Unit); runCurrent()
+        cierre.complete(Unit); advanceUntilIdle()
+        assertEquals("UNCERTAIN", vm.renglon("i-k1").lineActionState)
+    }
+
+    /** r1 #6: descartar la lectura entera se comía el único aviso de que otra pantalla terminó un folio que aquí sólo está por el WiFi. */
+    @Test fun `P1 una respuesta de reparto no se come los folios que cerro otra pantalla`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada.items.single())
+        val vm = armar(comandas = listOf(deUber()))
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.fetchBoardPage(any(), any(), true, any()) } coAnswers {
+            puerta.await(); Result.success(KDSRepository.BoardPage(listOf(deUber()), cerradasRecientes = listOf("round:r1:st-barra")))
+        }
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(quitada)) // la relectura rápida, que no pregunta por folios
+        val sondeo = launch { vm.refrescar() }
+        runCurrent()
+        vm.noTengo("k1", "i-k1"); runCurrent()
+        puerta.complete(Unit); sondeo.join(); advanceUntilIdle()
+        coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it }) }
+        assertEquals("y aun así no deshace lo retirado", "2026-12-29T18:00:00.000Z", vm.renglon("i-k1").removedAt)
+    }
+
+    /** r1 #3: dos pantallas. Ésta no sabía del retiro; la respuesta de «Listo» lo trae. */
+    @Test fun `P1 listo - si otra pantalla dejo un producto en duda se dice, y una sola vez`() = runTest {
+        val enDuda = deUber(deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN"))
+        coEvery { repo.bumpOrder("k1") } returns Result.success(enDuda)
+        val vm = armar(comandas = listOf(deUber()))
+        vm.listo("k1"); advanceUntilIdle()
+        assertEquals(AvisoDeCocina("#k1 · Uber Eats no ha confirmado si quitó 1x Papas. Si hace falta reintentarlo, regresa la comanda desde «Recientes».", esError = false), vm.aviso.value)
+        // Si ya se veía en duda, la pantalla preguntó antes: no se repite.
+        val otra = armar(comandas = listOf(enDuda))
+        otra.listo("k1"); advanceUntilIdle()
+        assertNull(otra.aviso.value)
+    }
+
+    @Test fun `P1 marcar todas - las de Uber van de una en una para saber si quedo algo en duda`() = runTest {
+        coEvery { repo.bumpOrder("k1") } returns Result.success(null)
+        coEvery { repo.bumpBatch(any()) } returns Result.success(1)
+        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
+        vm.marcarTodasListas(); advanceUntilIdle()
+        coVerify(exactly = 1) { repo.bumpOrder("k1") }
+        coVerify(exactly = 1) { repo.bumpBatch(listOf("k2")) }
+    }
+
+    // MARK: - D1 «Cancelar pedido»
+
+    private val cancelable = deUber().copy(orderId = "o1", canCancelDelivery = true)
+
+    @Test fun `P1 cancelar - doble toque manda uno solo y sale del tablero aunque la relectura falle`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.denyDeliveryOrder("o1", "TOO_BUSY") } coAnswers { puerta.await(); Result.success(Unit) }
+        val vm = armar(comandas = listOf(cancelable, comanda("k2", 2_000)))
+        val vieja = CompletableDeferred<Unit>()
+        coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(cancelable, comanda("k2", 2_000))) }
+        val sondeo = launch { vm.refrescar() } // salió antes de cancelar y la trae todavía
+        runCurrent()
+        vm.cancelarPedido("k1", "TOO_BUSY"); vm.cancelarPedido("k1", "TOO_BUSY"); runCurrent()
+        assertEquals(setOf("k1"), vm.avisando.value)
+        assertEquals("sin optimismo", listOf("k1", "k2"), vm.comandas.value.map { it.id })
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        puerta.complete(Unit); runCurrent()
+        assertEquals("Pedido #k1 cancelado", vm.exito.value)
+        assertEquals(listOf("k2"), vm.comandas.value.map { it.id })
+        vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
+        assertEquals("una lectura vieja no la regresa", listOf("k2"), vm.comandas.value.map { it.id })
+        assertEquals(emptySet<String>(), vm.avisando.value)
+        coVerify(exactly = 1) { repo.denyDeliveryOrder(any(), any()) }
+    }
+
+    @Test fun `P1 cancelar - sin respuesta no dice cancelado, y un no se dice con su texto`() = runTest {
+        val vm = armar(comandas = listOf(cancelable))
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
+        var alReleer: Set<String>? = null
+        coEvery { repo.fetchOrders(any()) } coAnswers { alReleer = vm.avisando.value; Result.success(listOf(cancelable)) }
+        vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
+        assertNull(vm.exito.value)
+        assertEquals(AvisoDeCocina("#k1. ${TextosDeReparto.PEDIDO_SIN_CONFIRMAR}", esError = false), vm.aviso.value)
+        assertEquals("no se queda «Cancelando…» mientras relee", emptySet<String>(), alReleer)
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER") } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, "DELIVERY_OP_IN_PROGRESS", "Espera: se está marcando listo el pedido."))
+        vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
+        assertEquals(AvisoDeCocina("#k1. Espera: se está marcando listo el pedido.", esError = true), vm.aviso.value)
+    }
+
+    @Test fun `P1 cancelar - sin conexion, o si la comanda ya se fue, no manda nada`() = runTest {
+        val vm = armar(comandas = listOf(cancelable))
+        vm.cancelarPedido("otra", "OTHER"); advanceUntilIdle()
+        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.aviso.value?.texto)
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.refrescar()
+        vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
+        assertEquals("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", vm.aviso.value?.texto)
+        coVerify(exactly = 0) { repo.denyDeliveryOrder(any(), any()) }
     }
 }

@@ -99,6 +99,7 @@ import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
 import com.avoqado.pos.kds.domain.seTerminaAqui
+import com.avoqado.pos.kds.domain.sePuedeCancelar
 import com.avoqado.pos.kds.domain.sigueIgual
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
@@ -165,6 +166,7 @@ fun KDSScreen(
     val repartidor by viewModel.repartidor.collectAsState()
     var listaSinConfirmar by remember { mutableStateOf<KDSOrder?>(null) }
     var porQuitar by remember { mutableStateOf<PorQuitar?>(null) }
+    var porCancelar by remember { mutableStateOf<KDSOrder?>(null) }
     val avisando by viewModel.avisando.collectAsState()
     // El permiso cambia después de cargar capacidades, aunque los productos sean iguales.
     val allowedPreparationActions = remember(preparationCapabilities, viewModel) {
@@ -270,6 +272,7 @@ fun KDSScreen(
                 onTerminar = { terminarDe = it },
                 avisando = avisando,
                 onRepartidor = viewModel::verRepartidor,
+                onCancelar = { porCancelar = it },
                 onNoTengo = { comanda, item, intento -> porQuitar = PorQuitar(comanda, item, intento) },
                 onAcceptDelivery = viewModel::acceptDeliveryOrder,
                 onDenyDelivery = viewModel::denyDeliveryOrder,
@@ -322,8 +325,8 @@ fun KDSScreen(
             }
 
             Confirmacion.MARCAR_TODAS -> estacionActual?.let { estacion ->
-                val n = idsParaMarcarTodas(comandas).size
-                val (titulo, detalle) = TextosDeCocina.preguntaMarcarTodas(comandas, estacion.name)
+                val n = idsParaMarcarTodas(comandas, avisando).size
+                val (titulo, detalle) = TextosDeCocina.preguntaMarcarTodas(comandas, estacion.name, avisando)
                 AvoqadoDialog(
                     title = titulo,
                     onDismiss = cerrar,
@@ -380,6 +383,14 @@ fun KDSScreen(
         if (enDuda.isEmpty()) LaunchedEffect(c.id) { listaSinConfirmar = null }
         else DialogoListaSinConfirmar(comanda = c, enDuda = enDuda, onConfirmar = { listaSinConfirmar = null; viewModel.listo(c.id) },
             onDismiss = { listaSinConfirmar = null })
+    }
+
+    porCancelar?.let { c ->
+        // Con el diálogo abierto el cliente pudo cancelar, u otra pantalla marcarla lista: ya no hay qué cancelar.
+        val sigue = comandas.any { it.id == c.id && sePuedeCancelar(it, avisando) }
+        if (!sigue) LaunchedEffect(c.id) { porCancelar = null; viewModel.comandaDelDialogoSeFue() }
+        else DialogoCancelarPedido(comanda = c, sinConexion = sinConexion, onConfirmar = { motivo -> porCancelar = null; viewModel.cancelarPedido(c.id, motivo) },
+            onDismiss = { porCancelar = null })
     }
 
     // Lo que se está por confirmar cambió con el diálogo abierto: la comanda se fue (se dice), u otra pantalla ya lo pidió (lo dice el renglón).
@@ -759,6 +770,7 @@ private fun TableroDeCocina(
     onTerminar: (KDSOrder) -> Unit,
     avisando: Set<String>,
     onRepartidor: (KDSOrder) -> Unit,
+    onCancelar: (KDSOrder) -> Unit,
     onNoTengo: (KDSOrder, KDSOrderItem, Int?) -> Unit,
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
@@ -770,7 +782,7 @@ private fun TableroDeCocina(
             OutlinedButton(onClick = onAbrirRecientes, modifier = Modifier.testTag("kds-recientes")) {
                 Text(TextosDeCocina.RECIENTES, maxLines = 1)
             }
-            if (idsParaMarcarTodas(comandas).isNotEmpty()) {
+            if (idsParaMarcarTodas(comandas, avisando).isNotEmpty()) {
                 OutlinedButton(onClick = onMarcarTodas, modifier = Modifier.testTag("kds-marcar-todas")) {
                     Text(TextosDeCocina.MARCAR_TODAS, maxLines = 1)
                 }
@@ -871,6 +883,7 @@ private fun TableroDeCocina(
                         onTerminar = { onTerminar(order) },
                         avisando = avisando,
                         onRepartidor = { onRepartidor(order) },
+                        onCancelar = { onCancelar(order) },
                         onNoTengo = { item, intento -> onNoTengo(order, item, intento) },
                         onAcceptDelivery = { onAcceptDelivery(order.id) },
                         onDenyDelivery = { onDenyDelivery(order.id) },

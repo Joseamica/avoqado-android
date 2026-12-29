@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.presentation.DialogoCancelarPedido
 import com.avoqado.pos.kds.presentation.DialogoNoTengo
 import com.avoqado.pos.kds.presentation.DialogoRepartidor
 import com.avoqado.pos.kds.presentation.KDSOrderCard
@@ -101,5 +103,39 @@ class PedidoDeRepartoEnLaEscenaTest {
         onNodeWithText("123 45").assertIsDisplayed()
         onNodeWithText("Placas").assertDoesNotExist()
         onNodeWithTag("kds-repartidor-preguntar").assertIsDisplayed()
+    }
+
+    @Test fun `la comanda dice de quien es y ofrece cancelar, y mientras cancela no se toca nada`() = runComposeUiTest {
+        val uber = pedido(papas.copy(canReportOutOfStock = false)).copy(customerName = "Ana", customerContact = "+52 55 0000 0000 · PIN 123", canCancelDelivery = true)
+        var pedidas = 0
+        val avisando = mutableStateOf(emptySet<String>())
+        setContent { theme { Box(Modifier.width(320.dp)) {
+            KDSOrderCard(uber, elapsedText = "00:30", isLargeFont = false, etiqueta = null, onListo = {}, avisando = avisando.value, onCancelar = { pedidas++ })
+        } } }
+        onNodeWithText("Ana", substring = true).assertIsDisplayed()
+        onNodeWithText("PIN 123", substring = true).assertIsDisplayed()
+        onNodeWithTag("kds-cancelar-ticket").assertIsDisplayed().performClick()
+        assertEquals(1, pedidas)
+        avisando.value = setOf("ticket")
+        onNodeWithText("Cancelando…").assertIsDisplayed()
+        onNodeWithTag("kds-cancelar-ticket").assertIsNotEnabled()
+        onNodeWithTag("kds-listo-ticket").assertIsNotEnabled()
+    }
+
+    @Test fun `cancelar pide el motivo antes de dejar confirmar`() = runComposeUiTest {
+        val motivos = mutableListOf<String>()
+        setContent { theme { DialogoCancelarPedido(pedido(papas), sinConexion = false, onConfirmar = { motivos += it }, onDismiss = {}) } }
+        onNodeWithText("¿Cancelar el pedido #8?").assertIsDisplayed()
+        onNodeWithTag("kds-cancelar-confirmar").assertIsNotEnabled()
+        onNodeWithTag("kds-motivo-STORE_CLOSED").performClick()
+        onNodeWithTag("kds-cancelar-confirmar").performClick()
+        assertEquals(listOf("STORE_CLOSED"), motivos)
+    }
+
+    @Test fun `cancelar sin conexion no deja y lo dice`() = runComposeUiTest {
+        setContent { theme { DialogoCancelarPedido(pedido(papas), sinConexion = true, onConfirmar = {}, onDismiss = {}) } }
+        onNodeWithTag("kds-motivo-OTHER").performClick()
+        onNodeWithTag("kds-cancelar-confirmar").assertIsNotEnabled()
+        onNodeWithText("Sin conexión: Uber Eats tiene que enterarse ahora", substring = true).assertIsDisplayed()
     }
 }

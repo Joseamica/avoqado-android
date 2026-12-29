@@ -43,6 +43,11 @@ data class KDSOrder(
     val preparationVersion: Int = 0,
     /** Dónde imprimir esta comanda de delivery según el canal. `null` = servidor viejo o sin ajuste: como en el salón. */
     val impresionReparto: ImpresionReparto? = null,
+    /** El cliente de un pedido de reparto: su nombre, y su teléfono ya listo para leerse («+52 … · PIN …»). */
+    val customerName: String? = null,
+    val customerContact: String? = null,
+    /** ¿El SERVIDOR deja cancelar el pedido ahora? Siempre `false` fuera de reparto. */
+    val canCancelDelivery: Boolean = false,
 )
 
 /** Lo que el negocio eligió para imprimir los pedidos de un proveedor de delivery. */
