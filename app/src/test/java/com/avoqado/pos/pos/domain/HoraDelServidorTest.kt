@@ -49,6 +49,29 @@ class HoraDelServidorTest {
         )
     }
 
+    /** CA-4: WINDOWS siempre trae el de respaldo. Sin internet, corregir hacia atrás el reloj de la PC dejaba parada la hora del descuento. */
+    @Test
+    fun `en el mismo arranque de respaldo nunca pasa menos de lo que dice el monotono`() {
+        mapOf(
+            "el reloj se atrasa una hora" to (10 * minuto - hora) to 10 * minuto,
+            "el reloj se queda igual" to 10 * minuto to 10 * minuto,
+            "la PC durmio y su monotono no lo conto" to hora to hora,
+        ).forEach { (caso, transcurrido) ->
+            assertEquals(
+                caso.first, catalogAt.plusMillis(transcurrido),
+                horaDelServidor(guardado(arranque = "t29000000"), "t29000000", 1_000 * segundo + 10 * minuto, relojAlBajar + caso.second),
+            )
+        }
+    }
+
+    @Test
+    fun `con otro arranque de respaldo el monotono no cuenta`() {
+        assertEquals(
+            catalogAt.plusMillis(5 * minuto),
+            horaDelServidor(guardado(arranque = "t29000000"), "t29000090", 1_000 * segundo + hora, relojAlBajar + 5 * minuto),
+        )
+    }
+
     @Test
     fun `un monotono que retrocede cuenta como reinicio`() {
         assertEquals(
