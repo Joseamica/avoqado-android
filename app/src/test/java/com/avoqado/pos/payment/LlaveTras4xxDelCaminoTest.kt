@@ -16,6 +16,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentResult
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
+import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
@@ -31,6 +32,7 @@ import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -203,6 +205,8 @@ class LlaveTras4xxDelCaminoTest {
         cobrarEnEfectivo()
         advanceUntilIdle()
         assertEquals("el «no» de la API resuelve la creación", 1, resueltas.size)
+        // D2 v7: un «no» cualquiera no borra lo apartado; eso lo decide la cajera.
+        coVerify(exactly = 0) { cashPaymentRepository.descartarReservaRechazada(any()) }
 
         vm.retry()
         advanceUntilIdle()
@@ -210,5 +214,42 @@ class LlaveTras4xxDelCaminoTest {
         assertEquals(2, llaves.size)
         assertNotEquals("el combo que no se pudo aplicar no debe reusar la llave de una orden anulada", llaves[0], llaves[1])
         assertEquals(llaves[0], resueltas[0])
+    }
+
+    /**
+     * hz:3d4be3d8:D3: no se cobra ni queda nada guardado, se enseña el texto del SERVIDOR sin «Reintentar» (daría lo mismo) y el siguiente
+     * cobro (ya sin el descuento) estrena llave.
+     */
+    @Test
+    fun `una firma de descuento que el SERVIDOR no reconoce no cobra y ensena su texto, en efectivo y con tarjeta`() = runTest {
+        val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
+        val no = { Result.failure<CreateOrderResponse>(OrderRepository.ServerException(400, texto, codigo = "AUTO_DISCOUNT_INVALIDO")) }
+        respuestas(listOf(no(), no(), creada()))
+
+        cobrarEnEfectivo()
+        advanceUntilIdle()
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
+        coVerify(exactly = 1) { cashPaymentRepository.descartarReservaRechazada(llaves[0]) }
+        vm.cancelarVenta() // «Volver al carrito»
+        advanceUntilIdle()
+        assertTrue(vm.debeSalir.value)
+
+        empezar()
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
+
+        coVerify(exactly = 0) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+        coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any())
+        }
+        cobrarEnEfectivo()
+        advanceUntilIdle()
+        assertEquals("cada intento con su llave", 3, llaves.distinct().size)
     }
 }

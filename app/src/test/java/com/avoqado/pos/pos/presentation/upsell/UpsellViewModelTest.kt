@@ -56,6 +56,9 @@ class UpsellViewModelTest {
     private fun rule(id: String = "r1", suggested: String = "galleta") =
         UpsellRule(id = id, suggestedProductId = suggested, triggerType = "ALWAYS")
 
+    /** Una venta sin descuentos automáticos: casi todos los casos de aquí. */
+    private fun UpsellViewModel.offer(cart: CartState, context: UpsellContext) = offer(cart, context, automaticoDe = { null })
+
     private fun cart(vararg productIds: String) = CartState(
         items = productIds.map {
             CartItem(type = CartItemType.ProductItem(it), name = it, unitPrice = 5000)
@@ -110,6 +113,28 @@ class UpsellViewModelTest {
         vm.offer(cart("cafe"), UpsellContext.COUNTER)
 
         io.mockk.verify { display.show(match { it is CustomerContent.Upsell && it.cards.size == 1 }) }
+    }
+
+    /** hz:2eb4740a:D2: como el SERVIDOR con uno vencido: se sugiere al precio de lista, sin prometer lo que no va a entrar. */
+    @Test
+    fun `fuera del horario del descuento se sugiere sin el`() {
+        val regla = rule().copy(linkedDiscount = com.avoqado.pos.pos.data.model.LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))
+        val feliz = com.avoqado.pos.pos.data.model.Discount(id = "d1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "17:00", timeUntil = "19:00")
+        fun ofrecida(hora: String) = viewModel(rules = listOf(regla), descuentos = listOf(feliz))
+            .offer(cart("cafe"), UpsellContext.COUNTER, automaticoDe = { null }) { java.time.ZonedDateTime.parse("2026-12-28T$hora:00-06:00[America/Mexico_City]") }!!.cards.single()
+
+        assertEquals("-20%" to 2800, ofrecida("18:00").let { it.badge to it.displayPriceCents })
+        assertEquals(null to 3500, ofrecida("20:00").let { it.badge to it.displayPriceCents })
+    }
+
+    /** hz:3d4be3d8:D3: el precio que leen la cajera y el cliente ya trae el descuento que la caja pondría sola. */
+    @Test
+    fun `la tarjeta lleva el automatico en la tira y en la pantalla del cliente`() {
+        val feliz = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
+        val tarjeta = viewModel().offer(cart("cafe"), UpsellContext.COUNTER, automaticoDe = { feliz.takeIf { _ -> it.id == "galleta" } })!!.cards.single()
+
+        assertEquals("-20%" to 2800, tarjeta.badge to tarjeta.displayPriceCents)
+        io.mockk.verify { display.show(match { it is CustomerContent.Upsell && it.cards == listOf(tarjeta) }) }
     }
 
     // ── todo lo que hace que el cobro siga de largo ───────────────────────────

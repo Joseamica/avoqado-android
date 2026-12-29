@@ -79,10 +79,12 @@ class UpsellAcceptorTest {
     private fun fakeCart(
         initial: CartState = CartState(),
         descuentosVivos: List<Discount> = emptyList(),
+        ahora: String = "18:00",
     ): CartViewModel {
         val flow = MutableStateFlow(initial)
         val vm = mockk<CartViewModel>(relaxed = true)
         every { vm.cartState } returns flow
+        every { vm.ahoraDelNegocio() } returns java.time.ZonedDateTime.parse("2026-12-28T$ahora:00-06:00[America/Mexico_City]")
 
         // El acomodador consulta el catálogo VIVO de descuentos antes de atar uno
         // a la línea: mandar un id que el server ya no conoce tumba la venta entera.
@@ -376,6 +378,21 @@ class UpsellAcceptorTest {
         assertEquals(0, result.cart.subtotalCents)
     }
 
+    /** hz:2eb4740a:D2: igual que con uno apagado. Lo ofrecido fuera de hora ya sale sin él ([UpsellViewModel.offer]); esto es la hora que termina con la tira abierta. */
+    @Test
+    fun `si la hora del descuento ya termino, la tarjeta NO se agrega`() = runBlocking {
+        val feliz = descuentoVivo().copy(daysOfWeek = listOf(1, 2, 3, 4, 5), timeFrom = "17:00", timeUntil = "19:00")
+        val tarjeta = card("galleta", price = 2800, linkedDiscount = LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))
+        val catalogo = mapOf("galleta" to product("galleta", price = 35.0))
+
+        val enSuHora = CounterUpsellAcceptor(fakeCart(descuentosVivos = listOf(feliz))).accept(listOf(tarjeta), catalogo)
+        assertEquals(2800, enSuHora.cart.totalCents)
+
+        val tarde = CounterUpsellAcceptor(fakeCart(descuentosVivos = listOf(feliz), ahora = "19:01")).accept(listOf(tarjeta), catalogo)
+        assertEquals(listOf(tarjeta), tarde.unavailable)
+        assertEquals(0, tarde.cart.subtotalCents)
+    }
+
     @Test
     fun `sin catalogo de descuentos todavia, se confia en la regla`() = runBlocking {
         // Arranque en frío o sin red: el catálogo de descuentos aún no baja. Vacío
@@ -422,6 +439,7 @@ class UpsellAcceptorTest {
             cartCategoryIds = emptySet(),
             catalog = mapOf("prod_agua" to agua),
             nowLocal = LocalDateTime.of(2026, 8, 17, 12, 0),
+            automaticoDe = { null },
         )
         assertEquals(1, cards.size)
         val tarjeta = cards[0]

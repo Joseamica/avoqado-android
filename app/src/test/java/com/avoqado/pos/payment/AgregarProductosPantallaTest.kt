@@ -70,6 +70,7 @@ class AgregarProductosPantallaTest {
         every { it.categorias } returns MutableStateFlow(listOf(ProductCategory("c-1", "Venta"), ProductCategory("c-2", "Carnes")))
         every { it.cargando } returns MutableStateFlow(false)
         every { it.codigosEscaneados } returns lecturas
+        every { it.automaticoDe(any()) } returns null
         every { it.cerrar() } answers { estado.value = Estado() }
     }
     private var vueltas = 0

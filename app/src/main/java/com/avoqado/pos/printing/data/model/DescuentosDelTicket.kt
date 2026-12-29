@@ -13,7 +13,7 @@ import com.avoqado.pos.tables.data.OrderDetail
 
 /** El cobro completo de un carrito. [premioCents]: lo que bajó el premio de sellos, confirmado por el SERVIDOR o el estimado de la caja. */
 fun descuentosDelTicket(cart: CartState, premioCents: Int): List<ReceiptDiscount> = cart.descuentosDelPapel ?: juntarPorNombre(
-    cart.items.map { (it.itemDiscountName ?: "Descuento") to it.itemDiscountCents } + listOf(
+    cart.items.map { (it.nombreDelDescuento ?: "Descuento") to it.itemDiscountCents } + listOf(
         // Sin etiqueta del catálogo, del cliente ni cupón, el SERVIDOR lo guarda como «Descuento de la cuenta».
         (cart.orderDiscount?.name?.takeIf { cart.descuentoDeCatalogoQueViaja != null || cart.descuentoEsDelCliente || cart.couponCode != null }
             ?: "Descuento de la cuenta") to cart.descuentoDeCuentaMostradoCents,

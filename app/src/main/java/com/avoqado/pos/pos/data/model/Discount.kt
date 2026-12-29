@@ -64,6 +64,15 @@ data class Discount(
      * ofrece en sus listas (regla «a» del founder del 8-dic, como la TPV y Toast). Ausente = false (servidor viejo: se ve como antes).
      */
     val soloConCupon: Boolean = false,
+    /**
+     * hz:2eb4740a:D2: cuándo se puede dar ([com.avoqado.pos.pos.domain.vigencia]): fechas ISO, días 0 = domingo y horas «HH:mm» del negocio.
+     * Ausentes (servidor viejo, venta guardada de antes) = siempre.
+     */
+    val validFrom: String? = null,
+    val validUntil: String? = null,
+    val daysOfWeek: List<Int>? = null,
+    val timeFrom: String? = null,
+    val timeUntil: String? = null,
 ) {
     /**
      * hz:9520ac8a:D4: va en la lista de la caja: activo y no es un premio de referidos (es de UNA clienta; le llega por su ficha). Codex B

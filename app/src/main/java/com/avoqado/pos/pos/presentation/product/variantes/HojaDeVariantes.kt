@@ -37,6 +37,7 @@ import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -53,7 +54,10 @@ private const val ALFA_SIN_COMBINACION = 0.38f
 @Composable
 fun HojaDeVariantes(
     familia: Familia,
-    onElegir: (Product) -> Unit,
+    /** hz:3d4be3d8:D3: el descuento que la caja le pondría sola a esa variante. Sin default: quien no lo pone lo dice. */
+    automaticoDe: (Product) -> AutomaticoDelRenglon?,
+    /** La variante, con el descuento que tenía al elegirla: con ése entra. */
+    onElegir: (Product, AutomaticoDelRenglon?) -> Unit,
     onCerrar: () -> Unit,
     struckProductIds: Set<String> = emptySet(),
     disableOutOfStock: Boolean = false,
@@ -66,6 +70,7 @@ fun HojaDeVariantes(
     val entregada = remember(familia.groupId) { AtomicBoolean(false) }
     val elegida: Product? = varianteElegida(familia, seleccion)
     val puedeAgregar = elegida?.let { variantSelectable(it, struckProductIds, disableOutOfStock) } == true
+    val automatico = remember(elegida?.id) { elegida?.let(automaticoDe) }
     // Techo explícito, como PromotionSheet: dentro de una hoja la altura llega sin acotar.
     val alturaMaximaLista = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
     // El chip ELEGIDO va relleno con el contraste de `primary` (oscuro en tema claro, claro en el oscuro), como el negro de iOS: el
@@ -147,9 +152,10 @@ fun HojaDeVariantes(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             PrimaryButton(
                 // Con la variante, su precio con la regla del tile (`displayPrice`, «/kg» incluido); sin ella, sin un precio inventado.
-                text = elegida?.let { TextosVariantes.agregarCon(it.displayPrice) } ?: TextosVariantes.AGREGAR,
+                // Con descuento automático tampoco: lo que sube la cuenta depende de lo que ya lleva, y lo dice el carrito (hz:3d4be3d8:D3).
+                text = elegida?.takeIf { automatico == null }?.let { TextosVariantes.agregarCon(it.displayPrice) } ?: TextosVariantes.AGREGAR,
                 onClick = { elegida?.let {
-                    if (variantSelectable(it, struckProductIds, disableOutOfStock) && entregada.compareAndSet(false, true)) onElegir(it)
+                    if (variantSelectable(it, struckProductIds, disableOutOfStock) && entregada.compareAndSet(false, true)) onElegir(it, automatico)
                 } },
                 enabled = puedeAgregar,
                 fullWidth = true,
@@ -184,7 +190,7 @@ fun HojaDeLaFamiliaAbierta(
     viewModel: CartViewModel,
     abierta: String?,
     onCerrar: () -> Unit,
-    onElegir: (Product) -> Unit,
+    onElegir: (Product, AutomaticoDelRenglon?) -> Unit,
     /** El cobro pasa el lector de la pistola (D6); Mesas no (lee sólo en «Escanear») y la hoja se porta como siempre. */
     teclasDeLaHoja: ((android.view.KeyEvent) -> Boolean)? = null,
     /** `CartViewModel.cierresDeHojas` en el momento del TOQUE que abrió la familia (no al pintarla: Codex r4 #1). */
@@ -203,9 +209,10 @@ fun HojaDeLaFamiliaAbierta(
         HojaDeVariantes(
             teclas = teclasDeLaHoja,
             familia = f,
-            onElegir = { v ->
+            automaticoDe = viewModel::automaticoDe,
+            onElegir = { v, automatico ->
                 onCerrar()
-                viewModel.products.value.firstOrNull { it.id == v.id }?.let(onElegir)
+                viewModel.products.value.firstOrNull { it.id == v.id }?.let { onElegir(it, automatico) }
             },
             onCerrar = onCerrar,
         )

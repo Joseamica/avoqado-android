@@ -1,7 +1,13 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.compose.ui.draw.alpha
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.pos.domain.VigenciaDelDescuento
+import com.avoqado.pos.pos.domain.paraOfrecer
+import com.avoqado.pos.pos.domain.vigencia
+import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
+import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
@@ -111,10 +117,14 @@ import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
+import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
@@ -236,6 +246,28 @@ internal fun renglonesDelPapelSinRed(viva: com.avoqado.pos.tables.data.TableSess
     enCola: List<com.avoqado.pos.pos.data.model.CartItem>, subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
     if (viva?.isProvisional == true && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents - viva.serviceChargeCents) enCola
     else emptyList()
+
+/** Lo rebajado que enseña el cobro de una mesa: [cents] como línea aparte (0 = un solo importe) y sus [nombres] para el papel. */
+internal data class RebajaDeLaMesa(val cents: Int, val nombres: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>) {
+    /** El de la línea única del cobro, que lee el CLIENTE: con varios distintos, el del primero mentiría por los demás. */
+    val nombre: String get() = if (nombres.size > 1) com.avoqado.pos.customerdisplay.VARIOS_DESCUENTOS else nombres.firstOrNull()?.name ?: "Descuento"
+}
+
+/**
+ * hz:3d4be3d8:D3: los descuentos de la cuenta y los automáticos de sus rondas por subir. Éstos sólo cuentan si se cobra la cuenta ENTERA: los
+ * productos suman lo cobrado más lo rebajado. Con un abono, una ronda rechazada o una que el SERVIDOR ya tiene no suman, y queda lo de la
+ * cuenta, que se enseña aparte sólo si cabe en lo que se va a cobrar. PURA.
+ */
+internal fun rebajaDeLaMesa(viva: com.avoqado.pos.tables.data.TableSession.Active?, cuenta: OrderDetail?,
+    enCola: List<com.avoqado.pos.pos.data.model.CartItem>, cobrableCents: Int): RebajaDeLaMesa {
+    val deLaCuenta = cuenta?.discountAmount?.aCentavos() ?: 0
+    val conLaCola = deLaCuenta + enCola.sumOf { it.itemDiscountCents }
+    val entera = renglonesDeLaMesaParaVer(cuenta?.items.orEmpty(), enCola, cobrableCents + conLaCola - (viva?.serviceChargeCents ?: 0)).isNotEmpty()
+    val nombres = cuenta?.discounts.orEmpty().map { it.nombreParaElCliente to it.amount.aCentavos() } +
+        if (entera) enCola.map { (it.nombreDelDescuento ?: "Descuento") to it.itemDiscountCents } else emptyList()
+    return RebajaDeLaMesa(if (entera) conLaCola else deLaCuenta.takeIf { it < cobrableCents } ?: 0,
+        com.avoqado.pos.printing.data.model.juntarPorNombre(nombres))
+}
 
 /**
  * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
@@ -537,12 +569,12 @@ fun TableOrderScreen(
         return true
     }
 
-    fun handleProductTap(product: Product) {
+    fun handleProductTap(product: Product, automatico: AutomaticoDelRenglon? = viewModel.automaticoDe(product)) {
         // Mientras el cobro se prepara o está abierto, lo leído (cámara o pistola) no entra: el importe ya se está congelando.
         if (preparandoPago || showPayment || showSplitImporte) return
         if (blockIfReadOnly()) return
         if (product.soldByWeight) return viewModel.pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
-        if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product)
+        if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product, automatico)
     }
 
     fun fireSend() {
@@ -620,6 +652,9 @@ fun TableOrderScreen(
     val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
     val elegirTipo: () -> Unit = { if (!blockIfReadOnly() && viewModel.puedeCambiarElTipo()) showFulfillmentDialog = true }
     val cambiarNota: (String, String?) -> Unit = { id, nota -> if (!isSending && !blockIfReadOnly()) viewModel.updatePendingNote(id, nota) }
+    val cambiarAutomatico: (String, Boolean) -> Unit = { id, quitar ->
+        if (!blockIfReadOnly()) if (quitar) viewModel.quitarAutomatico(id) else viewModel.volverAPonerAutomatico(id)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
@@ -656,7 +691,7 @@ fun TableOrderScreen(
                     if (showSearch && !showCombos) {
                         SearchOverlayView(
                             viewModel = catalogViewModel,
-                            onProductTap = { handleProductTap(it); showSearch = false },
+                            onProductTap = { p, automatico -> handleProductTap(p, automatico); showSearch = false },
                             onDismiss = { showSearch = false },
                         )
                     } else Column(modifier = Modifier.fillMaxSize()) {
@@ -677,7 +712,7 @@ fun TableOrderScreen(
                                     TableSearchBar(onSearchTap = { showSearch = true })
                                     ProductGridView(
                                         viewModel = catalogViewModel,
-                                        onProductTap = { handleProductTap(it) },
+                                        onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                                         menuCategoryIds = menuCategoryIds,
                                         onVerTodo = verTodoDeLaCuadricula,
                                     )
@@ -722,6 +757,7 @@ fun TableOrderScreen(
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
+                                onCambiarAutomatico = cambiarAutomatico,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -837,7 +873,7 @@ fun TableOrderScreen(
             // Al elegir un producto el campo se vacía (abría con el texto viejo). En tableta NO: ahí la cajera agrega varios de una búsqueda.
             SearchOverlayView(
                 viewModel = catalogViewModel,
-                onProductTap = { handleProductTap(it); catalogViewModel.updateSearchQuery(""); showSearch = false },
+                onProductTap = { p, automatico -> handleProductTap(p, automatico); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
                 llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
             )
@@ -857,7 +893,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         ProductGridView(
                             viewModel = catalogViewModel,
-                            onProductTap = { handleProductTap(it) },
+                            onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                             menuCategoryIds = menuCategoryIds,
                             onVerTodo = verTodoDeLaCuadricula,
                         )
@@ -921,6 +957,7 @@ fun TableOrderScreen(
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
+                                onCambiarAutomatico = cambiarAutomatico,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
@@ -1101,13 +1138,16 @@ fun TableOrderScreen(
 
     // Product detail (modifiers/notes) — adds land on the SELECTED course.
     selectedProduct?.let { product ->
+        // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(product.id) { viewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             onAddToCart = { quantity, modifiers, note, isCortesia, cortesiaReason, _, _, _ ->
                 viewModel.addProductWithModifiers(
                     product, quantity, modifiers, note,
-                    isCortesia = isCortesia, cortesiaReason = cortesiaReason,
+                    isCortesia = isCortesia, cortesiaReason = cortesiaReason, automatico = automatico,
                 )
                 selectedProduct = null
             },
@@ -1132,13 +1172,16 @@ fun TableOrderScreen(
         }
         // Se para al cerrarse como sea: X, «Agregar», otra cuenta, otra persona o salir de la mesa.
         DisposableEffect(Unit) { onDispose { bascula.stop() } }
+        // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }
         VentanaDePeso(
             pieza = pieza,
             isTablet = isTablet,
             scaleState = estadoDeLaBascula,
             onRetryScale = bascula::retry,
-            onAdd = viewModel::agregarPesada,
+            onAdd = { apertura, kg -> viewModel.agregarPesada(apertura, kg, automatico) },
             onDismiss = viewModel::cerrarPesada,
+            automatico = automatico,
         )
     }
 
@@ -1398,16 +1441,13 @@ fun TableOrderScreen(
         // Se siembra el subtotal REAL y el descuento como línea aparte. El
         // total no cambia (subtotal - descuento = lo mismo que antes), así que
         // no toca lo que se cobra: sólo lo que se ve.
-        val descuentoCents = remember(check?.discountAmount) {
-            check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
-        }
-        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) { nombre ->
-            val cobrable = paymentSeedCents
+        val enCola = queuedLines.map { it.item }
+        val rebaja = rebajaDeLaMesa(viewModel.tableSession.current(), check?.takeIf { it.id in idsDeLaCuenta }, enCola, paymentSeedCents)
+        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, rebaja.cents, nombreDeLaCuenta) { nombre ->
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
             // cheque completo y desglosarlo daría un total equivocado.
-            val desglosable = descuentoCents > 0 && descuentoCents < cobrable
-            val subtotal = if (desglosable) cobrable + descuentoCents else cobrable
+            val subtotal = paymentSeedCents + rebaja.cents
             com.avoqado.pos.pos.presentation.cart.CartState(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
@@ -1417,15 +1457,15 @@ fun TableOrderScreen(
                     ),
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
-                    queuedLines.map { it.item }, subtotal),
-                renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), queuedLines.map { it.item }, subtotal),
-                descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
-                orderDiscount = if (desglosable) {
+                    enCola, subtotal),
+                renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), enCola, subtotal),
+                descuentosDelPapel = rebaja.nombres,
+                orderDiscount = if (rebaja.cents > 0) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
                         // Este nombre también lo lee el CLIENTE en su pantalla: nunca la razón interna de un descuento viejo.
-                        name = check?.discounts?.firstOrNull()?.nombreParaElCliente ?: "Descuento",
-                        value = descuentoCents / 100.0,
+                        name = rebaja.nombre,
+                        value = rebaja.cents / 100.0,
                         type = "FIXED",
                     )
                 } else {
@@ -1904,6 +1944,8 @@ internal fun TableCheckPanel(
     /** hz:0dc01bdd:D3: cómo se entrega la cuenta (null = no se sabe) y la nota nueva de un renglón tras tocar su «Para llevar». */
     tipo: String? = null,
     onNota: (String, String?) -> Unit = { _, _ -> },
+    /** hz:3d4be3d8:D3: «Quitar» (true) o «Volver a poner» el descuento automático de un renglón sin enviar. */
+    onCambiarAutomatico: (String, Boolean) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
@@ -1984,7 +2026,7 @@ internal fun TableCheckPanel(
                     Switch(checked = hideSent, onCheckedChange = { onToggleHideSent() })
                 }
                 if (!hideSent) {
-                    SentCard(sentItems = sentItems, onSentItemTap = onSentItemTap, onCourseMenu = onCourseMenu)
+                    SentCard(sentItems = sentItems, descuentos = check?.discounts.orEmpty(), onSentItemTap = onSentItemTap, onCourseMenu = onCourseMenu)
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 }
             }
@@ -2014,6 +2056,7 @@ internal fun TableCheckPanel(
                 onEditNote = onEditNote,
                 tipo = tipo.takeUnless { isSending }, // lo que ya se está mandando no se cambia
                 onNota = onNota,
+                onCambiarAutomatico = onCambiarAutomatico.takeUnless { isSending },
                 onCycleSeat = onCycleSeat,
             )
 
@@ -2218,6 +2261,7 @@ private fun EncabezadoDelTiempo(label: String, onMenu: () -> Unit) {
 @Composable
 private fun SentCard(
     sentItems: List<OrderDetailItem>,
+    descuentos: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
 ) {
@@ -2279,6 +2323,7 @@ private fun SentCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            descuentos.filter { it.itemId == item.id }.forEach { LineaDeRebaja(it.name, it.amount.aCentavos()) }
                             item.notes?.takeIf { it.isNotBlank() }?.let {
                                 Text(
                                     text = "Nota: $it",
@@ -2327,6 +2372,8 @@ private fun PendingCard(
     onEditNote: (String) -> Unit = {},
     tipo: String? = null,
     onNota: (String, String?) -> Unit = { _, _ -> },
+    /** null = la ronda se está mandando: el descuento se lee, sin botón. */
+    onCambiarAutomatico: ((String, Boolean) -> Unit)?,
     onCycleSeat: (String) -> Unit = {},
 ) {
     // hz:0dc01bdd:D3: junto al nombre sólo donde sobra ancho (el panel es media pantalla); en un teléfono o una tableta chica, debajo.
@@ -2426,7 +2473,8 @@ private fun PendingCard(
                                 )
                             }
                             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                            Text(text = centsDisplay(line.item.totalPrice))
+                            // El de lista, como en Cobrar y como ya enviado: la rebaja se lee en su propia línea (hz:3d4be3d8:D3).
+                            Text(text = centsDisplay(line.item.grossPrice))
                             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                             Icon(
                                 Icons.Filled.Close,
@@ -2437,6 +2485,7 @@ private fun PendingCard(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        AutomaticoEnElDetalle(line.item, onCambiarAutomatico?.let { cambiar -> { quitar -> cambiar(line.item.id, quitar) } }, enElRenglon = true)
                     }
                 }
             }
@@ -2748,9 +2797,10 @@ private fun QueuedLineRow(line: TableOrderViewModel.PendingLine, conTiempo: Bool
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            LineaDelAutomatico(line.item)
         }
         Text(
-            text = centsDisplay(line.item.totalPrice),
+            text = centsDisplay(line.item.grossPrice),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -3562,7 +3612,7 @@ private fun CoversDialog(
 
 /** hz:9520ac8a:D2: la ventana «Descuentos» de la cuenta y los motivos que pide; sus estados viven aquí. */
 @Composable
-private fun DescuentosDeLaCuenta(
+internal fun DescuentosDeLaCuenta(
     viewModel: TableOrderViewModel,
     catalogViewModel: CartViewModel,
     aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
@@ -3581,17 +3631,30 @@ private fun DescuentosDeLaCuenta(
         val botonEnCurso by viewModel.botonEnCurso.collectAsState()
         val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
+        val cuenta by viewModel.check.collectAsState()
+        var ahora by rememberAhoraDelNegocio(catalogViewModel::ahoraDelNegocio)
+        // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
+        val deCuenta = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja }
+        // hz:2eb4740a:D2: los que van en camino no dicen su horario. La lista se vuelve a armar al saberse qué hay en la cola, y no en cada toque.
+        val enCamino = descuentosEnLaCola?.values.orEmpty().toSet() + setOfNotNull(botonEnCurso)
         OrderDiscountsDialog(
             enCurso = botonEnCurso,
             enLaCola = descuentosEnLaCola?.values?.toSet(),
             quitados = botonesQuitados,
-            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
-            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
+            available = remember(deCuenta, descuentosEnLaCola == null) { deCuenta.paraOfrecer(ahora, enCamino) },
+            configurados = deCuenta.size,
+            fueraDeHora = { if (it.id in enCamino) null else it.vigencia(ahora).razon },
             applied = aplicados,
+            renglones = cuenta?.items.orEmpty(),
+            seVeQuitar = viewModel.seVeQuitarDescuento(),
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
             onApply = { id ->
-                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
+                val elegido = allDiscounts.firstOrNull { it.id == id }
+                ahora = catalogViewModel.ahoraDelNegocio()
+                // Su hora terminó con la ventana abierta: la fila ya lo dice.
+                if (elegido != null && elegido.vigencia(ahora) != VigenciaDelDescuento.Disponible) return@OrderDiscountsDialog
+                val pide = elegido?.pideAprobacion == true
                 if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = Triple(id, pide, viewModel.renglonesALaVista())
                 else viewModel.applyDiscount(id, pideAprobacion = pide)
             },
@@ -3644,7 +3707,14 @@ private data class DescuentoManualPendiente(val type: String, val value: Double,
 @Composable
 private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
+    /** hz:2eb4740a:D2: cuántos hay, con los que ya terminaron y no salen en [available]. */
+    configurados: Int,
+    /** hz:2eb4740a:D2: por qué no toca ahora, o null. */
+    fueraDeHora: (com.avoqado.pos.pos.data.model.Discount) -> String?,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    /** hz:3d4be3d8:D3: los productos de la cuenta: con dos «Hora feliz», cada fila dice de cuál es. */
+    renglones: List<OrderDetailItem>,
+    seVeQuitar: Boolean,
     enCurso: String?,
     /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar (null = sin leerla todavía). */
     enLaCola: Set<String>?,
@@ -3689,6 +3759,9 @@ private fun OrderDiscountsDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(d.name, style = MaterialTheme.typography.bodyMedium)
+                                renglones.firstOrNull { it.id == d.itemId }?.let {
+                                    Text((if (it.quantity > 1) "${it.quantity}× " else "") + (it.productName ?: "Producto"), style = MaterialTheme.typography.bodySmall)
+                                }
                                 Text(
                                     "-" + centsDisplay(kotlin.math.round(d.amount * 100).toInt()),
                                     style = MaterialTheme.typography.bodySmall,
@@ -3704,7 +3777,7 @@ private fun OrderDiscountsDialog(
                                 }
                             }
                             val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados
-                            TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
+                            if (seVeQuitar) TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
                                 Text(
                                     when {
                                         enCurso == d.id -> "Quitando…"
@@ -3776,13 +3849,21 @@ private fun OrderDiscountsDialog(
                 val disponibles = descuentosSinAplicar(available, applied, quitados)
                 if (disponibles.isEmpty()) {
                     Text(
-                        if (available.isEmpty()) "No hay descuentos de orden configurados." else "Todos los descuentos ya están en la cuenta.",
+                        when {
+                            configurados == 0 -> "No hay descuentos de orden configurados."
+                            available.size < configurados -> NINGUN_DESCUENTO_AHORA
+                            else -> "Todos los descuentos ya están en la cuenta."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 disponibles.forEach { d ->
-                    val (texto, libre) = com.avoqado.pos.tables.domain.botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)
+                    val (texto, suelto) = com.avoqado.pos.tables.domain.botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)
+                    // Fuera de su hora sale en gris y el SERVIDOR no lo rechaza (28-dic): docs/decisiones-de-producto/precedentes.md
+                    val razon = fueraDeHora(d)
+                    val libre = suelto && razon == null
+                    val gris = Modifier.alpha(if (razon != null) 0.5f else 1f) // la razón no: se tiene que leer
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3791,19 +3872,21 @@ private fun OrderDiscountsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(d.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(d.name, style = MaterialTheme.typography.bodyMedium, modifier = gris)
                             Text(
                                 // D14 (hz:a3cf9914:D14): una cortesía dice «toda la cuenta», no su `value` guardado como pesos.
                                 d.valorEnDisponibles,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = gris,
                             )
                             // D4: se dice antes de tocarlo, no hasta que salga el teclado.
-                            if (d.pideAprobacion) {
+                            if (razon != null || d.pideAprobacion) {
                                 Text(
-                                    "Pide la aprobación de un gerente",
+                                    razon ?: "Pide la aprobación de un gerente",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    // Sobre el gris de esta ventana, `onSurfaceVariant` no llega a 4.5:1.
+                                    color = if (razon != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -4274,6 +4357,7 @@ internal fun VentanaDePeso(
     onRetryScale: () -> Unit,
     onAdd: (apertura: Long, kg: Double) -> Unit,
     onDismiss: (apertura: Long) -> Unit,
+    automatico: com.avoqado.pos.pos.data.model.AutomaticoDelRenglon? = null,
 ) = androidx.compose.runtime.key(pieza.captura.apertura) {
     val apertura = pieza.captura.apertura
     var atiende by remember { mutableStateOf(pieza.numero == 1) }
@@ -4295,6 +4379,7 @@ internal fun VentanaDePeso(
         onRetryScale = onRetryScale,
         onAdd = { kg -> onAdd(apertura, kg) },
         onDismiss = cerrar,
+        automatico = automatico,
     )
 }
 

@@ -490,7 +490,7 @@ class AreaTicketIssueGuardTest {
     private companion object {
         const val MENSAJE_DE_RECHAZO_PREVIO =
             "El vale sólo puede llevar productos del área a su precio. Quita cortesías, precios manuales, " +
-                "promociones, descuentos de cuenta, impuestos agregados o premios; se aplican al cobrar."
+                "promociones, descuentos automáticos o de cuenta, impuestos agregados o premios; se aplican al cobrar."
 
         // El mismo texto que iOS (`areaTicketBusinessErrorMessage`).
         const val MENSAJE_CONFLICTO_DE_LLAVE =

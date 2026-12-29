@@ -355,6 +355,20 @@ class PaymentFlowConSaldoTest {
         assertEquals(1000,etiqueta.getValue("montoCents").jsonPrimitive.int)
         assertEquals("tok-1",body.getValue("autorizacionDelDescuento").jsonPrimitive.content)
     }
+    /** hz:3d4be3d8:D3: el saldo de regalo crea la venta con el mismo cuerpo; un «no» del SERVIDOR regresa la venta al carrito con su texto. */
+    @Test fun elDescuentoAutomaticoViajaAPayNewOrderYSuRechazoRegresaLaVenta()=runTest {
+        val auto=com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1","Hora feliz",20.0,"firma-1","2026-12-29T00:30:00Z")
+        cart=cart.copy(items=cart.items.map { it.copy(automatico=auto) })
+        val texto="Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
+        server.enqueue(response(400,"""{"success":false,"code":"AUTO_DISCOUNT_INVALIDO","message":"$texto"}"""))
+        val r=vm().cobrarConSaldo(identified,8000)
+        assertTrue("$r",r is DesenlaceDeCobro.Rechazado && r.texto.contains(texto))
+        assertEquals("la venta sigue ahí, con su descuento",auto,cart.items.single().automaticoVigente)
+        val req=server.takeRequest(1,TimeUnit.SECONDS)!!
+        assertTrue(req.path!!.endsWith("/gift-cards/pay-new-order"))
+        val renglon=Json.parseToJsonElement(req.body.readUtf8()).jsonObject.getValue("items").jsonArray.single().jsonObject
+        assertEquals(Json.parseToJsonElement("""{"firma":"firma-1","addedAt":"2026-12-29T00:30:00Z"}"""),renglon["autoDiscount"])
+    }
     @Test fun guardarOMarcarFalseNoVaciaNiManda()=runTest {
         val subject=vm();preferences.ok=false
         val r=subject.cobrarConSaldo(identified,8000)

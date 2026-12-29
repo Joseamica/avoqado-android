@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import androidx.compose.ui.text.style.TextAlign
@@ -70,7 +71,8 @@ import com.avoqado.pos.pos.presentation.scanner.teclasParaElLector
 @Composable
 fun SearchOverlayView(
     viewModel: CartViewModel,
-    onProductTap: (Product) -> Unit,
+    /** Con el descuento automático de este momento o, si salió de la hoja de tallas, el que enseñó su botón (hz:3d4be3d8:D3). */
+    onProductTap: (Product, AutomaticoDelRenglon?) -> Unit,
     onCreateProduct: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     /** El lector de la pistola para la hoja de tallas (otra ventana); sólo el cobro lo pasa (D6). */
@@ -96,7 +98,7 @@ fun SearchOverlayView(
     val lector = LocalLectorHid.current
     val elegir: (ResultadoDeBusqueda) -> Unit = { resultado ->
         when (resultado) {
-            is ResultadoDeBusqueda.DeProducto -> onProductTap(resultado.producto)
+            is ResultadoDeBusqueda.DeProducto -> onProductTap(resultado.producto, viewModel.automaticoDe(resultado.producto))
             // La familia abre la misma hoja que su botón en la cuadrícula; lo elegido sigue por `onProductTap`.
             is ResultadoDeBusqueda.DeFamilia -> { cierresAlAbrir = viewModel.cierresDeHojas.value; abierta = resultado.familia.groupId }
         }

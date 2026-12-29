@@ -1051,17 +1051,21 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
 
 /**
  * D13: lo que el vale NO puede representar. El vale sólo manda producto, cantidad, peso, nota, extras y
- * descuento por renglón (su id de catálogo); todo lo demás —cortesía, precio manual, promoción y lo de la
+ * descuento por renglón (su id de catálogo); todo lo demás —cortesía, precio manual, promoción, descuento automático y lo de la
  * cuenta: descuento, premio, impuesto agregado— se perdería en silencio y la caja cobraría otro importe.
  * Espejo (ampliado) de la guarda de iOS (`CheckoutView.issueAreaTicket`).
  */
 internal fun areaTicketIssueBlocker(cart: CartState): String? {
-    val renglon = cart.items.any { it.isCortesia || it.priceAdjustment != null || it.promotionInstanceId != null }
+    val renglon = cart.items.any {
+        it.isCortesia || it.priceAdjustment != null || it.promotionInstanceId != null ||
+            // hz:3d4be3d8:D3: el automático tampoco viaja en el vale. Si rebaja $0 no estorba (ni hay qué quitar en pantalla).
+            (it.automaticoVigente != null && it.itemDiscountCents > 0)
+    }
     // D19 (Codex r1 #7): un descuento de cuenta dormido (no llega a su mínimo) rebaja $0: no estorba al vale.
     val cuenta = (cart.orderDiscount != null && !cart.descuentoDeCuentaDormido) || cart.pendingStampReward != null || cart.orderTaxPercent != null
     return if (renglon || cuenta) {
         "El vale sólo puede llevar productos del área a su precio. Quita cortesías, precios manuales, " +
-            "promociones, descuentos de cuenta, impuestos agregados o premios; se aplican al cobrar."
+            "promociones, descuentos automáticos o de cuenta, impuestos agregados o premios; se aplican al cobrar."
     } else {
         null
     }

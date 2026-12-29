@@ -406,9 +406,9 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         val vm = carrito().apply { addProduct(playera); addProduct(Product(id = "gorra", name = "Gorra", priceValue = 50.0)) }
         vm.applyOrderDiscount(diezPorCiento)
 
-        vm.decrementQuantity(vm.cartState.value.items.first { it.name == "Gorra" }.id)
+        vm.updateQuantity(vm.cartState.value.items.first { it.name == "Gorra" }.id, 0)
         assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
-        vm.decrementQuantity(vm.cartState.value.items.single().id)
+        vm.updateQuantity(vm.cartState.value.items.single().id, 0)
 
         assertTrue(vm.cartState.value.items.isEmpty())
         assertNull(vm.cartState.value.autorizacionDeCuenta)

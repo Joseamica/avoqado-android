@@ -26,6 +26,7 @@ import com.avoqado.pos.pos.data.soloVendedores
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.StaffMember
 import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.AutorizacionDeCuenta
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
@@ -42,11 +43,12 @@ import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
+import com.avoqado.pos.pos.data.model.conDescuento
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
-import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.pos.data.model.pedidoDelAlta
+import com.avoqado.pos.pos.domain.agregarOJuntar
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
@@ -1144,6 +1146,8 @@ class CartViewModel @Inject constructor(
     private val puertaDeRecompensas: PuertaDeRecompensas? = null,
     /** hz:83064746:D5: a quién preguntarle por un cobro con tarjeta en duda. Default para las pruebas que no lo usan. */
     private val terminalPaymentService: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+    /** hz:3d4be3d8:D3: el descuento que la caja pone sola al agregar. Default para las pruebas que no lo usan. */
+    private val ponAutomaticos: com.avoqado.pos.pos.domain.PonAutomaticos? = null,
 ) : ViewModel() {
 
     /**
@@ -2497,14 +2501,31 @@ class CartViewModel @Inject constructor(
         }) }
     }
 
-    fun addProduct(product: Product) {
+    /**
+     * El descuento automático que le toca en este momento (hz:3d4be3d8:D3). Quien enseña un precio antes de agregar lo pide UNA vez y lo
+     * entrega al agregar: lo que se leyó es lo que entra, aunque la hora empiece o termine en medio.
+     */
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (cobroLoImpide()) return
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el registro
         // del sistema puede estar desfasado y el producto sí existir en el
         // anaquel. El stock queda en negativo como señal de descuadre.
         avisarSiAgotado(product)
+        val nuevo = CartItem(
+            type = CartItemType.ProductItem(product.id),
+            name = product.name,
+            unitPrice = product.priceInCents,
+            imageUrl = product.imageUrl,
+            colorHex = product.color,
+            categoryId = product.categoryId ?: product.category?.id,
+            serviceCourse = immediateServiceCourse(),
+            catalogAt = product.catalogAt,
+            automatico = automatico,
+        )
         _cartState.update { state ->
-            // Check if same product without modifiers already in cart
+            // Con cuál se junta lo dice `seJuntaCon`. Por qué:
             // 🔴 Una línea de promoción JAMÁS se fusiona: si el cliente pide una
             // cerveza suelta después de aplicar el 2x1, fusionarla subiría la
             // línea de la PROMOCIÓN a cantidad 3 — se cobraría $75 en vez de
@@ -2515,42 +2536,10 @@ class CartViewModel @Inject constructor(
             // Tras un refresco del catálogo, otra unidad con OTRO precio es otra línea: la vieja conserva el precio
             // que el cliente ya vio. Con el MISMO precio se fusiona y se queda la hora más nueva (ese precio era
             // real en la lista más nueva); exigir la misma hora partiría «Café ×1, Café ×1» en cada refresco.
-            val existingIndex = state.items.indexOfFirst {
-                it.type is CartItemType.ProductItem &&
-                    (it.type as CartItemType.ProductItem).productId == product.id &&
-                    it.selectedModifiers.isEmpty() &&
-                    !it.isCortesia &&
-                    // hz:0dc01bdd:D3 (Codex r1 #7): como en Mesas, uno con nota no se junta: el segundo flan no va «Para llevar» porque el primero sí.
-                    it.itemNote.isNullOrBlank() &&
-                    it.promotionInstanceId == null &&
-                    // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
-                    it.weightKg == null &&
-                    // hz:0dc01bdd:D12: ni con una rebajada (sugerencia, descuento de la línea, precio a mano): ésta va a precio de lista.
-                    it.itemDiscountId == null && it.priceAdjustment == null &&
-                    it.unitPrice == product.priceInCents
-            }
-
-            if (existingIndex >= 0 && !product.hasModifiers) {
-                val updated = state.items.toMutableList()
-                val existing = updated[existingIndex]
-                updated[existingIndex] = existing.copy(
-                    quantity = existing.quantity + 1,
-                    catalogAt = catalogAtMasNueva(existing.catalogAt, product.catalogAt),
-                )
-                state.copy(items = updated)
-            } else {
-                val newItem = CartItem(
-                    type = CartItemType.ProductItem(product.id),
-                    name = product.name,
-                    unitPrice = product.priceInCents,
-                    imageUrl = product.imageUrl,
-                    colorHex = product.color,
-                    categoryId = product.categoryId,
-                    serviceCourse = immediateServiceCourse(),
-                    catalogAt = product.catalogAt,
-                )
-                state.copy(items = state.items + newItem)
-            }
+            // hz:0dc01bdd:D3 (Codex r1 #7): uno con nota no se junta: el segundo flan no va «Para llevar» porque el primero sí.
+            // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
+            // hz:0dc01bdd:D12: ni con una rebajada a mano (sugerencia, descuento de la línea, precio): ésta va sin eso.
+            state.copy(items = if (product.hasModifiers) state.items + nuevo else state.items.agregarOJuntar(nuevo))
         }
         Log.d("🛒", "Added product: ${product.name}")
     }
@@ -2574,6 +2563,8 @@ class CartViewModel @Inject constructor(
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
         /** f998c8: el descuento lo trae una sugerencia (upsell), no una persona: no pide motivo. */
         descuentoSugerido: Boolean = false,
+        /** Lo puesto a mano manda sobre éste; si se quita, vuelve. */
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
     ) {
         if (cobroLoImpide()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
@@ -2585,24 +2576,19 @@ class CartViewModel @Inject constructor(
             quantity = quantity,
             imageUrl = product.imageUrl,
             colorHex = product.color,
-            categoryId = product.categoryId,
+            categoryId = product.categoryId ?: product.category?.id,
             selectedModifiers = modifiers,
             itemNote = note,
             isCortesia = isCortesia,
             cortesiaReason = cortesiaReason,
             priceAdjustment = priceAdjustment,
-            itemDiscountId = discount?.id,
-            itemDiscountType = discount?.type,
-            itemDiscountValue = discount?.value,
-            itemDiscountName = discount?.name,
-            itemDiscountMax = discount?.maxDiscountAmount,
-            itemDiscountPideAprobacion = discount?.pideAprobacion == true,
             discountReason = motivo?.motivo?.takeIf { discount != null || priceAdjustment != null },
             discountReasonComment = motivo?.comentario?.takeIf { discount != null || priceAdjustment != null },
             descuentoSugerido = descuentoSugerido && discount != null,
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
-        )
+            automatico = automatico,
+        ).conDescuento(discount)
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added product with modifiers: ${product.name} x$quantity (${modifiers.size} mods)")
     }
@@ -2614,7 +2600,7 @@ class CartViewModel @Inject constructor(
      * lo calcula [CartItem.totalPrice] (round(weightKg × precio/kg)). El aviso de stock lo da el
      * panel de captura (no bloquea aquí — el backend es la autoridad al cobrar).
      */
-    fun addProductByWeight(product: Product, weightKg: Double) {
+    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (cobroLoImpide()) return
         if (weightKg <= 0) return
         val newItem = CartItem(
@@ -2624,10 +2610,11 @@ class CartViewModel @Inject constructor(
             quantity = 1,
             imageUrl = product.imageUrl,
             colorHex = product.color,
-            categoryId = product.categoryId,
+            categoryId = product.categoryId ?: product.category?.id,
             weightKg = weightKg,
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
+            automatico = automatico,
         )
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added weighted product: ${product.name} (${weightKg} kg)")
@@ -2975,42 +2962,9 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    fun incrementQuantity(itemId: String) {
-        if (cobroLoImpide()) return
-        if (esLineaFija(itemId)) return
-        _cartState.update { state ->
-            state.copy(
-                items = state.items.map {
-                    // D7: una pesada no sube (ver [updateQuantity]).
-                    if (it.id == itemId && it.weightKg == null) it.copy(quantity = it.quantity + 1) else it
-                },
-            )
-        }
-    }
-
-    fun decrementQuantity(itemId: String) {
-        if (cobroLoImpide()) return
-        if (esLineaFija(itemId)) return
-        // Bajar de 1 es quitar el renglón: pasa por el mismo candado que deslizar (D5).
-        val cantidad = _cartState.value.items.find { it.id == itemId }?.quantity ?: 0
-        if (cantidad <= 1) {
-            quitarPorElCajero(itemId)
-            return
-        }
-        if (loQueFaltaLoImpide(itemId, quedan = cantidad - 1)) return
-        _cartState.update { state ->
-            val item = state.items.find { it.id == itemId } ?: return@update state
-            if (item.quantity <= 1) {
-                state.conRenglones(state.items.filter { it.id != itemId })
-            } else {
-                state.copy(
-                    items = state.items.map {
-                        if (it.id == itemId) it.copy(quantity = it.quantity - 1) else it
-                    },
-                )
-            }
-        }
-    }
+    /** hz:2eb4740a:D2: el momento con que se ofrece un descuento con días u horas, en la zona del negocio. */
+    fun ahoraDelNegocio(): java.time.ZonedDateTime =
+        ponAutomaticos?.ahora() ?: java.time.Instant.now().atZone(com.avoqado.pos.core.util.VenueTimeZone.zoneIdFor(secureStorage.venueTimezone))
 
     fun applyOrderDiscount(discount: Discount?, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         if (cobroLoImpide()) return
@@ -3220,6 +3174,22 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** hz:3d4be3d8:D3: el renglón queda a precio completo y no vuelve solo; otra pieza igual que se agregue se junta con él, sin descuento. */
+    fun quitarAutomatico(itemId: String) = marcarAutomatico(itemId, quitado = true)
+
+    /** Devuelve el mismo que se le puso al agregarlo, aunque su hora ya haya pasado. */
+    fun volverAPonerAutomatico(itemId: String) = marcarAutomatico(itemId, quitado = false)
+
+    private fun marcarAutomatico(itemId: String, quitado: Boolean) {
+        if (cobroLoImpide()) return
+        if (esLineaFija(itemId)) return
+        if (!cambiaElPrecio(itemId) { it.automatico != null && it.automaticoQuitado != quitado }) return
+        if (parteCobradaLoImpide()) return
+        _cartState.update { state ->
+            state.copy(items = state.items.map { if (it.id == itemId) it.copy(automaticoQuitado = quitado) else it })
+        }
+    }
+
     /** f998c8: el switch y la lista de motivos del negocio (guardados: sirven sin red). Sin repositorio (pruebas), apagado. */
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
@@ -3322,6 +3292,8 @@ class CartViewModel @Inject constructor(
                     comboConExtras = item.comboConExtras,
                     serviceCourse = item.serviceCourse,
                     catalogAt = item.catalogAt,
+                    automatico = item.automatico,
+                    automaticoQuitado = item.automaticoQuitado,
                 )
             },
             orderDiscount = state.orderDiscount,
@@ -4780,6 +4752,9 @@ class CartViewModel @Inject constructor(
                 comboConExtras = savedItem.comboConExtras,
                 serviceCourse = savedItem.serviceCourse,
                 catalogAt = savedItem.catalogAt,
+                // El mismo de cuando se agregó, aunque la regla ya venció o se borró: no se busca en el catálogo.
+                automatico = savedItem.automatico,
+                automaticoQuitado = savedItem.automaticoQuitado,
                 // D679 (Codex android r1 #4): la línea de un paquete vuelve con su «Ilimitado» o «10 créditos».
                 subtitle = savedItem.packSubtitle ?: savedItem.promotionName,
             )

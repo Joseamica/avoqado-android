@@ -14,13 +14,15 @@ import com.avoqado.pos.orders.data.model.puedeCobrarseDesdeLaLista
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
-import com.avoqado.pos.pos.data.model.catalogAtMasNueva
+import com.avoqado.pos.pos.domain.PonAutomaticos
+import com.avoqado.pos.pos.domain.agregarOJuntar
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
@@ -159,6 +161,8 @@ class AgregarProductosViewModel @Inject constructor(
     private val comandas: ComandaDispatcher,
     private val libreta: ComandasPendientesStore,
     private val lector: LectorHidBus,
+    /** hz:3d4be3d8:D3: el descuento automático de lo que se agrega; lo que ya trae la cuenta (el servicio de la cita) no cambia. */
+    private val ponAutomaticos: PonAutomaticos? = null,
 ) : ViewModel() {
     /** [cuenta]: la que la CAJERA tiene a la vista; null = cerrado. [llave] cambia con lo elegido: si no cambia, es el mismo envío. */
     data class Estado(
@@ -225,27 +229,36 @@ class AgregarProductosViewModel @Inject constructor(
     fun descartarAgregado() { _agregado.value = null }
 
     /** Un toque en la cuadrícula. Agotado avisa y no bloquea, como en Mesas. */
-    fun tocar(producto: Product) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { lineas ->
-        val igual = lineas.firstOrNull {
-            (it.type as? CartItemType.ProductItem)?.productId == producto.id && it.unitPrice == producto.priceInCents &&
-                it.selectedModifiers.isEmpty() && it.itemNote.isNullOrBlank()
-        }
-        if (igual == null) lineas + renglon(producto)
-        else lineas.map { if (it === igual) it.copy(quantity = it.quantity + 1, catalogAt = catalogAtMasNueva(it.catalogAt, producto.catalogAt)) else it }
-    }
+    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto)) =
+        cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto, automatico = automatico)) }
 
-    fun agregarConOpciones(producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?) =
-        cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota) }
+    /** Como en Cobrar: el que se pide al abrir la ficha es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
+    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto)
+
+    fun agregarConOpciones(
+        producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+    ) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota, automatico) }
 
     fun cambiarCantidad(id: String, cantidad: Int) = cambiar { lineas ->
         lineas.mapNotNull { if (it.id != id) it else it.copy(quantity = cantidad).takeIf { cantidad >= 1 } }
     }
 
+    /** hz:3d4be3d8:D3: «Quitar» el descuento automático de lo que se va a agregar, o «Volver a poner» el que tenía. */
+    fun quitarAutomatico(id: String) = marcarAutomatico(id, quitado = true)
+    fun volverAPonerAutomatico(id: String) = marcarAutomatico(id, quitado = false)
+    private fun marcarAutomatico(id: String, quitado: Boolean) =
+        cambiar { lineas -> lineas.map { if (it.id == id) it.copy(automaticoQuitado = quitado) else it } }
+
     fun ponerNota(id: String, nota: String?) = cambiar { lineas -> lineas.map { if (it.id == id) it.copy(itemNote = nota?.ifBlank { null }) else it } }
 
-    private fun renglon(producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null) = CartItem(
+    private fun renglon(
+        producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+    ) = CartItem(
         type = CartItemType.ProductItem(producto.id), name = producto.name, unitPrice = producto.priceInCents, quantity = cantidad,
         categoryId = categoriaDelCatalogo(producto), selectedModifiers = opciones, itemNote = nota, catalogAt = producto.catalogAt,
+        automatico = automatico,
     )
 
     /** Otra selección es otro envío: llave nueva, y el aviso era de la de antes. Con uno en camino o en duda no se toca nada. */

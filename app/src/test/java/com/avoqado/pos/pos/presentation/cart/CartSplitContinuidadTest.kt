@@ -631,7 +631,7 @@ class CartSplitContinuidadTest {
 
         assertEquals(2, vm.cartState.value.items.first().quantity)
         assertTrue(vm.detenerCobroDeVentaCambiada())
-        vm.decrementQuantity(vm.cartState.value.items.first().id)
+        vm.updateQuantity(vm.cartState.value.items.first().id, 1)
         assertFalse("bajarla de nuevo deshace el cambio", vm.detenerCobroDeVentaCambiada())
     }
 
@@ -1373,7 +1373,6 @@ class CartSplitContinuidadTest {
             "Quitar producto" to { vm, id -> vm.quitarPorElCajero(id) },
             "Cancelar productos" to { vm, id -> vm.quitarMarcados(setOf(id)) },
             "cantidad a cero" to { vm, id -> vm.updateQuantity(id, 0) },
-            "menos uno" to { vm, id -> vm.decrementQuantity(id) },
         )
         for ((como, quitar) in caminos) {
             val saldo = createViewModel().apply { sembrarSaldoPendiente("order-1", cents = 17_010) }
@@ -1395,13 +1394,11 @@ class CartSplitContinuidadTest {
         val antes = vm.cartState.value
         val id = antes.items.single().id
 
-        vm.decrementQuantity(id)
-        vm.assertNoSeQuito(antes, "menos uno")
         vm.updateQuantity(id, 1)
-        vm.assertNoSeQuito(antes, "cantidad tecleada")
+        vm.assertNoSeQuito(antes, "menos uno")
 
         vm.updateQuantity(id, 5)
-        vm.decrementQuantity(id)
+        vm.updateQuantity(id, 4)
         assertEquals(4, vm.cartState.value.items.single().quantity)
         assertFalse("de 4 no se va a 1", vm.quitarPorElCajero(id))
         vm.consumeAvisoDeVales()

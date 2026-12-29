@@ -185,6 +185,21 @@ class AreaTicketQuitarRenglonTest {
         coVerify(exactly = 0) { api.cancelAreaTicketCheckout(any(), any(), any()) }
     }
 
+    /** hz:3d4be3d8:D3: el SERVIDOR revisa la firma antes de armar nada; sin esto, el siguiente cobro soltaba el vale y pedía escanearlo otra vez. */
+    @Test
+    fun `una firma que el SERVIDOR no reconoce no arma nada - tras quitar el descuento se cobra sin volver a escanear`() = runTest {
+        session.update(VENUE, venta("A", 1, "10"))
+        coEvery { api.materializeAreaTicketCheckout(VENUE, "A", any()) } throws rechazo(400, "AUTO_DISCOUNT_INVALIDO")
+
+        val error = runCatching { repo.materialize(emptyList(), null, null, cobroId = "cobro-1") }.exceptionOrNull()
+
+        assertEquals("AUTO_DISCOUNT_INVALIDO", (error as AreaTicketException).code)
+        assertNull("no quedó armada por nadie", session.cobroQueLaArmo)
+        coEvery { api.materializeAreaTicketCheckout(VENUE, "A", any()) } returns ok(venta("A", 2, "10"))
+        assertEquals(2, repo.materialize(emptyList(), null, null, cobroId = "cobro-2").version)
+        coVerify(exactly = 0) { api.cancelAreaTicketCheckout(any(), any(), any()) }
+    }
+
     @Test
     fun `sin renglones de pantalla el campo no viaja, y un servidor viejo no trae los datos nuevos`() {
         val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }

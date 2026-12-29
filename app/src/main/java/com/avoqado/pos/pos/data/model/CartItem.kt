@@ -4,7 +4,6 @@ import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import java.util.UUID
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 
@@ -25,6 +24,26 @@ sealed class CartItemType {
 /** Las piezas de un renglón de vale. [centavosPorPieza], con sus extras; null = sólo se quita entero (por peso o con descuento). */
 @Serializable
 data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza: Int?)
+
+/**
+ * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y nada lo recalcula. La [firma] es la del
+ * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento.
+ */
+@Serializable
+data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String) {
+    /** «20», «12.5»: sin decimales de sobra. */
+    internal val porcentajeLeido: String get() = java.math.BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
+}
+
+/** La foto de un descuento del catálogo en este renglón ([CartItem.itemDiscountType]); null = ninguno. */
+internal fun CartItem.conDescuento(descuento: Discount?): CartItem = copy(
+    itemDiscountId = descuento?.id,
+    itemDiscountType = descuento?.type,
+    itemDiscountValue = descuento?.value,
+    itemDiscountName = descuento?.name,
+    itemDiscountMax = descuento?.maxDiscountAmount,
+    itemDiscountPideAprobacion = descuento?.pideAprobacion == true,
+)
 
 @Serializable
 data class CartItem(
@@ -131,7 +150,28 @@ data class CartItem(
     val piezasEnCocina: Int = 0,
     /** Con qué nota se mandaron: si ahora es otra (una alergia), la cocina las recibe otra vez; si la devuelven a como estaba, no. */
     val notaEnCocina: String? = null,
+    /** hz:3d4be3d8:D3: lo puso la caja, no una persona: aparte de `itemDiscount*`, que piden motivo, permiso o PIN y se refrescan. */
+    val automatico: AutomaticoDelRenglon? = null,
+    /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía. */
+    val automaticoQuitado: Boolean = false,
 ) {
+    /** Nada puesto a mano (cortesía, precio, descuento), ni de un combo, ni de un vale: ésos mandan sobre el automático. */
+    internal val admiteAutomatico: Boolean
+        get() = !isCortesia && priceAdjustment == null && itemDiscountId == null && itemDiscountType == null &&
+            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
+
+    /** hz:3d4be3d8:D3: el automático que de verdad rebaja este renglón. Vuelve solo al deshacer lo puesto a mano, salvo que se quitara. */
+    val automaticoVigente: AutomaticoDelRenglon?
+        get() = automatico.takeIf { admiteAutomatico && !automaticoQuitado }
+
+    /** El automático que se nombra: el vigente, si rebaja al menos un centavo (el SERVIDOR no guarda uno de $0). */
+    internal val automaticoALaVista: AutomaticoDelRenglon?
+        get() = automaticoVigente?.takeIf { itemDiscountCents > 0 }
+
+    /** El nombre que se enseña junto a la rebaja: el del automático o el elegido a mano. */
+    val nombreDelDescuento: String?
+        get() = automaticoALaVista?.nombre ?: itemDiscountName
+
     /** hz:fb02e3e1:D6: las piezas que la cocina todavía no tiene, con la nota de ahora. */
     val piezasPorMandar: Int
         get() = if (itemNote.orEmpty().trim() == notaEnCocina.orEmpty().trim()) (quantity - piezasEnCocina).coerceAtLeast(0) else quantity
@@ -160,7 +200,7 @@ data class CartItem(
             // Peso: round HALF-UP al centavo (roundToInt = Math.round, ties hacia arriba) — misma
             // aritmética que el server (price × kg a 2 dec). quantity queda en 1 en líneas pesadas.
             weightKg != null ->
-                (weightKg * effectiveUnitPrice).roundToInt() + selectedModifiers.sumOf { it.priceInCents }
+                weightTotalCents(weightKg, effectiveUnitPrice) + selectedModifiers.sumOf { it.priceInCents }
             else -> (effectiveUnitPrice + selectedModifiers.sumOf { it.priceInCents }) * quantity
         }
 
@@ -192,9 +232,12 @@ data class CartItem(
      * con $15 de tamaño son $10, no $7.
      *
      * Cortesía: 0 por la misma razón que [grossPrice].
+     *
+     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con la misma cuenta.
      */
     val itemDiscountCents: Int
-        get() = if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
+        get() = automaticoVigente?.let { descuentoDeLineaCents("PERCENTAGE", it.porcentaje, lineBeforeDiscountCents) }
+            ?: if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
 
     /**
      * D15 (hz:87f4b879:D15): esta línea REGALA el producto: es cortesía, o lleva un descuento de catálogo tipo cortesía (`COMP`). El

@@ -278,6 +278,19 @@ class MaquinaDeEfectivoTest {
         assertNull(motivoSinMaquinaDelPedido(pedido))
     }
 
+    @Test
+    fun `P1 un descuento automatico tampoco se cobra en la maquina, y sin el se puede`() = runTest {
+        fun renglon(valor: Any?) = JSONObject(pedido.toString()).apply { getJSONArray("items").getJSONObject(0).put("autoDiscount", valor) }
+        val conAutomatico = renglon(JSONObject().put("firma", "f").put("addedAt", "2026-12-29T00:30:00Z"))
+        assertEquals(TEXTO_CON_DESCUENTO, motivoSinMaquinaDelPedido(conAutomatico))
+        assertNull(motivoSinMaquinaDelPedido(renglon(JSONObject.NULL)))
+
+        // Se dice antes de la red: con y sin internet es lo mismo.
+        assertEquals(InicioEnLaMaquina.NoSeCobra(TEXTO_CON_DESCUENTO), maquina().cobrar(venta(conAutomatico)))
+        coVerify(exactly = 0) { api.cotizar(any(), any()) }
+        assertTrue(dao.todas().isEmpty() && canal.enviados.isEmpty())
+    }
+
     // MARK: - La cotización (R4-2)
 
     @Test
@@ -499,6 +512,15 @@ class MaquinaDeEfectivoTest {
         assertEquals(false to TEXTO_RESERVA_EN_CAJA, conReserva.habilitada to conReserva.motivo)
         assertEquals("la duda de la máquina se dice primero", TEXTO_VENTA_EN_DUDA,
             filaDeLaMaquina(bien, true, true, ventaEnDuda = true, cobroVivo = false, restaurada = true).motivo)
+    }
+
+    @Test
+    fun `la fila de la maquina - con descuento sale en gris con su motivo, aunque no responda`() {
+        val bien = LaMaquinaAhora(Conexion.CONECTADA, ocupada = false, cambio = NivelDeCambio.SUFICIENTE, changeBar = "222222222000")
+        listOf(bien, bien.copy(conexion = Conexion.DESCONECTADA)).forEach {
+            val fila = filaDeLaMaquina(it, true, true, false, false, conDescuento = true)
+            assertEquals(Triple(true, false, TEXTO_CON_DESCUENTO), Triple(fila.visible, fila.habilitada, fila.motivo))
+        }
     }
 
     @Test

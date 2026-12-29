@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data
 import com.avoqado.pos.core.data.network.EnvioConLlave
 import kotlin.coroutines.cancellation.CancellationException
 import android.util.Log
+import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
+import com.avoqado.pos.cashdrawer.data.instanteMonotonicoAhora
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
@@ -10,6 +12,7 @@ import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.customers.domain.sinAcentos
+import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
 import com.avoqado.pos.pos.data.model.CreateProductResponse
@@ -20,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -48,6 +52,15 @@ class ProductsRepository @Inject constructor(
 
     private val _categories = MutableStateFlow<List<ProductCategory>>(emptyList())
     val categories: StateFlow<List<ProductCategory>> = _categories.asStateFlow()
+
+    private val _automaticos = MutableStateFlow<AutomaticosGuardados?>(null)
+
+    /** hz:3d4be3d8:D3: los descuentos que la caja pone sola en su `venueId`, con la hora del SERVIDOR. null = todavía no se saben. */
+    val automaticos: StateFlow<AutomaticosGuardados?> = _automaticos.asStateFlow()
+
+    /** Seams de prueba: el reloj monótono con su arranque, y la hora de pared. */
+    internal var instante: () -> InstanteMonotonico = ::instanteMonotonicoAhora
+    internal var horaDePared: () -> Long = System::currentTimeMillis
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -144,6 +157,8 @@ class ProductsRepository @Inject constructor(
     suspend fun hidratarDelDisco(venue: String) = hydrateFromCache(venue)
 
     private suspend fun hydrateFromCache(venue: String) {
+        // Antes que los productos: ninguno se puede agregar sin que la caja ya sepa su descuento.
+        hidratarAutomaticos(venue)
         if (_products.value.isNotEmpty()) return
         val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_PRODUCTS, venue) ?: return
         runCatching {
@@ -157,6 +172,33 @@ class ProductsRepository @Inject constructor(
                 Log.d("📦", "🗂️ Catálogo hidratado del cache: ${products.size} productos (hace ${cached.ageMinutes} min)")
             }
         }.onFailure { Log.e("📦", "❌ Cache de productos corrupto: ${it.message}") }
+    }
+
+    private suspend fun hidratarAutomaticos(venue: String) {
+        // Entrar por correo en otra sucursal no pasa por [clearCache] (D16): las de la anterior se van aquí.
+        if (sigueSiendo(venue)) _automaticos.update { a -> a?.takeIf { it.venueId == venue } }
+        if (_automaticos.value != null) return
+        val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS, venue) ?: return
+        runCatching {
+            val guardados = json.decodeFromString<AutomaticosGuardados>(cached.json)
+            if (guardados.venueId != venue) return
+            // Lo que bajó mientras se leía el disco es más nuevo: no se pisa.
+            _automaticos.update { a -> if (a?.venueId == venue || !sigueSiendo(venue)) a else guardados }
+        }.onFailure { Log.e("📦", "❌ Descuentos automáticos guardados ilegibles: ${it.message}") }
+    }
+
+    /**
+     * Las reglas de [result] con sus relojes. Si no vinieron es un SERVIDOR anterior, que registra las ventas a precio completo: se borran
+     * las de antes, como con una lista vacía. La pareja de `catalogAt` es el instante en que SALIÓ la petición ([salio]): con el de
+     * llegada, una respuesta lenta atrasaría la hora. Lo que tardó nunca pasa de lo que corrió el monótono desde [antes]: si alguien mueve
+     * la hora del aparato con la petición en camino, el error es de segundos y no de horas.
+     */
+    private fun automaticosDe(venue: String, result: ProductsResponse, salio: Long, antes: InstanteMonotonico): AutomaticosGuardados {
+        val reglas = result.automaticos.takeIf { result.catalogAt != null }.orEmpty() // sin su hora no se sabe si aplican
+        val ahora = instante()
+        val pared = horaDePared()
+        val tardo = (pared - salio).coerceIn(0, (ahora.ms - antes.ms).coerceAtLeast(0))
+        return AutomaticosGuardados(venue, reglas, result.catalogAt.orEmpty(), ahora.arranque, ahora.ms - tardo, pared - tardo)
     }
 
     /**
@@ -212,12 +254,14 @@ class ProductsRepository @Inject constructor(
                 .apply { if (enSegundoPlano) conSello(sesion) }
                 .build()
 
+            val antes = instante()
             // El cuerpo también se baja aquí: leído después, la pantalla se congelaba mientras llegaba (hz:c4dc4b15:D3, Codex r5).
             val (response, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { it to if (it.isSuccessful || it.code == 403) it.body?.string().orEmpty() else "" }
             }
             if (response.isSuccessful) {
                 val result = json.decodeFromString<ProductsResponse>(body)
+                val bajaron = automaticosDe(venue, result, response.sentRequestAtMillis, antes)
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
                 val cats = activeProducts
@@ -231,6 +275,7 @@ class ProductsRepository @Inject constructor(
                     Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
                     return
                 }
+                _automaticos.value = bajaron
                 _products.value = activeProducts
                 _categories.value = cats
                 marcarMenuNegado(false, venue, sesion)
@@ -243,6 +288,11 @@ class ProductsRepository @Inject constructor(
                         kotlinx.serialization.builtins.ListSerializer(Product.serializer()),
                         activeProducts,
                     ),
+                )
+                payloadCache.save(
+                    com.avoqado.pos.core.data.local.PayloadCache.TYPE_AUTOMATICOS,
+                    venue,
+                    json.encodeToString(AutomaticosGuardados.serializer(), bajaron),
                 )
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
@@ -407,6 +457,7 @@ class ProductsRepository @Inject constructor(
     fun clearCache() {
         _products.value = emptyList()
         _categories.value = emptyList()
+        _automaticos.value = null
         // Una petición del negocio anterior ya no apaga el indicador (ver `sigueSiendo`): se reinicia aquí.
         synchronized(candadoDeCarga) {
             cargasEnCurso.clear()
