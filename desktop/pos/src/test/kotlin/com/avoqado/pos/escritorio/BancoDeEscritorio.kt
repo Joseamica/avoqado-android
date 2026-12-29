@@ -3,6 +3,7 @@ package com.avoqado.pos.escritorio
 import android.content.Context
 import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.google.inject.Injector
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,6 +30,9 @@ internal class BancoDeEscritorio(private val nombre: String) {
         val carpeta = datos ?: return
         datos = null
         RaizDeEscritorio.viewModelStore.clear()
+        // La cola vive en su propio scope, no en el de la pantalla: si se queda prendida, al volver la red busca su base en la carpeta
+        // que se borra aquí abajo y el error le cae a la prueba que esté corriendo en ese momento.
+        Escritorio.inyector.getInstance(SyncOutbox::class.java).stop()
         instaladaAntes?.let { (contexto, inyector) -> Escritorio.instalar(contexto, inyector) }
         carpeta.toFile().deleteRecursively()
     }
