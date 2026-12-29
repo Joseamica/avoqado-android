@@ -182,5 +182,10 @@ class CajaDeLaVentaEnElReplayTest {
         assertEquals("sin caja el pedido es el MISMO texto", pedido, PaymentSyncService.pedidoConLaCaja(pedido, null))
         assertEquals("srv-A", org.json.JSONObject(PaymentSyncService.pedidoConLaCaja(pedido, "srv-A")).getString("cashDrawerSessionId"))
         assertEquals("un pedido ilegible no se toca", "no-es-json", PaymentSyncService.pedidoConLaCaja("no-es-json", "srv-A"))
+        // hz:20d9a92c:D1: quién cobró, con caja o sin ella; lo demás del pedido no cambia.
+        val conOperador = org.json.JSONObject(PaymentSyncService.pedidoConLaCaja(pedido, null, "staff-ana"))
+        assertEquals("staff-ana", conOperador.remove("operadorId"))
+        assertEquals(org.json.JSONObject(pedido).toString(), conOperador.toString())
+        assertEquals("srv-A", org.json.JSONObject(PaymentSyncService.pedidoConLaCaja(pedido, "srv-A", "staff-ana")).getString("cashDrawerSessionId"))
     }
 }

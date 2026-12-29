@@ -422,6 +422,7 @@ class PagarDespuesCarritoTest {
 
     @Test
     fun `sin red la cuenta queda guardada en el aparato, se dice, y la copia guardada se retira`() = runTest {
+        every { secureStorage.userId } returns "staff-cajera"
         val vm = createViewModel()
         ventaDeAna(vm)
         sinRed()
@@ -444,6 +445,10 @@ class PagarDespuesCarritoTest {
         assertFalse(enLinea.has("isOfflineReplay"))
         assertTrue(reenvio.getBoolean("isOfflineReplay"))
         assertTrue(reenvio.has("createdAtLocal"))
+        // hz:20d9a92c:D1: la puede subir otra persona; el reenvío dice quién la dejó, aparte del vendedor. En línea lo dice la sesión.
+        assertEquals("staff-cajera", reenvio.getString("operadorId"))
+        assertEquals("staff-1", reenvio.getString("staffId"))
+        assertFalse(enLinea.has("operadorId"))
         assertEquals(guardada.id, enLinea.getString("externalId"))
         assertEquals(guardada.id, reenvio.getString("externalId"))
         assertTrue(guardada.id.startsWith("pay-later:"))
