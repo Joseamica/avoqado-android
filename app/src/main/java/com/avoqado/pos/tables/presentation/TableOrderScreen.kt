@@ -1127,13 +1127,16 @@ fun TableOrderScreen(
 
     // Product detail (modifiers/notes) — adds land on the SELECTED course.
     selectedProduct?.let { product ->
+        // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(product.id) { viewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             onAddToCart = { quantity, modifiers, note, isCortesia, cortesiaReason, _, _, _ ->
                 viewModel.addProductWithModifiers(
                     product, quantity, modifiers, note,
-                    isCortesia = isCortesia, cortesiaReason = cortesiaReason,
+                    isCortesia = isCortesia, cortesiaReason = cortesiaReason, automatico = automatico,
                 )
                 selectedProduct = null
             },
@@ -1158,13 +1161,16 @@ fun TableOrderScreen(
         }
         // Se para al cerrarse como sea: X, «Agregar», otra cuenta, otra persona o salir de la mesa.
         DisposableEffect(Unit) { onDispose { bascula.stop() } }
+        // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }
         VentanaDePeso(
             pieza = pieza,
             isTablet = isTablet,
             scaleState = estadoDeLaBascula,
             onRetryScale = bascula::retry,
-            onAdd = viewModel::agregarPesada,
+            onAdd = { apertura, kg -> viewModel.agregarPesada(apertura, kg, automatico) },
             onDismiss = viewModel::cerrarPesada,
+            automatico = automatico,
         )
     }
 
@@ -2445,7 +2451,8 @@ private fun PendingCard(
                                 )
                             }
                             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                            Text(text = centsDisplay(line.item.totalPrice))
+                            // El de lista, como en Cobrar y como ya enviado: la rebaja se lee en su propia línea (hz:3d4be3d8:D3).
+                            Text(text = centsDisplay(line.item.grossPrice))
                             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                             Icon(
                                 Icons.Filled.Close,
@@ -2771,7 +2778,7 @@ private fun QueuedLineRow(line: TableOrderViewModel.PendingLine, conTiempo: Bool
             LineaDelAutomatico(line.item)
         }
         Text(
-            text = centsDisplay(line.item.totalPrice),
+            text = centsDisplay(line.item.grossPrice),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -4328,6 +4335,7 @@ internal fun VentanaDePeso(
     onRetryScale: () -> Unit,
     onAdd: (apertura: Long, kg: Double) -> Unit,
     onDismiss: (apertura: Long) -> Unit,
+    automatico: com.avoqado.pos.pos.data.model.AutomaticoDelRenglon? = null,
 ) = androidx.compose.runtime.key(pieza.captura.apertura) {
     val apertura = pieza.captura.apertura
     var atiende by remember { mutableStateOf(pieza.numero == 1) }
@@ -4349,6 +4357,7 @@ internal fun VentanaDePeso(
         onRetryScale = onRetryScale,
         onAdd = { kg -> onAdd(apertura, kg) },
         onDismiss = cerrar,
+        automatico = automatico,
     )
 }
 

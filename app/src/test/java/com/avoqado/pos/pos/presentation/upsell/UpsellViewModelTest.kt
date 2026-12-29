@@ -124,6 +124,16 @@ class UpsellViewModelTest {
         assertEquals(null to 3500, ofrecida("20:00").let { it.badge to it.displayPriceCents })
     }
 
+    /** hz:3d4be3d8:D3: el precio que leen la cajera y el cliente ya trae el descuento que la caja pondría sola. */
+    @Test
+    fun `la tarjeta lleva el automatico en la tira y en la pantalla del cliente`() {
+        val feliz = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma", "2026-12-29T00:30:00Z")
+        val tarjeta = viewModel().offer(cart("cafe"), UpsellContext.COUNTER, automaticoDe = { feliz.takeIf { _ -> it.id == "galleta" } })!!.cards.single()
+
+        assertEquals("-20%" to 2800, tarjeta.badge to tarjeta.displayPriceCents)
+        io.mockk.verify { display.show(match { it is CustomerContent.Upsell && it.cards == listOf(tarjeta) }) }
+    }
+
     // ── todo lo que hace que el cobro siga de largo ───────────────────────────
 
     @Test

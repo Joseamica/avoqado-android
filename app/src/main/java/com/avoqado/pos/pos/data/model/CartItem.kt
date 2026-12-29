@@ -4,7 +4,6 @@ import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import java.util.UUID
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 
@@ -31,7 +30,20 @@ data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza
  * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento.
  */
 @Serializable
-data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String)
+data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String) {
+    /** «20», «12.5»: sin decimales de sobra. */
+    internal val porcentajeLeido: String get() = java.math.BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
+}
+
+/** La foto de un descuento del catálogo en este renglón ([CartItem.itemDiscountType]); null = ninguno. */
+internal fun CartItem.conDescuento(descuento: Discount?): CartItem = copy(
+    itemDiscountId = descuento?.id,
+    itemDiscountType = descuento?.type,
+    itemDiscountValue = descuento?.value,
+    itemDiscountName = descuento?.name,
+    itemDiscountMax = descuento?.maxDiscountAmount,
+    itemDiscountPideAprobacion = descuento?.pideAprobacion == true,
+)
 
 @Serializable
 data class CartItem(
@@ -143,18 +155,29 @@ data class CartItem(
     /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía. */
     val automaticoQuitado: Boolean = false,
 ) {
+    /**
+     * El automático cuenta aquí, o contaría al deshacer la cortesía o el precio a mano. Un descuento elegido, un combo o un vale no se
+     * quitan de su renglón: ahí ya no vuelve.
+     */
+    internal val automaticoPuedeVolver: Boolean
+        get() = itemDiscountId == null && itemDiscountType == null &&
+            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
+
     /** Nada puesto a mano (cortesía, precio, descuento), ni de un combo, ni de un vale: ésos mandan sobre el automático. */
     internal val admiteAutomatico: Boolean
-        get() = !isCortesia && itemDiscountId == null && itemDiscountType == null && priceAdjustment == null &&
-            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
+        get() = automaticoPuedeVolver && !isCortesia && priceAdjustment == null
 
     /** hz:3d4be3d8:D3: el automático que de verdad rebaja este renglón. Vuelve solo al deshacer lo puesto a mano, salvo que se quitara. */
     val automaticoVigente: AutomaticoDelRenglon?
         get() = automatico.takeIf { admiteAutomatico && !automaticoQuitado }
 
-    /** El nombre que se enseña junto a la rebaja: el elegido a mano o el del automático, si llega a un centavo (el SERVIDOR no guarda uno de $0). */
+    /** El automático que se nombra: el vigente, si rebaja al menos un centavo (el SERVIDOR no guarda uno de $0). */
+    internal val automaticoALaVista: AutomaticoDelRenglon?
+        get() = automaticoVigente?.takeIf { itemDiscountCents > 0 }
+
+    /** El nombre que se enseña junto a la rebaja: el del automático o el elegido a mano. */
     val nombreDelDescuento: String?
-        get() = automaticoVigente?.nombre?.takeIf { itemDiscountCents > 0 } ?: itemDiscountName
+        get() = automaticoALaVista?.nombre ?: itemDiscountName
 
     /** hz:fb02e3e1:D6: las piezas que la cocina todavía no tiene, con la nota de ahora. */
     val piezasPorMandar: Int
@@ -184,7 +207,7 @@ data class CartItem(
             // Peso: round HALF-UP al centavo (roundToInt = Math.round, ties hacia arriba) — misma
             // aritmética que el server (price × kg a 2 dec). quantity queda en 1 en líneas pesadas.
             weightKg != null ->
-                (weightKg * effectiveUnitPrice).roundToInt() + selectedModifiers.sumOf { it.priceInCents }
+                weightTotalCents(weightKg, effectiveUnitPrice) + selectedModifiers.sumOf { it.priceInCents }
             else -> (effectiveUnitPrice + selectedModifiers.sumOf { it.priceInCents }) * quantity
         }
 

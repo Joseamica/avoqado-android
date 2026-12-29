@@ -153,6 +153,18 @@ class TableOrderAutomaticoTest {
         assertEquals(10000, sinReglas.renglones().last().totalPrice)
     }
 
+    /** CA-1: la ficha y la ventana «Peso» enseñan el precio al abrirse; si la hora termina antes de «Agregar», entra lo que se leyó. */
+    @Test fun `lo que ensenaron la ficha y la ventana de peso es lo que entra`() {
+        val mesa = vm()
+        val visto = mesa.automaticoDe(cafe)
+        mesa.addProduct(jamon)
+        val vistoPorKilo = mesa.automaticoDe(jamon)
+        hora.termina()
+        mesa.addProductWithModifiers(cafe, 3, listOf(avena), null, automatico = visto)
+        mesa.agregarPesada(mesa.porPesar.value.first().captura.apertura, 0.537, vistoPorKilo)
+        assertEquals(listOf(19605 - 3921, 22554 - 4511), mesa.renglones().map { it.totalPrice })
+    }
+
     // MARK: - Quitarlo
 
     @Test fun `Quitar lo deja a precio completo y no vuelve solo, y Volver a poner regresa el que ya tenia`() {
@@ -200,6 +212,21 @@ class TableOrderAutomaticoTest {
         assertEquals("la otra se junta con las de precio completo", listOf(2 to 16000, 4 to 40000), mesa.cuantosYCuanto())
         mesa.updatePendingQuantity(id, 1)
         assertEquals("bajar no separa nada", listOf(1 to 8000, 4 to 40000), mesa.cuantosYCuanto())
+    }
+
+    /** CA-3: lo agregado después de la hora no hereda la rebaja vencida, ni con «Volver a poner» ni bajo una cortesía. */
+    @Test fun `con el quitado o en cortesia, las piezas de despues de la hora guardan lo suyo`() {
+        val mesa = vm()
+        mesa.addProduct(limonada)
+        mesa.addProductWithModifiers(cafe, 1, emptyList(), null, isCortesia = true, cortesiaReason = "Cumpleaños")
+        val (quitado, regalado) = mesa.renglones().map { it.id }
+        mesa.quitarAutomatico(quitado)
+        hora.termina()
+        mesa.updatePendingQuantity(quitado, 2)
+        mesa.updatePendingQuantity(regalado, 2)
+        mesa.volverAPonerAutomatico(quitado)
+        assertEquals(listOf(8000, 0, 10000, 0), mesa.renglones().map { it.totalPrice })
+        assertEquals(listOf(4000, 5000), mesa.renglones().filter { it.isCortesia }.map { it.copy(isCortesia = false).totalPrice })
     }
 
     // MARK: - Lo que viaja y lo que se guarda

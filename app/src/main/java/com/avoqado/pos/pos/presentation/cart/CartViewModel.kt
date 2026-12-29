@@ -46,6 +46,8 @@ import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
+import com.avoqado.pos.pos.data.model.conDescuento
+import com.avoqado.pos.pos.domain.ContadorDePiezas
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
@@ -2498,7 +2500,13 @@ class CartViewModel @Inject constructor(
         }) }
     }
 
-    fun addProduct(product: Product) {
+    /**
+     * El descuento automático que le toca en este momento (hz:3d4be3d8:D3). Quien enseña un precio antes de agregar lo pide UNA vez y lo
+     * entrega al agregar: lo que se leyó es lo que entra, aunque la hora empiece o termine en medio.
+     */
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (cobroLoImpide()) return
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el registro
         // del sistema puede estar desfasado y el producto sí existir en el
@@ -2513,7 +2521,7 @@ class CartViewModel @Inject constructor(
             categoryId = product.categoryId ?: product.category?.id,
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
-            automatico = ponAutomaticos?.para(product),
+            automatico = automatico,
         )
         _cartState.update { state ->
             // Con cuál se junta lo dice `seJuntaCon`. Por qué:
@@ -2554,6 +2562,8 @@ class CartViewModel @Inject constructor(
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
         /** f998c8: el descuento lo trae una sugerencia (upsell), no una persona: no pide motivo. */
         descuentoSugerido: Boolean = false,
+        /** Lo puesto a mano manda sobre éste; si se quita, vuelve. */
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
     ) {
         if (cobroLoImpide()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
@@ -2571,19 +2581,13 @@ class CartViewModel @Inject constructor(
             isCortesia = isCortesia,
             cortesiaReason = cortesiaReason,
             priceAdjustment = priceAdjustment,
-            itemDiscountId = discount?.id,
-            itemDiscountType = discount?.type,
-            itemDiscountValue = discount?.value,
-            itemDiscountName = discount?.name,
-            itemDiscountMax = discount?.maxDiscountAmount,
-            itemDiscountPideAprobacion = discount?.pideAprobacion == true,
             discountReason = motivo?.motivo?.takeIf { discount != null || priceAdjustment != null },
             discountReasonComment = motivo?.comentario?.takeIf { discount != null || priceAdjustment != null },
             descuentoSugerido = descuentoSugerido && discount != null,
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
-            automatico = ponAutomaticos?.para(product), // lo puesto a mano manda; si se quita, vuelve éste
-        )
+            automatico = automatico,
+        ).conDescuento(discount)
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added product with modifiers: ${product.name} x$quantity (${modifiers.size} mods)")
     }
@@ -2595,7 +2599,7 @@ class CartViewModel @Inject constructor(
      * lo calcula [CartItem.totalPrice] (round(weightKg × precio/kg)). El aviso de stock lo da el
      * panel de captura (no bloquea aquí — el backend es la autoridad al cobrar).
      */
-    fun addProductByWeight(product: Product, weightKg: Double) {
+    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
         if (cobroLoImpide()) return
         if (weightKg <= 0) return
         val newItem = CartItem(
@@ -2609,7 +2613,7 @@ class CartViewModel @Inject constructor(
             weightKg = weightKg,
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
-            automatico = ponAutomaticos?.para(product),
+            automatico = automatico,
         )
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added weighted product: ${product.name} (${weightKg} kg)")
@@ -2942,53 +2946,51 @@ class CartViewModel @Inject constructor(
      */
     fun updateQuantity(itemId: String, newQuantity: Int) = ponerCantidad(itemId, newQuantity, tecleada = false)
 
-    /** El contador del detalle: de qué renglón, la venta desde la que cuenta, cómo la dejó y lo que dice de las piezas aparte. */
-    private class Conteo(val itemId: String, val antes: List<CartItem>, val despues: List<CartItem>, val aviso: String?)
-    private var conteo by mutableStateOf<Conteo?>(null)
+    private var contador by mutableStateOf<ContadorDePiezas?>(null)
 
     /** El detalle de un renglón se abrió o se cerró: su contador empieza desde la venta de este momento. */
-    fun abrirDetalle() { conteo = null }
+    fun abrirDetalle() { contador = null }
 
-    /** Lo que el contador de ese renglón tiene aparte, para decirlo bajo él. null = nada, o la venta ya cambió por otro lado. */
-    fun piezasAparte(itemId: String): String? =
-        conteo?.takeIf { it.itemId == itemId && it.despues == _cartState.value.items }?.aviso
+    /** Lo que el contador de ese renglón tiene aparte, para decirlo bajo él. null = nada, o esas piezas cambiaron por otro lado. */
+    fun piezasAparte(itemId: String): String? {
+        val items = _cartState.value.items
+        return contador?.takeIf { it.id == itemId && it.sigueEn(items) }?.let { avisoDePiezasAparte(items, itemId, it.aparte) }
+    }
 
     /**
      * 🔴 DINERO. La cantidad que se TECLEA es el total de ese producto, con las piezas que este mismo detalle mandó aparte
      * (hz:3d4be3d8:D3). La casilla avisa cada dígito («1», «13»), a veces repite el mismo, y al soltarla enseña otra vez las piezas de ese
-     * renglón: quien cree que no entró teclea «13» de nuevo. Por eso cuenta desde la venta de cuando se abrió el detalle, haya habido «+»,
-     * «−» o números antes; sólo un cambio que no salió de este contador la mueve. Si no, cada vez se sumaban.
+     * renglón: quien cree que no entró teclea «13» de nuevo. Cada pieza ya vista conserva su descuento: ver [ContadorDePiezas].
      */
     fun teclearCantidad(itemId: String, cantidad: Int) = ponerCantidad(itemId, cantidad, tecleada = true)
 
     private fun ponerCantidad(itemId: String, newQuantity: Int, tecleada: Boolean) {
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
-        val previo = conteo?.takeIf { it.itemId == itemId }
-        fun desde(items: List<CartItem>) = previo?.takeIf { it.despues == items }?.antes ?: items
-        // El «−» quita primero de lo que fue aparte, y el renglón se queda como está.
         val hoy = _cartState.value.items
-        val esElMenos = !tecleada && hoy.any { it.id == itemId && newQuantity == it.quantity - 1 }
-        fun menosUnaAparte(items: List<CartItem>) = if (esElMenos) items.sinUnaAparte(desde(items), itemId) else null
-        if (menosUnaAparte(hoy) == null) {
-            if (newQuantity <= 0) {
-                // Con el contador en uso, un toque de más al «−» no borra el producto.
-                if (previo == null) quitarPorElCajero(itemId)
-                return
-            }
-            if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
+        val renglon = hoy.find { it.id == itemId } ?: return
+        val enUso = contador?.takeIf { it.id == itemId }
+        fun de(items: List<CartItem>) =
+            enUso?.takeIf { it.sigueEn(items) } ?: ContadorDePiezas(items.find { it.id == itemId } ?: renglon)
+        // «+» y «−» se mueven desde todas sus piezas: el «−» quita primero de lo que fue aparte, y el renglón se queda como está.
+        fun total(contado: ContadorDePiezas) = if (tecleada) newQuantity else contado.puestas + newQuantity - renglon.quantity
+        val deHoy = de(hoy)
+        if (total(deHoy) <= 0) {
+            // Con el contador en uso, un toque de más al «−» no borra el producto.
+            if (enUso == null) quitarPorElCajero(itemId)
+            return
         }
+        if (loQueFaltaLoImpide(itemId, quedan = deHoy.enSuRenglon(total(deHoy)))) return
         val ahora = automaticoDeOtraPieza(itemId)
-        lateinit var nuevo: Conteo
+        lateinit var nuevo: ContadorDePiezas
         _cartState.update { state ->
-            // Se compara aquí adentro: lo que otro hilo haya cambiado mientras tanto no se pisa.
-            val antes = desde(state.items)
-            val despues = menosUnaAparte(state.items)
-                ?: (if (tecleada) antes else state.items).conCantidad(itemId, newQuantity.coerceAtLeast(1), ahora)
-            nuevo = Conteo(itemId, antes, despues, avisoDePiezasAparte(antes, despues, itemId, ahora))
-            state.copy(items = despues)
+            // Se cuenta aquí adentro: lo que otro hilo haya cambiado mientras tanto no se pisa.
+            val contado = de(state.items)
+            val (items, puesto) = contado.poner(state.items, total(contado).coerceAtLeast(1), ahora)
+            nuevo = puesto
+            state.copy(items = items)
         }
-        conteo = nuevo
+        contador = nuevo
     }
 
     /** hz:3d4be3d8:D3: el descuento automático que le toca en este momento a otra pieza de ese renglón. */

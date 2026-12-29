@@ -73,6 +73,23 @@ class MesaAutomaticoPantallaTest {
         compose.onNodeWithContentDescription("Quitar Hora feliz", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    /** RT-1: decía «$80.00» con «−$20.00» abajo y, al enviarla, «$100.00» con lo mismo. Se lee igual en sus tres momentos, como en Cobrar. */
+    @Test fun `el precio de lista y su rebaja se leen igual sin enviar, por sincronizar y enviado`() {
+        mesa()
+        fun seLee(momento: String) = listOf("$100.00", "−$20.00").forEach {
+            compose.onNodeWithText(it, useUnmergedTree = true).assertExists("$momento: «$it»")
+        }
+        seLee("sin enviar")
+        compose.runOnIdle { enCola = pendientes.map { it.copy(externalId = "sync:ronda:0") }; pendientes = emptyList() }
+        seLee("por sincronizar")
+        compose.runOnIdle {
+            enCola = emptyList()
+            cuenta = OrderDetail(id = "o1", total = 80.0, discountAmount = 20.0, items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0)),
+                discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true)))
+        }
+        seLee("enviado")
+    }
+
     /** Ya en cocina, la rebaja sigue dicha bajo su producto. El precio del renglón es el de lista, como antes. */
     @Test fun `enviado conserva el nombre de su descuento y su precio de siempre`() {
         pendientes = emptyList()

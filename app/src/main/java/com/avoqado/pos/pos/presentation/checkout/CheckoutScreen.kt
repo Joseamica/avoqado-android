@@ -895,7 +895,7 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::ahoraDelNegocio) != null) return
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio) != null) return
 
         proceedToPayment()
     }
@@ -1356,9 +1356,12 @@ fun CheckoutScreen(
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
         // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             lugar = -1, // se pinta debajo de los demás paneles y del peso, aunque la pistola la abra después
             // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
             discounts = discounts.filter { it.seOfreceEnCaja },
@@ -1388,6 +1391,7 @@ fun CheckoutScreen(
                     // lista mientras la orden quedaba rebajada.
                     discount = discountId?.let { id -> discounts.firstOrNull { it.id == id } },
                     motivo = motivo,
+                    automatico = automatico,
                 )
                 selectedProduct = null
             },
@@ -1409,9 +1413,12 @@ fun CheckoutScreen(
         LaunchedEffect(captura.apertura, areaOperationsState.settings?.scaleIntegration) {
             scaleCaptureViewModel.start(areaOperationsState.settings?.scaleIntegration)
         }
+        // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
+        val automatico = remember { cartViewModel.automaticoDe(product) }
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
+            automatico = automatico,
             lugar = 0, // encima de la ficha, debajo de los demás
             scaleState = scaleState,
             avisoDeEtiqueta = captura.avisoDeEtiqueta,
@@ -1421,7 +1428,7 @@ fun CheckoutScreen(
                 // entra al carrito ya fotografiado; la captura se cierra como siempre y se pesa otra vez al terminar.
                 // D7 (Codex D7 r2 #2): sólo la captura que sigue abierta (el panel de una apertura vieja sigue un cuadro en pantalla).
                 if (!cartViewModel.cobroAbierto && capturaDePeso?.apertura == captura.apertura) {
-                    cartViewModel.addProductByWeight(product, weightKg)
+                    cartViewModel.addProductByWeight(product, weightKg, automatico)
                 }
             },
             onDismiss = {

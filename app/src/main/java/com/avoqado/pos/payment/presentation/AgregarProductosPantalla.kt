@@ -51,6 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -72,6 +73,7 @@ import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
+import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
 import com.avoqado.pos.pos.presentation.checkout.CheckoutLayoutPrefs
 import com.avoqado.pos.pos.presentation.product.CuadriculaDeProductos
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
@@ -223,11 +225,13 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
             }
             ficha?.let { producto ->
                 BackHandler { fichaDe = null }
+                // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
+                val automatico = remember(producto.id) { viewModel.automaticoDe(producto) }
                 ProductDetailPanel(
-                    product = producto, isTablet = tableta, soloOpciones = true,
+                    product = producto, isTablet = tableta, soloOpciones = true, automatico = automatico,
                     onAddToCart = { cantidad, opciones, nota, _, _, _, _, _ ->
                         fichaDe = null
-                        viewModel.agregarConOpciones(producto, cantidad, opciones, nota)
+                        viewModel.agregarConOpciones(producto, cantidad, opciones, nota, automatico)
                     },
                     onDismiss = { fichaDe = null },
                     teclasDeLaHoja = viewModel::procesarTecla,
@@ -300,6 +304,7 @@ private fun PanelDeLaCuenta(estado: AgregarProductosViewModel.Estado, enLinea: B
             item { Text("Ya en la cuenta", style = MaterialTheme.typography.labelLarge, color = gris) }
             items(cuenta.items, key = { "cuenta:" + it.id }) { item ->
                 Importe("${item.quantity} × ${item.productName.orEmpty()}", formatMoney(item.total), gris)
+                cuenta.discounts.filter { it.itemId == item.id }.forEach { LineaDeRebaja(it.name, it.amount.aCentavos()) }
             }
             restanteCents(cuenta)?.let { porCobrar -> item { Importe("Por cobrar", formatMoneyFromCents(porCobrar), MaterialTheme.colorScheme.onSurface) } }
         }
@@ -336,7 +341,8 @@ private fun RenglonPorAgregar(linea: CartItem, activo: Boolean, onCantidad: (Int
         }
         Text("${linea.quantity}", style = MaterialTheme.typography.titleMedium)
         IconButton(onClick = { onCantidad(linea.quantity + 1) }, enabled = activo) { Icon(Icons.Filled.Add, contentDescription = "Más ${linea.name}") }
-        Text(formatMoneyFromCents(linea.totalPrice), style = MaterialTheme.typography.bodyLarge)
+        // El de lista, como en Cobrar y como ya en la cuenta: la rebaja se lee en su propia línea (hz:3d4be3d8:D3).
+        Text(formatMoneyFromCents(linea.grossPrice), style = MaterialTheme.typography.bodyLarge)
     }
     AutomaticoEnElDetalle(linea, onAutomatico.takeIf { activo }, enElRenglon = true)
 }

@@ -9,6 +9,7 @@ import com.avoqado.pos.customerdisplay.CustomerContent
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.UpsellRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.UpsellCard
@@ -130,7 +131,12 @@ class UpsellViewModel @Inject constructor(
      * pero SÍ se registra. Sin ese registro no hay con qué comparar y el "aumento"
      * del reporte sería sólo el total de lo aceptado, que siempre se ve bien.
      */
-    fun offer(cart: CartState, context: UpsellContext, ahora: () -> ZonedDateTime = { VenueTimeZone.now() }): Moment? = runCatching {
+    fun offer(
+        cart: CartState,
+        context: UpsellContext,
+        automaticoDe: (Product) -> AutomaticoDelRenglon? = { null },
+        ahora: () -> ZonedDateTime = { VenueTimeZone.now() },
+    ): Moment? = runCatching {
         // D13: una tira viva de otra venta se suelta antes de decidir nada de ésta (el grupo de control de B la pisaba).
         soltarMomentoSiEsOtraVenta(cart.identidadDeVenta)
         if (cart.items.isEmpty()) return null
@@ -151,6 +157,7 @@ class UpsellViewModel @Inject constructor(
             // El resolver espera hora LOCAL DEL VENUE: con el reloj del aparato, una
             // tablet mal configurada dispara las reglas de otra franja horaria.
             nowLocal = VenueTimeZone.now().toLocalDateTime(),
+            automaticoDe = automaticoDe,
         )
         if (cards.isEmpty()) return null
 

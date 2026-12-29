@@ -20,15 +20,20 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.Discount
+import com.avoqado.pos.pos.data.model.LinkedDiscount
 import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import com.avoqado.pos.pos.data.model.ResolvedModifier
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.UpsellRule
+import com.avoqado.pos.pos.domain.CounterUpsellAcceptor
 import com.avoqado.pos.pos.domain.PonAutomaticos
+import com.avoqado.pos.pos.domain.resolveUpsellSuggestions
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -254,7 +259,7 @@ class CartViewModelAutomaticoTest {
     }
 
     @Test
-    fun `al abrir otra vez el detalle, o tras otro cambio, se cuenta desde lo que ya hay`() {
+    fun `al abrir otra vez el detalle se cuenta desde lo que ya hay`() {
         val vm = createViewModel()
         vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
         val id = vm.unico.id
@@ -266,11 +271,11 @@ class CartViewModelAutomaticoTest {
         vm.teclearCantidad(id, 1)
         assertEquals("bajar ese renglon no toca las que ya iban aparte", listOf(1, 3), vm.items.map { it.quantity })
 
-        // Entró otro producto a media captura (la pistola): lo que sigue cuenta desde la venta con él.
+        // Entró otro producto a media captura (la pistola): el detalle sigue abierto y la segunda que ya se había visto conserva lo suyo.
         vm.addProductByWeight(jamon, 0.5)
         vm.teclearCantidad(id, 2)
         assertEquals(listOf("Limonada", "Limonada", "Jamón"), vm.items.map { it.name })
-        assertEquals(listOf(1, 4, 1), vm.items.map { it.quantity })
+        assertEquals(listOf(2, 3, 1), vm.items.map { it.quantity })
     }
 
     @Test
@@ -286,7 +291,7 @@ class CartViewModelAutomaticoTest {
         alVerLaHora = { alVerLaHora = {}; vm.addProductByWeight(jamon, 0.5) }
         vm.teclearCantidad(id, 13)
 
-        assertEquals(listOf("Limonada" to 1, "Jamón" to 1, "Limonada" to 12), vm.items.map { it.name to it.quantity })
+        assertEquals(listOf("Limonada" to 2, "Jamón" to 1, "Limonada" to 11), vm.items.map { it.name to it.quantity })
     }
 
     @Test
@@ -340,6 +345,53 @@ class CartViewModelAutomaticoTest {
         }
     }
 
+    /** Pasos con el detalle abierto. Además de «+», «−» y teclear: «fin» de la hora, y lo que cambia la venta sin mover la cantidad. */
+    private fun CartViewModel.conElDetalleAbierto(id: String, pasos: String) {
+        abrirDetalle()
+        pasos.split(" ").forEach { paso ->
+            when (paso) {
+                "fin" -> terminaLaHora()
+                "quitar" -> quitarAutomatico(id)
+                "poner" -> volverAPonerAutomatico(id)
+                "nota" -> updateItemNote(id, "sin hielo")
+                "cortesia" -> updateItemCortesia(id, isCortesia = true, reason = "Demora")
+                "cobrarla" -> items.forEach { updateItemCortesia(it.id, isCortesia = false, reason = null) }
+                "jamon" -> addProductByWeight(jamon, 0.5)
+                else -> contar(id, paso)
+            }
+        }
+    }
+
+    /** CA-2: con el detalle abierto, una pieza que ya se vio a $80 nunca pasa a $100. Una limonada de $100 con «Hora feliz» de 20 %. */
+    @Test
+    fun `P1 una pieza que ya se vio rebajada no pierde su precio`() {
+        bajan(regla(porcentaje = 20.0))
+        listOf(
+            "+ fin 3" to 26_000, // dos en la hora, y la tercera ya no
+            "+ fin 13" to 126_000, // pasa por el «1»
+            "+ fin 13 2" to 16_000,
+            "+ fin 13 1 13" to 126_000,
+            "+ + fin 1 3" to 24_000,
+            "+ fin − +" to 16_000,
+            "+ fin + − −" to 8_000, // el «−» quita primero las de después
+            "3 fin 2 4" to 34_000,
+            "+ fin quitar 3" to 30_000,
+            "+ fin quitar 3 poner" to 26_000,
+            "+ fin quitar 13 poner 2" to 16_000,
+            "+ fin nota 3" to 26_000,
+            "+ fin 3 nota 13 3" to 26_000,
+            "+ fin cortesia 3" to 0,
+            "+ fin cortesia 3 cobrarla" to 26_000,
+            "+ fin 3 jamon 1 3" to 26_000,
+        ).forEach { (pasos, total) ->
+            transcurrido = 0
+            val vm = createViewModel()
+            vm.addProduct(limonada)
+            vm.conElDetalleAbierto(vm.unico.id, pasos)
+            assertEquals(pasos, total, vm.items.filter { it.name == "Limonada" }.sumOf { it.totalPrice })
+        }
+    }
+
     @Test
     fun `P1 un toque de mas al menos no borra el producto`() {
         val vm = createViewModel()
@@ -354,21 +406,26 @@ class CartViewModelAutomaticoTest {
     }
 
     @Test
-    fun `si la venta cambia por otro lado, el contador empieza de ahi y el aviso se va`() {
+    fun `otro producto en la venta no mueve el contador, pero si sus piezas cambian por otro lado empieza de ahi`() {
         val vm = createViewModel()
         vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList())
         val id = vm.unico.id
         terminaLaHora()
         vm.abrirDetalle()
         vm.updateQuantity(id, 3)
-        assertNotNull(vm.piezasAparte(id))
-
         vm.addProductByWeight(jamon, 0.5)
+        assertNotNull("sigue aparte", vm.piezasAparte(id))
+        vm.updateQuantity(id, 1)
+        assertEquals("quita la de aparte", listOf(2, 1), vm.items.map { it.quantity })
+
+        // La de aparte se quitó en la lista: ya no es de este contador.
+        vm.updateQuantity(id, 3)
+        assertTrue(vm.quitarPorElCajero(vm.items.last().id))
         assertNull(vm.piezasAparte(id))
         vm.updateQuantity(id, 1)
-        assertEquals("ya no son de este contador: baja su renglón", listOf(1, 1, 1), vm.items.map { it.quantity })
+        assertEquals(listOf(1, 1), vm.items.map { it.quantity })
 
-        vm.updateQuantity(id, 2)
+        vm.updateQuantity(id, 3)
         assertNotNull(vm.piezasAparte(id))
         vm.abrirDetalle()
         assertNull(vm.piezasAparte(id))
@@ -432,31 +489,86 @@ class CartViewModelAutomaticoTest {
         assertEquals(listOf(10_000, 8_500), vm.items.map { it.totalPrice })
     }
 
+    /** CA-3: cortesía, «+» después de la hora y quitar la cortesía dejaba la pieza nueva con la rebaja vencida. */
     @Test
-    fun `con algo puesto a mano o por peso la cantidad sube como hoy`() {
+    fun `con cortesia o precio a mano, las piezas de despues de la hora van aparte al mismo precio y no heredan la rebaja`() {
         val vm = createViewModel()
-        vm.addProduct(limonada)
-        val id = vm.unico.id
-        terminaLaHora()
+        listOf<Triple<Int, (String) -> Unit, (String) -> Unit>>(
+            Triple(0, { vm.updateItemCortesia(it, isCortesia = true, reason = "Demora") }, { vm.updateItemCortesia(it, isCortesia = false, reason = null) }),
+            Triple(9_000, { vm.updateItemPriceAdjustment(it, 9_000) }, { vm.updateItemPriceAdjustment(it, null) }),
+        ).forEach { (precio, poner, quitar) ->
+            transcurrido = 0
+            vm.clearCart()
+            vm.addProduct(limonada)
+            val id = vm.unico.id
+            poner(id)
+            vm.abrirDetalle()
+            vm.updateQuantity(id, 2)
+            assertEquals("en la hora sube en su renglon", 2, vm.unico.quantity)
 
-        vm.updateItemPriceAdjustment(id, 9_000)
-        vm.incrementQuantity(id)
-        assertEquals(2, vm.unico.quantity)
-        vm.updateItemPriceAdjustment(id, null)
+            terminaLaHora()
+            vm.updateQuantity(id, 3)
+            assertEquals(listOf(2 * precio, precio), vm.items.map { it.totalPrice })
+            assertEquals("1 más va aparte, al mismo precio.", vm.piezasAparte(id))
+            vm.items.forEach { quitar(it.id) }
+            assertEquals(listOf(17_000, 10_000), vm.items.map { it.totalPrice })
+        }
+    }
 
-        vm.updateItemCortesia(id, isCortesia = true, reason = "Demora")
-        vm.updateQuantity(id, 3)
-        assertEquals(3, vm.unico.quantity)
-        vm.updateItemCortesia(id, isCortesia = false, reason = null)
-
-        vm.quitarAutomatico(id)
-        vm.incrementQuantity(id)
-        assertEquals(4, vm.unico.quantity)
-
-        vm.clearCart()
+    @Test
+    fun `por peso la cantidad no se mueve`() {
+        val vm = createViewModel()
         vm.addProductByWeight(jamon, 0.5)
-        vm.incrementQuantity(vm.unico.id)
+        val id = vm.unico.id
+        vm.abrirDetalle()
+        vm.incrementQuantity(id)
+        vm.updateQuantity(id, 2)
+        vm.teclearCantidad(id, 13)
         assertEquals(1, vm.unico.quantity)
+    }
+
+    // MARK: - El precio que se lee antes de agregar
+
+    /** CA-1: la tarjeta decía $100 y entraba a $80. Lo que se leyó es lo que entra, aunque la hora termine o empiece antes del toque. */
+    @Test
+    fun `P1 la sugerencia entra al precio que decia`() = kotlinx.coroutines.runBlocking {
+        bajan(regla(porcentaje = 20.0))
+        val simple = UpsellRule(id = "r", suggestedProductId = "limonada")
+        val grande = simple.copy(suggestedModifiers = listOf(ResolvedModifier("g", "m", "Grande", 15.0)))
+        val ligado = simple.copy(linkedDiscount = LinkedDiscount("d1", "PERCENTAGE", 10.0, "-10%"))
+        val enLaHora = 0L
+        val despues = Duration.ofHours(2).toMillis()
+        listOf(
+            Triple(simple, enLaHora to enLaHora, "-20%" to 8_000),
+            Triple(simple, enLaHora to despues, "-20%" to 8_000),
+            Triple(simple, despues to enLaHora, null to 10_000),
+            Triple(grande, enLaHora to despues, "-20%" to 9_200), // sobre el producto con su extra
+            Triple(ligado, enLaHora to despues, "-10%" to 9_000), // el de la sugerencia manda
+        ).forEach { (regla, horas, leido) ->
+            val vm = createViewModel()
+            transcurrido = horas.first
+            val catalogo = mapOf("limonada" to limonada.copy(upsellEnabled = true))
+            val tarjeta = resolveUpsellSuggestions(
+                listOf(regla), emptySet(), emptySet(), catalogo, java.time.LocalDateTime.of(2026, 12, 28, 18, 30), automaticoDe = vm::automaticoDe,
+            ).single()
+            assertEquals(leido, tarjeta.badge to tarjeta.displayPriceCents)
+
+            transcurrido = horas.second
+            CounterUpsellAcceptor(vm).accept(listOf(tarjeta), catalogo)
+            assertEquals("$leido", leido.second, vm.cartState.value.totalCents)
+        }
+    }
+
+    @Test
+    fun `P1 la ficha y la ventana de peso agregan con el descuento que ensenaron`() {
+        val vm = createViewModel()
+        val visto = vm.automaticoDe(limonada)
+        val vistoPorKilo = vm.automaticoDe(jamon)
+        terminaLaHora()
+        vm.addProductWithModifiers(limonada, quantity = 2, modifiers = emptyList(), automatico = visto)
+        vm.addProductByWeight(jamon, 0.435, vistoPorKilo)
+        assertEquals(listOf(17_000, 18_270 - 2_741), vm.items.map { it.totalPrice })
+        assertNull("sin nada que enseñar, el de este momento", vm.apply { addProduct(limonada) }.items.last().automatico)
     }
 
     @Test

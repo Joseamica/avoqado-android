@@ -99,9 +99,10 @@ class CounterUpsellAcceptor(
                     discount = descuento,
                     // f998c8: el descuento lo trae la sugerencia que configuró el negocio, no una persona: no pide motivo.
                     descuentoSugerido = true,
+                    automatico = card.automatico,
                 )
             } else {
-                cartViewModel.addProduct(product)
+                cartViewModel.addProduct(product, card.automatico)
             }
             added += card
         }
@@ -145,7 +146,7 @@ class CounterUpsellAcceptor(
  * `scope = "ITEM"` porque el server únicamente liga descuentos de artículo a una
  * regla de upsell (`nightly-upsell-rules.job.ts` filtra `scope: 'ITEM'`).
  */
-private fun LinkedDiscount.toDiscount() = Discount(
+internal fun LinkedDiscount.toDiscount() = Discount(
     id = id,
     name = badge,
     value = value,
@@ -162,7 +163,7 @@ private fun LinkedDiscount.toDiscount() = Discount(
  * `modifierName`, vía `CartItem.modifiersSummary`. Sólo se notaría si esta línea
  * se reabre para editar modificadores a mano.
  */
-private fun ResolvedModifier.toSelectedModifier() = SelectedModifier(
+internal fun ResolvedModifier.toSelectedModifier() = SelectedModifier(
     groupId = groupId,
     groupName = "",
     modifierId = modifierId,

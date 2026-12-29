@@ -1,10 +1,13 @@
 package com.avoqado.pos.pos.domain
 
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ResolvedModifier
 import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.data.model.UpsellRule
-import com.avoqado.pos.pos.data.model.descuentoDeLineaCents
+import com.avoqado.pos.pos.data.model.conDescuento
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -36,6 +39,7 @@ const val MAX_UPSELL_CARDS = 3
  * @param cartCategoryIds categorías representadas en el carrito
  * @param catalog catálogo cacheado, por id
  * @param nowLocal momento en hora LOCAL DEL VENUE (no del dispositivo, no UTC)
+ * @param automaticoDe el descuento que la caja le pondría sola a ese producto en este momento (hz:3d4be3d8:D3)
  */
 fun resolveUpsellSuggestions(
     rules: List<UpsellRule>,
@@ -44,6 +48,7 @@ fun resolveUpsellSuggestions(
     catalog: Map<String, Product>,
     nowLocal: LocalDateTime,
     maxCards: Int = MAX_UPSELL_CARDS,
+    automaticoDe: (Product) -> AutomaticoDelRenglon? = { null },
 ): List<UpsellCard> {
     val applicable = rules.filter { rule ->
         val product = catalog[rule.suggestedProductId]
@@ -102,7 +107,7 @@ fun resolveUpsellSuggestions(
     return byProduct
         .sortedWith(cardOrder)
         .take(maxCards)
-        .mapNotNull { rule -> catalog[rule.suggestedProductId]?.let { rule.toCard(it) } }
+        .mapNotNull { rule -> catalog[rule.suggestedProductId]?.let { rule.toCard(it, automaticoDe(it)) } }
 }
 
 /** Ante empate de producto: mayor prioridad, luego mayor lift, luego capa más confiable. */
@@ -189,7 +194,7 @@ internal fun List<ResolvedModifier>.conPrecioVivo(product: Product): List<Resolv
     return map { opcion -> vivas[opcion.modifierId]?.let { opcion.copy(price = it.price) } ?: opcion }
 }
 
-private fun UpsellRule.toCard(product: Product): UpsellCard {
+private fun UpsellRule.toCard(product: Product, automatico: AutomaticoDelRenglon?): UpsellCard {
     val opciones = suggestedModifiers.conPrecioVivo(product)
     // 🔴 El descuento pega sobre la LÍNEA COMPLETA — producto + modificadores —,
     // no sólo sobre el producto, porque eso es lo que hace el server: descuenta
@@ -197,17 +202,15 @@ private fun UpsellRule.toCard(product: Product): UpsellCard {
     // (`order.mobile.service.ts`). Descontar antes de sumar los modificadores daba
     // $43 en la tarjeta y $40 en la orden con un -20% sobre $35 + $15.
     //
-    // Misma función que usa la línea del carrito ([CartItem.itemDiscountCents]):
-    // una sola aritmética, imposible que la tarjeta y el cobro digan cosas
-    // distintas.
-    val lineaCompleta = product.priceInCents + opciones.sumOf { it.priceInCents }
+    // Es la línea del carrito tal como va a entrar: una sola aritmética, imposible
+    // que la tarjeta y el cobro digan cosas distintas. El descuento ligado manda
+    // sobre el automático (hz:3d4be3d8:D3), como cualquiera puesto en la línea.
     // D13: sin `maxPesos` a propósito —el descuento ligado no trae tope porque el servidor NO liga a una regla de upsell
     // un descuento con tope (`HAS_MAX_DISCOUNT_CAP`)—; al aceptar la tarjeta, la línea sí congela el tope del catálogo vivo.
-    val withModifiers = lineaCompleta - descuentoDeLineaCents(
-        type = linkedDiscount?.type,
-        value = linkedDiscount?.value,
-        baseCents = lineaCompleta,
-    )
+    val asiEntra = CartItem(
+        type = CartItemType.ProductItem(product.id), name = product.name, unitPrice = product.priceInCents,
+        selectedModifiers = opciones.map { it.toSelectedModifier() }, automatico = automatico,
+    ).conDescuento(linkedDiscount?.toDiscount())
 
     // El nombre RESUELTO: si la regla trae obligatorios ya elegidos, la tarjeta
     // tiene que decir CUÁLES — si sólo dijera "Agua Mineral 1L" a $50, nadie
@@ -222,12 +225,13 @@ private fun UpsellRule.toCard(product: Product): UpsellCard {
         ruleId = id,
         productId = product.id,
         name = resolvedName,
-        displayPriceCents = withModifiers,
+        displayPriceCents = asiEntra.totalPrice,
         imageUrl = product.imageUrl,
         headline = headline,
-        badge = linkedDiscount?.badge,
+        badge = linkedDiscount?.badge ?: asiEntra.automaticoALaVista?.let { "-${it.porcentajeLeido}%" },
         linkedDiscount = linkedDiscount,
         modifiers = opciones,
+        automatico = automatico,
     )
 }
 

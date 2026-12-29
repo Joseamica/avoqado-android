@@ -27,48 +27,36 @@ import com.avoqado.pos.designsystem.theme.DiscountText
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
-import java.math.BigDecimal
 
 /*
  * hz:3d4be3d8:D3: cómo se lee en la caja el descuento que se puso solo. Lo usan el renglón del carrito, su detalle, «Por
- * producto» y «Cancelar productos».
+ * producto», «Cancelar productos», y la ficha y el peso antes de agregar.
  */
 
 /** «Hora feliz (20 %)». Si el nombre ya dice su porcentaje («20% café»), no se repite. */
 internal val AutomaticoDelRenglon.etiqueta: String
     get() {
-        val numero = BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
-        val yaLoDice = Regex("(?<![\\d.,])${numero.replace(".", "[.,]")}\\s*%").containsMatchIn(nombre)
-        return if (yaLoDice) nombre else "$nombre ($numero %)"
+        val yaLoDice = Regex("(?<![\\d.,])${porcentajeLeido.replace(".", "[.,]")}\\s*%").containsMatchIn(nombre)
+        return if (yaLoDice) nombre else "$nombre ($porcentajeLeido %)"
     }
 
-/** El automático que se nombra: el vigente, si rebaja al menos un centavo. */
-private val CartItem.automaticoALaVista: AutomaticoDelRenglon?
-    get() = automaticoVigente?.takeIf { itemDiscountCents > 0 }
-
-/** Los renglones a los que el contador de [id] mandó piezas desde [antes], con cuántas. */
-private fun List<CartItem>.conPiezasAparte(antes: List<CartItem>, id: String): List<Pair<CartItem, Int>> =
-    filter { it.id != id }.map { r -> r to r.quantity - (antes.find { it.id == r.id }?.quantity ?: 0) }.filter { (_, deMas) -> deMas > 0 }
-
-/** Quita una de las piezas que fueron aparte; null = no hay ninguna. */
-internal fun List<CartItem>.sinUnaAparte(antes: List<CartItem>, id: String): List<CartItem>? {
-    val ultimo = conPiezasAparte(antes, id).lastOrNull()?.first ?: return null
-    return mapNotNull { if (it !== ultimo) it else it.copy(quantity = it.quantity - 1).takeIf { queda -> queda.quantity > 0 } }
-}
-
 /**
- * Lo que se lee bajo el contador de [id]: sin decirlo, su número no se mueve y parece que el toque falló. null = nada fue aparte. [ahora]: el
- * automático que le toca en este momento a otra pieza; sin él, se dice que el de este renglón ya no aplica.
+ * Lo que se lee bajo el contador de [id]: sin decirlo, su número no se mueve y parece que el toque falló. [deMas]: cuántas piezas fueron a cada
+ * renglón; null = ninguna fue aparte.
  */
-internal fun avisoDePiezasAparte(antes: List<CartItem>, despues: List<CartItem>, id: String, ahora: AutomaticoDelRenglon?): String? {
-    val yaNoAplica = despues.find { it.id == id }?.automaticoALaVista?.takeIf { ahora == null }
-    return despues.conPiezasAparte(antes, id).joinToString(" ") { (aparte, cuantas) ->
+internal fun avisoDePiezasAparte(items: List<CartItem>, id: String, deMas: Map<String, Int>): String? {
+    val renglon = items.find { it.id == id } ?: return null
+    fun CartItem.porPieza() = copy(quantity = 1).totalPrice
+    return items.filter { it.id != id }.mapNotNull { aparte -> deMas[aparte.id]?.let { aparte to it } }.joinToString(" ") { (aparte, cuantas) ->
         val van = if (cuantas == 1) "1 más va aparte" else "$cuantas más van aparte"
         val con = aparte.automaticoALaVista
+        val yaNoAplica = renglon.automaticoALaVista
         when {
             con != null -> "$van, con «${con.etiqueta}»."
             yaNoAplica != null -> "$van, a precio completo: «${yaNoAplica.nombre}» ya no aplica."
-            else -> "$van, a precio completo."
+            // En cortesía, con un precio a mano o con el automático quitado; si se lo pusieron sólo al renglón, ya no valen lo mismo.
+            aparte.porPieza() == renglon.porPieza() -> "$van, al mismo precio."
+            else -> "$van."
         }
     }.ifEmpty { null }
 }

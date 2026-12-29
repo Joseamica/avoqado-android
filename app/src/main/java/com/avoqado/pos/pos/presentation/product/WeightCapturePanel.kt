@@ -53,13 +53,16 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.MAX_WEIGHT_KG
 import com.avoqado.pos.pos.data.model.MIN_WEIGHT_KG
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.availableWeightLabel
 import com.avoqado.pos.pos.data.model.formatWeightKg
 import com.avoqado.pos.pos.data.model.parseWeightKg
-import com.avoqado.pos.pos.data.model.weightTotalCents
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.scale.ScaleConnectionState
 import com.avoqado.pos.scale.lecturaAlAbrir
 import com.avoqado.pos.scale.pesoEstableVigente
@@ -82,6 +85,8 @@ fun WeightCapturePanel(
     onRetryScale: () -> Unit = {},
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
+    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió. El precio que se lee aquí ya lo trae, y quien abre el panel agrega con éste. */
+    automatico: AutomaticoDelRenglon? = null,
 ) {
     BackHandler(onBack = onDismiss)   // como su ✕: en Cobrar «Atrás» mandaba el POS al fondo (hz:94a235df:D2)
     if (isTablet) {
@@ -115,6 +120,7 @@ fun WeightCapturePanel(
                     onRetryScale = onRetryScale,
                     onAdd = onAdd,
                     onDismiss = onDismiss,
+                    automatico = automatico,
                 )
             }
         }
@@ -140,6 +146,7 @@ fun WeightCapturePanel(
                 onRetryScale = onRetryScale,
                 onAdd = onAdd,
                 onDismiss = onDismiss,
+                automatico = automatico,
             )
         }
     }
@@ -154,6 +161,7 @@ private fun WeightCaptureContent(
     onRetryScale: () -> Unit,
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
+    automatico: AutomaticoDelRenglon?,
 ) {
     var weightText by remember(product.id) { mutableStateOf("") }
     val scaleConfigured = scaleState !is ScaleConnectionState.NotConfigured
@@ -168,7 +176,11 @@ private fun WeightCaptureContent(
     val pesoTexto = if (manualMode) weightText else (bascula as? ScaleConnectionState.Stable)?.reading?.netKg.orEmpty()
 
     val weightKg = parseWeightKg(pesoTexto)
-    val totalCents = weightKg?.let { weightTotalCents(it, product.priceInCents) }
+    // El importe que se lee es el del renglón que va a entrar, con la misma cuenta del carrito (hz:3d4be3d8:D3).
+    val asiEntra = weightKg?.let {
+        CartItem(type = CartItemType.ProductItem(product.id), name = product.name, unitPrice = product.priceInCents, weightKg = it, automatico = automatico)
+    }
+    val totalCents = asiEntra?.totalPrice
     val showError = pesoTexto.isNotBlank() && weightKg == null
 
     // Un solo «Agregar» por hoja: dos F12 (o dos clics) antes de que la hoja se cierre no agregan dos líneas.
@@ -319,6 +331,7 @@ private fun WeightCaptureContent(
                     )
                 }
             }
+            asiEntra?.let { LineaDelAutomatico(it) }
 
             // Aviso de stock (no bloquea): desde 2026-08-12 el cobro NUNCA se
             // rechaza por inventario — la venta procede y el stock queda en

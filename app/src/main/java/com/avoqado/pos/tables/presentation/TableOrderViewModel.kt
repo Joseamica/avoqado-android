@@ -28,6 +28,7 @@ import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -1680,6 +1681,9 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** Como en Cobrar: el que se pide al enseñar un precio es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+
     /** Detail-panel add (modifiers/notes/cortesía). Always its own line. */
     fun addProductWithModifiers(
         product: Product,
@@ -1688,6 +1692,7 @@ class TableOrderViewModel @Inject constructor(
         note: String?,
         isCortesia: Boolean = false,
         cortesiaReason: String? = null,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
     ) {
         if (product.soldByWeight) return pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (cuentaCerrada()) return
@@ -1710,7 +1715,7 @@ class TableOrderViewModel @Inject constructor(
                 cortesiaReason = cortesiaReason,
                 serviceCourse = selectedSnapshot(),
                 catalogAt = product.catalogAt,
-                automatico = ponAutomaticos?.para(product),
+                automatico = automatico,
             ),
             course = _selectedCourse.value,
         )
@@ -1752,8 +1757,15 @@ class TableOrderViewModel @Inject constructor(
         _porPesar.value = listOf(piezaPorPesar(product, tableSession.current()?.orderId ?: return))
     }
 
-    /** «Agregar» de la ventana [apertura]. La ventana se cierra después con [cerrarPesada]; una que ya no es la primera no agrega. */
-    fun agregarPesada(apertura: Long, weightKg: Double) {
+    /**
+     * «Agregar» de la ventana [apertura], con el descuento automático que enseñó. La ventana se cierra después con [cerrarPesada]; una que ya
+     * no es la primera no agrega.
+     */
+    fun agregarPesada(
+        apertura: Long,
+        weightKg: Double,
+        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product) },
+    ) {
         val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
         if (_isSending.value) {
             // No entra en la ronda que ya viaja: se pide otra vez, con una captura nueva.
@@ -1762,7 +1774,7 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         kgYaAgregados = weightKg
-        agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product))
+        agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product), automatico)
     }
 
     /** Se cerró la ventana [apertura] (agregó, o la X la saltó): sigue la siguiente. */
@@ -1773,16 +1785,16 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
-    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product))
+    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product))
 
-    private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine) {
+    private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine, automatico: AutomaticoDelRenglon?) {
         // A 3 decimales y sólo lo que acepta el SERVIDOR (0.001–99.999 kg).
         val kg = com.avoqado.pos.pos.data.model.parseWeightKg(com.avoqado.pos.pos.data.model.formatWeightKg(weightKg)) ?: return
         if (cuentaCerrada()) return
         if (product.isOutOfStock) avisarAgotado(product)
-        // «Repetir» pudo quedarse en fila: el automático es el de ahora, cuando de verdad entra.
+        // «Repetir» pudo quedarse en fila: el automático es el que enseñó su ventana, no el de cuando se repitió.
         pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg,
-            automatico = ponAutomaticos?.para(product)))
+            automatico = automatico))
     }
 
     private fun renglonDe(product: Product) = PendingLine(

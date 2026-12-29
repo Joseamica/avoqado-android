@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 import com.avoqado.pos.designsystem.components.CantidadTecleable
@@ -92,9 +93,14 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.conDescuento
+import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
@@ -159,6 +165,8 @@ fun ProductDetailPanel(
     soloOpciones: Boolean = false,
     /** hz:0dc01bdd:D5: ver [NoteSubView]. */
     conNotasRapidas: Boolean = true,
+    /** hz:3d4be3d8:D3: el descuento automático de cuando se abrió. El precio que se lee aquí ya lo trae, y quien abre el panel agrega con éste. */
+    automatico: AutomaticoDelRenglon? = null,
 ) {
     if (isTablet) {
         // En tablet es un panel, no una hoja modal: sin esto, «Atrás» con la ficha abierta mandaba el POS al fondo, y en Mesas
@@ -205,6 +213,7 @@ fun ProductDetailPanel(
                     aMedias = aMedias,
                     soloOpciones = soloOpciones,
                     conNotasRapidas = conNotasRapidas,
+                    automatico = automatico,
                 )
             }
         }
@@ -234,6 +243,7 @@ fun ProductDetailPanel(
                 aMedias = aMedias,
                 soloOpciones = soloOpciones,
                 conNotasRapidas = conNotasRapidas,
+                automatico = automatico,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -267,6 +277,7 @@ private fun ProductDetailContent(
     aMedias: (Boolean) -> Unit = {},
     soloOpciones: Boolean = false,
     conNotasRapidas: Boolean = true,
+    automatico: AutomaticoDelRenglon? = null,
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -281,15 +292,11 @@ private fun ProductDetailContent(
     // D40: a qué parte (grupo + opción) se le está escribiendo la nota.
     var parteConNota by remember { mutableStateOf<Pair<com.avoqado.pos.pos.data.model.ProductModifierGroup, com.avoqado.pos.pos.data.model.Modifier>?>(null) }
 
-    // Calculate display price
-    val modifiersCents = selectedModifiers.sumOf { it.priceInCents }
-    val baseCents = priceAdjustment ?: product.priceInCents
-    val unitTotal = baseCents + modifiersCents
-    val displayPrice = if (isCortesia) {
-        "$0.00"
-    } else {
-        formatMoney(unitTotal * quantity / 100.0)
-    }
+    // El precio que se lee es el del renglón que va a entrar, con la misma cuenta del carrito (hz:3d4be3d8:D3).
+    val asiEntra = CartItem(
+        type = CartItemType.ProductItem(product.id), name = product.name, unitPrice = product.priceInCents, quantity = quantity,
+        selectedModifiers = selectedModifiers.toList(), isCortesia = isCortesia, priceAdjustment = priceAdjustment, automatico = automatico,
+    ).conDescuento(discounts.firstOrNull { it.id == selectedDiscountId })
 
     // Validate: can add to cart? (required modifier groups must be satisfied)
     val missingRequiredGroups = product.gruposConOpciones
@@ -337,7 +344,7 @@ private fun ProductDetailContent(
                         isCortesia = isCortesia,
                         cortesiaReason = cortesiaReason,
                         selectedDiscountId = selectedDiscountId,
-                        displayPrice = displayPrice,
+                        asiEntra = asiEntra,
                         canAddToCart = canAddToCart,
                         missingRequiredGroups = missingRequiredGroups,
                         onDismiss = onDismiss,
@@ -532,7 +539,8 @@ private fun MainDetailView(
     isCortesia: Boolean,
     cortesiaReason: String?,
     selectedDiscountId: String?,
-    displayPrice: String,
+    /** El renglón que va a entrar: de aquí sale el precio grande. */
+    asiEntra: CartItem,
     canAddToCart: Boolean,
     /** Nombres de los grupos obligatorios que faltan — para decirlo, no callarlo. */
     missingRequiredGroups: List<String> = emptyList(),
@@ -581,7 +589,7 @@ private fun MainDetailView(
                 Column(modifier = Modifier.weight(1f)) {
                     // Display price (large)
                     Text(
-                        text = displayPrice,
+                        text = formatMoneyFromCents(asiEntra.totalPrice),
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 28.sp,
@@ -592,6 +600,7 @@ private fun MainDetailView(
                             MaterialTheme.colorScheme.onSurface
                         },
                     )
+                    LineaDelAutomatico(asiEntra)
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
 

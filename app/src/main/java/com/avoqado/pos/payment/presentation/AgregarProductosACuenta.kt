@@ -14,6 +14,7 @@ import com.avoqado.pos.orders.data.model.puedeCobrarseDesdeLaLista
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
@@ -23,6 +24,7 @@ import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.domain.agregarOJuntar
 import com.avoqado.pos.pos.domain.conCantidad
+import com.avoqado.pos.pos.domain.deMasQue
 import com.avoqado.pos.pos.presentation.cart.avisoDePiezasAparte
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -233,15 +235,20 @@ class AgregarProductosViewModel @Inject constructor(
     fun tocar(producto: Product) =
         cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto)) }
 
-    fun agregarConOpciones(producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?) =
-        cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota) }
+    /** Como en Cobrar: el que se pide al abrir la ficha es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
+    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto)
+
+    fun agregarConOpciones(
+        producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+    ) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota, automatico) }
 
     /** Como en Cobrar: si el descuento automático ya no es el de ahora, las piezas de más van aparte, y se dice. */
     fun cambiarCantidad(id: String, cantidad: Int) {
         val antes = _estado.value.lineas
         val ahora = antes.find { it.id == id }?.let { ponAutomaticos?.para(it) }
         val quedan = if (cantidad < 1) antes.filter { it.id != id } else antes.conCantidad(id, cantidad, ahora)
-        cambiar(avisoDePiezasAparte(antes, quedan, id, ahora)) { quedan }
+        cambiar(avisoDePiezasAparte(quedan, id, quedan.deMasQue(antes))) { quedan }
     }
 
     /** hz:3d4be3d8:D3: «Quitar» el descuento automático de lo que se va a agregar, o «Volver a poner» el que tenía. */
@@ -252,10 +259,13 @@ class AgregarProductosViewModel @Inject constructor(
 
     fun ponerNota(id: String, nota: String?) = cambiar { lineas -> lineas.map { if (it.id == id) it.copy(itemNote = nota?.ifBlank { null }) else it } }
 
-    private fun renglon(producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null) = CartItem(
+    private fun renglon(
+        producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null,
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+    ) = CartItem(
         type = CartItemType.ProductItem(producto.id), name = producto.name, unitPrice = producto.priceInCents, quantity = cantidad,
         categoryId = categoriaDelCatalogo(producto), selectedModifiers = opciones, itemNote = nota, catalogAt = producto.catalogAt,
-        automatico = ponAutomaticos?.para(producto),
+        automatico = automatico,
     )
 
     /** Otra selección es otro envío: llave nueva, y el aviso era de la de antes. Con uno en camino o en duda no se toca nada. */
