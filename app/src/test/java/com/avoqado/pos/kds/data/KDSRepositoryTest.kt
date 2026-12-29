@@ -2,6 +2,9 @@ package com.avoqado.pos.kds.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.kds.domain.EstadoRepartidor
+import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.domain.RetiroRespuesta
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -390,5 +393,110 @@ class KDSRepositoryTest {
         assertEquals(TerminarRespuesta.Rechazado("La comanda cambió. Revisa el tablero.", "KDS_FINISH_STALE"), repo.terminar("k1", vistas))
         server.enqueue(MockResponse().setResponseCode(403).setBody("{}"))
         assertEquals(TerminarRespuesta.Rechazado("Error del servidor (403)", null), repo.terminar("k1", vistas))
+    }
+
+    // MARK: - Pedido de reparto: «Repartidor» y «No tengo este producto»
+
+    private fun contesta(codigo: Int, cuerpo: String) = server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
+    private fun sinContestar() = server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+    @Test fun `reparto - el renglon trae si se puede quitar y como va el aviso`() = runTest {
+        server.enqueue(MockResponse().setBody(lista(
+            comanda(itemJson = ",\"canReportOutOfStock\":true,\"lineActionState\":null,\"lineActionAttempts\":null,\"canRetryAt\":null"),
+            comanda(itemJson = ",\"canReportOutOfStock\":false,\"lineActionState\":\"UNCERTAIN\",\"lineActionAttempts\":2,\"canRetryAt\":\"2026-12-29T18:15:00.000Z\""),
+            comanda(),
+        )))
+        val (puede, enDuda, normal) = repo.fetchOrders("st-barra").getOrThrow().map { it.items.single() }
+        assertEquals(true, puede.canReportOutOfStock)
+        assertNull(puede.lineActionState); assertNull(puede.lineActionAttempts); assertNull(puede.canRetryAt)
+        assertEquals("UNCERTAIN", enDuda.lineActionState)
+        assertEquals(2, enDuda.lineActionAttempts)
+        assertEquals(java.time.Instant.parse("2026-12-29T18:15:00Z").toEpochMilli(), enDuda.canRetryAt)
+        assertEquals("una venta normal no gana nada nuevo", false, normal.canReportOutOfStock)
+    }
+
+    @Test fun `P1 una hora de reintento ilegible no ofrece reintentar ya`() = runTest {
+        server.enqueue(MockResponse().setBody(lista(comanda(itemJson = ",\"lineActionState\":\"UNCERTAIN\",\"lineActionAttempts\":1,\"canRetryAt\":\"mañana\""))))
+        assertNull(repo.fetchOrders("st-barra").getOrThrow().single().items.single().canRetryAt)
+    }
+
+    @Test fun `repartidor - pregunta por SU comanda y lee lo que haya`() = runTest {
+        contesta(200, """{"success":true,"data":{"supported":true,"assigned":true,"courier":{"name":"Juan","phone":"+52 55 0000 0000","phoneCode":"123 45","vehicle":{"make":"Nissan","model":"March","licensePlate":"ABC-123"},"pictureUrl":"https://x/y.png"}}}""")
+        assertEquals(EstadoRepartidor.Asignado(Repartidor("Juan", "Nissan March", "ABC-123", "+52 55 0000 0000", "123 45")), repo.repartidor("k1"))
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("GET", r.method); assertEquals("/api/v1/mobile/venues/v1/kds/orders/k1/courier", r.path)
+        assertEquals("un 403 no abre el diálogo global sobre la cocina", "1", r.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        contesta(200, """{"success":true,"data":{"supported":true,"assigned":true,"courier":{"name":"Juan","phone":null,"vehicle":{"model":"March"}}}}""")
+        assertEquals(EstadoRepartidor.Asignado(Repartidor(nombre = "Juan", vehiculo = "March")), repo.repartidor("k1"))
+    }
+
+    @Test fun `repartidor - sin asignar, sin esa funcion, sin respuesta de la app y sin red son cosas distintas`() = runTest {
+        contesta(200, """{"success":true,"data":{"supported":true,"assigned":false}}""")
+        assertEquals(EstadoRepartidor.SinAsignar, repo.repartidor("k1"))
+        contesta(200, """{"success":true,"data":{"supported":true,"assigned":true,"courier":{}}}""")
+        assertEquals("asignado pero sin un solo dato: no se enseña una ficha vacía", EstadoRepartidor.SinAsignar, repo.repartidor("k1"))
+        contesta(200, """{"success":true,"data":{"supported":false,"assigned":false}}""")
+        assertEquals(EstadoRepartidor.NoDisponible, repo.repartidor("k1"))
+        contesta(502, """{"message":"El proveedor no respondió","code":"PROVIDER_UNAVAILABLE"}""")
+        assertEquals(EstadoRepartidor.SinRespuesta, repo.repartidor("k1"))
+        contesta(200, "<html>")
+        assertEquals(EstadoRepartidor.SinRespuesta, repo.repartidor("k1"))
+        contesta(404, """{"message":"Orden KDS no encontrada","errorName":"Error"}""")
+        assertEquals(EstadoRepartidor.Rechazado("Orden KDS no encontrada"), repo.repartidor("k1"))
+        // El SERVIDOR lo manda en inglés: la cocina lo lee en español.
+        contesta(403, """{"error":"Forbidden","message":"Permission 'orders:read' required"}""")
+        assertTrue((repo.repartidor("k1") as EstadoRepartidor.Rechazado).mensaje.startsWith("No tienes permiso"))
+        contesta(401, """{"error":"Unauthorized","message":"Token has been revoked"}""")
+        assertEquals(EstadoRepartidor.Rechazado("Tu sesión expiró. Vuelve a entrar."), repo.repartidor("k1"))
+        sinContestar()
+        assertEquals("con red y el SERVIDOR mudo no se dice «Sin conexión»", EstadoRepartidor.SinRespuesta, repo.repartidor("k1"))
+        server.shutdown()
+        assertEquals(EstadoRepartidor.SinConexion, repo.repartidor("k1"))
+    }
+
+    @Test fun `no tengo - el primer aviso va sin cuerpo que confunda y el reintento manda el intento que se vio`() = runTest {
+        contesta(200, """{"success":true,"data":${comanda(itemJson = ",\"removedAt\":\"2026-12-29T18:00:00.000Z\"")}}""")
+        val quitado = repo.noTengo("k1", "i1") as RetiroRespuesta.Retirado
+        assertEquals("trae la comanda como quedó", "2026-12-29T18:00:00.000Z", quitado.comanda.items.single().removedAt)
+        server.takeRequest(1, TimeUnit.SECONDS)!!.let {
+            assertEquals("POST", it.method); assertEquals("/api/v1/mobile/venues/v1/kds/orders/k1/items/i1/out-of-stock", it.path)
+            assertEquals("1", it.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        }
+        contesta(202, """{"success":true,"data":{"state":"UNCERTAIN","attempts":3,"since":"2026-12-29T18:00:00.000Z","canRetryAt":"2026-12-29T18:15:00.000Z"}}""")
+        assertEquals(RetiroRespuesta.EnCurso("UNCERTAIN", 3, java.time.Instant.parse("2026-12-29T18:15:00Z").toEpochMilli()),
+            repo.noTengo("k1", "i1", intentoVisto = 2))
+        server.takeRequest(1, TimeUnit.SECONDS)!!.let {
+            assertEquals("/api/v1/mobile/venues/v1/kds/orders/k1/items/i1/out-of-stock/retry", it.path)
+            assertEquals(2, JSONObject(it.body.readUtf8()).getInt("expectedAttempt"))
+        }
+    }
+
+    @Test fun `no tengo - un no del SERVIDOR se lee de error, que es lo unico que manda`() = runTest {
+        contesta(409, """{"success":false,"code":"DELIVERY_OP_IN_PROGRESS","error":"Espera: se está marcando listo. Intenta en un momento."}""")
+        assertEquals(RetiroRespuesta.Rechazado("Espera: se está marcando listo. Intenta en un momento."), repo.noTengo("k1", "i1"))
+        contesta(503, """{"success":false,"code":"PROVIDER_NOT_CONTACTED","error":"No se pudo contactar a Uber; no se envió nada, intenta de nuevo."}""")
+        assertEquals("no salió nada: se dice y se puede volver a pedir",
+            RetiroRespuesta.Rechazado("No se pudo contactar a Uber; no se envió nada, intenta de nuevo."), repo.noTengo("k1", "i1"))
+    }
+
+    @Test fun `no tengo - el rechazo de la app de reparto no ensena su texto crudo`() = runTest {
+        val crudo = """La app de delivery no aceptó retirar el producto: {\"code\":\"invalid_request\"}"""
+        contesta(502, """{"success":false,"code":"PROVIDER_REJECTED","error":"$crudo"}""")
+        assertEquals(RetiroRespuesta.NoAceptado(yaEstabaListo = false), repo.noTengo("k1", "i1"))
+        contesta(502, """{"success":false,"code":"PROVIDER_REJECTED","reason":"ALREADY_READY","error":"$crudo"}""")
+        assertEquals(RetiroRespuesta.NoAceptado(yaEstabaListo = true), repo.noTengo("k1", "i1"))
+    }
+
+    @Test fun `P1 no tengo - sin respuesta, 5xx sin codigo o cuerpo ilegible nunca dicen Retirado`() = runTest {
+        contesta(500, """{"message":"x"}"""); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        contesta(502, "<html>bad gateway"); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        contesta(200, "<html>"); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        contesta(200, """{"success":true}"""); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        // Codex plan r1 #3: 200 pero el producto todavía no sale quitado.
+        contesta(200, """{"success":true,"data":${comanda()}}"""); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
+        // Un reintento cuya primera respuesta se perdió: el «no» del segundo no dice qué hizo aquél.
+        contesta(409, """{"success":false,"code":"RETRY_NOT_ELIGIBLE","error":"Todavía no se puede reintentar"}""")
+        assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1", intentoVisto = 1))
+        sinContestar(); assertEquals(RetiroRespuesta.Incierto, repo.noTengo("k1", "i1"))
     }
 }

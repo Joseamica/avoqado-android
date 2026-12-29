@@ -90,13 +90,16 @@ import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.EstadoDeCasilla
 import com.avoqado.pos.kds.domain.KDSOrder
+import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.enEsperaDeLiberar
+import com.avoqado.pos.kds.domain.esperandoRetiro
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
 import com.avoqado.pos.kds.domain.seTerminaAqui
+import com.avoqado.pos.kds.domain.sigueIgual
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
@@ -158,6 +161,11 @@ fun KDSScreen(
     val terminando by viewModel.terminando.collectAsState()
     // hz:6ee38407:D2: la comanda cuyo «Terminar» se está confirmando. `null` = sin diálogo.
     var terminarDe by remember { mutableStateOf<KDSOrder?>(null) }
+    // Pedido de reparto: quién recoge, qué renglón se está por quitar y qué comanda se marca lista sin saber si se quitó.
+    val repartidor by viewModel.repartidor.collectAsState()
+    var listaSinConfirmar by remember { mutableStateOf<KDSOrder?>(null) }
+    var porQuitar by remember { mutableStateOf<PorQuitar?>(null) }
+    val avisando by viewModel.avisando.collectAsState()
     // El permiso cambia después de cargar capacidades, aunque los productos sean iguales.
     val allowedPreparationActions = remember(preparationCapabilities, viewModel) {
         com.avoqado.pos.kds.domain.PreparationAction.entries.filter(viewModel::canPreparation).toSet()
@@ -249,13 +257,20 @@ fun KDSScreen(
                 onAbrirRecientes = viewModel::abrirRecientes,
                 onMarcarTodas = { confirmacion = Confirmacion.MARCAR_TODAS },
                 onSettings = { showSettings = true },
-                onListo = viewModel::listo,
+                onListo = { id ->
+                    // Al salir la comanda se pierde el reintento: primero se dice.
+                    val enDuda = comandas.firstOrNull { it.id == id }?.takeIf { esperandoRetiro(it, avisando).isNotEmpty() }
+                    if (enDuda == null) viewModel.listo(id) else listaSinConfirmar = enDuda
+                },
                 canPreparation = { it in allowedPreparationActions },
                 onPreparation = viewModel::progress,
                 terminar = { com.avoqado.pos.kds.domain.botonTerminar(it, preparationCapabilities,
                     puedeMarcarListo = com.avoqado.pos.kds.domain.PreparationAction.READY in allowedPreparationActions, sinConexion = sinConexion) },
                 terminando = terminando,
                 onTerminar = { terminarDe = it },
+                avisando = avisando,
+                onRepartidor = viewModel::verRepartidor,
+                onNoTengo = { comanda, item, intento -> porQuitar = PorQuitar(comanda, item, intento) },
                 onAcceptDelivery = viewModel::acceptDeliveryOrder,
                 onDenyDelivery = viewModel::denyDeliveryOrder,
                 onPausar = { pausando = it },
@@ -353,6 +368,35 @@ fun KDSScreen(
                 }
             },
             content = {},
+        )
+    }
+
+    repartidor?.let { (c, estado) ->
+        DialogoRepartidor(comanda = c, estado = estado, onPreguntar = { viewModel.verRepartidor(c) }, onDismiss = viewModel::cerrarRepartidor)
+    }
+    // Si mientras tanto confirmó (o la comanda se fue), ya no hay nada que advertir.
+    listaSinConfirmar?.let { c ->
+        val enDuda = comandas.firstOrNull { it.id == c.id }?.let { esperandoRetiro(it, avisando) }.orEmpty()
+        if (enDuda.isEmpty()) LaunchedEffect(c.id) { listaSinConfirmar = null }
+        else DialogoListaSinConfirmar(comanda = c, enDuda = enDuda, onConfirmar = { listaSinConfirmar = null; viewModel.listo(c.id) },
+            onDismiss = { listaSinConfirmar = null })
+    }
+
+    // Lo que se está por confirmar cambió con el diálogo abierto: la comanda se fue (se dice), u otra pantalla ya lo pidió (lo dice el renglón).
+    LaunchedEffect(porQuitar, comandas) {
+        val p = porQuitar ?: return@LaunchedEffect
+        val comanda = comandas.firstOrNull { it.id == p.comanda.id }
+        if (comanda == null) viewModel.comandaDelDialogoSeFue()
+        if (comanda == null || !sigueIgual(comanda, p.item, p.intento, System.currentTimeMillis())) porQuitar = null
+    }
+    porQuitar?.let { p ->
+        DialogoNoTengo(
+            comanda = p.comanda,
+            item = p.item,
+            esReintento = p.intento != null,
+            sinConexion = sinConexion,
+            onConfirmar = { porQuitar = null; viewModel.noTengo(p.comanda.id, p.item.id, p.intento) },
+            onDismiss = { porQuitar = null },
         )
     }
 
@@ -689,6 +733,9 @@ private fun PanelSinPantalla(
 
 // MARK: - Tablero
 
+/** El renglón de «No tengo este producto» que se está confirmando. [intento] = el que se vio si es un reintento. */
+private data class PorQuitar(val comanda: KDSOrder, val item: KDSOrderItem, val intento: Int?)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TableroDeCocina(
@@ -710,6 +757,9 @@ private fun TableroDeCocina(
     terminar: (KDSOrder) -> com.avoqado.pos.kds.domain.BotonTerminar,
     terminando: Set<String>,
     onTerminar: (KDSOrder) -> Unit,
+    avisando: Set<String>,
+    onRepartidor: (KDSOrder) -> Unit,
+    onNoTengo: (KDSOrder, KDSOrderItem, Int?) -> Unit,
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
     onPausar: (CanalReparto) -> Unit,
@@ -819,6 +869,9 @@ private fun TableroDeCocina(
                         terminar = terminar(order),
                         terminando = order.id in terminando,
                         onTerminar = { onTerminar(order) },
+                        avisando = avisando,
+                        onRepartidor = { onRepartidor(order) },
+                        onNoTengo = { item, intento -> onNoTengo(order, item, intento) },
                         onAcceptDelivery = { onAcceptDelivery(order.id) },
                         onDenyDelivery = { onDenyDelivery(order.id) },
                     )

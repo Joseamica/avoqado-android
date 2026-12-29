@@ -1,0 +1,78 @@
+package com.avoqado.pos.kds.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Qué enseña la cocina en un pedido de reparto. El SERVIDOR decide; esto sólo lo lee. */
+class PedidoDeRepartoTest {
+    private val item = KDSOrderItem(id = "i", productName = "Papas", quantity = 2)
+    private fun retiro(i: KDSOrderItem, ahora: Long = 1_000, avisando: Boolean = false) = retiroDelRenglon(i, ahora, avisando)
+
+    @Test fun `una venta normal no ofrece nada`() = assertEquals(RetiroDeRenglon.Nada, retiro(item))
+
+    @Test fun `se puede pedir solo si el SERVIDOR lo dice`() =
+        assertEquals(RetiroDeRenglon.SePuedePedir, retiro(item.copy(canReportOutOfStock = true)))
+
+    @Test fun `mientras este aparato avisa no se ofrece otra vez`() =
+        assertEquals(RetiroDeRenglon.Avisando, retiro(item.copy(canReportOutOfStock = true), avisando = true))
+
+    @Test fun `P1 lo ya quitado no ofrece ni dice nada mas, aunque el aviso siga en vuelo`() =
+        assertEquals(RetiroDeRenglon.Nada, retiro(item.copy(removedAt = "2026-12-29T18:00:00.000Z", lineActionState = "CONFIRMED", canReportOutOfStock = true), avisando = true))
+
+    @Test fun `en duda - se espera hasta su hora y desde ese instante se puede reintentar`() {
+        val enDuda = item.copy(lineActionState = "UNCERTAIN", lineActionAttempts = 2, canRetryAt = 5_000)
+        assertEquals(RetiroDeRenglon.Esperando, retiro(enDuda, ahora = 4_999))
+        assertEquals(RetiroDeRenglon.SinConfirmar(2), retiro(enDuda, ahora = 5_000))
+        assertEquals("sin hora no se ofrece", RetiroDeRenglon.Esperando, retiro(enDuda.copy(canRetryAt = null), ahora = 9_999))
+        assertEquals("sin número de intento no se puede pedir", RetiroDeRenglon.Esperando, retiro(enDuda.copy(lineActionAttempts = null), ahora = 9_999))
+        // El SERVIDOR sólo acepta reintentar lo que está en duda: `PENDING` se convierte solo a los 2 min.
+        assertEquals(RetiroDeRenglon.Esperando, retiro(enDuda.copy(lineActionState = "PENDING"), ahora = 9_999))
+    }
+
+    @Test fun `lo que la app de reparto no acepto se queda dicho`() =
+        assertEquals(RetiroDeRenglon.NoAceptado, retiro(item.copy(lineActionState = "REJECTED")))
+
+    @Test fun `un estado que esta version no conoce no inventa botones`() =
+        assertEquals(RetiroDeRenglon.Nada, retiro(item.copy(lineActionState = "ALGO_NUEVO")))
+
+    @Test fun `con dos piezas se dice que se van las dos`() {
+        assertEquals("Uber Eats le avisará al cliente y quitará los 2 del pedido. No se puede deshacer.", TextosDeReparto.quitarDetalle(item, "Uber Eats"))
+        assertEquals("Uber Eats le avisará al cliente y lo quitará del pedido. No se puede deshacer.", TextosDeReparto.quitarDetalle(item.copy(quantity = 1), "Uber Eats"))
+    }
+
+    @Test fun `el boton Repartidor solo sale en la app que dice quien recoge`() {
+        fun de(proveedor: String?) = KDSOrder(id = "k", orderNumber = "1", orderType = "A domicilio", items = listOf(item), createdAt = 0,
+            status = KDSOrderStatus.NEW, impresionReparto = proveedor?.let { ImpresionReparto(proveedor = it) })
+        assertTrue(sabeQuienLoRecoge(de("UBER_EATS")))
+        assertFalse(sabeQuienLoRecoge(de("RAPPI")))
+        assertFalse("una venta normal", sabeQuienLoRecoge(de(null)))
+    }
+
+    @Test fun `P1 el dialogo abierto se cierra si el renglon ya cambio en el tablero`() {
+        val visto = item.copy(canReportOutOfStock = true)
+        fun con(i: KDSOrderItem) = KDSOrder(id = "k", orderNumber = "1", orderType = "A domicilio", items = listOf(i), createdAt = 0, status = KDSOrderStatus.NEW)
+        assertTrue(sigueIgual(con(visto), visto, null, 1_000))
+        assertFalse("otra pantalla ya lo pidió", sigueIgual(con(visto.copy(canReportOutOfStock = false, lineActionState = "PENDING")), visto, null, 1_000))
+        assertFalse("ya se quitó", sigueIgual(con(visto.copy(removedAt = "2026-12-29T18:00:00.000Z")), visto, null, 1_000))
+        assertFalse("ya no son los mismos", sigueIgual(con(visto.copy(quantity = 1)), visto, null, 1_000))
+        assertFalse("ya no está", sigueIgual(con(visto.copy(id = "otro")), visto, null, 1_000))
+        val enDuda = item.copy(lineActionState = "UNCERTAIN", lineActionAttempts = 2, canRetryAt = 0)
+        assertTrue(sigueIgual(con(enDuda), enDuda, 2, 1_000))
+        assertFalse("otra pantalla ya reintentó", sigueIgual(con(enDuda.copy(lineActionAttempts = 3)), enDuda, 2, 1_000))
+    }
+
+    /** Codex plan r1 #1: al marcar «Listo» se pierde el reintento; no se hace sin avisar, ni en montón. */
+    @Test fun `P1 con un producto en duda la comanda avisa antes de salir y no sale en Marcar todas`() {
+        fun con(id: String, i: KDSOrderItem) = KDSOrder(id = id, orderNumber = "1", orderType = "A domicilio", items = listOf(i), createdAt = 0, status = KDSOrderStatus.NEW)
+        val enDuda = con("k1", item.copy(lineActionState = "UNCERTAIN"))
+        assertEquals(listOf("Papas"), esperandoRetiro(enDuda).map { it.productName })
+        assertEquals(listOf("Papas"), esperandoRetiro(con("k", item), avisando = setOf("i")).map { it.productName })
+        assertEquals("ya quitado o rechazado: nada que esperar", emptyList<KDSOrderItem>(),
+            esperandoRetiro(con("k", item.copy(lineActionState = "REJECTED"))) + esperandoRetiro(con("k", item.copy(removedAt = "x", lineActionState = "CONFIRMED")), setOf("i")))
+        assertEquals(listOf("k2"), idsParaMarcarTodas(listOf(enDuda, con("k2", item))))
+        assertEquals("Falta saber si quitó 2x Papas. Si marcas lista la comanda, ya no podrás reintentarlo desde aquí.",
+            TextosDeReparto.listaSinConfirmarDetalle("Uber Eats", esperandoRetiro(enDuda)))
+    }
+}

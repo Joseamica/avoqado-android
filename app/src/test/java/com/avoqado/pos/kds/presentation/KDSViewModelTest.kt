@@ -19,6 +19,7 @@ import com.avoqado.pos.kds.data.KdsTicketsLocalesStore
 import com.avoqado.pos.kds.data.ReceptorDeComandas
 import com.avoqado.pos.kds.domain.AccionDeCocina
 import com.avoqado.pos.kds.domain.AvisoDeCocina
+import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
@@ -26,7 +27,10 @@ import com.avoqado.pos.kds.domain.KdsTicketLocal
 import com.avoqado.pos.kds.domain.PreparationAction
 import com.avoqado.pos.kds.domain.PreparationCounts as Conteos
 import com.avoqado.pos.kds.domain.PreparationLine
+import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.domain.RetiroRespuesta
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.StationInfo
@@ -2466,5 +2470,143 @@ class KDSViewModelTest {
         assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
         assertEquals(emptyList<String>(), avances)
         job.cancelAndJoin()
+    }
+
+    // MARK: - Pedido de reparto: «Repartidor» y «No tengo este producto»
+
+    private fun deUber(item: KDSOrderItem = KDSOrderItem(id = "i-k1", productName = "Papas", quantity = 1, canReportOutOfStock = true)) =
+        comanda("k1", 1_000, sourceKey = null).copy(items = listOf(item), impresionReparto = com.avoqado.pos.kds.domain.ImpresionReparto("UBER_EATS"))
+    private val quitada = deUber(KDSOrderItem(id = "i-k1", productName = "RETIRADO · Papas", quantity = 1, removedAt = "2026-12-29T18:00:00.000Z"))
+
+    @Test fun `repartidor - pregunta, enseña lo que contesto y se puede volver a preguntar`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.repartidor("k1") } coAnswers { puerta.await(); EstadoRepartidor.SinAsignar }
+        val vm = armar(comandas = listOf(deUber()))
+        assertNull(vm.repartidor.value)
+        vm.verRepartidor(deUber()); runCurrent()
+        assertEquals(EstadoRepartidor.Preguntando, vm.repartidor.value?.second)
+        puerta.complete(Unit); runCurrent()
+        assertEquals(EstadoRepartidor.SinAsignar, vm.repartidor.value?.second)
+        coEvery { repo.repartidor("k1") } returns EstadoRepartidor.Asignado(Repartidor("Juan"))
+        vm.verRepartidor(deUber()); runCurrent()
+        assertEquals("k1" to EstadoRepartidor.Asignado(Repartidor("Juan")), vm.repartidor.value?.let { it.first.id to it.second })
+    }
+
+    @Test fun `P1 repartidor - la respuesta tardia no reabre lo cerrado ni pinta el de otro pedido`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.repartidor("k1") } coAnswers { puerta.await(); EstadoRepartidor.Asignado(Repartidor("Juan")) }
+        coEvery { repo.repartidor("k2") } returns EstadoRepartidor.Asignado(Repartidor("Ana"))
+        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
+        vm.verRepartidor(deUber()); runCurrent()
+        vm.cerrarRepartidor()
+        assertNull(vm.repartidor.value)
+        vm.verRepartidor(comanda("k2", 2_000)); runCurrent()
+        puerta.complete(Unit); runCurrent()
+        assertEquals("k2" to EstadoRepartidor.Asignado(Repartidor("Ana")), vm.repartidor.value?.let { it.first.id to it.second })
+    }
+
+    @Test fun `P1 no tengo - doble toque manda UN solo aviso y el renglon lo dice hasta saber`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repo.noTengo("k1", "i-k1", null) } coAnswers { puerta.await(); RetiroRespuesta.EnCurso("PENDING", 1, 9_000) }
+        val vm = armar(comandas = listOf(deUber()))
+        vm.noTengo("k1", "i-k1"); vm.noTengo("k1", "i-k1"); runCurrent()
+        assertEquals(setOf("i-k1"), vm.avisando.value)
+        // La relectura trae el estado nuevo ANTES de soltar el renglón: el botón no reaparece un instante.
+        var alReleer: Set<String>? = null
+        coEvery { repo.fetchOrders(any()) } coAnswers { alReleer = vm.avisando.value; Result.success(listOf(deUber(deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "PENDING")))) }
+        puerta.complete(Unit); advanceUntilIdle()
+        assertEquals(setOf("i-k1"), alReleer)
+        assertEquals(emptySet<String>(), vm.avisando.value)
+        assertEquals("PENDING", vm.comandas.value.single().items.single().lineActionState)
+        coVerify(exactly = 1) { repo.noTengo(any(), any(), any()) }
+        assertNull("no se celebra lo que no consta", vm.exito.value)
+    }
+
+    @Test fun `no tengo - retirado se ve aunque la relectura falle`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada)
+        val vm = armar(comandas = listOf(deUber(), comanda("k2", 2_000)))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals("Retirado · Uber Eats avisó al cliente", vm.exito.value)
+        assertEquals("2026-12-29T18:00:00.000Z", vm.comandas.value.first { it.id == "k1" }.items.single().removedAt)
+        assertEquals(listOf("k1", "k2"), vm.comandas.value.map { it.id })
+    }
+
+    @Test fun `P1 no tengo - sin respuesta no dice Retirado, suelta el renglon y relee`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Incierto
+        val vm = armar(comandas = listOf(deUber()))
+        var alReleer: Set<String>? = null
+        coEvery { repo.fetchOrders(any()) } coAnswers { alReleer = vm.avisando.value; Result.success(listOf(deUber())) }
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertNull(vm.exito.value)
+        assertEquals(AvisoDeCocina("#k1 · 1x Papas. No se pudo confirmar. La comanda dirá si se quitó.", esError = false), vm.aviso.value)
+        assertEquals("con el SERVIDOR mudo la relectura tarda: el renglón no se queda «Avisando»", emptySet<String>(), alReleer)
+    }
+
+    @Test fun `no tengo - los no se dicen con su texto, y dicen de que pedido y que producto`() = runTest {
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Rechazado("Espera: se está marcando listo.")
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals(AvisoDeCocina("#k1 · 1x Papas. Espera: se está marcando listo.", esError = true), vm.aviso.value)
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = false)
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals("#k1 · 1x Papas. Uber Eats no aceptó quitarlo. Contacta al cliente o cancela el pedido en Uber Eats.", vm.aviso.value?.texto)
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.NoAceptado(yaEstabaListo = true)
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        assertEquals("#k1 · 1x Papas. El pedido ya se marcó listo: Uber Eats ya no deja quitar productos.", vm.aviso.value?.texto)
+    }
+
+    @Test fun `reintentar manda el intento que vio la persona, no el que haya llegado despues`() = runTest {
+        val enDuda = deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN", lineActionAttempts = 2, canRetryAt = 0)
+        coEvery { repo.noTengo(any(), any(), any()) } returns RetiroRespuesta.EnCurso("UNCERTAIN", 3, 9_000)
+        val vm = armar(comandas = listOf(deUber(enDuda.copy(lineActionAttempts = 3))))
+        vm.noTengo("k1", "i-k1", intentoVisto = 2); advanceUntilIdle()
+        coVerify(exactly = 1) { repo.noTengo("k1", "i-k1", 2) }
+    }
+
+    @Test fun `P1 no tengo - sin conexion no llama ni guarda nada, y lo dice`() = runTest {
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.refrescar()
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        coVerify(exactly = 0) { repo.noTengo(any(), any(), any()) }
+        assertEquals(AvisoDeCocina("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", esError = false), vm.aviso.value)
+        assertEquals(emptySet<String>(), vm.avisando.value)
+    }
+
+    @Test fun `P1 no tengo - si la comanda se fue del tablero no se manda nada`() = runTest {
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        coVerify(exactly = 0) { repo.noTengo(any(), any(), any()) }
+        assertEquals(TextosDeCocina.TERMINAR_CAMBIO, vm.aviso.value?.texto)
+    }
+
+    @Test fun `P1 no tengo - en curso se ve en el renglon aunque la relectura falle, y ya no se ofrece`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.EnCurso("UNCERTAIN", 1, 9_000)
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.noTengo("k1", "i-k1"); advanceUntilIdle()
+        val renglon = vm.comandas.value.single().items.single()
+        assertEquals(listOf<Any?>(false, "UNCERTAIN", 1, 9_000L), renglon.run { listOf(canReportOutOfStock, lineActionState, lineActionAttempts, canRetryAt) })
+        assertNull(vm.exito.value)
+    }
+
+    /** Codex plan r1 #2: con red lenta un sondeo que salió ANTES del retiro llega después y volvía a pintar el producto como disponible. */
+    @Test fun `P1 no tengo - una lectura que salio antes no deshace lo que ya se ve ni la foto del aparato`() = runTest {
+        coEvery { repo.noTengo("k1", "i-k1", null) } returns RetiroRespuesta.Retirado(quitada)
+        val disco = prefsEnDisco()
+        val vm = armar(comandas = listOf(deUber()), kdsPrefs = disco)
+        val puerta = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { repo.fetchOrders(any()) } coAnswers {
+            if (lecturas++ == 0) { puerta.await(); Result.success(listOf(deUber())) } else Result.success(listOf(quitada))
+        }
+        val vieja = launch { vm.refrescar() } // el sondeo sale antes del toque y tarda
+        runCurrent()
+        vm.noTengo("k1", "i-k1"); runCurrent()
+        assertEquals("2026-12-29T18:00:00.000Z", vm.comandas.value.single().items.single().removedAt)
+        puerta.complete(Unit); vieja.join(); advanceUntilIdle()
+        assertEquals("2026-12-29T18:00:00.000Z", vm.comandas.value.single().items.single().removedAt)
+        assertEquals("2026-12-29T18:00:00.000Z", disco.foto("v1", "st-barra").orEmpty().single().items.single().removedAt)
     }
 }

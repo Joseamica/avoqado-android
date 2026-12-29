@@ -3,6 +3,7 @@ package com.avoqado.pos.kds.presentation
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import com.avoqado.pos.pos.domain.separarNotaDelExtra
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,15 +11,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -37,11 +44,16 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.kds.domain.BotonTerminar
 import com.avoqado.pos.kds.domain.KDSOrder
+import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
+import com.avoqado.pos.kds.domain.RetiroDeRenglon
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.kds.domain.gruposPorTiempo
 import com.avoqado.pos.kds.domain.llegoTarde
 import com.avoqado.pos.kds.domain.quitado
+import com.avoqado.pos.kds.domain.retiroDelRenglon
+import com.avoqado.pos.kds.domain.sabeQuienLoRecoge
 
 // MARK: - Color Constants
 
@@ -71,6 +83,10 @@ fun KDSOrderCard(
     /** Su «Terminar» va al SERVIDOR: el botón trabaja, no acepta otro toque y los avances de cada producto esperan. */
     terminando: Boolean = false,
     onTerminar: () -> Unit = {},
+    /** Pedido de reparto: «Repartidor» y «No tengo este producto» (con el intento a la vista si es un reintento). */
+    avisando: Set<String> = emptySet(),
+    onRepartidor: () -> Unit = {},
+    onNoTengo: (KDSOrderItem, Int?) -> Unit = { _, _ -> },
 ) {
     val isLate = (System.currentTimeMillis() - order.createdAt) > LATE_THRESHOLD_MS
             && order.status != KDSOrderStatus.READY
@@ -149,7 +165,19 @@ fun KDSOrderCard(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
 
             // Order type badge
-            OrderTypeBadge(orderType = order.orderType)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OrderTypeBadge(orderType = order.orderType)
+                // Antes de aceptar el pedido todavía no hay quien lo recoja.
+                if (sabeQuienLoRecoge(order) && !order.needsAcceptance) OutlinedButton(
+                    onClick = onRepartidor,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("kds-repartidor-${order.id}"),
+                ) { Text(TextosDeReparto.REPARTIDOR) }
+            }
 
             // «Sin estación» o el nombre de la estación que la mandó aquí (ya no tiene pantalla propia): la
             // MISMA píldora, para que no lea como un dato distinto.
@@ -172,7 +200,13 @@ fun KDSOrderCard(
                     )
                 }
                 grupo.items.forEach { item ->
-                    KDSItemRow(item = item, isLargeFont = isLargeFont)
+                    KDSItemRow(
+                        item = item,
+                        isLargeFont = isLargeFont,
+                        retiro = retiroDelRenglon(item, System.currentTimeMillis(), item.id in avisando),
+                        app = TextosDeReparto.app(order),
+                        onNoTengo = { intento -> onNoTengo(item, intento) },
+                    )
                     if (order.preparationVersion == 1) {
                         item.preparation?.let { counts ->
                             PreparationBadges(counts, item.pendingPreparation, pulseUrgent = true)
@@ -305,8 +339,11 @@ private fun OrderTypeBadge(orderType: String) {
 
 @Composable
 private fun KDSItemRow(
-    item: com.avoqado.pos.kds.domain.KDSOrderItem,
+    item: KDSOrderItem,
     isLargeFont: Boolean,
+    retiro: RetiroDeRenglon,
+    app: String,
+    onNoTengo: (Int?) -> Unit,
 ) {
     // D15: lo que la caja anuló (o la plataforma retiró) sigue a la vista, tachado, con su etiqueta en rojo sin tachar:
     // la cocina tiene que ver que cambió (como Toast y Loyverse).
@@ -318,8 +355,14 @@ private fun KDSItemRow(
             .padding(vertical = AvoqadoTheme.spacing.xxs)
             .testTag(if (quitado != null) "kds-renglon-quitado-${item.id}" else "kds-renglon-${item.id}"),
     ) {
+        val sePuedePedir = retiro == RetiroDeRenglon.SePuedePedir
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            // El renglón entero es el botón (48 dp); los ⋮ dicen que se toca.
+            modifier = if (!sePuedePedir) Modifier.fillMaxWidth() else Modifier.fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(onClickLabel = TextosDeReparto.NO_TENGO, role = Role.Button) { onNoTengo(null) }
+                .heightIn(min = 48.dp)
+                .testTag("kds-no-tengo-${item.id}"),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -344,6 +387,30 @@ private fun KDSItemRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (sePuedePedir) Icon(Icons.Default.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        // «No tengo este producto»: cómo va el aviso a la app de reparto.
+        when (retiro) {
+            RetiroDeRenglon.Avisando -> TextosDeReparto.avisando(app)
+            RetiroDeRenglon.Esperando -> TextosDeReparto.esperando(app)
+            is RetiroDeRenglon.SinConfirmar -> TextosDeReparto.sinConfirmar(app)
+            RetiroDeRenglon.NoAceptado -> TextosDeReparto.noAceptado(app)
+            else -> null
+        }?.let { texto ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = texto,
+                    style = if (isLargeFont) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (retiro == RetiroDeRenglon.NoAceptado) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (retiro is RetiroDeRenglon.SinConfirmar) TextButton(
+                    onClick = { onNoTengo(retiro.intento) },
+                    modifier = Modifier.testTag("kds-reintentar-${item.id}"),
+                ) { Text(TextosDeReparto.REINTENTAR) }
+            }
         }
 
         // Modifiers

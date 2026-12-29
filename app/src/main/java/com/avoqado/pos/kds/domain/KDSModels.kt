@@ -86,6 +86,13 @@ data class KDSOrderItem(
     val removedAt: String? = null,
     /** hz:74e85c6b:D2: llegó por el WiFi después de haberse mandado (la pantalla estaba apagada o no contestó). */
     val tardia: Boolean = false,
+    /** Reparto: el SERVIDOR deja pedir que la app de reparto quite este producto («No tengo este producto»). */
+    val canReportOutOfStock: Boolean = false,
+    /** Cómo va ese aviso: `PENDING`, `UNCERTAIN`, `CONFIRMED` o `REJECTED`. `null` = nadie lo ha pedido. */
+    val lineActionState: String? = null,
+    val lineActionAttempts: Int? = null,
+    /** Desde cuándo se puede volver a pedir (15 min después del último intento), en millis. */
+    val canRetryAt: Long? = null,
 )
 
 /** D15 × D17 (QA del conjunto): «Recientes» cuenta sólo lo que se preparó; lo anulado (o retirado) va aparte. */

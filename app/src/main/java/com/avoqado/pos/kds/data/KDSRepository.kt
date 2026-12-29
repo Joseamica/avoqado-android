@@ -5,12 +5,17 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.kds.domain.CanalReparto
+import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
+import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.domain.RetiroRespuesta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.etiquetaConTipo
@@ -71,8 +76,10 @@ class KDSRepository @Inject constructor(
     private fun rechazo(code: Int, body: String): KdsHttpException {
         val json = runCatching { JSONObject(body) }.getOrNull()
         val codigo = json?.optString("code")?.takeIf { it.isNotBlank() && it != "null" }
-        val mensaje = json?.optString("message")?.takeIf { it.isNotBlank() && it != "null" } ?: "Error del servidor ($code)"
-        return KdsHttpException(code, codigo, mensaje)
+        // Las rutas de reparto sólo mandan `error`.
+        val mensaje = listOf("message", "error").firstNotNullOfOrNull { k -> json?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }
+            ?: "Error del servidor ($code)"
+        return KdsHttpException(code, codigo, mensaje, motivo = json?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" })
     }
 
     /** Una acción de la cocina: la pantalla explica su propio error, sin el diálogo global de permisos. */
@@ -412,12 +419,19 @@ class KDSRepository @Inject constructor(
                 preparationRevision = json.optInt("preparationRevision", 0),
                 stationCount = json.optInt("stationCount", 0).takeIf { it >= 1 },
                 removedAt = json.optString("removedAt", "").takeIf { it.isNotBlank() && it != "null" },
+                canReportOutOfStock = json.optBoolean("canReportOutOfStock", false),
+                lineActionState = json.optString("lineActionState", "").takeIf { it.isNotBlank() && it != "null" },
+                lineActionAttempts = json.optInt("lineActionAttempts", 0).takeIf { it >= 1 },
+                canRetryAt = isoEstricto(json.optString("canRetryAt")),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse item error: ${e.message}")
             null
         }
     }
+
+    /** Ilegible = no se sabe, nunca «ahora» (como [parseIsoDate]): con «ahora» se ofrecería reintentar antes de tiempo. */
+    private fun isoEstricto(iso: String): Long? = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()
 
     private fun parseIsoDate(iso: String): Long {
         return try {
@@ -433,6 +447,81 @@ class KDSRepository @Inject constructor(
                 System.currentTimeMillis()
             }
         }
+    }
+
+    // MARK: - «Repartidor» y «No tengo este producto»
+
+    /** Quién recoge el pedido. Se pregunta en vivo: nada de esto se guarda en el aparato. */
+    suspend fun repartidor(kdsId: String): EstadoRepartidor {
+        val (venueId, token) = sesion() ?: return EstadoRepartidor.Rechazado("Sin sesión o sin sucursal")
+        val peticion = Request.Builder().url(ruta(venueId, "kds/orders/$kdsId/courier"))
+            .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build()
+        return ejecutar(peticion).fold(
+            onSuccess = { body ->
+                runCatching {
+                    val data = JSONObject(body).getJSONObject("data")
+                    val repartidor = data.optJSONObject("courier")?.let(::leerRepartidor)
+                    when {
+                        !data.getBoolean("supported") -> EstadoRepartidor.NoDisponible
+                        repartidor == null || repartidor == Repartidor() -> EstadoRepartidor.SinAsignar
+                        else -> EstadoRepartidor.Asignado(repartidor)
+                    }
+                }.getOrDefault(EstadoRepartidor.SinRespuesta)
+            },
+            onFailure = { e ->
+                when {
+                    e is KdsHttpException && e.status < 500 -> EstadoRepartidor.Rechazado(enEspanol(e))
+                    nuncaSalio(e) -> EstadoRepartidor.SinConexion
+                    else -> EstadoRepartidor.SinRespuesta
+                }
+            },
+        )
+    }
+
+    /** Los «no» de sesión y permiso llegan en inglés. */
+    private fun enEspanol(e: KdsHttpException) =
+        if (e.status == 401) "Tu sesión expiró. Vuelve a entrar." else ServerErrorText.humanize(e.message, "No tienes permiso para hacer esto.")
+
+    private fun leerRepartidor(json: JSONObject): Repartidor {
+        fun JSONObject.texto(k: String) = optString(k).trim().takeIf { it.isNotEmpty() && it != "null" }
+        val vehiculo = json.optJSONObject("vehicle")
+        return Repartidor(
+            nombre = json.texto("name"),
+            vehiculo = listOfNotNull(vehiculo?.texto("make"), vehiculo?.texto("model")).joinToString(" ").ifEmpty { null },
+            placas = vehiculo?.texto("licensePlate"),
+            telefono = json.texto("phone"),
+            pin = json.texto("phoneCode"),
+        )
+    }
+
+    /**
+     * «No tengo este producto»: el SERVIDOR le avisa a la app de reparto y mueve el dinero. [intentoVisto] = el intento que la persona
+     * tenía a la vista al tocar «Reintentar»; `null` = primer aviso. Repetir la misma petición es seguro: el SERVIDOR contesta cómo va
+     * sin volver a avisar, y el reintento sólo pasa si ese intento sigue siendo el último.
+     */
+    suspend fun noTengo(kdsId: String, itemId: String, intentoVisto: Int? = null): RetiroRespuesta {
+        val (venueId, token) = sesion() ?: return RetiroRespuesta.Rechazado("Sin sesión o sin sucursal")
+        val url = ruta(venueId, "kds/orders/$kdsId/items/$itemId/out-of-stock" + if (intentoVisto == null) "" else "/retry")
+        return ejecutar(accion(url, token, "POST", intentoVisto?.let { JSONObject().put("expectedAttempt", it) })).fold(
+            onSuccess = { body ->
+                // 202 trae cómo va el aviso (`state`); 200, la comanda. «Retirado» sólo si el producto ya viene quitado en ella.
+                val data = runCatching { JSONObject(body).getJSONObject("data") }.getOrNull()
+                if (data?.has("state") == true) RetiroRespuesta.EnCurso(data.optString("state"),
+                    data.optInt("attempts", 0).takeIf { it >= 1 }, isoEstricto(data.optString("canRetryAt")))
+                else data?.let(::parseOrder)?.takeIf { c -> c.items.any { it.id == itemId && it.removedAt != null } }
+                    ?.let { RetiroRespuesta.Retirado(it) } ?: RetiroRespuesta.Incierto
+            },
+            onFailure = { e ->
+                when {
+                    // «Ese intento ya no es el último»: pudo ser este mismo toque, con su respuesta perdida. El tablero dice cómo quedó.
+                    e !is KdsHttpException || e.codigo == "RETRY_NOT_ELIGIBLE" -> RetiroRespuesta.Incierto
+                    e.codigo == "PROVIDER_REJECTED" -> RetiroRespuesta.NoAceptado(yaEstabaListo = e.motivo == "ALREADY_READY")
+                    // Con este código el SERVIDOR afirma que no salió nada.
+                    e.status < 500 || e.codigo == "PROVIDER_NOT_CONTACTED" -> RetiroRespuesta.Rechazado(enEspanol(e))
+                    else -> RetiroRespuesta.Incierto
+                }
+            },
+        )
     }
 
     // MARK: - Responder a un pedido de delivery
@@ -704,7 +793,7 @@ private data class TerminarDatos(val terminada: Boolean, val pendientesDeLiberar
     val items: List<PreparationLineaDelServidor>)
 
 /** Un «no» del servidor con su código (`{ message, code }` del manejador global). */
-class KdsHttpException(val status: Int, val codigo: String?, message: String) : Exception(message)
+class KdsHttpException(val status: Int, val codigo: String?, message: String, val motivo: String? = null) : Exception(message)
 
 /**
  * Lo que la pantalla de cocina dice arriba de una comanda. Ola 9 (Codex r13 #4): el nombre de la cuenta del SERVIDOR (`etiqueta`) sólo

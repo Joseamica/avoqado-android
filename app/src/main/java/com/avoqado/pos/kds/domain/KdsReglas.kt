@@ -88,9 +88,12 @@ fun etiquetaDeEstacion(printStationId: String?, elegida: String, estaciones: Lis
 /** El tope del servidor (`KDS_LIST_MAX` y `KDS_BUMP_BATCH_MAX`). */
 const val TOPE_DEL_TABLERO = 100
 
-/** «Marcar todas listas»: nunca un delivery que nadie ha aceptado (terminarlo le diría «listo» a Uber). */
+/**
+ * «Marcar todas listas»: nunca un delivery que nadie ha aceptado (terminarlo le diría «listo» a Uber), ni uno con un producto que
+ * la app de reparto no ha confirmado si quitó (al salir se pierde el reintento: ésa se marca una por una, con su aviso).
+ */
 fun idsParaMarcarTodas(comandas: List<KDSOrder>): List<String> =
-    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 }.map { it.id }.take(TOPE_DEL_TABLERO)
+    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 || esperandoRetiro(it).isNotEmpty() }.map { it.id }.take(TOPE_DEL_TABLERO)
 
 // MARK: - D17: la comanda con tiempos sale cuando la cocina termina
 
