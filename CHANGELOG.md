@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Los 2×1, 3×2 y paquetes se cobran al centavo (ANDROID y WINDOWS, hz:2790c379:D4).** Dos «3 por $100» en la misma venta salían en $199.98 y, si se
+  cobraba ese importe exacto, la venta quedaba debiendo $0.02. Ahora son $200.00 en Cobrar y en Mesas, con y sin internet, también al restaurar
+  un carrito guardado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La caja le dice al servidor en qué sucursal está cada vez que renueva su sesión (ANDROID y WINDOWS, hz:4c6cc82a:D19).** A quien le quitan la sucursal
   donde tiene abierta la caja se le cierra la sesión con «Ya no tienes acceso a esta sucursal…», y a quien se cambió a otra suya, aunque haya sido sin
   internet, ya no la saca. Y si alguien entró con su PIN sin internet y su sesión no se puede abrir al volver la red, la caja se lo dice. Necesita el

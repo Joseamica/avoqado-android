@@ -505,46 +505,107 @@ class CartPromotionTest {
         assertEquals(10000, vm.cartState.value.totalCents)
     }
 
-    @Test
-    fun `un 3x2 pinea el neto del server y deja a la vista la desviacion del carrito`() {
-        // Server: 3 entran, 2 se cobran, $50 c/u → neto 10000, EXACTO.
-        val tresPorDos = Promotion(
-            id = "promo-3x2",
-            name = "3x2 Cervezas",
-            pricingMode = "PER_UNIT",
-            groups = listOf(
-                PromotionGroup(
-                    id = "g-cerveza",
-                    name = "Cerveza",
-                    options = listOf(
-                        PromotionOption(
-                            id = "o-cerveza",
-                            productId = "p-cerveza",
-                            quantity = 3,
-                            chargedQuantity = 2,
-                            productName = "Cerveza",
-                            productPriceCents = 5000,
-                        ),
+    /** Un solo renglón de [piezas] piezas: «3 por $100» (FIXED_TOTAL) o un 3×2 (PER_UNIT). */
+    private fun paquete(piezas: Int, precioDePieza: Int, total: Int? = null, cobradas: Int = piezas) = Promotion(
+        id = "promo-$piezas-$precioDePieza",
+        name = "Paquete",
+        pricingMode = if (total != null) "FIXED_TOTAL" else "PER_UNIT",
+        priceCents = total ?: 0,
+        groups = listOf(
+            PromotionGroup(
+                id = "g-paquete",
+                name = "Paquete",
+                options = listOf(
+                    PromotionOption(
+                        id = "o-paquete", productId = "p-paquete", quantity = piezas, chargedQuantity = cobradas,
+                        productName = "Cerveza", productPriceCents = precioDePieza,
                     ),
                 ),
             ),
-        )
+        ),
+    )
+
+    @Test
+    fun `un 3x2 se cobra en lo que calcula el SERVIDOR, no en tres veces su unitario redondeado (D4)`() {
+        val tresPorDos = paquete(piezas = 3, precioDePieza = 5000, cobradas = 2)
         val vm = createViewModel()
 
-        // El estimado —lo que dice la hoja— coincide con el server al centavo.
-        assertEquals(10000, estimadoDePromocion(tresPorDos, emptyMap()))
-
         vm.aplicarPromocion(tresPorDos, emptyMap())
-        // 🔴 Pero el carrito cobra 3 × round(10000/3) = 9999: `CartItem` sólo
-        // sabe `unitPrice × quantity` y 10000 no es múltiplo de 3. La cota es
-        // `Σ floor(cantidad/2)` = 1 centavo aquí. Se fija a propósito: si
-        // alguien cambia el reparto, este número cambia y hay que volver a
-        // mirarlo, en vez de que la desviación crezca sin que nadie se entere.
-        val cobrado = vm.cartState.value.totalCents
-        assertEquals(3333, vm.cartState.value.items.single().unitPrice)
-        assertEquals(9999, cobrado)
-        val desviacion = kotlin.math.abs(10000 - cobrado)
-        assertTrue("desviación $desviacion > cota Σ floor(cantidad/2)", desviacion <= 3 / 2)
+
+        val linea = vm.cartState.value.items.single()
+        assertEquals("el unitario que se enseña sí va redondeado", 3333, linea.unitPrice)
+        assertEquals(10000, estimadoDePromocion(tresPorDos, emptyMap()))
+        assertEquals(10000, linea.totalPrice)
+        assertEquals(10000L, linea.brutoSinTope)
+        assertEquals(10000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `dos paquetes de 3 por 100 pesos son 200 pesos, tambien al restaurar el carrito (D4)`() {
+        val tresPorCien = paquete(piezas = 3, precioDePieza = 4000, total = 10000)
+        val vm = createViewModel()
+        vm.aplicarPromocion(tresPorCien, emptyMap())
+        vm.aplicarPromocion(tresPorCien, emptyMap())
+        assertEquals(20000, vm.cartState.value.totalCents)
+
+        val guardados = mutableListOf<SavedCart>()
+        every { savedCartsRepository.saveCart(any()) } answers { guardados += firstArg<SavedCart>(); true }
+        assertTrue(vm.saveCurrentCart("Mesa 5"))
+        // Por el mismo JSON con que se guarda en el aparato: el campo tiene que viajar, no sólo copiarse en memoria.
+        val json = kotlinx.serialization.json.Json
+        vm.restoreSavedCart(json.decodeFromString(SavedCart.serializer(), json.encodeToString(SavedCart.serializer(), guardados.single())))
+
+        assertEquals(2, vm.cartState.value.items.size)
+        assertEquals(20000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `un 2x1 de precio impar no cobra un centavo de mas (D4)`() {
+        val vm = createViewModel()
+        vm.aplicarPromocion(paquete(piezas = 2, precioDePieza = 2135, cobradas = 1), emptyMap())
+        assertEquals(2135, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `los extras se suman por pieza encima del importe exacto del paquete (D4)`() {
+        val vm = createViewModel()
+        val queso = com.avoqado.pos.pos.data.model.SelectedModifier("ge", "Extras", "queso", "Queso", 1500)
+        vm.aplicarPromocion(
+            paquete(piezas = 3, precioDePieza = 4000, total = 10000), emptyMap(), emptyMap(),
+            extras = mapOf("g-paquete" to listOf(queso)), piezasConExtras = setOf("g-paquete"),
+        )
+        assertEquals(10000 + 3 * 1500, vm.cartState.value.totalCents)
+        assertEquals(14500L, vm.cartState.value.items.single().brutoSinTope)
+    }
+
+    @Test
+    fun `cualquier promocion entra al carrito por su estimado exacto (D4)`() {
+        val azar = kotlin.random.Random(4)
+        val vm = createViewModel()
+        repeat(400) { n ->
+            val fija = azar.nextBoolean()
+            val promo = Promotion(
+                id = "promo-$n", name = "Promo $n",
+                pricingMode = if (fija) "FIXED_TOTAL" else "PER_UNIT",
+                priceCents = azar.nextInt(0, 60_000),
+                groups = List(azar.nextInt(1, 5)) { g ->
+                    val piezas = azar.nextInt(1, 8)
+                    PromotionGroup(
+                        id = "g$g", name = "Grupo $g",
+                        options = listOf(
+                            PromotionOption(
+                                id = "o$g", productId = "p$g", quantity = piezas, chargedQuantity = azar.nextInt(0, piezas + 1),
+                                priceDeltaCents = if (azar.nextInt(3) == 0) 1500 else 0,
+                                productName = "Producto $g", productPriceCents = azar.nextInt(0, 30_000),
+                            ),
+                        ),
+                    )
+                },
+            )
+            val antes = vm.cartState.value.totalCents
+            assertTrue(vm.aplicarPromocion(promo, emptyMap()))
+            assertEquals("promo $n: $promo", estimadoDePromocion(promo, emptyMap()), vm.cartState.value.totalCents - antes)
+        }
     }
 
     private fun grupoDeUnaOpcion(

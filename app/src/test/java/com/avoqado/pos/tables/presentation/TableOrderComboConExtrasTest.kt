@@ -109,4 +109,21 @@ class TableOrderComboConExtrasTest {
         assertFalse(item.comboConExtras)
         subject.viewModelScope.cancel()
     }
+
+    @Test fun `dos paquetes de 3 por 100 pesos mandan 200 pesos a la mesa (hz 2790c379 D4)`() = runTest {
+        val tresPorCien = Promotion(
+            id = "promo-tres", name = "3 por $100", pricingMode = "FIXED_TOTAL", priceCents = 10000,
+            groups = listOf(
+                PromotionGroup(
+                    id = "g-tres", name = "Paquete",
+                    options = listOf(PromotionOption(id = "o-tres", productId = "p-ham", quantity = 3, productName = "Hamburguesa", productPriceCents = 4000)),
+                ),
+            ),
+        )
+        val subject = vm()
+        repeat(2) { assertTrue(subject.addPromotion(tresPorCien, emptyMap(), mapOf("g-tres" to alMomento))) }
+        assertEquals(20000, subject.pendingTotalCents)
+        assertEquals(20000, valorRondaSinRedComprobado(subject.pending.value.map { it.item }))
+        subject.viewModelScope.cancel()
+    }
 }
