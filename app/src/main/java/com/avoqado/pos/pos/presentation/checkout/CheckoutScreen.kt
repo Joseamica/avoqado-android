@@ -435,6 +435,8 @@ fun CheckoutScreen(
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
     var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
+    // La tarjeta elegida es de ESTA venta: tras «Vaciar», la siguiente no la hereda (hz:254955fc:D1).
+    LaunchedEffect(cartState.identidadDeVenta) { tarjetaPreseleccionada = null }
     // hz:a5bfa5e4:D6 (Codex r1 #7): saveable, para que girar la tablet no pierda la cuenta con saldo ni lo que pidió la cajera.
     var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1859,6 +1861,9 @@ fun CheckoutScreen(
             // (un vale se apartaría abajo).
             if (cartViewModel.cuentaDelAtajo.value != null || cartViewModel.pagarDespuesEnCurso.value?.deUsarPuntos == true) return@launch
             val result = cartViewModel.resolveScannedBarcode(barcode, lecturaUs)
+            // Lo leído para una venta que ya se vació no entra en la siguiente (hz:254955fc:D1).
+            val esProducto = result is ScannedBarcodeResult.ProductFound || result is ScannedBarcodeResult.WeightedProductFound
+            if (esProducto && cartViewModel.cartState.value.identidadDeVenta != ventaAlEscanear) return@launch
             // D8: la misma tarjeta otra vez mientras se lee: nada cambia en pantalla, la primera lectura la aplica.
             if (result is ScannedBarcodeResult.YaSeEstaLeyendo) return@launch
             // La consulta pudo tardar (red): si mientras tanto se abrió el cobro, no se aplica (pendientes, Codex r1 #2).

@@ -51,7 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -165,6 +167,10 @@ fun BarcodeScannerView(
 
             // Se cerró la pantalla (o se pasó a «Usar lector»): lo que aún no se ataba ya no se ata.
             val cerrada = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+            // Girar ya no rehace la pantalla: la lectura sigue el giro actual.
+            val vista = LocalView.current
+            LaunchedEffect(LocalConfiguration.current) { vista.display?.let { imageAnalysis.targetRotation = it.rotation } }
 
             DisposableEffect(Unit) {
                 onDispose {
