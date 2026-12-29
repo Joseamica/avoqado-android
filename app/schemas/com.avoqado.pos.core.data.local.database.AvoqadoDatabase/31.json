@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 31,
-    "identityHash": "b1f1a90459333fdf12879c7f99774ba0",
+    "identityHash": "db811045a3bf4d27e9e21c9c96e40795",
     "entities": [
       {
         "tableName": "pending_payments",
@@ -1646,7 +1646,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b1f1a90459333fdf12879c7f99774ba0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'db811045a3bf4d27e9e21c9c96e40795')"
     ]
   }
 }
