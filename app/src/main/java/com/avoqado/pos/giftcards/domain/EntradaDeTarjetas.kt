@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards.domain
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.giftcards.data.EstadoDeAjustes
 import com.avoqado.pos.giftcards.data.FalloDeTarjeta
 
@@ -11,6 +12,7 @@ data class EstadoDeHoja(
 
 /** Por qué no se prendieron. Un 403 sin código es de permiso y trae un texto en inglés: nunca se enseña. */
 fun motivoAlPrender(fallo: FalloDeTarjeta): String = when {
+    fallo.sinAcceso -> ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL
     fallo.http == 403 && fallo.code == null -> TextosDeTarjetas.SIN_PERMISO_PRENDER
     fallo.code != null && !fallo.message.isNullOrBlank() -> fallo.message
     else -> TextosDeTarjetas.PRENDER_RECHAZADO

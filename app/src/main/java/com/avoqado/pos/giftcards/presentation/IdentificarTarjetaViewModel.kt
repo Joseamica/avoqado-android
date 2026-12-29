@@ -115,7 +115,7 @@ class IdentificarTarjetaViewModel @Inject constructor(
                     val f = respuesta.fallo
                     mutableEstado.value = EstadoDeIdentificacion.Error(when {
                         f.http == 401 -> TextosDeTarjetas.SIN_RED
-                        f.http == 403 && f.code == null -> TextosDeTarjetas.SIN_PERMISO_CONSULTAR
+                        f.http == 403 && f.code == null && !f.sinAcceso -> TextosDeTarjetas.SIN_PERMISO_CONSULTAR
                         else -> f.message ?: TextosDeTarjetas.REINTENTAR
                     })
                     if (f.http == 429 && f.code != null && (f.retryAfterSeg ?: 0) > 0) {

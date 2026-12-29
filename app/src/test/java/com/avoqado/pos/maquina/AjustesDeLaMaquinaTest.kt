@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
 import io.mockk.every
 import io.mockk.mockk
@@ -223,6 +224,16 @@ class AjustesDeLaMaquinaTest {
         val falla = emparejamiento().emparejar("192.168.1.50").exceptionOrNull()
 
         assertEquals(TEXTO_SIN_PERMISO, falla?.message)
+    }
+
+    @Test
+    fun `D14 a quien ya dieron de baja se le dice eso, no que traiga a un gerente`() = runBlocking {
+        servidor.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"No access to this venue"}"""))
+        servidor.start()
+
+        val falla = emparejamiento().desemparejar().exceptionOrNull()
+
+        assertEquals(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, falla?.message)
     }
 
     @Test
