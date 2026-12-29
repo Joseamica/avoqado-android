@@ -9,7 +9,12 @@
 - **El efectivo cobrado sin internet en una sucursal espera a alguien de esa sucursal (ANDROID y WINDOWS, hz:a50287d5:D1).** Si a la cajera se la quitaban y
   volvía a entrar en la otra, el cobro quedaba «por revisar» y ya no subía solo. Ahora se queda guardado, se ve en «Operaciones por revisar» y sube solo
   en cuanto entra quien trabaja ahí. iOS: misma ficha.
+- **Girar la tablet ya no cierra las demás pantallas de «Más» (ANDROID y WINDOWS, hz:ddb06eb6:D6).** Informes, Presupuestos, Catálogo, Atención al cliente, Pantalla de cocina, Servicio y entregas, Entregas por área, Mermas por subir y la hoja de cambiar de modo se cerraban y quedaba «Más». Ahora la pantalla sigue abierta (lo elegido dentro puede volver al principio, como al abrirla); al cambiar de pestaña se comportan como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
 - **Girar la tablet ya no cierra «Cierre del día» (ANDROID y WINDOWS, hz:ddb06eb6:D5).** Al girar, la pantalla se cerraba y quedaba «Más». Ahora sigue donde estaba, también en un teléfono. Al cambiar de pestaña se comporta como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
+- **El cobro de una mesa ya no puede quedarse sin su cuenta (ANDROID y WINDOWS, hz:f240839f:D18).** Al volver de «Cobrar» a «Mesas» y tocar «Pagar»
+  antes de medio segundo, el dinero entraba como venta suelta y la mesa seguía debiendo. Ahora entra a su cuenta; si la mesa se cerró antes de empezar,
+  el cobro no abre y dice «Esta cuenta ya se cerró». Y lo que se cobra en «Cobrar» nunca se lo lleva una mesa, ni
+  «Pagar» termina en otra cuenta de la misma mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
   salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -494,6 +499,16 @@
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
   la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
   sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cerrar sesión» y «Cambiar de sucursal» dicen en llano por qué hay que esperar (ANDROID y WINDOWS, hz:47a60776:D10).** Decían «Hay 1 operación
+  offline pendiente o en conciliación…»; ahora, igual que «Cambiar usuario»: «Hay 1 operación sin enviar. Espera a que se sincronice antes de cerrar
+  sesión.». Frena igual que antes.
+- **Quien recomienda a una clienta nueva ya no se queda sin su recomendación (ANDROID y WINDOWS, hz:f0195707:D2).** La caja registraba el código con una
+  segunda llamada después de cobrar: sin internet, con la respuesta perdida o si la app se cerraba en ese momento, la clienta tenía su descuento pero
+  quien la recomendó no sumaba, y nadie se enteraba. Ahora el código viaja dentro de la venta, también en la que se guarda sin internet y en «Pagar
+  después». Un referido nunca frena ni cambia un cobro. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La tarjeta «¿Te recomendó alguien?» ya no manda por un gerente para algo que no existe (ANDROID y WINDOWS, hz:f0195707:D2).** Con un cliente que ya
+  había comprado pedía «un manager para forzar la atribución» y enseñaba un botón apagado. Ahora dice que el código es para la primera compra de un
+  cliente y deja «Intentar otro código». Y «Se aplicó 15% de descuento» ya no se come el «de». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

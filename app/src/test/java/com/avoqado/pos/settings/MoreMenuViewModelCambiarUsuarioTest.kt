@@ -384,7 +384,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
 
             assertEquals(
-                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal.",
+                "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de sucursal.",
                 vm.sessionGuardMessage.value,
             )
         }

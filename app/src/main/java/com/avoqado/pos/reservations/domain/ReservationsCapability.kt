@@ -5,6 +5,8 @@ data class ReservationsCapability(
     val canCreate: Boolean,
     val canUpdate: Boolean,
     val canCancel: Boolean,
+    /** hz:0e9fdf20:D24: `payments:create`. Recibe un anticipo quien cobra, aunque no pueda editar citas. */
+    val canCharge: Boolean = false,
 ) {
     val any: Boolean get() = canRead || canCreate || canUpdate || canCancel
 
@@ -19,6 +21,7 @@ data class ReservationsCapability(
                 canCreate = wildcard || "reservations:create" in set,
                 canUpdate = wildcard || "reservations:update" in set,
                 canCancel = wildcard || "reservations:cancel" in set,
+                canCharge = "*:*" in set || "*" in set || "payments:*" in set || "payments:create" in set,
             )
         }
     }

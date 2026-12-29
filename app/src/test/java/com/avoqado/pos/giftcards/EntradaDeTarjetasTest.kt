@@ -1,9 +1,11 @@
 package com.avoqado.pos.giftcards
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.giftcards.data.AjustesDeTarjetas
 import com.avoqado.pos.giftcards.data.EstadoDeAjustes
 import com.avoqado.pos.giftcards.data.EstadoParaPrender
 import com.avoqado.pos.giftcards.data.FalloDeTarjeta
+import com.avoqado.pos.giftcards.data.GiftCardsApi
 import com.avoqado.pos.giftcards.data.VentaPermitida
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.giftcards.domain.estadoDeLaHoja
@@ -184,6 +186,7 @@ class EntradaDeTarjetasTest {
     @Test fun `el rechazo al prender se dice en español y por su motivo`() {
         fun fallo(http: Int, code: String?, msg: String?) = FalloDeTarjeta(http, code, msg, null, null)
         assertEquals(TextosDeTarjetas.SIN_PERMISO_PRENDER, motivoAlPrender(fallo(403, null, "Permission 'giftCards:enable' required")))
+        assertEquals(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, motivoAlPrender(GiftCardsApi.leerFallo(403, """{"message":"No access to this venue"}""")))
         assertEquals("Tu plan no incluye", motivoAlPrender(fallo(403, "GIFT_CARDS_NOT_IN_PLAN", "Tu plan no incluye")))
         assertEquals(TextosDeTarjetas.PRENDER_RECHAZADO, motivoAlPrender(fallo(400, null, "Validation error")))
     }

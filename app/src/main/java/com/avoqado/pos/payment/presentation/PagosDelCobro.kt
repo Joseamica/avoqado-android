@@ -98,7 +98,7 @@ import com.avoqado.pos.payment.domain.PagoPreparadoDeMesa
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.printing.data.model.ReceiptData
-import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
+import com.avoqado.pos.transactions.data.model.nombreDelAnticipo
 import kotlin.math.ceil
 
 internal fun montoEditable(disponible: Boolean, montoCents: Int, porPagarCents: Int): Boolean =
@@ -545,7 +545,7 @@ internal fun FilasDePagos(
             if (conTitulo) HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(vertical = espacio.xs), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
                 PalomitaDePagado()
-                RenglonDeImporte(PAGADO_EN_LINEA, formatMoneyFromCents(cuenta.pagadoEnLineaCents))
+                RenglonDeImporte(nombreDelAnticipo(cuenta.pagadoEnLineaEtiqueta), formatMoneyFromCents(cuenta.pagadoEnLineaCents))
             }
         }
         val sinRepetirCambio = filasConCambioYaAvisado(cuenta.pagos, cambiosYaAvisados)

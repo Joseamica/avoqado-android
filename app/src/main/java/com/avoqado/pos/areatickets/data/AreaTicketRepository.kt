@@ -5,6 +5,7 @@ import com.avoqado.pos.areatickets.domain.PapelDelAparato
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.ServerErrorText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -90,7 +91,8 @@ internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicke
             "El cobro de estos vales quedó abierto demasiado tiempo y venció. Vuelve a escanear el vale para cobrarlo — no se cobró nada."
         else -> apiError?.message ?: when (statusCode) {
             401 -> "La sesión venció. Inicia sesión de nuevo."
-            403 -> "Esta terminal no tiene permiso para realizar esta operación."
+            // hz:4c6cc82a:D14: a quien ya dieron de baja no es la terminal la que no puede.
+            403 -> ServerErrorText.sinAcceso(body) ?: "Esta terminal no tiene permiso para realizar esta operación."
             404 -> "No encontramos ese vale o comprobante en esta sucursal."
             else -> "No se pudo completar la operación de vales."
         }

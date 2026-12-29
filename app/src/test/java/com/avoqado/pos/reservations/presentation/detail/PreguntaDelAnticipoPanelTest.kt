@@ -164,9 +164,9 @@ class PreguntaDelAnticipoPanelTest {
 
         boton("No vino").performScrollTo().performClick()
         rule.onNodeWithText("¿Confirmas que el cliente no se presentó?").assertExists()
-        verify(exactly = 0) { vm.contestarAnticipo(NO_VINO) }
+        verify(exactly = 0) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
         enLaVentana("No vino").performClick()
-        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
     }
 
     /** Desde «No se presentó» las dos corrigen la llegada, y esa llegada ya no se deshace. */

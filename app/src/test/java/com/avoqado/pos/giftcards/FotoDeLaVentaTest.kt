@@ -32,6 +32,7 @@ class FotoDeLaVentaTest {
         selectedStaffId = "staff", selectedStaffName = "Ana", reservationId = "reserva",
         carritoGuardadoId = "guardado", vinoDeCarritoGuardado = true, creacionIncierta = "external",
         identidadDeVenta = "venta-anterior", descuentoDeCuentaCongelado = DescuentoCongelado(150, mapOf("linea-peso" to "huella")),
+        referido = com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta("ANA-2026", "Ana", 15),
     )
 
     // Omitir peso/premio/precio/descuento o restaurar con una identidad vieja debe romper esta prueba.

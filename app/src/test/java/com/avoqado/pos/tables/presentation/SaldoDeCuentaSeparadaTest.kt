@@ -183,7 +183,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val cuenta = CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 4", unitPrice = tablet.sesion.current()!!.totalCents)
         val cobro = tablet.cobro()
         cobro.setSplitConfig("FULLPAYMENT")
-        cobro.startPaymentFlow(CartState(items = listOf(cuenta)), apertura = "cobro de $cents", habilitarPagoMixtoDeMesa = true, prepararMediosDeMesa = true)
+        cobro.startPaymentFlow(CartState(items = listOf(cuenta)), apertura = "cobro de $cents", habilitarPagoMixtoDeMesa = true, prepararMediosDeMesa = true, mesa = cobro.mesaPorCobrar())
         esperarHasta("elegir cómo paga") { cobro.state.value == PaymentFlowState.SelectingPaymentMethod(cents) }
         cobro.confirmCashPreset(cents)
         esperarHasta("«Pago exitoso»") { cobro.state.value is PaymentFlowState.Success }

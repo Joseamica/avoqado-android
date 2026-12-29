@@ -482,6 +482,8 @@ fun PaymentFlowScreen(
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; viewModel.volverALaVista(); return@LaunchedEffect }
         if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
+        // 🔴 DINERO (hz:f240839f:D18): sin su mesa, este cobro entraría como venta suelta y la cuenta seguiría debiendo. «Mesas» dice por qué.
+        val mesa = if (cobroDesdeMesa) viewModel.mesaPorCobrar() ?: run { onCancel(); return@LaunchedEffect } else null
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
             selectedItemIds = splitConfig.selectedItemIds,
@@ -510,7 +512,7 @@ fun PaymentFlowScreen(
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
             prepararMediosDeMesa = habilitarPagoMixtoDeMesa,
-            desdeCuentasAbiertas = desdeCuentasAbiertas,
+            mesa = mesa,
         )
         aperturaIniciada = true
     }
@@ -637,6 +639,8 @@ fun PaymentFlowScreen(
                     else -> null
                 },
                 onReintentar = { viewModel.probeTerminalAvailability(background = false) },
+                alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal
+                    .takeIf { disponibilidad == PaymentFlowViewModel.TerminalAvailability.NONE },
             )
         } else when (val currentState = state) {
             is PaymentFlowState.Loading -> {
@@ -714,6 +718,7 @@ fun PaymentFlowScreen(
                         sinRed = sinRedEnElCobro,
                         // Toque explícito del cajero: si el server dice que no, tiene que verse.
                         onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
+                        alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal,
                         maquina = vistaDeLaMaquina,
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
@@ -785,6 +790,7 @@ fun PaymentFlowScreen(
                     sinRed = sinRedEnElCobro,
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
+                    alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal,
                     // D15: con $0 no hay nada que dividir.
                     // Fase 2 (hz:ca384958:D3): con un combo, en gris con su motivo (un solo pago).
                     motivoSinDividir = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
@@ -863,6 +869,7 @@ fun PaymentFlowScreen(
                     segundoAviso = segundoAviso,
                     sinLista = currentState.sinLista,
                     onReintentar = { if (toqueDeLaFaseVigente(currentState)) viewModel.retry() },
+                    alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal.takeIf { currentState.sinLista == SIN_TERMINALES_CONECTADAS },
                 )
             }
             is PaymentFlowState.Processing, is PaymentFlowState.SentToTerminal -> {

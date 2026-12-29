@@ -22,7 +22,6 @@ import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.presentation.promotions.estimadoDePromocion
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.coEvery
 import io.mockk.every
@@ -67,7 +66,6 @@ class CartPromotionTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
     private val validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true)
-    private val captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true)
     private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
 
     private val venueSwitchedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -107,7 +105,6 @@ class CartPromotionTest {
         staffRepository = staff,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
         tableSession = tableSession,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

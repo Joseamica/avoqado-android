@@ -80,8 +80,10 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -4644,7 +4646,7 @@ class PaymentFlowViewModelTest {
     @Test fun `cached web balance cannot start a card charge`() = runTest {
         sesionDeMesa.start(mesaCobrando())
         viewModel.startPaymentFlow(carritoDelPedidoWeb(20000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA_SIN_SALDO_ACTUALIZADO)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA_SIN_SALDO_ACTUALIZADO, mesa = viewModel.mesaPorCobrar())
         advanceUntilIdle()
         val before = viewModel.state.value
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
@@ -4788,7 +4790,7 @@ class PaymentFlowViewModelTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns respuesta
         sesionDeMesa.start(mesa)
-        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents))
+        viewModel.startPaymentFlow(carritoDeSaldoPendiente(mesa.totalCents), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
@@ -5051,7 +5053,7 @@ class PaymentFlowViewModelTest {
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
 
         viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA, mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
@@ -5065,7 +5067,7 @@ class PaymentFlowViewModelTest {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), capture(ordenALaTerminal), any(), any(), any())
         } returns TerminalPaymentResult.Error("Terminal timeout")
         viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "web-1",
-            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA)
+            origen = com.avoqado.pos.payment.domain.OrigenDelCobro.PEDIDO_EN_LINEA, mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
@@ -5132,17 +5134,17 @@ class PaymentFlowViewModelTest {
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
 
         // Split de mostrador, sin mesa: la parte 2 cobra contra la orden de la parte 1.
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
         // Mesa en PAYING: como hoy, el cobro liquida la orden de la mesa.
         sesionDeMesa.start(mesaCobrando())
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000))
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
         // Y con una orden de mostrador a medias, también como hoy: la mesa en PAYING gana (origen NORMAL).
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 
@@ -6523,6 +6525,101 @@ class PaymentFlowViewModelTest {
         assertEquals("la consulta conserva el encabezado, sin repetir la instrucción", esperado, tras.message)
     }
 
+    // MARK: - hz:9934d7f6:D2: la terminal que vuelve se ve sola. Quién la corre (el aviso, sólo mientras se ve): TerminalQueVuelvePantallaTest.
+
+    private val sinTerminales = TerminalListResult.Success(emptyList())
+    private val unaTerminal = TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1")))
+    private val eligiendoTerminal get() = viewModel.state.value as PaymentFlowState.SelectingTerminal
+
+    @Test
+    fun `D2 la terminal vuelve con las formas de pago a la vista, se ofrece sola y sin parpadear`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any(), any()) } returnsMany
+            listOf(sinTerminales, sinTerminales, TerminalListResult.Error("se cortó"), unaTerminal)
+        val vistas = mutableListOf<PaymentFlowViewModel.TerminalAvailability>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.terminalAvailability.collect { vistas += it } }
+        viewModel.startPaymentFlow(cardCart())
+        runCurrent()
+        assertEquals("montaje: sin terminales", PaymentFlowViewModel.TerminalAvailability.NONE, viewModel.terminalAvailability.value)
+        vistas.clear()
+
+        val busqueda = backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
+        advanceTimeBy(15_001)
+
+        assertEquals(listOf(PaymentFlowViewModel.TerminalAvailability.AVAILABLE), vistas)
+        assertEquals("t1", viewModel.onlineTerminals.value.single().terminalId)
+        assertTrue("ya la encontró: deja de preguntar", busqueda.isCompleted)
+        // La del arranque y las tres que siguen, todas de fondo: ninguna abre un aviso de permiso que nadie pidió.
+        coVerify(exactly = 1) { terminalPaymentService.fetchOnlineTerminals(background = true, sinOpinar = false) }
+        coVerify(exactly = 3) { terminalPaymentService.fetchOnlineTerminals(background = true, sinOpinar = true) }
+    }
+
+    @Test
+    fun `D2 en «Seleccionar terminal» el aviso se quita solo cuando la terminal vuelve`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any(), any()) } returnsMany listOf(unaTerminal, sinTerminales, unaTerminal)
+        viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        assertEquals("montaje: sin terminales", "No hay terminales conectadas", eligiendoTerminal.sinLista)
+
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
+        advanceTimeBy(5_001)
+
+        assertNull(eligiendoTerminal.sinLista)
+        assertEquals("t1", viewModel.onlineTerminals.value.single().terminalId)
+    }
+
+    @Test
+    fun `D2 a los 5 minutos de reloj deja de preguntar, aunque la red vaya lenta`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any(), any()) } coAnswers { delay(3_000); sinTerminales }
+        viewModel.startPaymentFlow(cardCart())
+        advanceTimeBy(3_001)
+        val desde = testScheduler.currentTime
+
+        viewModel.esperarQueVuelvaUnaTerminal()
+
+        assertEquals(5 * 60_000L, testScheduler.currentTime - desde)
+        assertEquals(PaymentFlowViewModel.TerminalAvailability.NONE, viewModel.terminalAvailability.value)
+    }
+
+    @Test
+    fun `D2 el error que pidió ver la cajera con «Reintentar» no lo borra la búsqueda callada`() = runTest {
+        var van = 0
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any(), any()) } coAnswers {
+            when (++van) { 1 -> unaTerminal; 2 -> sinTerminales; 3 -> TerminalListResult.Error("Error al buscar terminales (429)"); else -> unaTerminal }
+        }
+        viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        viewModel.retry()
+        runCurrent()
+        assertEquals("montaje", "Error al buscar terminales (429)", eligiendoTerminal.sinLista)
+
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
+        advanceTimeBy(5_001)
+
+        assertEquals("Error al buscar terminales (429)", eligiendoTerminal.sinLista)
+    }
+
+    @Test
+    fun `D2 una pregunta callada que contesta tarde no pisa a la de «Reintentar»`() = runTest {
+        val tardia = CompletableDeferred<TerminalListResult>()
+        var van = 0
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any(), any()) } coAnswers {
+            when (++van) { 1 -> unaTerminal; 3 -> tardia.await(); else -> sinTerminales }
+        }
+        viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        backgroundScope.launch { viewModel.esperarQueVuelvaUnaTerminal() }
+        advanceTimeBy(5_001) // la callada sale y se queda esperando
+        viewModel.retry()
+        runCurrent()
+        tardia.complete(unaTerminal)
+        runCurrent()
+
+        assertEquals("No hay terminales conectadas", eligiendoTerminal.sinLista)
+    }
+
     @Test
     fun `P1 una revision vieja que contesta tarde no pisa el aviso de la nueva`() = runTest {
         // «No hay terminales» → «Reintentar» vuelve a revisar mientras la primera consulta sigue colgada. La vieja contesta
@@ -6781,7 +6878,7 @@ class PaymentFlowViewModelTest {
 
         viewModel.startPaymentFlow(CartState(items = listOf(
             CartItem(id = "mesa-5", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 30000),
-        )))
+        )), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         assertEquals(PaymentFlowViewModel.TARJETA_SIN_RED, (viewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
@@ -6807,7 +6904,7 @@ class PaymentFlowViewModelTest {
 
         viewModel.startPaymentFlow(CartState(items = listOf(
             CartItem(id = "mesa-5", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 30000),
-        )))
+        )), mesa = viewModel.mesaPorCobrar())
         viewModel.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         viewModel.cancelarVenta()
@@ -8267,7 +8364,7 @@ class PaymentFlowViewModelTest {
         coEvery {
             orderRepository.recordCashPayment(capture(cobradas), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns cobroRegistrado(amount = 10000, retenido = 10000)
-        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1")
+        viewModel.startPaymentFlow(carritoDelPedidoWeb(10000), resumeOrderId = "orden-parte-1", mesa = viewModel.mesaPorCobrar())
         viewModel.confirmCashPreset(tenderedCents = 10000)
         advanceUntilIdle()
 

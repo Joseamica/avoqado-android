@@ -150,7 +150,6 @@ class ComandaAlDividirPorProductoTest {
             staffRepository = personal,
             classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
             validateReferralUseCase = mockk(relaxed = true),
-            captureReferralUseCase = mockk(relaxed = true),
             planManager = PlanManager(secureStorage),
             tableSession = mesa,
             customerDisplay = CustomerDisplayState(),

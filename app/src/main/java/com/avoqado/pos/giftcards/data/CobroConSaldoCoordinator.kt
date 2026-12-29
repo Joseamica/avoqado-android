@@ -2,6 +2,7 @@ package com.avoqado.pos.giftcards.data
 
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.loyalty.data.conMontoDelServidor
 import com.avoqado.pos.payment.data.OrderRepository
@@ -319,6 +320,7 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         /** El texto de un rechazo del SERVIDOR al mover saldo (cobrar o regresarlo). */
         internal fun texto(f: FalloDeTarjeta): String = when {
             f.http == 403 && f.code == "VENUE_SALES_DISABLED" -> ErrorNotifier.VENTAS_APAGADAS
+            f.sinAcceso -> ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL
             // Sólo es «falta de permiso» el 403 sin código (llega en inglés) o PERMISSION_DENIED. Los demás 403 traen su motivo
             // (mesa de otro, tarjetas apagadas, plan, PIN que no cubre el descuento) y se dice tal cual.
             f.http == 403 && (f.code == null || f.code == "PERMISSION_DENIED" || f.message.isNullOrBlank()) ->

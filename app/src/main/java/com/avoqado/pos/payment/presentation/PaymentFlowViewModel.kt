@@ -1930,6 +1930,9 @@ class PaymentFlowViewModel @Inject constructor(
     /** ¿Esta apertura ya arrancó el cobro que está en pantalla? Entonces la pantalla no reparte ni arranca otra vez. */
     fun esElCobroEnCurso(apertura: String): Boolean = apertura == aperturaEnCurso
 
+    /** La mesa que se está cobrando. null = ya se cerró o se soltó (p. ej. subió su efectivo guardado mientras salía «Abrir caja»). */
+    fun mesaPorCobrar() = tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
+
     // MARK: - Cancelación durable del cobro (§C.4)
 
     /**
@@ -3977,6 +3980,12 @@ class PaymentFlowViewModel @Inject constructor(
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
+            // hz:f240839f:D18: si la mesa se cerró mientras se leía, se dice; antes se quedaba en «Leyendo la cuenta…» hasta tocar la X.
+            fun sigue(): Boolean {
+                if (sigueLaAperturaMixta(apertura, generacion, contexto)) return true
+                if (tableSession.current() == null && _state.value === leyendo) _state.value = LeyendoLaCuenta(Paso.CERRADA)
+                return false
+            }
             suspend fun ofrecerReintentar() {
                 val espera = leyendo.paraReintentar()
                 _state.value = espera
@@ -3990,7 +3999,7 @@ class PaymentFlowViewModel @Inject constructor(
                 }
             }
             var cuenta = leerCuentaACobrar(apertura)
-            if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+            if (!sigue()) return@launch
             val aprobada = (aprobadaAntesDelGet ?: solicitudAprobadaDeLaCuenta(apertura))
                 ?.takeUnless { recuperarPreparacionDeMesa && it == preparacionDeMesa.value.intento?.llave }
             if (aprobada != null) {
@@ -4004,7 +4013,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                 val estadoDeLaSolicitud = if (contextoIncompatible) null
                 else terminalPaymentService.consultarEstado(aprobada, apertura.venueId).probe as? ChargeStatusProbe.Known
-                if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+                if (!sigue()) return@launch
                 val idDelPago = pagoVerificadoDeSolicitud(estadoDeLaSolicitud)
                 val ordenDelPago = estadoDeLaSolicitud?.orderId?.takeIf { it.isNotBlank() }
                 if (idDelPago == null || ordenDelPago != apertura.orderId) {
@@ -4016,7 +4025,7 @@ class PaymentFlowViewModel @Inject constructor(
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true) {
                     cuenta = leerCuentaACobrar(apertura)
-                    if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+                    if (!sigue()) return@launch
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
                     solicitudAprobadaDeLaCuenta(apertura)?.let { it != aprobada } == true
@@ -4032,7 +4041,7 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
-            if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+            if (!sigue()) return@launch
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
@@ -5345,10 +5354,10 @@ class PaymentFlowViewModel @Inject constructor(
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
         /**
-         * 🔴 DINERO (hz:f240839f:D15): la cajera eligió ESTA cuenta ([resumeOrderId]) en «Más › Cuentas», en una cita o en Ventas. Una mesa que
-         * sigue «cobrando» (su «liberar» va por la red o se rechazó) no la reemplaza, salvo que la cuenta elegida sea la de esa mesa.
+         * 🔴 DINERO (hz:f240839f:D18): la mesa que se cobra. La pasa sólo la pantalla de la mesa, con la única lectura que decide
+         * ([mesaPorCobrar]). null = no es cobro de mesa: una que siga «cobrando» (su «liberar» va por la red, D15) no se lo lleva.
          */
-        desdeCuentasAbiertas: Boolean = false,
+        mesa: com.avoqado.pos.tables.data.TableSession.Active? = null,
     ) {
         if (bloquearSinVentas()) return
         PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
@@ -5434,14 +5443,8 @@ class PaymentFlowViewModel @Inject constructor(
         // 🔴 DINERO. El cobro de un pedido web (bandeja «Pedidos en línea») NUNCA adopta una mesa: una sesión que quedó en
         // PAYING reemplazaba abajo a `resumeOrderId` y el dinero liquidaba la cuenta de la mesa (Codex plan r1 #1). Sin mesa
         // tampoco hay ticket ni saldo esperado de mesa. NORMAL queda exactamente como antes.
-        mesaDelCobro = if (origen.esPedidoEnLinea) {
-            null
-        } else {
-            // D15: con una cuenta elegida, sólo la mesa de ESA cuenta (si es la misma, su efectivo sigue por la cola de mesas).
-            tableSession.current()?.takeIf {
-                it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING && (!desdeCuentasAbiertas || resumeOrderId in it.idsDeLaOrden)
-            }
-        }
+        // La única que se adopta sin que la pase su pantalla es la de ESTA cuenta, abierta en «Más › Cuentas»: su efectivo sigue por la cola de mesas.
+        mesaDelCobro = if (origen.esPedidoEnLinea) null else mesa ?: mesaPorCobrar()?.takeIf { resumeOrderId in it.idsDeLaOrden }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
         ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
         cobrosConTarjetaAplicados.clear() // Codex r5 #7: los de la venta anterior no sueltan ésta
@@ -6341,6 +6344,27 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:9934d7f6:D2: la terminal que se prende (o que vuelve tras publicar el SERVIDOR) con «No hay terminales conectadas» a la vista se
+     * ofrece sola. La corre el propio aviso y sólo mientras se ve. A los 5 min se rinde y queda «Reintentar». No pasa por CHECKING (la fila
+     * no parpadea), no cuenta como consulta (nunca le gana a una que pidió el cajero) ni opina sobre la conexión.
+     */
+    suspend fun esperarQueVuelvaUnaTerminal() {
+        kotlinx.coroutines.withTimeoutOrNull(5 * 60_000L) {
+            while (true) {
+                delay(5_000)
+                val consulta = consultaDeTerminales
+                val terminales = (terminalPaymentService.fetchOnlineTerminals(background = true, sinOpinar = true) as? TerminalListResult.Success)
+                    ?.terminals
+                if (terminales.isNullOrEmpty() || consulta != consultaDeTerminales) continue
+                publicarTerminales(terminales)
+                (_state.value as? PaymentFlowState.SelectingTerminal)?.takeIf { it.sinLista == SIN_TERMINALES_CONECTADAS }
+                    ?.let { _state.value = it.copy(sinLista = null) }
+                break
+            }
+        }
+    }
+
     private fun publicarTerminales(terminales: List<OnlineTerminal>) {
         hayListaDeTerminales = true
         _onlineTerminals.value = terminales
@@ -6370,7 +6394,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // otras ventas: se dice en lugar de la lista, con «Reintentar».
                     if (result.terminals.isEmpty()) {
                         (_state.value as? PaymentFlowState.SelectingTerminal)?.let {
-                            _state.value = it.copy(sinLista = "No hay terminales conectadas")
+                            _state.value = it.copy(sinLista = SIN_TERMINALES_CONECTADAS)
                         }
                     }
                 }
@@ -7127,6 +7151,8 @@ class PaymentFlowViewModel @Inject constructor(
                     // nacía anónima aunque el cajero sí lo hubiera elegido. Espejo exacto
                     // del camino de EFECTIVO (`recordFastCashPayment`).
                     customerId = attachedCustomerId,
+                    // hz:f0195707:D2: y quien la recomendó, por lo mismo. Con orden ya viajó en ella.
+                    referralCode = cartState?.referido?.codigo?.takeIf { createdOrderId == null },
                     // R100: un cobro de la bandeja lleva su saldo; su positivo deja la marca «aquí ya se cobró» al reconocerse.
                     // D14: también la de una cuenta que ya existía cobrada fuera de la bandeja.
                     deLaBandeja = cobroDeLaBandeja ?: cobroFueraDeLaBandeja(),
@@ -8149,6 +8175,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cajaDelCobro = cajaDelAparatoCapturada,
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
+                            referralCode = pedidoCapturado?.referralCode,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -11731,6 +11758,8 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 }
+
+internal const val SIN_TERMINALES_CONECTADAS = "No hay terminales conectadas"
 
 /** D68 #12: «No hay terminales conectadas» (en gris) sólo si la sonda lo supo y el aparato SIGUE con red. PURA. */
 internal fun terminalesNoConectadasCon(

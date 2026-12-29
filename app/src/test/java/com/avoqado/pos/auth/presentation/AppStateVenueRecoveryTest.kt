@@ -651,7 +651,7 @@ class AppStateVenueRecoveryTest {
 
         assertEquals(null, appState.sessionGuardMessage.value)
         assertEquals(false, appState.isLoggedIn.value)
-        assertEquals("Sincronización pendiente", appState.tituloDelAviso("Hay 1 operación offline pendiente."))
+        assertEquals("Sincronización pendiente", appState.tituloDelAviso("Hay 1 operación sin enviar."))
     }
 
     @Test
@@ -1189,7 +1189,7 @@ class AppStateVenueRecoveryTest {
 
         org.junit.Assert.assertFalse(cerro)
         val aviso = appState.sessionGuardMessage.value.orEmpty()
-        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("Hay 1 operación offline"))
+        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("Hay 1 operación sin enviar. Espera a que se sincronice antes de cerrar sesión."))
     }
 
     /** D40: «N por sincronizar» cuenta también el ingreso, el retiro y el cierre de caja hechos sin red. */
@@ -1224,7 +1224,7 @@ class AppStateVenueRecoveryTest {
 
         org.junit.Assert.assertFalse(cerro)
         val aviso = appState.sessionGuardMessage.value.orEmpty()
-        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación sin enviar"))
     }
 
     /** D34: el freno se queda, pero a un mesero no se le dice «resuélvela»: no puede «Marcar resuelta». */

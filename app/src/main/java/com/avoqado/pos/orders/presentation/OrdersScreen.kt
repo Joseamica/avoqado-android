@@ -1025,7 +1025,7 @@ internal fun OrderTotalsSection(order: OrderDetail) {
                     )
                 }
                 importePagadoEnLinea(order)?.let {
-                    TotalRow(label = com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA, amount = it)
+                    TotalRow(label = com.avoqado.pos.transactions.data.model.nombreDelAnticipo(order.pagadoEnLineaEtiqueta), amount = it)
                 }
             }
         }

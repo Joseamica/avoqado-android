@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta
@@ -136,6 +137,17 @@ class SaldoRecuperadoYSinPermisoTest {
         coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Rechazo(FalloDeTarjeta(403, "PERMISSION_DENIED", "x", null, null))
         coordinador.resolver("red")
         assertTrue(coordinador.sinPermisoParaRevisar("a", "A"))
+    }
+
+    /** hz:4c6cc82a:D14: a quien ya dieron de baja se le dice eso; el cobro en duda se trata igual que con los demás 403 sin código. */
+    @Test fun sinAccesoALaSucursalSoloCambiaElTexto() = runBlocking {
+        val baja = GiftCardsApi.leerFallo(403, """{"error":"Forbidden","message":"No access to this venue"}""")
+        assertEquals(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, CobroConSaldoCoordinator.texto(baja))
+        assertTrue(store.guardar(enDuda()))
+        coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Rechazo(baja)
+        coordinador.resolver("red")
+        assertTrue(coordinador.sinPermisoParaRevisar("a", "A"))
+        assertEquals(1, store.delNegocio("a").size)
     }
 
     /** Auditor r1 #3: la marca es de quien PREGUNTÓ, aunque a media petición entre otra cajera. */

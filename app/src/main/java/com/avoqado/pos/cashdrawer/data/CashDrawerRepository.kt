@@ -1349,6 +1349,46 @@ class CashDrawerRepository @Inject constructor(
         else -> sesionVigenteDeLaCaja(cajaDelCobro)
     }
 
+    /** hz:0e9fdf20:D24 · La caja abierta de este aparato, para mover dinero que registra el SERVIDOR (el anticipo de una cita). */
+    sealed interface CajaParaElServidor {
+        /** [id], como la conoce el SERVIDOR. */
+        data class Abierta(val id: String) : CajaParaElServidor
+        data object Cerrada : CajaParaElServidor
+        /** Se abrió sin internet y su apertura todavía no llega. */
+        data object PorSubir : CajaParaElServidor
+        /** Este aparato no lleva caja. */
+        data object Ninguna : CajaParaElServidor
+    }
+
+    /**
+     * [preguntando]: si aquí no consta una abierta, otra caja pudo abrirla y este aparato todavía no saberlo: antes de mandar a abrirla se
+     * le pregunta al SERVIDOR (≤4 s, y guarda su foto). Sin [efectivoAntesDeAbrir]: ése espera lo que falte de subir, sin tope.
+     */
+    suspend fun cajaParaElServidor(preguntando: Boolean = false): CajaParaElServidor {
+        if (enNinguna()) return CajaParaElServidor.Ninguna
+        var sesion = sesionVigenteDelCobro(null)
+        if (sesion == null && preguntando) {
+            withContext(Dispatchers.IO) { runCatching { leerAntesDeAbrir(venueId, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto = true) } }
+            sesion = sesionVigenteDelCobro(null)
+        }
+        if (sesion == null) return CajaParaElServidor.Cerrada
+        val id = idDeCajaParaElServidor(sesion) ?: run {
+            sincronizarCajonPrimero()
+            idDeCajaParaElServidor(sesion)
+        }
+        return id?.let(CajaParaElServidor::Abierta) ?: CajaParaElServidor.PorSubir
+    }
+
+    /**
+     * Un movimiento que ya registró el SERVIDOR: entra a la caja de este aparato al momento, para que su corte lo cuente aunque la
+     * siguiente lectura tarde. Con el id del SERVIDOR, así que repetirlo o leerlo después no lo suma dos veces.
+     */
+    suspend fun guardarMovimientoDelServidor(movimiento: JsonObject) {
+        val delServidor = movimiento["sessionId"]?.jsonPrimitive?.contentOrNull ?: return
+        val caja = idsRelacionados(delServidor).firstNotNullOfOrNull { dao.getSession(it) } ?: return
+        dao.insertEvent(parseEventFromApi(movimiento, caja.id, caja.venueId))
+    }
+
     /** ¿La apertura de la gaveta [ids] (su id local y el del servidor) sigue en la cola sin rechazo (sin confirmar)? */
     private fun aperturaEnLaCola(ids: Set<String>, sucursal: String): Boolean =
         runCatching { pendientesDe(sucursal).any { it.kind == "OPEN" && it.sessionId in ids && it.rechazadaEn == null } }.getOrDefault(false)
