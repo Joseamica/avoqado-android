@@ -178,9 +178,9 @@ fun PaymentMethodSelectionScreen(
     val faltaRepartir = (porPagarCents - importePreparado).coerceAtLeast(0)
     val renglonesParaVer = pagoMixto?.cuenta?.renglones ?: paymentContext.items
     val suggestions = remember(efectivoCents) { calculateCashSuggestions(efectivoCents) }
-    var showCustomCashSheet by rememberSaveable(pagoMixto?.apertura) { mutableStateOf(false) }
+    var showCustomCashSheet by remember { mutableStateOf(false) }
     // F5 abre «Monto recibido» con el total ya puesto; el clic en «Personalizado», en cero como siempre.
-    var efectivoConTotal by rememberSaveable(pagoMixto?.apertura) { mutableStateOf(false) }
+    var efectivoConTotal by remember { mutableStateOf(false) }
     // Si cae la red, «Ver cuenta» cierra antes de que el selector vuelva a sus renglones legados.
     var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }
     var showManualMethodSheet by remember { mutableStateOf(false) }
@@ -1339,8 +1339,8 @@ internal fun CustomCashSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var inputCents by rememberSaveable(totalCents) { mutableIntStateOf(if (conTotal) totalCents else 0) }
-    var totalSugerido by rememberSaveable(totalCents) { mutableStateOf(conTotal) }
+    var inputCents by remember { mutableIntStateOf(if (conTotal) totalCents else 0) }
+    var totalSugerido by remember { mutableStateOf(conTotal) }
     fun teclear(caracter: Char?, borrar: Boolean): Boolean {
         inputCents = montoConTecla(if (totalSugerido) 0 else inputCents, caracter, borrar) ?: return false
         totalSugerido = false

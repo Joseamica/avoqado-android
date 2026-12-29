@@ -18,7 +18,7 @@ import com.avoqado.pos.giftcards.domain.*
     resultado: DesenlaceDeCobro?, puedeReintentar: Boolean, onPagar: (Int) -> Unit,
     onReintentar: () -> Unit, onCerrar: () -> Unit, conectado: Boolean, servidor: Boolean,
     soloClicEnWindows: Boolean = false) {
-    var texto by androidx.compose.runtime.saveable.rememberSaveable(oferta.montoCents) { mutableStateOf(java.math.BigDecimal.valueOf(oferta.montoCents.toLong(), 2).toPlainString()) }
+    var texto by remember(tarjeta, oferta.montoCents) { mutableStateOf(java.math.BigDecimal.valueOf(oferta.montoCents.toLong(), 2).toPlainString()) }
     val cents = runCatching { texto.toBigDecimal().movePointRight(2).intValueExact() }.getOrNull()
     val comprobando = resultado is DesenlaceDeCobro.Incierto || resultado is DesenlaceDeCobro.Reintentable
     val protegerTeclasDeCobro = soloClicEnWindows && LocalEsEscritorio.current

@@ -20,7 +20,6 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
-import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
@@ -1313,10 +1312,7 @@ fun AccionesDeCuentaAbierta(
     var cobroSinRed by rememberSaveable(order.id) { mutableStateOf<Int?>(null) }
     val cuentaDelCarrito = LocalCuentaDelCarrito.current
     val alSalirDelCobro = LocalAlSalirDelCobroDeCuenta.current
-    // Girar no es irse: el cobro sigue abierto (`cobroSinRed` se guarda) y su apartado también. Si al volver ya no hay cobro, se suelta.
-    val actividad = androidx.compose.ui.platform.LocalContext.current.findActivity()
-    DisposableEffect(viewModel) { onDispose { if (actividad?.isChangingConfigurations != true) viewModel.soltarCobroSinRed() } }
-    LaunchedEffect(order.id) { if (cobroSinRed == null) viewModel.soltarCobroSinRed() }
+    DisposableEffect(viewModel) { onDispose { viewModel.soltarCobroSinRed() } }
     // I1: los cobros abiertos van ANTES de la salida temprana (ver `loQueSePinta`).
     val pinta = loQueSePinta(order, abierta, cobroSinRed)
     if (pinta.cobroEnLinea) CobroDeCuentaScreen(order.id, onSalir = { cierre ->
