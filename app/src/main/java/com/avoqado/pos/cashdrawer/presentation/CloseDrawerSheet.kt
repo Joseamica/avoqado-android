@@ -91,6 +91,8 @@ fun CloseDrawerSheet(
      * informa (lo que cobraron sin red llegará después del corte); vacía si la lectura falló o no hay ninguna.
      */
     actividadDeOtrosAparatos: List<String> = emptyList(),
+    /** hz:0e9fdf20:D24: dinero que se movió en esta caja y no se sabe si quedó registrado. No impide cerrar. */
+    porRevisar: List<String> = emptyList(),
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
     // hz:1d0a1223:D1: contar pieza por pieza, opcional. Vive y muere con la hoja: guardado fuera de ella podía aparecer en otro turno.
@@ -192,6 +194,11 @@ fun CloseDrawerSheet(
             if (retiros.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 RetirosDelDia(retiros)
+            }
+
+            porRevisar.forEach { linea ->
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                Text(text = linea, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             }
 
             if (actividadDeOtrosAparatos.isNotEmpty()) {

@@ -22,6 +22,9 @@ import java.util.Locale
 /** hz:bdaccc8f:D2: el nombre del anticipo de una reserva, el mismo del medio de sistema del SERVIDOR. */
 const val PAGADO_EN_LINEA = "Pagado en línea"
 
+/** hz:0e9fdf20:D24: el anticipo de una cita que se dejó en la caja dice cómo («Anticipo en efectivo»); el demás, [PAGADO_EN_LINEA]. */
+fun nombreDelAnticipo(etiqueta: String?): String = etiqueta?.takeIf { it.startsWith("Anticipo ") } ?: PAGADO_EN_LINEA
+
 /**
  * Single source of truth for turning a backend `PaymentMethod` code into a
  * Spanish label. Mirrors backend enum (avoqado-server `prisma/schema.prisma`
@@ -316,7 +319,7 @@ data class Transaction(
     val methodDescription: String
         get() = when {
             esSaldoDeTarjeta == true -> "Tarjeta de regalo"
-            esPagadoEnLinea == true -> PAGADO_EN_LINEA
+            esPagadoEnLinea == true -> nombreDelAnticipo(tenderLabel)
             storeCredit != null -> com.avoqado.pos.transactions.presentation.exchange.TextosCambio.SALDO_A_FAVOR
             else -> tenderLabel?.trim()?.takeIf { method == "OTHER" && it.isNotEmpty() } ?: PaymentMethodDisplay.label(method, cardBrand, maskedPan)
         }

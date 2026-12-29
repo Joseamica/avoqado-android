@@ -493,6 +493,16 @@
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
   la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
   sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cerrar sesión» y «Cambiar de sucursal» dicen en llano por qué hay que esperar (ANDROID y WINDOWS, hz:47a60776:D10).** Decían «Hay 1 operación
+  offline pendiente o en conciliación…»; ahora, igual que «Cambiar usuario»: «Hay 1 operación sin enviar. Espera a que se sincronice antes de cerrar
+  sesión.». Frena igual que antes.
+- **Quien recomienda a una clienta nueva ya no se queda sin su recomendación (ANDROID y WINDOWS, hz:f0195707:D2).** La caja registraba el código con una
+  segunda llamada después de cobrar: sin internet, con la respuesta perdida o si la app se cerraba en ese momento, la clienta tenía su descuento pero
+  quien la recomendó no sumaba, y nadie se enteraba. Ahora el código viaja dentro de la venta, también en la que se guarda sin internet y en «Pagar
+  después». Un referido nunca frena ni cambia un cobro. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La tarjeta «¿Te recomendó alguien?» ya no manda por un gerente para algo que no existe (ANDROID y WINDOWS, hz:f0195707:D2).** Con un cliente que ya
+  había comprado pedía «un manager para forzar la atribución» y enseñaba un botón apagado. Ahora dice que el código es para la primera compra de un
+  cliente y deja «Intentar otro código». Y «Se aplicó 15% de descuento» ya no se come el «de». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
@@ -579,6 +589,13 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Cambiar de persona sin internet, con el mismo PIN (ANDROID y WINDOWS, hz:45c542ef:D4).** «Cambiar usuario» y la pantalla bloqueada pedían
+  internet: si se caía, todo quedaba a nombre de quien ya estaba adentro. Ahora entra quien ya había entrado antes en ese aparato, con sus permisos, y
+  cada venta, ronda, merma y movimiento de caja se sube después a nombre de quien lo hizo. Quien nunca ha entrado ahí necesita internet la primera
+  vez, y tres PIN que el aparato no conoce piden esperar 30 segundos. Al volver el internet no hay que poner el PIN otra vez, salvo que se lo hayan
+  cambiado o ya no trabaje ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El reloj checador funciona sin internet (ANDROID y WINDOWS, hz:45c542ef:D4).** Entrada, salida y regreso del descanso se guardan en la caja con la
+  hora del toque y suben solos. «Iniciar descanso» sigue pidiendo internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedir el anticipo de una cita desde la caja (ANDROID y WINDOWS, hz:0e9fdf20:D23).** En la ficha, «Pedir anticipo» manda la liga por WhatsApp o
   la deja lista para copiar; mientras no lo paguen se puede volver a mandar o quitar. Al crear la cita, un interruptor abre su ficha con esa ventana
   lista. Con la respuesta perdida, repetirlo no pide dos ni manda dos mensajes. No se ve hasta que Avoqado lo encienda en el SERVIDOR. iOS: ficha en

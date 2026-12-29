@@ -44,6 +44,8 @@ data class FotoDeLaVenta(
     val personasDeLaCita: Int? = null,
     /** hz:83064746:D5: la venta que vuelve es la MISMA para la tarjeta y la máquina ([CartState.llaveParaLaMaquina]). Nula en fotos viejas. */
     val llaveDeLaMaquina: String? = null,
+    /** hz:f0195707:D2: el referido vuelve con la venta, como su descuento. Nulo en fotos viejas. */
+    val referido: com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta? = null,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -59,7 +61,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
     minimoConocido = true, llaveDeLaMaquina = llaveParaLaMaquina,
-    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita,
+    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita, referido = referido,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -76,4 +78,5 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     intentoConTarjeta = intentoConTarjeta, llaveDeLaMaquina = llaveDeLaMaquina,
     productoDeLaCita = productoDeLaCita.takeIf { reservationId != null },
     personasDeLaCita = personasDeLaCita.takeIf { reservationId != null },
+    referido = referido,
 )

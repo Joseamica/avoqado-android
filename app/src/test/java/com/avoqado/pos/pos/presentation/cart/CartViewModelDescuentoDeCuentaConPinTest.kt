@@ -24,7 +24,6 @@ import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.tables.data.TableSession
 import io.mockk.coEvery
@@ -101,7 +100,6 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
-        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = TableSession(),
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

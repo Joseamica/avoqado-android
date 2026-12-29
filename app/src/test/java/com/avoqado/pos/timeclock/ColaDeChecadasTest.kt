@@ -13,6 +13,7 @@ import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.PLAZO_DE_UN_CHOQUE_MS
 import com.avoqado.pos.timeclock.data.PLAZO_ENFRENTE_MS
 import com.avoqado.pos.timeclock.data.PersonaRecordada
+import com.avoqado.pos.timeclock.data.Reconocido
 import com.avoqado.pos.timeclock.data.RespuestaDeChecada
 import com.avoqado.pos.timeclock.data.TipoDeChecada
 import com.avoqado.pos.timeclock.data.TipoDeChecada.ENTRADA
@@ -96,6 +97,8 @@ class ColaDeChecadasTest {
     private fun recordar(turno: TurnoRecordado? = null) =
         memoria.recordar(VENUE, PIN, PersonaRecordada("ana", "Ana", firma = "f", turno = turno, vistoEn = 0), memoria.epoca())
 
+    private fun turnoRecordado() = (memoria.buscar(VENUE, PIN) as? Reconocido.Es)?.quien?.turno
+
     // MARK: - La persona enfrente
 
     @Test fun `con internet queda en el disco antes de salir, sube y no deja nada`() = runTest {
@@ -107,7 +110,7 @@ class ColaDeChecadasTest {
         assertEquals(ChecadaRegistrada(), r.getOrThrow())
         assertEquals(listOf(true), servidor.enDiscoAlMandar)
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
-        assertEquals("La caja ya sabe que Ana está adentro", "te-9", memoria.buscar(VENUE, PIN)?.turno?.timeEntryId)
+        assertEquals("La caja ya sabe que Ana está adentro", "te-9", turnoRecordado()?.timeEntryId)
     }
 
     @Test fun `la salida trae las horas del SERVIDOR y cierra el turno que recordaba la caja`() = runTest {
@@ -115,7 +118,7 @@ class ColaDeChecadasTest {
         servidor.contesta = { subio("te-9", horas = 7.5) }
 
         assertEquals(ChecadaRegistrada(horas = 7.5), cola().checar(checada("s1", SALIDA, turno = "te-9")).getOrThrow())
-        assertNull(memoria.buscar(VENUE, PIN)?.turno)
+        assertNull(turnoRecordado())
     }
 
     @Test fun `la foto viaja con su checada y dice si quedo guardada`() = runTest {
@@ -164,7 +167,7 @@ class ColaDeChecadasTest {
         assertEquals("YA_TIENE_ENTRADA", error.code)
         assertEquals("e1", error.llave)
         assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
-        assertNull("Lo rechazado no cambia lo que recuerda la caja", memoria.buscar(VENUE, PIN)?.turno)
+        assertNull("Lo rechazado no cambia lo que recuerda la caja", turnoRecordado())
 
         cola.quitar("e1")
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
@@ -296,7 +299,7 @@ class ColaDeChecadasTest {
         advanceTimeBy(5 * 60_000)
 
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
-        assertEquals("te-hoy", memoria.buscar(VENUE, PIN)?.turno?.timeEntryId)
+        assertEquals("te-hoy", turnoRecordado()?.timeEntryId)
     }
 
     @Test fun `el regreso confirmado tarde no termina el descanso que la caja ya sabe que sigue`() = runTest {
@@ -310,7 +313,7 @@ class ColaDeChecadasTest {
         advanceTimeBy(5 * 60_000)
 
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
-        assertEquals(enElSegundo, memoria.buscar(VENUE, PIN)?.turno)
+        assertEquals(enElSegundo, turnoRecordado())
     }
 
     @Test fun `al identificarse se sueltan las esperas de esa persona`() = runTest {

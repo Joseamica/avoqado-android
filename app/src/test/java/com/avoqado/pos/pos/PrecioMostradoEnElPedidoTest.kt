@@ -30,7 +30,6 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -402,7 +401,6 @@ class PrecioMostradoEnElPedidoTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
-        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = com.avoqado.pos.tables.data.TableSession(),
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

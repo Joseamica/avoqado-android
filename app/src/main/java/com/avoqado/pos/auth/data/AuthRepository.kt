@@ -75,6 +75,8 @@ class AuthRepository @Inject constructor(
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
     /** hz:fa9f0001:D3: la renovación con plazo total del autenticador, para ligar la sucursal. Default (Retrofit) para las pruebas de JVM. */
     private val renovador: com.avoqado.pos.core.data.network.TokenRefreshAuthenticator? = null,
+    /** hz:45c542ef:D4: a quién deja entrar esta caja cuando el SERVIDOR no contesta. Default para las pruebas de JVM. */
+    private val memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador? = null,
 ) {
     // Event emitted when venue changes — CartViewModel observes this to clear the cart
     private val _venueSwitched = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -197,6 +199,9 @@ class AuthRepository @Inject constructor(
             return LoginResult.Error("No tienes acceso a ninguna sucursal.")
         }
 
+        // hz:45c542ef:D4: si la caja le guardaba otra sesión (le faltaba algo por subir), ésta la reemplaza: se cierra también en el SERVIDOR.
+        val anterior = secureStorage.sesionesGuardadas.firstOrNull { it.staffId == user.id }?.refresh
+
         // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
         var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
@@ -232,6 +237,7 @@ class AuthRepository @Inject constructor(
             return LoginResult.Error(NO_SE_GUARDO_LA_ENTRADA)
         }
 
+        anterior?.let { alcanceDeLaRed.launch { avisarCierreAlServidor(it) } }
         Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
 
         return LoginResult.Success(
@@ -294,11 +300,18 @@ class AuthRepository @Inject constructor(
      * y sin PIN (decisión del founder). Cambiar de vendedor es un gesto de mostrador; cambiar de
      * usuario es tomar posesión del aparato.
      *
-     * 🔴 Sin red no se cambia de usuario, y se dice. No se guarda ningún verificador de PIN en el
-     * aparato: cuatro dígitos se rompen probando diez mil veces.
+     * Sin respuesta del SERVIDOR entra quien ya entró en este aparato con su PIN (founder, 25-dic, hz:45c542ef:D4): [entrarDeMemoria].
+     *
+     * [huella]: el PIN viene de la cajita de esa persona (hz:45c542ef:D1); sin ella, el cuerpo es el de hoy. [laCajitaSigue]: ¿la cajita aún
+     * lo guarda para ella?
+     * [conservar]: quien sale tiene algo por subir; no pierde su sesión hasta que suba.
      */
-    /** [huella]: el PIN viene de la cajita de esa persona (hz:45c542ef:D1); sin ella, el cuerpo es el de hoy. */
-    suspend fun switchUser(pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin? = null): SwitchUserResult {
+    suspend fun switchUser(
+        pin: String,
+        huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+        conservar: Boolean = false,
+        laCajitaSigue: (() -> Boolean)? = null,
+    ): SwitchUserResult {
         val venueId = secureStorage.venueId
         if (venueId.isNullOrBlank()) {
             Log.e("🔐", "switchUser sin venue local")
@@ -309,16 +322,20 @@ class AuthRepository @Inject constructor(
         // se cierra sola mientras viaja (el SERVIDOR la revoca al aceptar el PIN), la pantalla ya volvió al acceso y esta
         // petición se cancela con ella, como hoy: se vuelve a entrar (decisión documentada en el plan v3).
         val sello = secureStorage.generacion
+        val epoca = epocaDeLaMemoria()
 
         return try {
             enRelevo(pin) { derivado ->
                 // hz:4e87da3e:D15: tope total sólo a la llamada (nunca a la instalación): con el SERVIDOR mudo la CAJERA esperaba ~40 s.
                 // Si vence, la caja se queda con quien estaba; perder la respuesta es seguro desde D2 (la sesión nueva queda pendiente).
-                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision)) }
-                    ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
-                instalarRelevo(response, sello, derivado)
+                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) {
+                    apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision, conservar.takeIf { it }))
+                } ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
+                recordarAcceso(venueId, pin, response.user, response.pinVersion, response.credencialDeRelevo, epoca)
+                instalarRelevo(response, sello, derivado, conservar)
             }
         } catch (e: retrofit2.HttpException) {
+            if (e.code() >= 500) return sinRespuestaAlCambiar(pin, venueId, sello, huella, laCajitaSigue)
             // hz:45c542ef:D1: el `code` del SERVIDOR (sólo en el 422 de la huella) viaja con el rechazo.
             var codigo: String? = null
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
@@ -329,7 +346,7 @@ class AuthRepository @Inject constructor(
                     if (c != null && texto != null) texto else "Error del servidor (422)"
                 }
                 // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
-                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto"
+                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto".also { olvidarAcceso(venueId, pin) }
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
                 // 🔴 [Auditoría 2026-08-30] Un 403 aquí NO es un PIN equivocado: es el servidor
                 // diciendo por qué ESTA sesión no puede relevar (el negocio está suspendido, o la
@@ -345,10 +362,149 @@ class AuthRepository @Inject constructor(
                 else -> "Error del servidor (${e.code()})"
             }
             Log.e("🔐", "❌ switchUser HTTP ${e.code()}")
+            if (codigo == com.avoqado.pos.dactilar.DedoAPin.HUELLA_PIN_VIEJO) olvidarAcceso(venueId, pin)
             SwitchUserResult.Error(message, codigo)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e   // cerraron la hoja: nadie entra
         } catch (e: Exception) {
-            Log.e("🔐", "❌ switchUser: ${e.message}")
-            SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet.")
+            Log.w("🔐", "switchUser sin respuesta: ${e.javaClass.simpleName}")
+            sinRespuestaAlCambiar(pin, venueId, sello, huella, laCajitaSigue)
+        }
+    }
+
+    // MARK: - Entrar sin internet (hz:45c542ef:D4)
+
+    private suspend fun sinRespuestaAlCambiar(
+        pin: String, venueId: String, sello: Long, huella: com.avoqado.pos.dactilar.HuellaDelPin?, laCajitaSigue: (() -> Boolean)?,
+    ): SwitchUserResult = when (val r = entrarDeMemoria(pin, venueId, sello, huella, laCajitaSigue)) {
+        is com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto, is com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro ->
+            SwitchUserResult.Success(userId = secureStorage.userId.orEmpty(), firstName = secureStorage.userFirstName, role = secureStorage.userRole)
+        is com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje -> SwitchUserResult.Error(r.texto)
+        is com.avoqado.pos.bloqueo.RespuestaDelServidor.Espera -> SwitchUserResult.Error(com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS)
+        else -> SwitchUserResult.Error(com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET)
+    }
+
+    /**
+     * El SERVIDOR no contestó: entra quien ya entró en este aparato con ese PIN, con lo que podía hacer la última vez. Su sesión se abre sola
+     * cuando vuelve la red, y quien sale conserva la suya hasta que sube lo que dejó. `SinRespuesta` = la caja no conoce ese PIN (o el de otra
+     * persona con [puedeRelevo] en falso).
+     */
+    private suspend fun entrarDeMemoria(
+        pin: String,
+        venueId: String,
+        sello: Long,
+        huella: com.avoqado.pos.dactilar.HuellaDelPin?,
+        laCajitaSigue: (() -> Boolean)?,
+        puedeRelevo: Boolean = true,
+    ): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+        val memoria = memoria ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        val acceso = when (val r = withContext(Dispatchers.IO) { memoria.acceso(venueId, pin) }) {
+            is com.avoqado.pos.timeclock.data.Reconocido.Es -> r.quien
+            is com.avoqado.pos.timeclock.data.Reconocido.Espera -> return com.avoqado.pos.bloqueo.RespuestaDelServidor.Espera(r.ms)
+            com.avoqado.pos.timeclock.data.Reconocido.NoLoConoce -> return com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        }
+        // Con el dedo entra sólo la persona del dedo («<id de StaffVenue>:<versión>»), y si la cajita todavía guarda ese PIN para ella.
+        if (huella != null && (acceso.pinVersion.substringBefore(':') != huella.paraStaffVenueId || laCajitaSigue?.invoke() == false)) {
+            return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(com.avoqado.pos.dactilar.DedoAPin.TEXTO_PIN_VIEJO)
+        }
+        val quien = acceso.quien
+        if (quien.id == secureStorage.userId) return com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(acceso.pinVersion)
+        if (!puedeRelevo) return com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        if (secureStorage.sucursalPorLigar()) return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(CAMBIAR_PIDE_INTERNET)
+        // El candado de la pantalla la reconoce sin internet desde ahora. El `sid` se lo pone [SecureStorage.entrarSinRed].
+        val verificador = withContext(Dispatchers.Default) {
+            com.avoqado.pos.bloqueo.VerificadorDePin.crear(pin, com.avoqado.pos.bloqueo.SesionDelCandado(quien.id, venueId, sid = ""), acceso.pinVersion)
+        }
+        return when (entrarConservando(quien, sello) { secureStorage.entrarSinRed(sello, quien, acceso.credencial, verificador) }) {
+            true -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(quien.firstName).also { Log.d("🔐", "✅ Cambio de usuario sin internet") }
+            false -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(NO_SE_PUDO_CAMBIAR)
+            null -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(OTRA_PERSONA_ENTRO)
+        }
+    }
+
+    /**
+     * Entra [quien] y quien sale conserva su sesión: [meterSuSesion] es la escritura de las llaves, al final como siempre (hz:66afeac5:D6).
+     * `false` = el disco no la aceptó: sigue quien estaba, también en «Vendiendo» y en sus sucursales. `null` = ya entró alguien más.
+     */
+    private fun entrarConservando(quien: com.avoqado.pos.auth.data.model.UserData, sello: Long, meterSuSesion: () -> Boolean): Boolean? {
+        val venue = quien.venues.firstOrNull() ?: return false
+        var entro = false
+        secureStorage.instalarSiSigue(sello) {
+            val sucursales = secureStorage.venuesList
+            val vendiendo = secureStorage.selectedStaffIdForCurrentVenue
+            val vendiendoNombre = secureStorage.selectedStaffNameForCurrentVenue
+            entro = venderComoQuienEntra(venue.id, quien.id, quien.firstName, quien.lastName, quien.email) &&
+                secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) && meterSuSesion()
+            if (entro) {
+                secureStorage.anotarMarcas(quien.venues.map { it.marca() })
+                notificationsRepository.clearCache()   // hz:4e87da3e:D8: ver [instalarRelevo]
+            } else {
+                secureStorage.venuesList = sucursales
+                if (vendiendo != null) secureStorage.saveSelectedStaffForCurrentVenue(vendiendo, vendiendoNombre.orEmpty())
+                else secureStorage.clearSelectedStaffForCurrentVenue()
+            }
+        } ?: return null
+        return entro
+    }
+
+    /**
+     * El SERVIDOR aceptó el PIN de [quien]: desde ahora puede entrar aquí sin internet. Se guarda antes de ponerla en la pantalla: si la app muere
+     * justo después, la caja ya la conoce. Cuesta ~0.2 s en una D3.
+     */
+    private suspend fun recordarAcceso(
+        venueId: String, pin: String, quien: com.avoqado.pos.auth.data.model.UserData?, pinVersion: String?, credencial: String?, epoca: Long,
+    ) {
+        if (memoria == null || quien == null || pinVersion == null || credencial == null) return
+        val recordar = { memoria.recordarAcceso(venueId, pin, quien, pinVersion, credencial, epoca) }
+        // El almacén cifrado puede tropezar una vez. Si tampoco a la segunda, entra igual: sin internet se le dirá que la caja no conoce su PIN.
+        withContext(Dispatchers.IO) { recordar() || recordar() }
+    }
+
+    /** La del aparato ANTES de preguntar: si mientras tanto se cierra su sesión, lo que llegue ya no se recuerda. */
+    private suspend fun epocaDeLaMemoria(): Long = memoria?.let { withContext(Dispatchers.IO) { it.epoca() } } ?: 0L
+
+    private suspend fun olvidarAcceso(venueId: String, pin: String) = withContext(Dispatchers.IO) { memoria?.olvidar(venueId, pin) }
+
+    /** Quien tiene la caja, con la forma en que la manda el SERVIDOR. */
+    private fun quienEsta(): com.avoqado.pos.auth.data.model.UserData? {
+        val venue = secureStorage.venuesList.firstOrNull { it.id == secureStorage.venueId } ?: return null
+        return com.avoqado.pos.auth.data.model.UserData(
+            id = secureStorage.userId ?: return null,
+            email = secureStorage.userEmail.orEmpty(),
+            firstName = secureStorage.userFirstName,
+            lastName = secureStorage.userLastName,
+            venues = listOf(
+                VenueData(
+                    id = venue.id, name = venue.name, slug = venue.slug, logo = venue.logo, role = secureStorage.userRole,
+                    roleDisplayName = secureStorage.nombreDelPuesto, timezone = venue.timezone, permissions = secureStorage.venuePermissions,
+                    organizationId = venue.organizationId, type = venue.venueType, permisosVigentes = secureStorage.listaDePermisosVigente,
+                ),
+            ),
+        )
+    }
+
+    /**
+     * De quienes entran aquí sin internet, el SERVIDOR dice quiénes siguen trabajando con ese mismo PIN y qué pueden hacer hoy; a los demás se
+     * les olvida. Sin una respuesta suya no se olvida a nadie. La corre [SesionesDeLaCaja].
+     */
+    suspend fun confirmarAccesos() {
+        val memoria = memoria ?: return
+        val venueId = secureStorage.venueId ?: return
+        withContext(Dispatchers.IO) { memoria.accesos(venueId) }.chunked(PERSONAS_POR_PREGUNTA).forEach { grupo ->
+            val vigentes = try {
+                apiService.relevoVigentes(
+                    venueId,
+                    com.avoqado.pos.auth.data.model.RelevoVigentesRequest(
+                        grupo.map { com.avoqado.pos.auth.data.model.PersonaDeLaCaja(it.quien.id, it.pinVersion) },
+                    ),
+                ).personas
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("🔐", "No se pudo confirmar quién entra sin internet: ${e.javaClass.simpleName}")
+                return
+            }
+            withContext(Dispatchers.IO) { memoria.confirmarAccesos(venueId, grupo, vigentes.associate { it.pinVersion to it.user }) }
         }
     }
 
@@ -364,6 +520,7 @@ class AuthRepository @Inject constructor(
         response: com.avoqado.pos.auth.data.model.LoginResponse,
         sello: Long,
         derivado: kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>,
+        conservar: Boolean = false,
     ): SwitchUserResult {
         val user = response.user
         val venue = user?.venues?.firstOrNull()
@@ -371,7 +528,28 @@ class AuthRepository @Inject constructor(
         if (!response.success || response.accessToken == null || user == null || venue == null) {
             return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
         }
+        val esLaMisma = user.id == secureStorage.userId
+        // hz:45c542ef:D4: el SERVIDOR que sabe conservar siempre manda la credencial. Si regresaron el anterior, cerraría la sesión de quien sale
+        // en cuanto se use la nueva: no se usa (avisarle que se cierre ya sería usarla) y espera a que suba lo suyo, como antes de D4.
+        if (conservar && !esLaMisma && response.credencialDeRelevo == null) return SwitchUserResult.Error(HAY_SIN_ENVIAR)
         val verificador = verificadorDeQuienEntra(derivado, user.id, venue.id, response.accessToken, response.pinVersion)
+
+        // hz:45c542ef:D4: la sesión que esta persona ya tenía en la caja (guardada, o la de la pantalla si puso su propio PIN) la reemplaza la
+        // nueva: se cierra también en el SERVIDOR, que no lo sabe.
+        val anterior = if (esLaMisma) secureStorage.refreshToken.takeIf { conservar } else secureStorage.sesionesGuardadas.firstOrNull { it.staffId == user.id }?.refresh
+        fun cerrarLaAnterior() { anterior?.let { alcanceDeLaRed.launch { avisarCierreAlServidor(it) } } }
+        if (conservar && !esLaMisma) {
+            val entro = entrarConservando(user, sello) {
+                secureStorage.entrarConSuSesion(sello, user, response.accessToken, response.refreshToken.orEmpty(), verificador)
+            }
+            if (entro == true) {
+                cerrarLaAnterior()
+                return SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
+            }
+            // La que el SERVIDOR acaba de abrir no la usará nadie, y quien estaba sigue con la suya.
+            alcanceDeLaRed.launch { avisarCierreAlServidor(response.refreshToken) }
+            return SwitchUserResult.Error(if (entro == null) OTRA_PERSONA_ENTRO else NO_SE_PUDO_CAMBIAR)
+        }
 
         // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
         // botones y lo que se ve se repinten para quien acaba de entrar.
@@ -427,6 +605,7 @@ class AuthRepository @Inject constructor(
             return SwitchUserResult.Error("No se pudo guardar el cambio de usuario en este aparato. Vuelve a iniciar sesión.")
         }
 
+        cerrarLaAnterior()
         Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")
         return SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
     }
@@ -474,29 +653,45 @@ class AuthRepository @Inject constructor(
         pin: String,
         puedeRelevo: Boolean,
         huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+        conservar: Boolean = false,
+        laCajitaSigue: (() -> Boolean)? = null,
     ): com.avoqado.pos.bloqueo.RespuestaDelServidor {
         val venueId = secureStorage.venueId
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
+        val epoca = epocaDeLaMemoria()
+        val titular = memoria?.let { quienEsta() }
         return try {
             // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
             enRelevo(pin, esRelevo = puedeRelevo) { derivado ->
-                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo, huella?.paraStaffVenueId, huella?.huellaRevision))
+                val r = apiService.screenUnlock(
+                    venueId,
+                    com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo, huella?.paraStaffVenueId, huella?.huellaRevision, conservar.takeIf { it }),
+                )
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
-                    "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado)) {
-                        is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
-                        is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                        .also { recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca) }
+                    "SWITCHED" -> {
+                        recordarAcceso(venueId, pin, r.user, r.pinVersion, r.credencialDeRelevo, epoca)
+                        when (val entro = instalarRelevo(r.comoLogin(), sello, derivado, conservar)) {
+                            is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
+                            is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                        }
                     }
                     else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
                 }
             }
         } catch (e: retrofit2.HttpException) {
             Log.w("🔒", "screen-unlock HTTP ${e.code()}")
-            respuestaDelCandado(e)
+            when (val r = respuestaDelCandado(e)) {
+                com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta -> entrarDeMemoria(pin, venueId, sello, huella, laCajitaSigue, puedeRelevo)
+                // Con [puedeRelevo] en falso el SERVIDOR dice lo mismo de un PIN bueno que es de otra persona: no se olvida.
+                com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto -> r.also { if (puedeRelevo) olvidarAcceso(venueId, pin) }
+                else -> r
+            }
         } catch (e: java.io.IOException) {
             Log.w("🔒", "screen-unlock sin respuesta: ${e.javaClass.simpleName}")
-            com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+            entrarDeMemoria(pin, venueId, sello, huella, laCajitaSigue, puedeRelevo)
         }
     }
 
@@ -505,9 +700,11 @@ class AuthRepository @Inject constructor(
         val venueId = secureStorage.venueId
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         return try {
-            com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(
-                apiService.screenLockLearn(venueId, com.avoqado.pos.auth.data.model.AprenderPinRequest(pin)).pinVersion,
-            )
+            val epoca = epocaDeLaMemoria()
+            val titular = memoria?.let { quienEsta() }
+            val r = apiService.screenLockLearn(venueId, com.avoqado.pos.auth.data.model.AprenderPinRequest(pin))
+            recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca)
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
         } catch (e: retrofit2.HttpException) {
             Log.w("🔒", "screen-lock/learn HTTP ${e.code()}")
             respuestaDelCandado(e)
@@ -537,13 +734,13 @@ class AuthRepository @Inject constructor(
      * corrutina— y esperarlo bloquea el hilo que lo pide. En IO eso es lo esperado; en Main
      * congelaría la pantalla mientras el otro refresco termina.
      */
-    private suspend fun <T> enExclusiva(bloque: suspend () -> T): T =
+    private suspend fun <T> enExclusiva(quien: String?, bloque: suspend () -> T): T =
         withContext(Dispatchers.IO) {
             // runBlocking DENTRO del candado a propósito: un ReentrantLock pertenece al HILO
             // que lo tomó, así que si el bloque suspendiera y se reanudara en otro hilo, el
             // unlock reventaría con IllegalMonitorStateException. Así todo —tomar, ejecutar,
             // soltar— ocurre en el mismo hilo de IO.
-            refrescoExclusivo.enExclusiva { runBlocking { bloque() } }
+            refrescoExclusivo.enExclusiva(quien) { runBlocking { bloque() } }
         }
 
     /**
@@ -556,7 +753,7 @@ class AuthRepository @Inject constructor(
         Log.d("🔐", "entrarConHuella - refreshing...")
         if (venue == null || secureStorage.biometricUserId == null) throw IllegalStateException("Missing biometric session data")
 
-        return enExclusiva {
+        return enExclusiva(secureStorage.biometricUserId) {
             // Antes de MANDAR la llave (Codex código r4 #1): si mientras esperaba turno ya entró alguien (por ejemplo, otro
             // toque de huella que terminó primero), esta llave puede estar consumida y mandarla revocaría la sesión nueva.
             if (!secureStorage.siSigueLaGeneracion(sello)) return@enExclusiva false
@@ -617,7 +814,7 @@ class AuthRepository @Inject constructor(
             // sería exactamente el doble refresco que este candado existe para evitar.
             // Pedir y GUARDAR van los dos adentro: guardando afuera, otro renovador podía tomar turno con el refresh
             // que esta petición acababa de consumir (Codex plan r1).
-            enExclusiva {
+            enExclusiva(secureStorage.userId) {
                 // hz:fa9f0001:D3: otro ya la ligó mientras esta esperaba turno: no se rota el token otra vez.
                 if (soloSiFalta && !secureStorage.sucursalPorLigar()) return@enExclusiva Ligado.SI
                 // Si mientras esperaba turno entró o salió alguien, o se eligió otra sucursal, no se pide nada: esta
@@ -778,6 +975,16 @@ class AuthRepository @Inject constructor(
         const val ESPERA_CON_LA_VENTANA_MS = 5_000L
 
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
+        const val HAY_SIN_ENVIAR = "Hay operaciones sin enviar. Espera a que se sincronicen antes de cambiar de usuario."
+        /** hz:45c542ef:D4: el aparato no pudo guardar a quien entra; sigue quien estaba. */
+        const val NO_SE_PUDO_CAMBIAR = "No se pudo cambiar de usuario en este aparato. Inténtalo de nuevo."
+
+        /** Recién cambiada la sucursal, el SERVIDOR todavía no liga a nadie a ella: no hay con qué entrar. */
+        const val CAMBIAR_PIDE_INTERNET = "Sin conexión. Para cambiar de usuario necesitas internet."
+
+        /** Lo más que acepta el SERVIDOR en `relevo/vigentes`. */
+        private const val PERSONAS_POR_PREGUNTA = 50
+
         const val NO_SE_GUARDO_LA_ENTRADA = "No se pudo guardar tu sesión. Vuelve a intentarlo. Si sigue igual, avisa a tu encargado: puede faltar espacio en este aparato."
 
         /**

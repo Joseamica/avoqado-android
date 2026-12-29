@@ -126,6 +126,7 @@ class F04SyncSequenceSqlTest {
         override suspend fun soltarRetenidos(): Int = error("Not used")
         override suspend fun pendingCount(venueId: String): Int = error("Not used")
         override suspend fun heldCount(venueId: String): Int = error("Not used")
+        override suspend fun porSubirDe(venueId: String, staffId: String): Int = error("Not used")
         override suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload> = error("Not used")
         /** Cuenta con nombre (r7): el SQL real de las aperturas de ficha confirmadas desde una secuencia, con tope. */
         override suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaConfirmadaFila> =

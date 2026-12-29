@@ -88,7 +88,7 @@ class ContestarElAnticipoTest {
         coEvery { api.get("r1", any(), any()) } returns Result.success(r)
         return ReservationDetailViewModel(
             ReservationRepository(api, dao, red), { c }, almacen, estaciones, impresora, mockk(relaxed = true),
-            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), mockk(),
         )
     }
 

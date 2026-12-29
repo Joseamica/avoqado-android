@@ -13,6 +13,7 @@ import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.Reconocido
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.TipoDeChecada
@@ -67,10 +68,8 @@ class ChecadorSinInternetTest {
         },
     )
     private var ahora = Instant.parse("2026-12-25T18:00:00Z")   // 12:00 en México
-    private var sinMover = 0L
     private val repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, client, memoria, cola).apply {
         reloj = { ahora.toEpochMilli() }
-        relojQueNadieMueve = { sinMover }
     }
 
     init { memoria.ahora = { ahora.toEpochMilli() } }
@@ -131,17 +130,17 @@ class ChecadorSinInternetTest {
         rechazaIdentify(429, mensaje = "Demasiados intentos")
         rechazaIdentify(403, "ATTENDANCE_DISABLED", "Apagada")
         repeat(2) { assertTrue(repo.identifyStaff(PIN).exceptionOrNull() is ErrorDelServidor) }
-        assertNotNull(memoria.buscar("venue-1", PIN))
+        assertTrue(memoria.buscar("venue-1", PIN) is Reconocido.Es)
 
         rechazaIdentify(401)
         repo.identifyStaff(PIN)
-        assertNull(memoria.buscar("venue-1", PIN))
+        assertEquals(Reconocido.NoLoConoce, memoria.buscar("venue-1", PIN))
 
         contestaIdentify()
         identificada()
         rechazaIdentify(409, "HUELLA_PIN_VIEJO", "Escribe tu PIN")
         repo.identifyStaff(PIN)
-        assertNull(memoria.buscar("venue-1", PIN))
+        assertEquals(Reconocido.NoLoConoce, memoria.buscar("venue-1", PIN))
     }
 
     @Test fun `con un SERVIDOR sin firma todo sigue como hoy`() = runBlocking {
@@ -151,14 +150,14 @@ class ChecadorSinInternetTest {
         assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff(PIN).exceptionOrNull()?.message)
     }
 
-    @Test fun `cinco PIN sin reconocer seguidos esperan 30 segundos`() = runBlocking {
+    @Test fun `tres PIN sin reconocer esperan 30 segundos`() = runBlocking {
         contestaIdentify()
         identificada()
         hayRed = false
-        repeat(5) { assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff("111$it").exceptionOrNull()?.message) }
-        sinMover = 29_999
-        assertEquals("Ni el PIN bueno: si no, el quinto intento diría cuál es", ESPERA_30_SEGUNDOS, repo.identifyStaff(PIN).exceptionOrNull()?.message)
-        sinMover = 30_000
+        repeat(3) { assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff("111$it").exceptionOrNull()?.message) }
+        ahora = ahora.plusMillis(29_999)
+        assertEquals("Ni el PIN bueno: si no, el tercer intento diría cuál es", ESPERA_30_SEGUNDOS, repo.identifyStaff(PIN).exceptionOrNull()?.message)
+        ahora = ahora.plusMillis(1)
         assertTrue(identificada().sinInternet)
     }
 

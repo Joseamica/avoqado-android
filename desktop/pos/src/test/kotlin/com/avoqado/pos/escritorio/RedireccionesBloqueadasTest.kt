@@ -81,7 +81,7 @@ class RedireccionesBloqueadasTest {
     }
 
     @Test fun `el refresco de sesion real no manda el refresh token a otro servidor`() {
-        inyector.getInstance(SecureStorage::class.java).updateTokens(accessToken = "access-viejo", refreshToken = "refresh-SECRETO")
+        inyector.getInstance(SecureStorage::class.java).saveLogin("ana", "ana@prueba.mx", "Ana", "López", "v1", "Local", "local", "CASHIER", "access-viejo", "refresh-SECRETO")
         val autenticador = inyector.getInstance(TokenRefreshAuthenticator::class.java)
         autenticador.refreshBaseUrl = servidorDeEsteBuild   // su POST /mobile/auth/refresh va a A, que contesta 307 hacia B
         val pedido = Request.Builder().url("$servidorDeEsteBuild/mobile/venues/v1/orders").build()

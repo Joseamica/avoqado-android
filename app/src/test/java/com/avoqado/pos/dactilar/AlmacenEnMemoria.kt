@@ -9,6 +9,9 @@ import java.util.concurrent.ConcurrentHashMap
 internal class AlmacenEnMemoria : AlmacenDactilar {
     val datos: MutableMap<String, String> = ConcurrentHashMap()
     var guarda = true
+
+    /** Cuántas de las próximas escrituras fallan antes de volver a aceptar. */
+    var tropiezos = 0
     var abierto = true
 
     @Volatile
@@ -33,7 +36,7 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
     }
 
     override fun escribir(llave: String, valor: String?): Boolean {
-        if (!guarda) return false
+        if (!guarda || tropiezos-- > 0) return false
         if (valor == null) datos.remove(llave) else datos[llave] = valor
         escrituras++
         return true

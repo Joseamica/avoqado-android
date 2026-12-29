@@ -114,6 +114,7 @@ interface FormatterEntryPoint {
     fun solicitudesDeTarjetas(): com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
     fun resolutorDeTarjetas(): com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
+    fun toquesEnLaCaja(): com.avoqado.pos.reservations.data.ToquesEnLaCaja
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
     fun vigilanteDeAvisos(): com.avoqado.pos.notifications.data.VigilanteDeAvisos
@@ -532,6 +533,12 @@ private fun MainScaffold(
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
     val sesionActual by overrideSecureStorage.generacionDeSesion.collectAsState()
     VentanaDeRechazo(remember { entryPoint.errorNotifier() }, sesionActual, tapada)
+    // Debajo de las dos de abajo, y con la misma llave: lo que falta saber o entregar de un anticipo (hz:0e9fdf20:D24).
+    key(isTablet) {
+        com.avoqado.pos.reservations.presentation.detail.EntregarLoDevuelto(
+            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId }, sesionActual,
+        )
+    }
     // Antes va el reembolso en camino y cómo quedó (hz:801a9cf9:D2): el PIN sale encima. Con [isTablet] de llave: en WINDOWS, al cruzar de
     // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
     key(isTablet) {

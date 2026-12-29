@@ -384,6 +384,10 @@ interface SyncIntentDao {
     @Query("SELECT COUNT(*) FROM pos_sync_intents WHERE venue_id = :venueId AND status = '${SyncIntentEntity.STATUS_HELD}'")
     suspend fun heldCount(venueId: String): Int
 
+    /** hz:45c542ef:D4: lo que hizo [staffId] y todavía va a salir solo. Lo rechazado no: lo resuelve un gerente con su sesión. */
+    @Query("SELECT COUNT(*) FROM pos_sync_intents WHERE venue_id = :venueId AND staff_id = :staffId AND status IN ('${SyncIntentEntity.STATUS_PENDING}', '${SyncIntentEntity.STATUS_HELD}')")
+    suspend fun porSubirDe(venueId: String, staffId: String): Int
+
     /**
      * Los payloads de un tipo que siguen esperando a reproducirse, **con la hora en
      * que se encolaron**. Lo usa el cajón para saber qué ventas en efectivo el server

@@ -80,6 +80,12 @@ data class Reservation(
     val depositRequestable: AnticipoPorPedir? = null,
     /** Si el que ya se pidió todavía se puede pagar en línea. */
     val depositPayable: AnticipoPorPagar? = null,
+    /** hz:0e9fdf20:D24: si lo puede dejar aquí, en efectivo o por transferencia. [AnticipoPorPedir.min] no viene: es desde un centavo. */
+    val depositCollectable: AnticipoPorPedir? = null,
+    /** CASH o TRANSFER: lo dejó en la caja. Null, en línea. Texto suelto: un valor nuevo no rompe la lectura. */
+    val depositPaidWith: String? = null,
+    /** Quién lo recibió y quién lo devolvió. Sólo en la ficha y sólo si lo dejó en la caja. */
+    val depositAtRegister: AnticipoEnLaCaja? = null,
     /** La página donde el cliente lo paga. Sólo mientras se pueda pagar. */
     val depositPayUrl: String? = null,
     /** Cuándo salió la liga por WhatsApp la última vez. */
@@ -89,6 +95,9 @@ data class Reservation(
     /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
     @kotlinx.serialization.Transient
     val cuentaCancelada: String? = null,
+    /** hz:0e9fdf20:D24: sólo en la respuesta de recibir o devolver en efectivo: lo que entró o salió de la caja, para su corte. */
+    @kotlinx.serialization.Transient
+    val movimientoDeCaja: kotlinx.serialization.json.JsonObject? = null,
 ) {
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
@@ -109,6 +118,17 @@ data class AnticipoPorPedir(
     val code: String? = null,
     val min: String? = null,
     val max: String? = null,
+)
+
+/** hz:0e9fdf20:D24 · Lo que el cliente dejó en la caja. [canPayBack]: todavía se le puede devolver aquí. */
+@Serializable
+data class AnticipoEnLaCaja(
+    val paidWith: String,
+    val receivedBy: String? = null,
+    val receivedAt: String? = null,
+    val canPayBack: Boolean = false,
+    val returnedBy: String? = null,
+    val returnedAt: String? = null,
 )
 
 /** [motivo]: ENDED · ABOVE_TOTAL · HAS_BILL · ONLINE_CHARGES_OFF · ARRIVED… Texto suelto: uno nuevo no rompe la lectura. */

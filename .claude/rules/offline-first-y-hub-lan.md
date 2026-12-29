@@ -416,7 +416,16 @@ tiene que fijar IPs ni tocar el módem; la app lo resuelve sola, sin internet (t
 
 No "se nos olvidó": quitar descuento/cargo ya aplicado, cortesía de UN item ya
 enviado, canje de lealtad, pago con TARJETA (Blumon necesita red), turnos,
-login/logout.
+entrar con correo y cerrar sesión.
+
+**Cambiar de persona con PIN SÍ funciona sin red** (hz:45c542ef:D4) para quien ya entró con su PIN en ese aparato. Cada persona conserva
+su propia sesión y lo suyo sube con ELLA, no con la de quien está en la pantalla. Las guardadas viven en `SecureStorage.sesionesGuardadas`;
+la de quien entró sin red se abre al volver, en `TokenRefreshAuthenticator.abrirLaDe`.
+- 🔴 Quién está en la pantalla y de quién son las llaves son dos cosas distintas. Una cola nueva guarda a su autor y pide la sesión de ESE
+  autor; nunca la actual a secas.
+- Una lista de permisos nueva de la sesión se guarda y se regresa junto con las demás banderas (`conQuienEntra`, `escribirOTodoIgual`), o al
+  cambiar de persona queda la de la anterior.
+- «Cerrar sesión» olvida a propósito a quienes el aparato conocía.
 
 **El reloj checador SÍ funciona sin red** (hz:45c542ef:D4) para quien ya se identificó una vez en ese aparato. No va por el
 outbox de intents: tiene su cola, `timeclock/data/ColaDeChecadas` (Room, `checadas_pendientes`), que guarda ANTES de tocar la red y

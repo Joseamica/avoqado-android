@@ -254,6 +254,8 @@ data class OrderDetail(
     val esCuentaDeTarjetas: Boolean = false,
     /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos), que el SERVIDOR manda aparte de `payments`. */
     val pagadoEnLineaCents: Int? = null,
+    /** hz:0e9fdf20:D24: cómo se llama ese pago ([com.avoqado.pos.transactions.data.model.nombreDelAnticipo]). */
+    val pagadoEnLineaEtiqueta: String? = null,
     /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
     val aceptaProductos: Boolean? = null,
     /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */

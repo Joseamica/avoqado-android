@@ -13,6 +13,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -118,6 +119,28 @@ class CashDrawerAliasDeCajaTest {
         // La app se reinicia: una reserva escrita con el id local sigue saliendo con el del servidor.
         val reiniciada = repo(almacen, cliente(), dao)
         assertEquals("srv-1", reiniciada.idDeCajaParaElServidor(local))
+    }
+
+    /** hz:0e9fdf20:D24: el anticipo de una cita lo registra el SERVIDOR; aquí entra a la caja que él dice, y una sola vez. */
+    @Test
+    fun `P1 lo que registro el SERVIDOR entra una vez a la caja de este aparato, y solo con una caja que el conoce`() = runTest {
+        val almacen = Almacen()
+        val dao = FakeCashDrawerDao()
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, repo(almacen, cliente(), dao).cajaParaElServidor())
+        val sinRed = repo(almacen, cliente(), dao)
+        val local = sinRed.openSession(100_000).id
+        assertEquals("su apertura no ha llegado", CashDrawerRepository.CajaParaElServidor.PorSubir, sinRed.cajaParaElServidor())
+
+        val llave = llaveDeLaApertura(almacen, local)
+        val conRed = repo(almacen, cliente("/cash-drawer/open" to (201 to { sesionJson("srv-1", cajaCreada = true, localId = llave, startingAmount = 1000.00) })), dao)
+        assertEquals("al preguntar, primero la sube", CashDrawerRepository.CajaParaElServidor.Abierta("srv-1"), conRed.cajaParaElServidor())
+
+        fun movimiento(caja: String) = Json.parseToJsonElement(eventoJson("srv-e9", "PAY_IN", "300.00", note = "Anticipo")).jsonObject
+            .let { kotlinx.serialization.json.JsonObject(it + ("sessionId" to kotlinx.serialization.json.JsonPrimitive(caja))) }
+        repeat(2) { conRed.guardarMovimientoDelServidor(movimiento("srv-1")) }
+        conRed.guardarMovimientoDelServidor(movimiento("srv-DE-OTRO"))
+        val abierta = dao.getOpenSession(VENUE_ID, null)!!
+        assertEquals(listOf(30_000), dao.getSessionEvents(abierta.id).filter { it.id == "srv-e9" }.map { it.amountCents })
     }
 
     @Test

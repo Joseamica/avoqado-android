@@ -1,5 +1,8 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -37,6 +40,10 @@ data class ReservationDetailUiState(
      * y la ficha seguía ofreciendo pedirlo al volver el internet: se relee sola ([esperaDelAnticipo]).
      */
     val sinRespuesta: Boolean = false,
+    /** hz:0e9fdf20:D24: la caja de este aparato, leída al abrir una ventana que mueve efectivo. Null, todavía no se lee. */
+    val caja: CashDrawerRepository.CajaParaElServidor? = null,
+    /** Recibir o devolver se quedó sin respuesta: hasta tocar «Revisar», que repite ESE toque, no se sabe si quedó y nadie cobra ni entrega. */
+    val enLaCaja: ToqueEnLaCaja? = null,
     /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
     val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
@@ -52,9 +59,28 @@ data class ReservationDetailUiState(
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
 ) {
 
-    /** hz:0e9fdf20:D23: se ofrece. Si esta cita no lo admite, el botón sale en gris con su motivo ([Reservation.depositRequestable]). */
-    val ofrecePedirAnticipo: Boolean
+    /** hz:0e9fdf20:D23: se ofrece mandarle la liga. Si esta cita no lo admite, sale en gris con su motivo ([Reservation.depositRequestable]). */
+    val ofreceLaLiga: Boolean
         get() = reservation?.let { it.depositRequestable?.offered == true && it.depositAmount == null && it.porLlegar } == true && capability.canUpdate
+
+    /** hz:0e9fdf20:D24: lo puede dejar aquí, también el que se le pidió por la liga y no ha pagado. Lo recibe quien cobra. */
+    val ofreceDejarloAqui: Boolean
+        get() = reservation?.let {
+            it.depositCollectable?.offered == true && it.porLlegar && (it.depositStatus == null || it.anticipoSinPagar)
+        } == true && capability.canCharge
+
+    /** El botón «Pedir anticipo». */
+    val ofrecePedirAnticipo: Boolean get() = ofreceLaLiga || (ofreceDejarloAqui && reservation?.depositStatus == null)
+
+    /** Lo que se dice hasta arriba de la ficha: en duda, por entregar, o que otra ficha lo mandó y va en camino. */
+    val avisoDeLaCaja: ToqueEnLaCaja? get() = enLaCaja?.takeIf { it.enDuda || it.porEntregar || pendingAction == null }
+
+    /** No se sabe todavía cómo quedó: ni se contesta ni se mueve nada más de su anticipo. */
+    val porRevisar: ToqueEnLaCaja? get() = avisoDeLaCaja?.takeIf { !it.porEntregar }
+
+    /** Lo que admite hoy cada manera; null si no se puede. */
+    val porLaLiga: AnticipoPorPedir? get() = reservation?.depositRequestable?.takeIf { ofreceLaLiga && it.ok }
+    val dejandoloAqui: AnticipoPorPedir? get() = reservation?.depositCollectable?.takeIf { ofreceDejarloAqui && it.ok }?.copy(min = "0.01")
 
     /** Pedido por el personal, sin pagar y todavía se puede pagar en línea. */
     val esperaQueLoPague: Boolean

@@ -36,6 +36,9 @@ import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.ToqueEnLaCaja
+import com.avoqado.pos.reservations.data.ToquesEnLaCaja
+import com.avoqado.pos.reservations.domain.ReservationAction
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -121,7 +124,7 @@ class CerrarCajaSinInterrupcionTest {
     }
 
     /** [tope]: aquí el SERVIDOR colgado se suelta a mano; sólo las pruebas del tope lo acortan. */
-    private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola(), tope: Long = 60_000) = CashDrawerViewModel(
+    private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola(), tope: Long = 60_000, anticipos: ToquesEnLaCaja? = null) = CashDrawerViewModel(
         repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen).apply { topeDelCierreMs = tope }.also { repo = it },
         printerService = mockk(relaxed = true),
         roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
@@ -133,6 +136,7 @@ class CerrarCajaSinInterrupcionTest {
         permissionOverrideRepository = mockk(relaxed = true),
         comprobantes = mockk(relaxed = true),
         secureStorage = almacen,
+        anticipos = anticipos,
     )
 
     /** Cada vuelta deja correr lo pendiente de la pantalla y del ViewModel: la caja se lee y se cierra desde otro hilo. */
@@ -175,6 +179,23 @@ class CerrarCajaSinInterrupcionTest {
         assertEquals("un solo cierre", 1, llavesDeCierre.size)
         assertEquals("CLOSED" to 12_300, runBlocking { dao.getSession("srv-1")!!.let { it.status to it.actualAmountCents } })
         rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertDoesNotExist()
+    }
+
+    /** hz:0e9fdf20:D24 · Codex código r3 #3: con la hoja abierta llegó «Entrégale», la CAJERA tocó «Listo», y la hoja seguía diciendo que faltaba. */
+    @Test fun `la hoja se entera de lo que se registra y se entrega mientras esta abierta`() {
+        val almacen = cashDrawerSecureStorageConCola()
+        val toques = ToquesEnLaCaja(guardado = null) { true }
+        toques.empezar(
+            ToqueEnLaCaja(almacen.venueId!!, "r1", ReservationAction.DEPOSIT_PAY_BACK, "k1", "CASH", "srv-1", deQuien = "Ana (RES-ANA)", cuanto = "\$300.00"),
+        )
+        rule.caja(pantalla(almacen, anticipos = toques))
+        contar()
+        rule.onNodeWithText("No sabemos si se registró la devolución", substring = true).assertExists()
+        rule.runOnIdle { toques.quedo("k1") { it.copy(porEntregar = true) } }
+        rule.onNodeWithText("Falta entregarle \$300.00 en efectivo", substring = true).assertExists()
+        rule.runOnIdle { toques.entregado("k1") }
+        rule.onNodeWithText("Falta entregarle", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("123").assertExists()
     }
 
     @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)

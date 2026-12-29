@@ -1327,7 +1327,6 @@ fun MoreMenuScreen(
                 com.avoqado.pos.bloqueo.ContenidoDelBloqueoDePantalla(
                     ajuste = bloqueoDePantalla,
                     puedeCambiar = viewModel.puedeCambiarBloqueo,
-                    nombreDeLaSesion = viewModel.userDisplayName,
                     onGuardar = viewModel::guardarBloqueoDePantalla,
                     modifier = Modifier.fillMaxSize(),
                 )

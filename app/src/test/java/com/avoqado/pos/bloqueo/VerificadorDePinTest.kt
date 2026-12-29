@@ -237,11 +237,14 @@ class VerificadorDePinTest {
     object AlmacenDePrueba {
         /**
          * [escrituras]: cada escritura que llegaría al disco, en orden (un corte de corriente deja cualquiera de ellas). [fallaElCommit]: el
-         * disco no aceptó un `commit` (devuelve false).
+         * disco no aceptó un `commit` (devuelve false). [comoAndroid]: ahí la memoria ya cambió aunque el disco falle; en WINDOWS no cambia nada.
+         * [applyTambienFalla]: con el disco lleno tampoco un `apply` cambia la memoria (`PreferenciasEnArchivo`, en WINDOWS).
          */
         fun nuevo(
             escrituras: MutableList<Map<String, String?>>? = null,
             fallaElCommit: () -> Boolean = { false },
+            comoAndroid: Boolean = false,
+            applyTambienFalla: () -> Boolean = { false },
         ): Pair<SecureStorage, MutableMap<String, String?>> {
             val values = mutableMapOf<String, String?>()
             fun preferencias(): SharedPreferences {
@@ -256,11 +259,15 @@ class VerificadorDePinTest {
                     every { editor.putBoolean(any(), any()) } answers { cambios[firstArg()] = secondArg<Boolean>().toString(); editor }
                     every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
                     every { editor.commit() } answers {
-                        if (fallaElCommit()) return@answers false
-                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap()); true
+                        val guardo = !fallaElCommit()
+                        if (guardo || (comoAndroid && !applyTambienFalla())) { values.putAll(cambios); values.entries.removeIf { it.value == null } }
+                        if (guardo) escrituras?.add(values.toMap())
+                        guardo
                     }
                     every { editor.apply() } answers {
-                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
+                        if (!(applyTambienFalla() && fallaElCommit())) {
+                            values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
+                        }
                     }
                     editor
                 }
@@ -273,17 +280,25 @@ class VerificadorDePinTest {
             campo("prefs", preferencias())
             // hz:66afeac5:D6: el archivo sin cifrar (sucursales, «Vendiendo») está en el mismo disco: su commit falla igual.
             // Sus escrituras van a la misma lista [escrituras], para ver en qué orden llega cada archivo al disco.
+            val planos = mutableMapOf<String, String>()
             val cambiosPlanos = mutableMapOf<String, String?>()
+            fun guardarPlanos() { cambiosPlanos.forEach { (llave, valor) -> if (valor == null) planos -= llave else planos[llave] = valor }; cambiosPlanos.clear() }
             val editorPlano = mockk<SharedPreferences.Editor>(relaxed = true)
             every { editorPlano.putString(any(), any()) } answers { cambiosPlanos[firstArg()] = secondArg(); editorPlano }
-            every { editorPlano.remove(any()) } returns editorPlano
+            every { editorPlano.remove(any()) } answers { cambiosPlanos[firstArg()] = null; editorPlano }
+            every { editorPlano.apply() } answers { guardarPlanos() }
             every { editorPlano.commit() } answers {
                 val guardo = !fallaElCommit()
                 if (guardo) escrituras?.add(cambiosPlanos.toMap())
+                if (guardo || comoAndroid) guardarPlanos()
                 cambiosPlanos.clear()
                 guardo
             }
-            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true) { every { edit() } returns editorPlano })
+            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true) {
+                every { edit() } returns editorPlano
+                every { getString(any(), any()) } answers { planos[firstArg()] ?: secondArg() }
+                every { all } answers { planos.toMap() }
+            })
             campo("json", kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
             campo("_sessionInvalidated", kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1))
             return s to values

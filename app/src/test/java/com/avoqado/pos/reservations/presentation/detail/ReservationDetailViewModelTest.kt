@@ -118,6 +118,7 @@ class ReservationDetailViewModelTest {
         every { repo.avisosDeHojas } returns avisosDeHojas
         every { repo.tocaPedirAnticipo(any()) } returns false
         every { repo.yaLaMovieron } returns kotlinx.coroutines.flow.MutableSharedFlow()
+        every { repo.enLaCaja } returns com.avoqado.pos.reservations.data.ToquesEnLaCaja(guardado = null) { true }
     }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { capability },
@@ -128,6 +129,7 @@ class ReservationDetailViewModelTest {
         savedStateHandle = SavedStateHandle(mapOf("reservationId" to "r1")),
         connectivity = connectivity,
         modo = mockk { every { currentMode } returns modo },
+        caja = mockk(),
     ) }
 
     /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */

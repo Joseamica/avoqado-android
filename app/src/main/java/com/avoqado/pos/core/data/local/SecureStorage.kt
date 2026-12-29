@@ -1118,36 +1118,15 @@ class SecureStorage @Inject constructor(
         // y su marca (H3), y con el verificador del PIN de quien entra (relevo por PIN, [verificadorDePin]) o sin ninguno: una sesión
         // nueva nunca hereda el verificador de la anterior.
         val editor = prefs.edit()
-            .putString(KEY_USER_ID, userId)
-            .putString(KEY_USER_EMAIL, email)
-            .putString(KEY_USER_FIRST_NAME, firstName)
-            .putString(KEY_USER_LAST_NAME, lastName)
-            .putString(KEY_VENUE_ID, venueId)
+            .conQuienEntra(userId, email, firstName, lastName, venueId, venueName, venueSlug, venueTimezone, role, venuePermissions, permisosVigentes)
             .remove(KEY_SUCURSAL_POR_LIGAR) // el login ya da un token de esta sucursal
-            .putString(KEY_VENUE_NAME, venueName)
-            .putString(KEY_VENUE_SLUG, venueSlug)
-            .putString(KEY_VENUE_TIMEZONE, venueTimezone)
-            .putString(KEY_USER_ROLE, role)
             .putString(KEY_ACCESS_TOKEN, accessToken)
             .putString(KEY_REFRESH_TOKEN, refreshToken)
-            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
-            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
-            .putBoolean(KEY_LISTA_CON_CAJON, true)
-            .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista acaba de llegar del SERVIDOR a esta app (4c)
-            .remove(KEY_VERIFICADOR_DE_PIN)
-            .remove(KEY_PIN_DE_LA_SESION)
+            .remove(KEY_POR_ABRIR)
+            .remove(KEY_SID_DE_ENTRADA)
+            .conLasGuardadas(sesionesGuardadas.filter { it.staffId != userId })
         val sesion = com.avoqado.pos.bloqueo.sidDelToken(accessToken)?.let { com.avoqado.pos.bloqueo.SesionDelCandado(userId, venueId, it) }
-        val verificador = verificadorDePin?.takeIf { it.esDe(sesion) }
-        verificador?.let {
-            editor.putString(KEY_VERIFICADOR_DE_PIN, com.avoqado.pos.bloqueo.VerificadorDePin.escribir(it))
-                .putString(
-                    KEY_PIN_DE_LA_SESION,
-                    JSON_DEL_CANDADO.encodeToString(
-                        com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(),
-                        com.avoqado.pos.bloqueo.PinDeLaSesion(it.sid, it.pinVersion, tienePin = true),
-                    ),
-                )
-        }
+        verificadorDePin?.takeIf { it.esDe(sesion) }?.let { editor.conElVerificador(it) }
         // Se espera al disco: quien instala sabe si quedó guardada. hz:66afeac5:D6: en WINDOWS una entrada que no se guarda deja en
         // memoria la sesión anterior (la de quien salió, si su salida tampoco se guardó); con `apply()` se daba por hecha.
         val guardada = editor.commit()
@@ -1159,13 +1138,205 @@ class SecureStorage @Inject constructor(
         return guardada
     }
 
+    /** Quién está en la pantalla y qué puede hacer. Sin verificador: una sesión nueva nunca hereda el de la anterior ([conElVerificador]). */
+    private fun SharedPreferences.Editor.conQuienEntra(
+        userId: String, email: String, firstName: String?, lastName: String?, venueId: String, venueName: String, venueSlug: String?,
+        venueTimezone: String?, role: String?, venuePermissions: List<String>, permisosVigentes: Boolean,
+    ): SharedPreferences.Editor = this
+        .putString(KEY_USER_ID, userId)
+        .putString(KEY_USER_EMAIL, email)
+        .putString(KEY_USER_FIRST_NAME, firstName)
+        .putString(KEY_USER_LAST_NAME, lastName)
+        .putString(KEY_VENUE_ID, venueId)
+        .putString(KEY_VENUE_NAME, venueName)
+        .putString(KEY_VENUE_SLUG, venueSlug)
+        .putString(KEY_VENUE_TIMEZONE, venueTimezone)
+        .putString(KEY_USER_ROLE, role)
+        .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
+        .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
+        .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista la calculó el SERVIDOR para esta app (4c)
+        .putBoolean(KEY_LISTA_CON_CAJON, true)
+        .remove(KEY_VERIFICADOR_DE_PIN)
+        .remove(KEY_PIN_DE_LA_SESION)
+
+    private fun SharedPreferences.Editor.conElVerificador(v: com.avoqado.pos.bloqueo.VerificadorDePin): SharedPreferences.Editor = this
+        .putString(KEY_VERIFICADOR_DE_PIN, com.avoqado.pos.bloqueo.VerificadorDePin.escribir(v))
+        .putString(
+            KEY_PIN_DE_LA_SESION,
+            JSON_DEL_CANDADO.encodeToString(
+                com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(),
+                com.avoqado.pos.bloqueo.PinDeLaSesion(v.sid, v.pinVersion, tienePin = true),
+            ),
+        )
+
+    // MARK: - Cada quien conserva su sesión (hz:45c542ef:D4)
+    //
+    // Al cambiar de persona sin internet (o con algo de la anterior sin subir), la que sale no pierde su sesión: se guarda aparte hasta que
+    // sube lo suyo, con el mismo sello que tuvo en la pantalla. Lo de cada quien sale con SU llave. Quien entra sin internet todavía no tiene
+    // sesión: lleva una llave que el SERVIDOR no conoce y la credencial con que se abre; el primer 401 la abre (`TokenRefreshAuthenticator`).
+
+    /** Las sesiones de quienes ya no están en la pantalla y conservan algo por subir. A lo más una por persona. */
+    val sesionesGuardadas: List<SesionGuardada>
+        get() = prefs.getString(KEY_SESIONES_GUARDADAS, null)?.let { json.decodeFromString<List<SesionGuardada>>(it) } ?: emptyList()
+
+    /** El sello de cada guardada, por persona. En memoria, como [generacion]: al reabrir la app ninguna petición de antes sigue viva. */
+    private var sellosGuardados: Map<String, Long>? = null
+
+    /** Los que se dan al reabrir la app bajan desde -1: la [generacion] sube desde 0 y nunca chocan. */
+    private var ultimoSelloGuardado = 0L
+
+    private fun selloGuardado(staffId: String): Long =
+        sellosGuardados?.get(staffId) ?: (--ultimoSelloGuardado).also { sellosGuardados = sellosGuardados.orEmpty() + (staffId to it) }
+
+    private fun SharedPreferences.Editor.conLasGuardadas(quedan: List<SesionGuardada>): SharedPreferences.Editor =
+        if (quedan.isEmpty()) remove(KEY_SESIONES_GUARDADAS) else putString(KEY_SESIONES_GUARDADAS, json.encodeToString(quedan))
+
+    private fun porAbrir(): PorAbrir? = prefs.getString(KEY_POR_ABRIR, null)?.let { json.decodeFromString<PorAbrir>(it) }
+
+    /**
+     * Con qué demuestra que fue ella lo que hace quien está en la pantalla mientras el SERVIDOR no le abre su sesión: si ya no se la abre
+     * (le cambiaron el PIN), lo de la caja lo entrega otra persona y con esto queda a su nombre. `null` = tiene su sesión.
+     */
+    val firmaSinSesion: String? get() = porAbrir()?.credencial
+
+    private fun deLaPantalla(): SesionGuardada? = userId?.let { SesionGuardada(it, accessToken, refreshToken, porAbrir()) }
+
+    /** La sesión con que salió algo: la de la pantalla o una guardada. `null` = ya no está en esta caja. */
+    @Synchronized
+    fun sesionDe(sello: Long): SesionGuardada? =
+        if (sello == generacion) deLaPantalla() else sesionesGuardadas.firstOrNull { selloGuardado(it.staffId) == sello }
+
+    /**
+     * Con qué sello sale lo que hizo [staffId]: el de su sesión, esté en la pantalla o guardada. Si no tiene ninguna en esta caja (o la fila
+     * no dice de quién es), [siNo]: el de quien corre la pasada, como siempre.
+     */
+    @Synchronized
+    fun selloDe(staffId: String?, siNo: Long): Long = when {
+        staffId == null -> siNo
+        staffId == userId -> generacion
+        sesionesGuardadas.any { it.staffId == staffId } -> selloGuardado(staffId)
+        else -> siNo
+    }
+
+    /** ¿[staffId] tiene su sesión en esta caja, en la pantalla o guardada? */
+    @Synchronized
+    fun tieneSesion(staffId: String): Boolean = staffId == userId || sesionesGuardadas.any { it.staffId == staffId }
+
+    /** Los sellos de las sesiones que ya se abrieron: con cualquiera de ellas el SERVIDOR abre la de alguien más de esta caja. */
+    @Synchronized
+    fun sellosConLlave(): List<Long> =
+        listOfNotNull(generacion.takeIf { deLaPantalla()?.refresh != null }) +
+            sesionesGuardadas.filter { it.refresh != null }.map { selloGuardado(it.staffId) }
+
+    /** Entra [quien] sin internet. `false` = no entró y todo sigue igual: ya entró alguien más, falta ligar la sucursal o el disco no pudo. */
+    @Synchronized
+    fun entrarSinRed(
+        sello: Long, quien: com.avoqado.pos.auth.data.model.UserData, credencial: String, verificador: com.avoqado.pos.bloqueo.VerificadorDePin?,
+    ): Boolean {
+        val suya = sesionesGuardadas.firstOrNull { it.staffId == quien.id && it.porAbrir == null }
+            ?: SesionGuardada(quien.id, access = "$SIN_ABRIR${UUID.randomUUID()}", porAbrir = PorAbrir(credencial, quien.venues.firstOrNull()?.id ?: return false))
+        return entrarYConservar(sello, quien, suya, verificador)
+    }
+
+    /** Entra [quien] con internet, con la sesión que el SERVIDOR le acaba de abrir, y quien sale conserva la suya. Igual que [entrarSinRed]. */
+    @Synchronized
+    fun entrarConSuSesion(
+        sello: Long, quien: com.avoqado.pos.auth.data.model.UserData, access: String, refresh: String, verificador: com.avoqado.pos.bloqueo.VerificadorDePin?,
+    ): Boolean = entrarYConservar(sello, quien, SesionGuardada(quien.id, access, refresh), verificador)
+
+    private fun entrarYConservar(
+        sello: Long, quien: com.avoqado.pos.auth.data.model.UserData, suya: SesionGuardada, verificador: com.avoqado.pos.bloqueo.VerificadorDePin?,
+    ): Boolean {
+        val venue = quien.venues.firstOrNull() ?: return false
+        val sale = deLaPantalla()
+        if (generacion != sello || sale == null || sale.staffId == quien.id || sucursalPorLigar()) return false
+        // El candado de la pantalla se ata a un `sid`. Sin sesión todavía no hay: se le da uno, y se queda aunque después se abra.
+        val sidDeEntrada = suya.porAbrir?.let { "local-${UUID.randomUUID()}" }
+        val sid = sidDeEntrada ?: com.avoqado.pos.bloqueo.sidDelToken(suya.access)
+        val guardada = escribirOTodoIgual { editor ->
+            editor.conQuienEntra(
+                quien.id, quien.email, quien.firstName, quien.lastName, venue.id, venue.name, venue.slug, venue.timezone, venue.role,
+                venue.permissions, venue.permisosVigentes,
+            )
+            if (sid != null && verificador?.staffId == quien.id && verificador.venueId == venue.id) editor.conElVerificador(verificador.copy(sid = sid))
+            editor.putString(KEY_ACCESS_TOKEN, suya.access).putString(KEY_REFRESH_TOKEN, suya.refresh)
+                .putString(KEY_POR_ABRIR, suya.porAbrir?.let { json.encodeToString(it) })
+                .putString(KEY_SID_DE_ENTRADA, sidDeEntrada)
+                .conLasGuardadas(sesionesGuardadas.filter { it.staffId != quien.id } + sale)
+        }
+        if (!guardada) return false
+        sellosGuardados = sellosGuardados.orEmpty() - quien.id + (sale.staffId to generacion)
+        com.avoqado.pos.core.util.VenueTimeZone.set(venue.timezone)
+        generacion++
+        return true
+    }
+
+    /**
+     * El SERVIDOR abrió la sesión de [credencial]: se guarda donde esté quien entró con ella. `false` = ya no está en esta caja, o el disco no
+     * la aceptó: sigue por abrir y la próxima petición lo vuelve a intentar.
+     */
+    @Synchronized
+    fun abrirSiSigue(credencial: String, accessToken: String, refreshToken: String): Boolean {
+        if (porAbrir()?.credencial != credencial) {
+            return cambiarGuardada({ it.porAbrir?.credencial == credencial }, ::escribirOTodoIgual) {
+                it.copy(access = accessToken, refresh = refreshToken, porAbrir = null)
+            }
+        }
+        return escribirOTodoIgual { it.putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).remove(KEY_POR_ABRIR) }
+    }
+
+    /** El SERVIDOR ya no acepta [credencial] (cambió su PIN o ya no trabaja aquí): se cierra la de la pantalla o se quita la guardada. */
+    @Synchronized
+    fun clearSessionSiSigueLaCredencial(credencial: String, motivo: String? = null): Boolean =
+        if (porAbrir()?.credencial == credencial) cerrarPor(motivo) else cambiarGuardada({ it.porAbrir?.credencial == credencial }) { null }
+
+    /**
+     * Suelta la guardada de [staffId], que ya no tiene nada por subir. Devuelve su llave de renovación, para cerrarla también en el SERVIDOR;
+     * `null` si nunca se abrió, si no había, si a alguien más le falta abrir la suya (puede estarse pidiendo con ésta ahora mismo) o si el
+     * disco no lo aceptó (se suelta después).
+     */
+    @Synchronized
+    fun soltarGuardada(staffId: String): String? {
+        val suya = sesionesGuardadas.firstOrNull { it.staffId == staffId } ?: return null
+        val otras = sesionesGuardadas - suya + listOfNotNull(deLaPantalla())
+        if (suya.refresh != null && otras.any { it.porAbrir != null }) return null
+        if (!cambiarGuardada({ it.staffId == staffId }, ::escribirOTodoIgual) { null }) return null
+        return suya.refresh
+    }
+
+    /**
+     * Cambia la guardada que cumple [cual], o la quita si [cambio] da `null`. `false` = no hay ninguna, o [escribir] no pudo. Sin [escribir] la
+     * memoria manda aunque el disco falle: una llave que el SERVIDOR ya renovó no se regresa a la anterior, que ya no sirve.
+     */
+    private fun cambiarGuardada(
+        cual: (SesionGuardada) -> Boolean,
+        escribir: ((SharedPreferences.Editor) -> Unit) -> Boolean = { cambios -> prefs.edit().also(cambios).apply(); true },
+        cambio: (SesionGuardada) -> SesionGuardada?,
+    ): Boolean {
+        val guardadas = sesionesGuardadas
+        if (guardadas.none(cual)) return false
+        return escribir { it.conLasGuardadas(guardadas.mapNotNull { g -> if (cual(g)) cambio(g) else g }) }
+    }
+
+    /** Un `commit` de [cambios]; si el disco no lo acepta, la memoria vuelve a como estaba (en ANDROID ya había cambiado). */
+    private fun escribirOTodoIgual(cambios: (SharedPreferences.Editor) -> Unit): Boolean {
+        val textos = LLAVES_DE_LA_ENTRADA.associateWith { prefs.getString(it, null) }
+        val banderas = listOf(KEY_LISTA_DE_PERMISOS_VIGENTE, KEY_LISTA_CON_SECCIONES, KEY_LISTA_CON_CAJON).associateWith { prefs.getBoolean(it, false) }
+        if (prefs.edit().also(cambios).commit()) return true
+        prefs.edit().apply {
+            textos.forEach { (llave, valor) -> if (valor == null) remove(llave) else putString(llave, valor) }
+            banderas.forEach { (llave, valor) -> putBoolean(llave, valor) }
+        }.commit()
+        return false
+    }
+
     /** La generación y el access, leídos juntos: con qué sesión sale una petición. */
     @Synchronized
     fun selloYAccess(): Pair<Long, String?> = generacion to accessToken
 
-    /** El access sólo si la sesión sigue siendo la de [sello]; si no, `null` (ya entró o salió alguien). */
+    /** El access de la sesión de [sello], esté en la pantalla o guardada; `null` = ya no está en esta caja. */
     @Synchronized
-    fun accessSiSigue(sello: Long): String? = if (generacion == sello) accessToken else null
+    fun accessSiSigue(sello: Long): String? = if (generacion == sello) accessToken else sesionDe(sello)?.access
 
     /** El refresh sólo si la sesión sigue siendo la de [sello] y la sucursal la de [venueId], leídos juntos (Codex código r1 #1). */
     @Synchronized
@@ -1272,14 +1443,16 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * Guarda una sesión RENOVADA sólo si sigue siendo la que se mandó a renovar ([refreshUsado]). Mientras la renovación
+     * Guarda una sesión RENOVADA donde esté la que se mandó a renovar ([refreshUsado]): en la pantalla o guardada. Mientras la renovación
      * viajaba, otra persona pudo entrar con su PIN o cerrarse la sesión: pisarla dejaba el nombre y los permisos de B con
      * las llaves de A (Codex, D9 del Cambio, 29-oct). Comparar y escribir van bajo el mismo candado que [saveLogin] y
      * [clearSession].
      */
     @Synchronized
     fun updateTokensSiSigue(refreshUsado: String, accessToken: String, refreshToken: String): Boolean {
-        if (this.refreshToken != refreshUsado) return false
+        if (this.refreshToken != refreshUsado) {
+            return cambiarGuardada({ it.refresh == refreshUsado }) { it.copy(access = accessToken, refresh = refreshToken) }
+        }
         updateTokens(accessToken, refreshToken)
         return true
     }
@@ -1297,11 +1470,17 @@ class SecureStorage @Inject constructor(
         return true
     }
 
-    /** Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no
-     *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). */
+    /**
+     * Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no expulsa a quien entró
+     * después con su PIN (Codex, D9 del Cambio r2, 29-oct). Si es una guardada, sólo se quita ésa. [motivo]: ver [motivoDelCierre].
+     */
     @Synchronized
-    fun clearSessionSiSigue(refreshUsado: String?): Boolean {
-        if (this.refreshToken != refreshUsado) return false
+    fun clearSessionSiSigue(refreshUsado: String?, motivo: String? = null): Boolean =
+        if (this.refreshToken == refreshUsado) cerrarPor(motivo) else refreshUsado != null && cambiarGuardada({ it.refresh == refreshUsado }) { null }
+
+    /** El motivo va ANTES de cerrar: el cierre avisa a la pantalla (hz:77a30fe8:D8). */
+    private fun cerrarPor(motivo: String?): Boolean {
+        motivoDelCierre = motivo
         clearSession()
         return true
     }
@@ -1310,7 +1489,8 @@ class SecureStorage @Inject constructor(
      *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. */
     @Synchronized
     fun clearSessionSiSigueElAccess(accessUsado: String?): Boolean {
-        if (accessUsado == null || this.accessToken != accessUsado) return false
+        if (accessUsado == null) return false
+        if (this.accessToken != accessUsado) return cambiarGuardada({ it.access == accessUsado }) { null }
         clearSession()
         return true
     }
@@ -1458,6 +1638,8 @@ class SecureStorage @Inject constructor(
             .remove(KEY_LISTA_CON_CAJON)
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_POR_ABRIR)
+            .remove(KEY_SID_DE_ENTRADA)
             .remove(KEY_TERMINAL_ID)
             // Bloqueo de pantalla (hz:5e806e4b): al cerrar sesión se borra el verificador. Los intentos fallidos se quedan: van ligados
             // a su `sid` y una sesión nueva no los lee.
@@ -1474,13 +1656,15 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md)
 
-    /** Quién tiene el aparato, con el `sid` del token GUARDADO. null = sin sesión o token legacy sin `sid`. */
+    /** El `sid` al que se ata el candado: el que se le dio a quien entró sin internet ([KEY_SID_DE_ENTRADA]) o el del token GUARDADO. */
+    private fun sidDelCandado(): String? = prefs.getString(KEY_SID_DE_ENTRADA, null) ?: com.avoqado.pos.bloqueo.sidDelToken(accessToken)
+
+    /** Quién tiene el aparato, con su [sidDelCandado]. null = sin sesión o token legacy sin `sid`. */
     val sesionDelCandado: com.avoqado.pos.bloqueo.SesionDelCandado?
         @Synchronized get() {
             val staff = userId ?: return null
             val venue = venueId ?: return null
-            val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken) ?: return null
-            return com.avoqado.pos.bloqueo.SesionDelCandado(staff, venue, sid)
+            return com.avoqado.pos.bloqueo.SesionDelCandado(staff, venue, sidDelCandado() ?: return null)
         }
 
     /** El verificador local del PIN (nunca el PIN). Ver [com.avoqado.pos.bloqueo.VerificadorDePin]. */
@@ -1520,7 +1704,7 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun guardarPinDeLaSesionSi(sello: Long, version: String?, tienePin: Boolean?): Boolean {
         if (generacion != sello) return false
-        val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken) ?: return false
+        val sid = sidDelCandado() ?: return false
         val previo = pinDeLaSesion?.takeIf { it.sid == sid }
         // Codex bloqueo r1 #1: una huella que salió antes de un cambio ya conocido (versión más vieja) no toca nada.
         if (previo != null && version != null && com.avoqado.pos.bloqueo.versionMasNueva(previo.version, version) != version) return true
@@ -1587,6 +1771,9 @@ class SecureStorage @Inject constructor(
     }
 
     companion object {
+        /** Con qué empieza la llave de quien entró sin internet, hasta que el SERVIDOR abra su sesión (hz:45c542ef:D4). */
+        internal const val SIN_ABRIR = "sin-abrir-"
+
         /** Las llaves del «Vendiendo» de cualquier sucursal (D66). */
         internal fun llavesDelVendedorElegido(llaves: Set<String>): List<String> =
             llaves.filter { it.startsWith("${KEY_SELECTED_STAFF_ID_PREFIX}_") || it.startsWith("${KEY_SELECTED_STAFF_NAME_PREFIX}_") }
@@ -1662,6 +1849,18 @@ class SecureStorage @Inject constructor(
         // Bloqueo de pantalla con PIN (hz:5e806e4b)
         private const val KEY_VERIFICADOR_DE_PIN = "verificadorDePin"
         private const val KEY_PIN_DE_LA_SESION = "pinDeLaSesion"
+
+        // Cada quien conserva su sesión (hz:45c542ef:D4)
+        private const val KEY_SESIONES_GUARDADAS = "sesionesGuardadas"
+        private const val KEY_POR_ABRIR = "porAbrir"
+        private const val KEY_SID_DE_ENTRADA = "sidDeEntrada"
+
+        /** Todo el texto que escribe una entrada que conserva a quien sale: lo que se regresa si el disco no la aceptó. */
+        private val LLAVES_DE_LA_ENTRADA get() = listOf(
+            KEY_USER_ID, KEY_USER_EMAIL, KEY_USER_FIRST_NAME, KEY_USER_LAST_NAME, KEY_VENUE_ID, KEY_VENUE_NAME, KEY_VENUE_SLUG,
+            KEY_VENUE_TIMEZONE, KEY_USER_ROLE, KEY_VENUE_PERMISSIONS, KEY_VERIFICADOR_DE_PIN, KEY_PIN_DE_LA_SESION,
+            KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_POR_ABRIR, KEY_SID_DE_ENTRADA, KEY_SESIONES_GUARDADAS,
+        )
         /** hz:5e806e4b:D7: el `sid` de la sesión que el SERVIDOR cerró por un relevo que todavía no terminaba (ver `init`). */
         private const val KEY_SID_RECHAZADO_POR_RELEVO = "sidRechazadoPorRelevo"
         private const val KEY_INTENTOS_DEL_CANDADO = "intentosDelCandado"
@@ -1892,3 +2091,14 @@ internal object LlaveDeEmisionDeVales {
         prefs.edit().remove(sinConfirmar(venueId)).commit()
     }
 }
+
+/**
+ * hz:45c542ef:D4 · La sesión de una persona en esta caja ([SecureStorage.sesionesGuardadas]). Sin [refresh] y con [porAbrir], entró sin internet
+ * y el SERVIDOR todavía no se la abre: su [access] es un texto que él no conoce, así cada petición suya se trata como una llave vencida.
+ */
+@kotlinx.serialization.Serializable
+data class SesionGuardada(val staffId: String, val access: String?, val refresh: String? = null, val porAbrir: PorAbrir? = null)
+
+/** Con qué abre el SERVIDOR la sesión de quien entró sin internet, sin que nadie vuelva a poner su PIN, y en qué sucursal. */
+@kotlinx.serialization.Serializable
+data class PorAbrir(val credencial: String, val venueId: String)

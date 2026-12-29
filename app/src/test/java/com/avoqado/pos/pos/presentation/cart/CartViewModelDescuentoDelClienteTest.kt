@@ -36,7 +36,6 @@ import com.avoqado.pos.pos.data.model.PromotionGroup
 import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.referrals.domain.model.ValidationResult as ReferralValidationResult
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -123,7 +122,6 @@ class CartViewModelDescuentoDelClienteTest {
         staffRepository = staffRepository,
         classCheckoutSeed = semilla,
         validateReferralUseCase = validarReferido,
-        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
         tableSession = mesa,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

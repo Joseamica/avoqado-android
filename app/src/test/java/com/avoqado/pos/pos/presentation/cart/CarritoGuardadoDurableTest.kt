@@ -291,7 +291,6 @@ class CarritoGuardadoDurableTest {
         val result = vm.aplicarCobroConfirmado("FULLPAYMENT", emptySet(), 0,
             carritoGuardadoDelCobro = a.carritoGuardadoId, identidadDeVentaDelCobro = a.identidadDeVenta)
         assertFalse(result.aplicadoAlCarritoActual)
-        assertNull(result.referralPendiente)
         assertEquals(b, vm.cartState.value)
     }
 

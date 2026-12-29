@@ -7151,6 +7151,8 @@ class PaymentFlowViewModel @Inject constructor(
                     // nacía anónima aunque el cajero sí lo hubiera elegido. Espejo exacto
                     // del camino de EFECTIVO (`recordFastCashPayment`).
                     customerId = attachedCustomerId,
+                    // hz:f0195707:D2: y quien la recomendó, por lo mismo. Con orden ya viajó en ella.
+                    referralCode = cartState?.referido?.codigo?.takeIf { createdOrderId == null },
                     // R100: un cobro de la bandeja lleva su saldo; su positivo deja la marca «aquí ya se cobró» al reconocerse.
                     // D14: también la de una cuenta que ya existía cobrada fuera de la bandeja.
                     deLaBandeja = cobroDeLaBandeja ?: cobroFueraDeLaBandeja(),
@@ -8173,6 +8175,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cajaDelCobro = cajaDelAparatoCapturada,
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
+                            referralCode = pedidoCapturado?.referralCode,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->

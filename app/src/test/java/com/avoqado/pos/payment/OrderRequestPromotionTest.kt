@@ -50,7 +50,6 @@ import com.avoqado.pos.printing.data.ReporteDeComandas
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
-import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -873,7 +872,6 @@ class OrderRequestPromotionTest {
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
     private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
     private val validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true)
-    private val captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true)
     private val venueSwitchedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private lateinit var paymentViewModel: PaymentFlowViewModel
@@ -991,7 +989,6 @@ class OrderRequestPromotionTest {
         staffRepository = staffRepository,
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
         tableSession = tableContext,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

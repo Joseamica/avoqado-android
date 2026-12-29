@@ -50,7 +50,7 @@ class SyncOutboxCajonPrimeroTest {
     private val apiService = mockk<ApiService>(relaxed = true)
     init { com.avoqado.pos.core.data.sync.vincularCallFixtureQ16(apiService) }
     private val connectivityMonitor = mockk<ConnectivityMonitor>(relaxed = true)
-    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true) { every { selloDe(any(), any()) } answers { secondArg() } }
     private val cajon = mockk<CashDrawerRepository>(relaxed = true)
 
     /**
@@ -385,6 +385,46 @@ class SyncOutboxCajonPrimeroTest {
         kotlinx.coroutines.withContext(com.avoqado.pos.core.data.network.PasadaConSello(7L)) { outbox.replayNow(VENUE) }
 
         assertEquals("El lote sale con el sello de la pasada, no con la sesión de quien entró", listOf(7L), sellos.toList())
+        outbox.stop()
+    }
+
+    /** hz:45c542ef:D4: Ana conserva su sesión (5) en la caja y Beto (8) está en la pantalla. Cada tramo sale con la de quien lo hizo, en orden. */
+    @Test
+    fun `D4 una corrida con lo de dos personas - cada lote sale con la sesion de su autora y ninguno espera a la siguiente corrida`() = runTest {
+        coEvery { cajon.sincronizarCajonPrimero() } returns true
+        every { cajon.cajasQueEsperanSuApertura() } returns emptySet()
+        every { secureStorage.selloDe("staff-ana", any()) } returns 5L
+        every { secureStorage.selloDe("staff-beto", any()) } returns 8L
+        every { secureStorage.generacion } returns 8L
+        val outbox = outbox(emptyList())
+        outbox.start(VENUE)
+        coVerify(timeout = 5_000) { dao.pendingFifo(VENUE, any()) }
+        pendientes += listOf("staff-ana", "staff-ana", "staff-beto", "staff-ana").mapIndexed { i, quien ->
+            intent("i${i + 1}", i + 1L, "ADD_ITEMS", "mesa").copy(staffId = quien)
+        }
+
+        assertEquals(4, outbox.replayNow(VENUE))
+
+        assertEquals(listOf(5L, 8L, 5L), sellos.toList())
+        assertEquals(listOf(listOf("i1", "i2"), listOf("i3"), listOf("i4")), pedidos.map { p -> p.intents.map { it.id } })
+        outbox.stop()
+    }
+
+    /** Otra cola recibe el rechazo de la sesión de Beto justo mientras se arma el lote: antes el lote quedaba vacío y tronaba la corrida. */
+    @Test
+    fun `D4 la sesion de su autor se cierra mientras se arma el lote - lo suyo sale igual y nada truena`() = runTest {
+        coEvery { cajon.sincronizarCajonPrimero() } returns true
+        every { cajon.cajasQueEsperanSuApertura() } returns emptySet()
+        every { secureStorage.selloDe("staff-beto", any()) } returnsMany listOf(9L, 8L)
+        every { secureStorage.generacion } returns 8L
+        val outbox = outbox(emptyList())
+        outbox.start(VENUE)
+        coVerify(timeout = 5_000) { dao.pendingFifo(VENUE, any()) }
+        pendientes += listOf(1, 2).map { intent("i$it", it.toLong(), "ADD_ITEMS", "mesa").copy(staffId = "staff-beto") }
+
+        assertEquals(2, outbox.replayNow(VENUE))
+
+        assertEquals(listOf(listOf("i1"), listOf("i2")), pedidos.map { p -> p.intents.map { it.id } })
         outbox.stop()
     }
 

@@ -217,6 +217,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun soltarRetenidos(): Int = de(SUCURSAL, STATUS_HELD).onEach { fila -> cambiar(fila.id) { it.copy(status = STATUS_PENDING) } }.size
     override suspend fun pendingCount(venueId: String): Int = de(venueId, STATUS_PENDING).size
     override suspend fun heldCount(venueId: String): Int = de(venueId, STATUS_HELD).size
+    override suspend fun porSubirDe(venueId: String, staffId: String): Int = de(venueId, STATUS_PENDING, STATUS_HELD).count { it.staffId == staffId }
     override suspend fun rejectedCount(venueId: String): Int = de(venueId, STATUS_REJECTED).size
     override suspend fun rejectedIntents(venueId: String) = de(venueId, STATUS_REJECTED)
     override suspend fun dismiss(id: String) = enDisco.update { todas -> todas.filterNot { it.id == id } }

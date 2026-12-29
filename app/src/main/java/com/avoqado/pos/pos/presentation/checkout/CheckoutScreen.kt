@@ -1193,11 +1193,6 @@ fun CheckoutScreen(
                         onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
                         onValidateReferral = { cartViewModel.validateReferralCode() },
                         onClearReferral = { cartViewModel.clearReferral() },
-                        onForceOverrideReferral = {
-                            // v1: placeholder hook — the manager-PIN dialog lands in v2.
-                            // Disabled at the button level, but keep the lambda wired
-                            // so future work just flips the `enabled` flag.
-                        },
                         referralPlanAllowed = cartViewModel.referralPlanAllowed,
                         referralPlanLabel = cartViewModel.referralPlanLabel,
                         referralPlanTier = cartViewModel.referralPlanTier,
@@ -1772,7 +1767,6 @@ fun CheckoutScreen(
             onReferralCodeChange = { cartViewModel.onReferralCodeChange(it) },
             onValidateReferral = { cartViewModel.validateReferralCode() },
             onClearReferral = { cartViewModel.clearReferral() },
-            onForceOverrideReferral = { /* v1 placeholder */ },
             referralPlanAllowed = cartViewModel.referralPlanAllowed,
             referralPlanLabel = cartViewModel.referralPlanLabel,
             referralPlanTier = cartViewModel.referralPlanTier,
@@ -2666,55 +2660,6 @@ fun CheckoutScreen(
                     completion.parteEnCola
                         ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                         ?.let(cartViewModel::esperarParteEnCola)
-                    // Referral is real now: capture on actual payment success
-                    // (a cancelled payment no longer leaves a dangling referral).
-                    //
-                    // 🔴 Se le pasa el referido CONGELADO antes de tocar el carrito.
-                    // Esto corre en un `launch` asíncrono, y para cuando el cuerpo
-                    // corre, cerrar la venta ya borró la validación, el código y el
-                    // staff — la captura salía sin llamar al server y el que refirió
-                    // no recibía su crédito, sin que nadie se enterara.
-                    //
-                    // 🔴 Congelar sólo el `customerId` NO alcanzaba y era un adorno:
-                    // `setSelectedCustomer(null)` llama a `clearReferral()`, que deja
-                    // la validación en `Idle`, y la función salía en su PRIMERA línea
-                    // sin llegar nunca a leer ese id. El problema no era el cliente,
-                    // era la validación. Ver `CartViewModel.ReferralPendiente`.
-                    // 🔴 El `orderId` VA, en las tres ramas — antes iba `null` y eso
-                    // apagaba dos candados del server a la vez:
-                    //
-                    // 1. El índice único parcial de `Referral` está declarado sobre
-                    //    `qualifyingOrderId` ("an Order can qualify at most ONE active
-                    //    Referral"). Con `null` el índice NO aplica y `captureReferral`
-                    //    hace un `create()` pelón. Y sí hay captura doble: el split POR
-                    //    PRODUCTO no pasa por `clearCart()`, así que la validación sigue
-                    //    `Valid` y cada parte vuelve a capturar — 3 productos cobrados
-                    //    uno por uno son 3 intentos por UNA venta.
-                    // 2. Sin `qualifyingOrderId` la fila PENDING **nunca puede pasar a
-                    //    QUALIFIED** por el camino de la orden pagada: quedaría inerte
-                    //    aunque se creara.
-                    //
-                    // En las tres ramas es la orden de ESTA venta; no hay ambigüedad.
-                    //
-                    // ⚠️ OJO — esto NO basta para que el referido funcione hoy, y el
-                    // dato es fácil de celebrar de más: **el server RECHAZA toda captura
-                    // post-cobro con `EXISTING_CUSTOMER`.** Su regla 4 exige que el
-                    // cliente no tenga ninguna orden previa en el venue, y esto corre en
-                    // `onPaymentCommitted`, o sea DESPUÉS de que la orden de esta venta
-                    // ya existe con ese cliente. Es una contradicción preexistente entre
-                    // tres documentos: el KDoc de la función dice "right before the
-                    // payment is sent", el del server dice "before payment", y este
-                    // sitio dispara en el éxito a propósito, para que un cobro cancelado
-                    // no deje un referido colgado. Moverla o relajar la regla es
-                    // decisión de producto y está anotada aparte. Congelar el referido y
-                    // mandar el `orderId` son **prerequisito** de cualquier solución —
-                    // no son la solución.
-                    checkoutScope.launch {
-                        cartViewModel.captureReferralOnPayment(
-                            orderId = completion.orderId,
-                            pendiente = cobro.referralPendiente,
-                        )
-                    }
                     // Upsell: el momento terminó en venta PAGADA. Sólo aquí, en el
                     // éxito real — una impresión sin esto aporta $0 al reporte, y
                     // marcarla antes contaría como venta algo que se canceló.
@@ -3271,7 +3216,6 @@ internal fun IPhoneCartSheet(
     onReferralCodeChange: (String) -> Unit = {},
     onValidateReferral: () -> Unit = {},
     onClearReferral: () -> Unit = {},
-    onForceOverrideReferral: () -> Unit = {},
     referralPlanAllowed: Boolean = true,
     referralPlanLabel: String = "Pro",
     referralPlanTier: PlanTier? = null,
@@ -3366,7 +3310,6 @@ internal fun IPhoneCartSheet(
                 onReferralCodeChange = onReferralCodeChange,
                 onValidateReferral = onValidateReferral,
                 onClearReferral = onClearReferral,
-                onForceOverrideReferral = onForceOverrideReferral,
                 referralPlanAllowed = referralPlanAllowed,
                 referralPlanLabel = referralPlanLabel,
                 referralPlanTier = referralPlanTier,

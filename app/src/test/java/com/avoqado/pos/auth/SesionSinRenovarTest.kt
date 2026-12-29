@@ -1,6 +1,7 @@
 package com.avoqado.pos.auth
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.ConexionesCompartidas
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import com.avoqado.pos.core.data.network.ServerErrorText
@@ -48,10 +49,10 @@ class SesionSinRenovarTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        secureStorage = mockk(relaxed = true)
+        secureStorage = mockk<SecureStorage>(relaxed = true).conUnaSolaSesion()
         every { secureStorage.refreshToken } returns "refresh-viejo"
         every { secureStorage.updateTokensSiSigue(any(), any(), any()) } returns true
-        every { secureStorage.clearSessionSiSigue(any()) } returns true
+        every { secureStorage.clearSessionSiSigue(any(), any()) } returns true
         every { secureStorage.clearSessionSiSigueElAccess(any()) } returns true
         authenticator = TokenRefreshAuthenticator(secureStorage, RefrescoExclusivo())
         authenticator.refreshBaseUrl = server.url("/").toString().removeSuffix("/")
@@ -104,7 +105,7 @@ class SesionSinRenovarTest {
 
         assertTrue("debe contar como sin red para la UI", ServerErrorText.isOffline(e))
         assertTrue("debe encolarse como cualquier corte de red", OrderRepository.isQueueableError(e))
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
         verify(exactly = 0) { secureStorage.updateTokensSiSigue(any(), any(), any()) }
     }
 
@@ -114,7 +115,7 @@ class SesionSinRenovarTest {
 
         autenticarEsperandoSinRed(original401())
 
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -131,7 +132,7 @@ class SesionSinRenovarTest {
         lider.join(5_000)
 
         assertEquals("un solo refresco: el seguidor reusa el resultado del lider", 1, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test
@@ -148,7 +149,7 @@ class SesionSinRenovarTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"invalid refresh token"}"""))
 
         assertNull(authenticator.authenticate(null, original401()))
-        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo", any()) }
     }
 
     @Test
@@ -201,7 +202,7 @@ class SesionSinRenovarTest {
         autenticarEsperandoSinRed(original401())
 
         assertEquals("una ráfaga de 401 = UN refresco al servidor", 1, server.requestCount)
-        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
+        verify(exactly = 0) { secureStorage.clearSessionSiSigue(any(), any()) }; verify(exactly = 0) { secureStorage.clearSessionSiSigueElAccess(any()) }
     }
 
     @Test

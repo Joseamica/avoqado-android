@@ -7,6 +7,7 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.payment.domain.PaymentOverlayState
+import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,15 @@ sealed interface RespuestaDelServidor {
     data class Mensaje(val texto: String, val code: String? = null) : RespuestaDelServidor
     /** Sin red, DNS, plazo vencido o 5xx: el verificador viejo de la titular sí abre. */
     data object SinRespuesta : RespuestaDelServidor
+    /** Sin respuesta, y ya van varios PIN que nadie conoce en este aparato: no se revisa ninguno durante [ms] (hz:45c542ef:D4). */
+    data class Espera(val ms: Long) : RespuestaDelServidor
 }
+
+/**
+ * Quién puede entrar por el que tiene la caja (hz:45c542ef:D4). [frenan]: lo que no deja entrar a nadie más. [conservar]: queda algo por subir de
+ * quien sale, así que conserva su sesión hasta que suba.
+ */
+data class ParaElRelevo(val frenan: Int = 0, val conservar: Boolean = false)
 
 /** Lo que el candado lee y pide afuera: el disco, la sesión y el SERVIDOR. La real es [FuenteRealDelCandado]. */
 interface FuenteDelCandado {
@@ -57,12 +66,15 @@ interface FuenteDelCandado {
     suspend fun cobrosSinDesenlace(): Int
     /** La máquina de efectivo con una venta apartada, un folio en curso o diciendo que cobra. Se detecta SIEMPRE. */
     suspend fun maquinaCobrando(): Boolean
-    /** El contador de «Cambiar usuario» de hoy. */
-    suspend fun sinEnviarParaElRelevo(): Int
+    /** El de «Cambiar usuario» de Más. */
+    suspend fun paraElRelevo(): ParaElRelevo
     /** La preparación de «Cambiar usuario» de hoy (subir la merma con la sesión actual). */
     suspend fun prepararRelevo()
-    /** [huella]: el PIN vino de la cajita y sólo vale como esa persona (hz:45c542ef:D1). `null` = lo tecleado de siempre. */
-    suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?): RespuestaDelServidor
+    /**
+     * [huella]: el PIN vino de la cajita y sólo vale como esa persona (hz:45c542ef:D1), si [laCajitaSigue] teniéndolo. `null` = lo tecleado de
+     * siempre. [conservar]: ver [ParaElRelevo].
+     */
+    suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?, conservar: Boolean, laCajitaSigue: (() -> Boolean)?): RespuestaDelServidor
     /** Hay red y el SERVIDOR contesta: con el dedo, se le pregunta primero a él (hz:45c542ef:D1, Codex plan-c-r3 #3). */
     fun enLinea(): Boolean
     suspend fun aprender(pin: String): RespuestaDelServidor
@@ -229,9 +241,8 @@ class CandadoDePantalla internal constructor(
         if (!actual.tapada || actual.enviando) return ResultadoDelDestape.SIGUE_TAPADA
         val sesion = fuente.sesion() ?: return ResultadoDelDestape.SIGUE_TAPADA
         // Tras 3 PIN que el SERVIDOR rechazó (422), 30 s sin revisar NINGÚN PIN, tampoco el de la titular, como un celular.
-        // ponytail: sin red los intentos no suman (no se sabe si el PIN era bueno, Codex bloqueo r1 #5), así que sin red alguien puede
-        // probar PIN a velocidad de dedo contra el verificador local (PBKDF2 ~0.1-0.3 s por intento); cerrarlo pide un retraso por
-        // intento que no sea «3 PIN equivocados».
+        // Sin red los cuenta la memoria de la caja, junto con los del checador y «Cambiar usuario» (hz:45c542ef:D4).
+        // ponytail: con un SERVIDOR anterior esa memoria está vacía y sin red no suman, como antes; se cierra solo al publicarlo.
         val segundos = esperaRestante(sesion)
         if (segundos > 0) {
             _estado.update { it.copy(error = textoDeEspera(segundos), esperaSegundos = segundos) }
@@ -260,10 +271,12 @@ class CandadoDePantalla internal constructor(
             // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo. Con la huella de la titular el
             // SERVIDOR nunca releva: ni se cuenta lo sin enviar ni se prepara (sólo la hacía esperar).
             val conSuHuella = deLaCajita != null && deLaCajita.huella.staffId == sesion.staffId
-            val pendientes = if (conSuHuella) 0 else fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
+            val relevo = if (conSuHuella) ParaElRelevo() else fuente.paraElRelevo()
+            val pendientes = if (conSuHuella) 0 else relevo.frenan + fuente.cobrosSinDesenlace()
             val puedeRelevo = !conSuHuella && pendientes == 0
-            if (puedeRelevo) fuente.prepararRelevo()
-            return when (val r = fuente.destapar(pin, puedeRelevo, dedo.huellaDelPin())) {
+            if (puedeRelevo && !relevo.conservar) fuente.prepararRelevo()
+            val laCajitaSigue: (() -> Boolean)? = deLaCajita?.let { d -> { dedoAPin?.sigueGuardado(sesion.venueId, d) == true } }
+            return when (val r = fuente.destapar(pin, puedeRelevo, dedo.huellaDelPin(), relevo.conservar, laCajitaSigue)) {
                 is RespuestaDelServidor.Abierto -> {
                     val nuevo = r.pinVersion?.let { version -> withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) } }
                     // Calculado con un PIN más viejo que el que ya trajo la huella (lo cambiaron mientras viajaba o mientras se calculaba
@@ -292,8 +305,8 @@ class CandadoDePantalla internal constructor(
                     // Con huella, el SERVIDOR sólo contesta esto en el corte del relevo (la titular tiene operaciones sin enviar, Codex
                     // r2 #13): el PIN sigue siendo de esa persona. Se dice el corte arriba, en su aviso (no se repite abajo), y la cajita
                     // no se toca.
-                    val relevo = textoDelRelevo(fuente.nombre(), pendientes)
-                    _estado.update { if (relevo != null) it.copy(avisoDelRelevo = relevo) else it.copy(error = PIN_INCORRECTO) }
+                    val corte = textoDelRelevo(fuente.nombre(), pendientes)
+                    _estado.update { if (corte != null) it.copy(avisoDelRelevo = corte) else it.copy(error = PIN_INCORRECTO) }
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
                 is RespuestaDelServidor.Mensaje -> {
@@ -302,15 +315,22 @@ class CandadoDePantalla internal constructor(
                     dedoAPin?.alContestar(sesion.venueId, dedo, pin, null, r.code, alcance)
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
-                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre con lo tecleado. Otro PIN no cuenta como
-                // equivocado: no se sabe (Codex bloqueo r1 #5). El de la cajita, sólo si sigue siendo suyo.
+                // 3. Sin respuesta (o 5xx) y la caja tampoco conoce ese PIN (hz:45c542ef:D4: si lo conoce, ya entró arriba): el verificador
+                // viejo de la titular SÍ abre con lo tecleado. El de la cajita, sólo si sigue siendo suyo.
                 RespuestaDelServidor.SinRespuesta -> when {
                     !esDeLaTitular -> {
-                        _estado.update { it.copy(error = textoSinConexion(fuente.nombre())) }
+                        _estado.update { it.copy(error = textoDelRelevo(fuente.nombre(), pendientes) ?: NO_TE_CONOCE_SIN_INTERNET) }
                         ResultadoDelDestape.SIGUE_TAPADA
                     }
                     deLaCajita != null -> abrirConLaCajita(sesion, deLaCajita, v!!)
                     else -> conElDedo(sesion, dedo, pin, sesion.staffId, abrir(sesion))
+                }
+                // Ya van varios PIN que nadie conoce, aquí o en el checador: 30 s sin revisar ninguno, tampoco el de la titular.
+                is RespuestaDelServidor.Espera -> {
+                    fuente.guardarIntentos(IntentosDelCandado(sesion.sid, esperaHasta = pared() + r.ms))
+                    val falta = esperaRestante(sesion)
+                    _estado.update { it.copy(error = textoDeEspera(falta), esperaSegundos = falta) }
+                    ResultadoDelDestape.SIGUE_TAPADA
                 }
             }
         } finally {
@@ -362,7 +382,7 @@ class CandadoDePantalla internal constructor(
             RespuestaDelServidor.Incorrecto -> PIN_INCORRECTO
             is RespuestaDelServidor.Mensaje -> r.texto
             RespuestaDelServidor.SinRespuesta -> "Sin conexión: para activar el bloqueo se necesita internet."
-            is RespuestaDelServidor.Entro -> null
+            is RespuestaDelServidor.Entro, is RespuestaDelServidor.Espera -> null
         }
     }
 
@@ -388,7 +408,7 @@ class CandadoDePantalla internal constructor(
     }
 
     private suspend fun avisoDelRelevo(nombre: String) =
-        textoDelRelevo(nombre, fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace())
+        textoDelRelevo(nombre, fuente.paraElRelevo().frenan + fuente.cobrosSinDesenlace())
 
     /**
      * Tapa sólo si la decisión ([sigue]) se vuelve a cumplir JUSTO antes (Codex bloqueo r1 #2): el aviso del relevo lee el disco y en ese

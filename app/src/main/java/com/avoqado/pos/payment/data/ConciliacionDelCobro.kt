@@ -19,6 +19,8 @@ data class CapturaDelCobro(
     val cashTenderedCents: Int? = null, val changeCents: Int? = null,
     val customerId: String? = null, val localOrderId: String? = null, val version: Int = 1,
     val orderRequestJson: String? = null, val intentoPayloadJson: String? = null,
+    /** hz:f0195707:D2: quien recomendó, sólo en un cobro rápido (en los demás viaja en la orden). Null en capturas viejas. */
+    val referralCode: String? = null,
     /** Mesa cobrada sin red (19-oct): el saldo que el aparato esperaba DESPUÉS de este cobro. Null en capturas viejas. */
     val restanteEsperadoCents: Int? = null,
     /** Codex r2/r3 (19-oct): 1¢ por componente de combo de las rondas sin red de la mesa (un combo redondea distinto); 0 lo demás. */
@@ -51,6 +53,11 @@ data class CapturaDelCobro(
     val cambioEnsenadoCents: Int? = null,
     /** Viaja en el reenvío de `/pay`; no es evidencia del cobro: `evaluar` no lo compara. Null = no hubo lectura, o captura vieja. */
     val loQueVio: LoQueVio? = null,
+    /**
+     * hz:45c542ef:D4: quién estaba en la pantalla al cobrar, que no siempre es de quien es la venta (`staffId` de la fila). Al reenviar, el cobro
+     * sale con la sesión de esa persona si la conserva en esta caja. No es evidencia del cobro: `evaluar` no lo compara. Null = captura vieja.
+     */
+    val operadorId: String? = null,
 )
 
 data class EvaluacionDelCobro(
@@ -116,6 +123,8 @@ object ConciliacionDelCobro {
             c.primeraCapturaEn?.let { put("primeraCapturaEn", it) }
             c.ventasYaEnLaCaja?.let { put("ventasYaEnLaCaja", JsonArray(it.map(::JsonPrimitive))) }
             c.cambioEnsenadoCents?.let { put("cambioEnsenadoCents", it) }
+            c.referralCode?.let { put("referralCode", it) }
+            c.operadorId?.let { put("operadorId", it) }
             c.loQueVio?.let { vio -> put("expectedBalanceBeforeCents", vio.saldoCents); vio.version?.let { put("versionVista", it) } }
         }.toString()
     }
@@ -150,6 +159,8 @@ object ConciliacionDelCobro {
             primeraCapturaEn = (o["primeraCapturaEn"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull,
             ventasYaEnLaCaja = (o["ventasYaEnLaCaja"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
             cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]),
+            referralCode = text(o["referralCode"]),
+            operadorId = text(o["operadorId"]),
             loQueVio = integer(o["expectedBalanceBeforeCents"])?.let { LoQueVio(it, integer(o["versionVista"])) })
             .also { guardarCaptura(it) }
     }.getOrNull()
