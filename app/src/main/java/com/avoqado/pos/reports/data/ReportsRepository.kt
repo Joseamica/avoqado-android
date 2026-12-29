@@ -412,6 +412,7 @@ private fun parseSalesSummary(obj: JsonObject): SalesSummaryReport {
         totalCollected = obj["totalCollected"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
         netProfit = obj["netProfit"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
         transactionCount = obj["transactionCount"]?.jsonPrimitive?.intOrNull ?: 0,
+        orderCount = obj["orderCount"]?.jsonPrimitive?.intOrNull,
         giftCardLoads = obj["giftCardLoads"]?.jsonPrimitive?.doubleOrNull,
         giftCardLoadsCount = obj["giftCardLoadsCount"]?.jsonPrimitive?.intOrNull,
         paidWithGiftCardBalance = obj["paidWithGiftCardBalance"]?.jsonPrimitive?.doubleOrNull,

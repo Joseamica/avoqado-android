@@ -95,6 +95,7 @@ class CarritoConCobroAbiertoTest {
     private fun carrito(
         semilla: ClassCheckoutSeed = classCheckoutSeed,
         tiempos: com.avoqado.pos.tables.data.ServiceCoursesRepository? = null,
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -112,6 +113,7 @@ class CarritoConCobroAbiertoTest {
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
         serviceCoursesRepository = tiempos,
+        terminalPaymentService = terminal,
     )
 
     /** Un café en el carrito y el cobro abierto (ya tomó su foto). */
@@ -747,5 +749,69 @@ class CarritoConCobroAbiertoTest {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         val vieja = json.decodeFromString(com.avoqado.pos.giftcards.domain.FotoDeLaVenta.serializer(), "{}")
         assertFalse(vieja.minimoConocido)
+    }
+
+    /**
+     * hz:2eb4740a:D8: la CAJERA deja un café a medias, atiende una mesa y regresa. La mesa trae SU carrito, vacío, que dejaba la pantalla
+     * del cliente en la marca; y al volver a «Cobrar» nadie pintaba otra vez la venta.
+     */
+    @Test
+    fun `al volver de Mesas a Cobrar el cliente ve otra vez la venta que quedo a medias`() {
+        val vm = carrito().apply { addProduct(cafe) }
+        val deLaVenta = pantallaDelCliente.content.value
+        assertTrue(deLaVenta is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
+
+        pantallaDelCliente.atiendeMesas(true)
+        carrito() // el de la cuenta de la mesa
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+
+        pantallaDelCliente.atiendeMesas(false)
+        vm.alVolverACobrar()
+        assertEquals(deLaVenta, pantallaDelCliente.content.value)
+    }
+
+    @Test
+    fun `al volver a Cobrar no se tapa la sugerencia ni el cobro que siguen a la vista`() {
+        val vm = carrito().apply { addProduct(cafe) }
+        val sugerencia = com.avoqado.pos.customerdisplay.CustomerContent.Upsell(emptyList(), 3500)
+        pantallaDelCliente.show(sugerencia)
+        vm.alVolverACobrar()
+        assertEquals(sugerencia, pantallaDelCliente.content.value)
+
+        vm.abrirCobro()
+        pantallaDelCliente.idle()
+        vm.alVolverACobrar()
+        assertEquals("con el cobro abierto la pantalla es del cobro", com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+    }
+
+    /** Codex código r1 #5: la CAJERA salió de un cobro con tarjeta en duda, el banco lo aprobó tarde y ella atiende una mesa. */
+    @Test
+    fun `al volver a Cobrar el cliente no ve otra vez una venta que su tarjeta ya pago`() {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = carrito(terminal = terminal).apply { addProduct(cafe) }
+        every { terminal.ventaYaCobrada(any()) } returns true
+        every { terminal.ventaCobradaEn(any()) } returns 1_000L
+        pantallaDelCliente.idle()
+
+        vm.alVolverACobrar()
+
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
+    }
+
+    /** Codex código r2 #2 y r3 #2: la aprobación tardía la confirma cualquiera (al tocar «Cobrar», una mesa, el segundo plano). */
+    @Test
+    fun `cuando la caja avisa que esa venta ya se cobro, el cliente deja de verla por cobrar`() {
+        var pago = false
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { pago }
+        every { terminal.ventaCobradaEn(any()) } answers { if (pago) 1_000L else null }
+        val vm = carrito(terminal = terminal).apply { addProduct(cafe) }
+
+        assertEquals(null, vm.avisoDeYaCobrado())
+        assertTrue("sin confirmar sigue por cobrar", pantallaDelCliente.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart)
+
+        pago = true
+        assertTrue(vm.avisoDeYaCobrado()!!.contains("ya se cobró con tarjeta"))
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
 }
