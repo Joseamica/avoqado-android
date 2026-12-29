@@ -1208,13 +1208,14 @@ class SecureStorage @Inject constructor(
 
     /**
      * Con qué sello sale lo que hizo [staffId]: el de su sesión, esté en la pantalla o guardada. Si no tiene ninguna en esta caja (o la fila
-     * no dice de quién es), [siNo]: el de quien corre la pasada, como siempre.
+     * no dice de quién es), [siNo]: el de quien corre la pasada, como siempre. [en]: de qué sucursal es lo que sale; con una guardada de
+     * otra el SERVIDOR lo rechazaría (hz:a50287d5:D1).
      */
     @Synchronized
-    fun selloDe(staffId: String?, siNo: Long): Long = when {
+    fun selloDe(staffId: String?, siNo: Long, en: String? = null): Long = when {
         staffId == null -> siNo
         staffId == userId -> generacion
-        sesionesGuardadas.any { it.staffId == staffId } -> selloGuardado(staffId)
+        sesionesGuardadas.any { it.staffId == staffId && it.sirveEn(en) } -> selloGuardado(staffId)
         else -> siNo
     }
 
@@ -1473,10 +1474,11 @@ class SecureStorage @Inject constructor(
     /**
      * Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no expulsa a quien entró
      * después con su PIN (Codex, D9 del Cambio r2, 29-oct). Si es una guardada, sólo se quita ésa. [motivo]: ver [motivoDelCierre].
+     * [en]: la sucursal con que se pidió; si la caja ya está en otra, ese rechazo no es de donde está y no la cierra (hz:4c6cc82a:D19).
      */
     @Synchronized
-    fun clearSessionSiSigue(refreshUsado: String?, motivo: String? = null): Boolean =
-        if (this.refreshToken == refreshUsado) cerrarPor(motivo) else refreshUsado != null && cambiarGuardada({ it.refresh == refreshUsado }) { null }
+    fun clearSessionSiSigue(refreshUsado: String?, motivo: String? = null, en: String? = null): Boolean =
+        if (this.refreshToken == refreshUsado) (en == null || en == venueId) && cerrarPor(motivo) else refreshUsado != null && cambiarGuardada({ it.refresh == refreshUsado }) { null }
 
     /** El motivo va ANTES de cerrar: el cierre avisa a la pantalla (hz:77a30fe8:D8). */
     private fun cerrarPor(motivo: String?): Boolean {
@@ -1486,11 +1488,13 @@ class SecureStorage @Inject constructor(
     }
 
     /** Igual, para una petición ya reintentada que vuelve 401: cierra sólo si la sesión sigue con el access con que
-     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. */
+     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. [sello]: con el que salió; si la caja ya se fue a otra
+     *  sucursal, con el mismo access, ese «no» era de la anterior (hz:4c6cc82a:D19). */
     @Synchronized
-    fun clearSessionSiSigueElAccess(accessUsado: String?): Boolean {
+    fun clearSessionSiSigueElAccess(accessUsado: String?, sello: Long? = null): Boolean {
         if (accessUsado == null) return false
         if (this.accessToken != accessUsado) return cambiarGuardada({ it.access == accessUsado }) { null }
+        if (sello != null && sello != generacion) return false
         clearSession()
         return true
     }
@@ -2097,7 +2101,12 @@ internal object LlaveDeEmisionDeVales {
  * y el SERVIDOR todavía no se la abre: su [access] es un texto que él no conoce, así cada petición suya se trata como una llave vencida.
  */
 @kotlinx.serialization.Serializable
-data class SesionGuardada(val staffId: String, val access: String?, val refresh: String? = null, val porAbrir: PorAbrir? = null)
+data class SesionGuardada(val staffId: String, val access: String?, val refresh: String? = null, val porAbrir: PorAbrir? = null) {
+    /** De qué sucursal es. */
+    val sucursal: String? get() = porAbrir?.venueId ?: com.avoqado.pos.bloqueo.sucursalDelToken(access)
+
+    fun sirveEn(venueId: String?): Boolean = venueId.isNullOrBlank() || sucursal.let { it == null || it == venueId }
+}
 
 /** Con qué abre el SERVIDOR la sesión de quien entró sin internet, sin que nadie vuelva a poner su PIN, y en qué sucursal. */
 @kotlinx.serialization.Serializable

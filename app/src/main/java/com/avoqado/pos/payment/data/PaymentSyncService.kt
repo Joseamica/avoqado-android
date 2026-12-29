@@ -383,11 +383,46 @@ class PaymentSyncService @Inject constructor(
      */
     @Volatile private var selloDeLaPasada: Long? = null
 
-    /** hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre. */
+    /**
+     * hz:45c542ef:D4: con la sesión de quien COBRÓ [payment], si la conserva en esta caja; si no, con la de la pasada, como siempre.
+     * hz:4c6cc82a:D19: el «no» a lo de otra sucursal no abre su ventana encima de quien trabaja en ésta: le decía que ya no tiene acceso.
+     */
     private fun Request.Builder.conLaSesionDe(payment: PendingPaymentEntity): Request.Builder = apply {
+        if (payment.venueId.isNotBlank() && payment.venueId != secureStorage.venueId) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
         val pasada = selloDeLaPasada ?: return@apply
-        conSello(secureStorage.selloDe(quienCobro(payment), pasada))
+        conSello(selloPara(payment, pasada))
     }
+
+    private fun selloPara(payment: PendingPaymentEntity, siNo: Long): Long = secureStorage.selloDe(quienCobro(payment), siNo, en = payment.venueId)
+
+    /**
+     * hz:a50287d5:D1: lo cobrado en una sucursal donde no trabaja quien está adentro (a la cajera se la quitaron y volvió a entrar en la otra)
+     * espera a alguien de ahí. Se mandaba, el SERVIDOR contestaba 403 y quedaba «por revisar»: ya no subía solo aunque entrara quien sí podía.
+     * Mientras, «Operaciones por revisar» lo enseña con su sucursal.
+     */
+    private fun esperaASuSucursal(payment: PendingPaymentEntity): Boolean {
+        if (payment.venueId.isBlank()) return false
+        if (selloPara(payment, secureStorage.generacion) to payment.venueId in sinAccesoA) return true
+        if (payment.venueId == secureStorage.venueId) return false
+        val autor = quienCobro(payment)
+        if (secureStorage.sesionesGuardadas.any { it.staffId == autor && it.sirveEn(payment.venueId) }) return false // sale con la suya
+        val suyas = secureStorage.venuesList
+        return suyas.isNotEmpty() && suyas.none { it.id == payment.venueId }
+    }
+
+    /**
+     * hz:4c6cc82a:D19: ¿el SERVIDOR dijo que la sesión con que salió [payment] no es de su sucursal? No habla de la venta: ese cobro
+     * espera a alguien de ahí y no queda «por revisar». Pasa si se cambió sin internet a una que le quitaron, o si su lista de sucursales
+     * todavía la trae. Se lee lo que contestó, no cómo está la caja: otro «no» sí es de la venta y se ve (Codex r5).
+     */
+    private fun niegaSuSucursal(code: Int, body: String, payment: PendingPaymentEntity): Boolean {
+        if (code != 403 || !com.avoqado.pos.core.data.network.RespuestaProhibida.esSinAccesoAlNegocio(body)) return false
+        sinAccesoA = sinAccesoA + (selloPara(payment, selloDeLaPasada ?: secureStorage.generacion) to payment.venueId)
+        return true
+    }
+
+    /** (sello, sucursal) que el SERVIDOR negó en la última pasada; cada pasada vuelve a preguntar, por si se la regresaron. */
+    @Volatile private var sinAccesoA: Set<Pair<Long, String>> = emptySet()
 
     private var pendingCountJob: Job? = null
     private var failedCountJob: Job? = null
@@ -894,6 +929,7 @@ class PaymentSyncService @Inject constructor(
         despertarPorVencimiento.tryReceive()
         val sello = secureStorage.generacion
         selloDeLaPasada = sello
+        sinAccesoA = emptySet()
         // Install the owner and completion hook before the body can finish, even on an immediate dispatcher.
         // D80: la pasada lleva su sello en el contexto ([com.avoqado.pos.core.data.network.PasadaConSello]): el replay del cajón y
         // el outbox de Mesas que corre aquí mandan con la MISMA sesión que sus cobros, no con la de quien entre a media pasada.
@@ -1148,6 +1184,7 @@ class PaymentSyncService @Inject constructor(
                     esperan += payment.id
                     continue
                 }
+                if (esperaASuSucursal(payment)) { esperan += payment.id; continue }
                 if (intentados >= MAX_PAYMENTS_PER_SYNC) break // lote lleno: se relee la cola
                 // Visitar también avanza cuando su apertura/dependencia/backoff todavía impide consultar.
                 val consultarResultadoQ15 = payment.id in seleccionadasQ15
@@ -1212,6 +1249,7 @@ class PaymentSyncService @Inject constructor(
                 dao.updateStatus(payment.id, PaymentSyncStatus.SYNCING.name)
                 var resuelta: String? = null
                 if (syncPayment(payment) { resuelta = it }) {
+                    if (esperaASuSucursal(payment)) { esperar(payment, identidades + listOfNotNull(resuelta)); continue }
                     // Codex N3/N4: «retenida» lo dice la FILA (quedó PENDIENTE con su marca en la misma escritura),
                     // no una bandera. Retenida ⇒ sólo espera su orden (más la que su envío resolvió, N1); lo demás corta.
                     val fila = dao.findForVenue(payment.venueId, payment.id)
@@ -1688,12 +1726,12 @@ class PaymentSyncService @Inject constructor(
      * una persona («Ya pagó de otra forma» a medias, uno de la app de antes) ya no lo frena: no sale solo y el gerente tiene que poder
      * entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
      */
-    // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
-    // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
     suspend fun sinEnviarParaElRelevo(): Int = losQueVanASalirSolos().size + cashPaymentRepository.enVueloQueSeResuelveSolo()
 
     private suspend fun losQueVanASalirSolos(): List<PendingPaymentEntity> =
-        dao.getUnsyncedPayments().filter { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) }
+        dao.getUnsyncedPayments().filter {
+            PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) && !esperaASuSucursal(it)
+        }
 
     /** hz:45c542ef:D4: los cobros en efectivo que van en camino ahora mismo: nadie entra encima de ellos. */
     suspend fun enCaminoParaElRelevo(): Int = cashPaymentRepository.enVueloQueSeResuelveSolo()
@@ -1894,6 +1932,7 @@ class PaymentSyncService @Inject constructor(
                 }
             } ?: return OrderResolution.AuthExpired
             val (code, body) = respuesta
+            if (niegaSuSucursal(code, body, payment)) return OrderResolution.AuthExpired
 
             if (code in 200..299 && !CortesiaPersistida.confirmada(orderRequestJson, body)) {
                 return OrderResolution.PermanentFailure(CortesiaPersistida.AVISO)
@@ -1958,7 +1997,7 @@ class PaymentSyncService @Inject constructor(
                 }
                 !evaluation.aplicado // Unknown identity holds this UUID (and, desde la adenda Q16, sólo a las filas de su orden); applied never replays.
             }
-            code == 401 -> {
+            code == 401 || niegaSuSucursal(code, body, payment) -> {
                 // Auth expired — don't burn retries, stop batch
                 Log.w(TAG, "⚠️ Auth expired — pausing sync, payment ${payment.id} stays PENDING")
                 dao.updateStatus(payment.id, PaymentSyncStatus.PENDING.name)

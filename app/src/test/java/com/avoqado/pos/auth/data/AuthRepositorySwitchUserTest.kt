@@ -157,7 +157,7 @@ class AuthRepositorySwitchUserTest {
         every { secureStorage.biometricUserId } returns "staff-ana"
         every { secureStorage.siSigueLaGeneracion(9L, any()) } returns true
         every { secureStorage.instalarSiSigue(9L, any()) } returns null // mientras viajaba, entró otra persona
-        coEvery { apiService.refreshToken(RefreshRequest("huella-1")) } returns
+        coEvery { apiService.refreshToken(RefreshRequest("huella-1", sucursalDeLaCaja = venue.id)) } returns
             RefreshResponse(accessToken = "access-2", refreshToken = "huella-2")
 
         assertFalse(repository.entrarConHuella("huella-1", venue, 9L))
@@ -173,7 +173,7 @@ class AuthRepositorySwitchUserTest {
         every { secureStorage.biometricUserId } returns "staff-ana"
         every { secureStorage.siSigueLaGeneracion(9L, any()) } returns true
         every { secureStorage.restoreBiometricSession(venue) } returns true
-        coEvery { apiService.refreshToken(RefreshRequest("huella-1")) } returns
+        coEvery { apiService.refreshToken(RefreshRequest("huella-1", sucursalDeLaCaja = venue.id)) } returns
             RefreshResponse(accessToken = "access-2", refreshToken = "huella-2")
 
         assertTrue(repository.entrarConHuella("huella-1", venue, 9L))
