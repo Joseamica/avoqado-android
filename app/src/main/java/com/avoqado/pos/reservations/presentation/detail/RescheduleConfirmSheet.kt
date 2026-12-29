@@ -93,6 +93,7 @@ fun RescheduleConfirmSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
+        com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
         Surface(
             modifier = Modifier.fillMaxSize().cuentaComoUso().anilloDeFoco(),
             color = MaterialTheme.colorScheme.surface,

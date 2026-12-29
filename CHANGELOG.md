@@ -10,6 +10,12 @@
 - **El efectivo cobrado sin internet en una sucursal espera a alguien de esa sucursal (ANDROID y WINDOWS, hz:a50287d5:D1).** Si a la cajera se la quitaban y
   volvía a entrar en la otra, el cobro quedaba «por revisar» y ya no subía solo. Ahora se queda guardado, se ve en «Operaciones por revisar» y sube solo
   en cuanto entra quien trabaja ahí. iOS: misma ficha.
+- **Girar la tablet ya no borra lo que se iba tecleando (ANDROID, hz:254955fc:D1).** La pantalla ya no se rehace al girar, sólo se reacomoda:
+  se conservan el efectivo y los importes tecleados, lo que estaba abierto y la cuenta apartada sin red. En un teléfono, al pasar a la vista ancha,
+  algo de lo abierto todavía puede cerrarse. iOS: no aplica.
+- **Girar la tablet a medio cobro ya no saca de «Cuentas» ni traba la tarjeta de regalo (ANDROID, hz:f240839f:D17).** En «Más › Cuentas» girar
+  regresaba al menú. Y al cobrar una cuenta, también la de una cita, «Pagar con saldo» contestaba «No se pudo preparar el cobro» hasta cerrar el
+  cobro y abrirlo otra vez. iOS: no aplica (en el iPad girar no rehace la pantalla).
 - **Girar la tablet ya no cierra las demás pantallas de «Más» (ANDROID y WINDOWS, hz:ddb06eb6:D6).** Informes, Presupuestos, Catálogo, Atención al cliente, Pantalla de cocina, Servicio y entregas, Entregas por área, Mermas por subir y la hoja de cambiar de modo se cerraban y quedaba «Más». Ahora la pantalla sigue abierta (lo elegido dentro puede volver al principio, como al abrirla); al cambiar de pestaña se comportan como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
 - **Girar la tablet ya no cierra «Cierre del día» (ANDROID y WINDOWS, hz:ddb06eb6:D5).** Al girar, la pantalla se cerraba y quedaba «Más». Ahora sigue donde estaba, también en un teléfono. Al cambiar de pestaña se comporta como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
 - **El cobro de una mesa ya no puede quedarse sin su cuenta (ANDROID y WINDOWS, hz:f240839f:D18).** Al volver de «Cobrar» a «Mesas» y tocar «Pagar»

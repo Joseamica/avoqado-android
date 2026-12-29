@@ -48,7 +48,7 @@ class CableadoDelCobroAbiertoTest {
      * que sólo tiene un nombre escrito sigue ofreciendo «Agregar cliente».
      */
     @Test fun `el cobro de la cuenta lleva a su clienta ligada y congelada`() {
-        val enLinea = cobro.substring(cobro.indexOf("valcart=remember(cuenta.id,cents)"), cobro.indexOf("privatefunCobroDesdeLaCopia("))
+        val enLinea = cobro.substring(cobro.indexOf("valcart=carritoDelSaldo(cuenta.id,cents,"), cobro.indexOf("privatefunCobroDesdeLaCopia("))
         assertTrue(enLinea.contains("valclienta=remember(cuenta.id,cents){cuenta.customerId?.takeIf{it.isNotBlank()}tocuenta.clientaLigada()}"))
         assertTrue(enLinea.contains("preselectedCustomerId=clienta.first,preselectedCustomerName=clienta.second,"))
         assertFalse(enLinea.contains("nombreParaElCobro"))
