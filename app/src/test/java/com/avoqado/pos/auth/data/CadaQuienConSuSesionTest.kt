@@ -124,6 +124,50 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(200, deAna.codigo())
     }
 
+    @Test fun `P1 las de Ana y Beto se estan renovando - la de Carla se abre con la primera que termine`() {
+        val ana = almacen.generacion
+        val beto = entraSinRed("beto")
+        assertEquals(200, pedir("/beto-1"))
+        entraSinRed("carla")
+        servidor.vence("ana")
+        servidor.vence("beto")
+        fun renueva(ruta: String, sello: Long) = retener(renovar).let { llego ->
+            val peticion = pedirAparte(ruta, sello)
+            esperar(llego)
+            peticion to soloEsaEspera(renovar)
+        }
+        val (deAna, laDeAna) = renueva("/ana-ronda", ana)
+        val (deBeto, laDeBeto) = renueva("/beto-merma", beto)
+        try {
+            val deCarla = pedirAparte("/carla-cobro")
+            Thread.sleep(300) // ya vio que las dos están ocupadas
+            assertFalse(deCarla.isDone)
+            laDeBeto.countDown()
+            assertEquals(200, deCarla.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse("La de Ana sigue en camino", deAna.isDone)
+        } finally {
+            laDeBeto.countDown()
+            laDeAna.countDown()
+        }
+        assertEquals(200, deAna.codigo())
+        assertEquals(200, deBeto.codigo())
+        assertEquals("Con la que ya renovó Beto, sin pedirla otra vez", 1, servidor.renovaciones.count { it == "beto" })
+    }
+
+    @Test fun `P1 el PIN de Carla cambio y la sesion de Ana tropieza - Carla no se queda adentro`() = elPinDeCarlaCambioY("ana")
+
+    @Test fun `P1 el PIN de Carla cambio y la sesion de Beto tropieza - Carla no se queda adentro`() = elPinDeCarlaCambioY("beto")
+
+    private fun elPinDeCarlaCambioY(tropieza: String) {
+        entraSinRed("beto")
+        assertEquals(200, pedir("/beto-1"))
+        entraSinRed("carla")
+        servidor.credencialesMalas += "carla"
+        servidor.noAbreCon[tropieza] = 503
+        assertEquals(401, pedir("/carla-1"))
+        assertNull(almacen.userId)
+    }
+
     @Test fun `P1 el SERVIDOR no acepta abrir con la sesion de Ana - se abre con la de Beto y nadie saca a Carla`() {
         entraSinRed("beto")
         assertEquals(200, pedir("/beto-1"))
@@ -146,7 +190,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         entraSinRed("beto")
         assertEquals(200, pedir("/beto-1"))
         entraSinRed("carla")
-        servidor.noAbreCon += mapOf("ana" to 403, "beto" to 403)
+        servidor.noAbreCon += mapOf("ana" to 401, "beto" to 403)
         assertEquals(401, pedir("/carla-1"))
         assertNull(almacen.userId)
         assertEquals("Las demás conservan la suya", setOf("staff-ana", "staff-beto"), almacen.sesionesGuardadas.map { it.staffId }.toSet())

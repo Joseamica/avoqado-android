@@ -178,6 +178,10 @@ class TokenRefreshAuthenticator @Inject constructor(
 
         /** Tras un refresco fallido por red/servidor, nadie vuelve a intentarlo durante esta ventana. */
         const val VENTANA_TRAS_FALLO_MS = 10_000L
+
+        /** `switch-user` con credencial: a quien entra le cambiaron el PIN, ya no trabaja aquí o la credencial es de otro aparato. */
+        const val CREDENCIAL_YA_NO_VALE = 422
+        const val ESPERA_A_QUE_SE_LIBERE_MS = 50L
     }
 
     override fun authenticate(route: Route?, response: Response): Request? {
@@ -310,14 +314,15 @@ class TokenRefreshAuthenticator @Inject constructor(
      * turno existe para evitar. Y si alguien la renovó durante esa espera, ya está fresca: no se pide otra vez.
      */
     private fun renovarEnTurno(sello: Long?): RefreshOutcome {
-        val cual = sello ?: secureStorage.generacion
-        val laDeAntes = secureStorage.sesionDe(cual)
-        val antes = laDeAntes?.access
-        return refrescoExclusivo.enExclusiva(laDeAntes?.staffId) {
-            val hoy = secureStorage.sesionDe(cual)
-            if (antes != null && hoy?.access != null && hoy.access != antes && hoy.refresh != null) RefreshOutcome.Success(hoy.access, hoy.refresh)
-            else renovarLaDe(sello)
-        }
+        val suya = secureStorage.sesionDe(sello ?: secureStorage.generacion)
+        return refrescoExclusivo.enExclusiva(suya?.staffId) { renovarSiSigueSiendo(suya?.access, sello) }
+    }
+
+    /** [antes]: el access que tenía cuando se decidió renovarla. Si ya es otro, alguien la renovó. */
+    private fun renovarSiSigueSiendo(antes: String?, sello: Long?): RefreshOutcome {
+        val hoy = secureStorage.sesionDe(sello ?: secureStorage.generacion)
+        return if (antes != null && hoy?.access != null && hoy.access != antes && hoy.refresh != null) RefreshOutcome.Success(hoy.access, hoy.refresh)
+        else renovarLaDe(sello)
     }
 
     /**
@@ -357,24 +362,44 @@ class TokenRefreshAuthenticator @Inject constructor(
      * hz:45c542ef:D4 · Abre la sesión de quien entró sin internet. El SERVIDOR sólo la abre encima de una sesión viva de ESTE aparato: se
      * renueva la de cualquiera que la conserve en la caja (que no cambia de dueña ni se cierra) y con ella se manda la credencial.
      *
-     * Primero las que nadie está renovando, para no esperar lo de otra persona, y se vuelven a mirar en cada vuelta: mientras se pide con la de
-     * Ana, la suya se puede ir y Beto ya tener la de él. Si con una no se pudo, la que sigue: su «no» puede ser de Ana (es de otra sucursal)
-     * y no de quien entra. Sólo si TODAS contestaron que no, hay que iniciar sesión.
+     * Con la primera que esté libre: nadie espera lo de otra persona si hay con qué. Se vuelven a mirar en cada vuelta: mientras se pide con
+     * la de Ana, la suya se puede ir y Beto ya tener la de él. Si con una no se pudo, la que sigue: ese «no» puede ser de Ana (es de otra
+     * sucursal, ya cerraron la suya) y no de quien entra. Sólo si ninguna sirve hay que iniciar sesión; el 422 sí es de quien entra.
      */
     private fun abrirLaDe(quien: com.avoqado.pos.core.data.local.PorAbrir): RefreshOutcome {
+        val alVerla = mutableMapOf<Long, String?>() // el access que traía cada una: si cambia mientras se espera, ya la renovaron
         val probadas = mutableSetOf<Long>()
         var tropiezo: RefreshOutcome? = null
-        var negada = RefreshOutcome.Rejected(httpCode = 0) // ninguna sesión de esta caja sirve ya: sacaron el aparato, o pasaron más de 7 días
+        var negada = RefreshOutcome.Rejected(httpCode = 0)
         while (true) {
-            val sello = synchronized(secureStorage) {
-                (secureStorage.sellosConLlave() - probadas).minByOrNull { refrescoExclusivo.ocupado(secureStorage.sesionDe(it)?.staffId) }
-                    ?.also(probadas::add) ?: return tropiezo ?: noEntra(quien, negada)
+            val quedan = synchronized(secureStorage) {
+                val sellos = secureStorage.sellosConLlave() - probadas
+                if (sellos.isEmpty()) return tropiezo ?: noEntra(quien, negada)
+                sellos.mapNotNull { sello -> secureStorage.sesionDe(sello)?.let { sello to it } }
             }
-            val viva = renovarEnTurno(sello)
+            quedan.forEach { (sello, suya) -> alVerla.getOrPut(sello) { suya.access } }
+            var viva: RefreshOutcome? = null
+            for ((sello, suya) in quedan) {
+                viva = refrescoExclusivo.siEstaLibre(suya.staffId) { renovarSiSigueSiendo(alVerla[sello], sello) } ?: continue
+                probadas += sello
+                break
+            }
+            if (viva == null) {
+                // ponytail: sondeo, sólo mientras TODAS se están renovando; cada renovación tiene su plazo total.
+                try {
+                    Thread.sleep(ESPERA_A_QUE_SE_LIBERE_MS)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return RefreshOutcome.NetworkFailure("interrumpido")
+                }
+                continue
+            }
             when (val r = if (viva is RefreshOutcome.Success) pedirSuSesion(viva.accessToken, quien) else viva) {
                 is RefreshOutcome.NetworkFailure -> return r
                 is RefreshOutcome.TransientServerFailure -> tropiezo = r
-                is RefreshOutcome.Rejected -> if (viva is RefreshOutcome.Success) negada = r // si no, murió la de Ana y no la de quien entra
+                is RefreshOutcome.Rejected ->
+                    if (r.httpCode == CREDENCIAL_YA_NO_VALE) return noEntra(quien, r)
+                    else if (viva is RefreshOutcome.Success && r.motivo != null) negada = r // lo que se le dice si ninguna sirve
                 else -> if (viva is RefreshOutcome.Success) return r // se abrió, o quien entraba ya no está
             }
         }
@@ -391,8 +416,8 @@ class TokenRefreshAuthenticator @Inject constructor(
             .header("Authorization", "Bearer $access")
             .post(json.encodeToString(ConCredencial.serializer(), ConCredencial(quien.credencial)).toRequestBody("application/json".toMediaType()))
             .build()
-        // 422: su PIN cambió o ya no trabaja aquí. 403: la sucursal no opera, o la sesión con que se pidió no es de aquí.
-        val r = pedirLlaves(request, conElAparato = true, rechazos = setOf(403, 422))
+        // 401 y 403: con ESTA sesión no (la cerraron, no es de aquí) o la sucursal no opera.
+        val r = pedirLlaves(request, conElAparato = true, rechazos = setOf(401, 403, CREDENCIAL_YA_NO_VALE))
         return if (r is RefreshOutcome.Success && !secureStorage.abrirSiSigue(quien.credencial, r.accessToken, r.refreshToken)) RefreshOutcome.SesionCambiada
         else r
     }
