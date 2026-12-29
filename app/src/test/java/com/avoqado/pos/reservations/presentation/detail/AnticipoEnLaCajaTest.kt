@@ -62,7 +62,7 @@ class AnticipoEnLaCajaTest {
         every { venueType } returns "SALON"
     }
     private val caja = mockk<CashDrawerRepository> {
-        coEvery { cajaParaElServidor() } returns CajaParaElServidor.Abierta("srv-1")
+        coEvery { cajaParaElServidor(any()) } returns CajaParaElServidor.Abierta("srv-1")
         coEvery { guardarMovimientoDelServidor(any()) } just runs
     }
     private val todo = ReservationsCapability(true, true, true, true, canCharge = true)
@@ -116,8 +116,16 @@ class AnticipoEnLaCajaTest {
         clearMocks(api, caja, answers = false, childMocks = false)
         vm.alAbrirSuVentana()
         coVerify(atLeast = 1) { api.get("r1", any(), any()) }
-        coVerify(exactly = 1) { caja.cajaParaElServidor() }
+        coVerify(exactly = 1) { caja.cajaParaElServidor(preguntando = true) }
         assertEquals(CajaParaElServidor.Abierta("srv-1"), vm.state.value.caja)
+    }
+
+    /** Quien no puede recibirlo aquí puede no tener permiso de ver la caja: preguntarle al SERVIDOR le sacaría un «No tienes permiso». */
+    @Test fun `solo se le pregunta al SERVIDOR por la caja si aqui puede entrar o salir efectivo`() {
+        abrir(cita.copy(depositCollectable = null))
+        coVerify(exactly = 0) { caja.cajaParaElServidor(preguntando = true) }
+        abrir(dejada)
+        coVerify(exactly = 1) { caja.cajaParaElServidor(preguntando = true) }
     }
 
     @Test fun `recibir en efectivo entra a la caja que se veia y a su corte`() {
@@ -133,7 +141,7 @@ class AnticipoEnLaCajaTest {
     }
 
     @Test fun `el que se le pidio por la liga se recibe sobre ese mismo, y una transferencia no necesita caja`() {
-        coEvery { caja.cajaParaElServidor() } returns CajaParaElServidor.Cerrada
+        coEvery { caja.cajaParaElServidor(any()) } returns CajaParaElServidor.Cerrada
         val vm = abrir(pedida)
         assertFalse("ya está pedido: no se pide otro", vm.ofreceAnticipo(vm.state.value))
         assertNotNull(vm.state.value.dejandoloAqui)
@@ -148,7 +156,7 @@ class AnticipoEnLaCajaTest {
             CajaParaElServidor.PorSubir to "La caja se abrió sin internet y todavía no termina de subir. Espera un momento",
             CajaParaElServidor.Ninguna to "Este aparato no lleva caja",
         )) {
-            coEvery { caja.cajaParaElServidor() } returns cual
+            coEvery { caja.cajaParaElServidor(any()) } returns cual
             abrir().run { recibirAnticipo("300", "CASH", null); assertEquals(dice, sinCaja(state.value.caja, "recibirlo")) }
             abrir(dejada).devolverEnLaCaja(contesta = false)
         }

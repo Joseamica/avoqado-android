@@ -317,7 +317,9 @@ class ReservationDetailViewModel @Inject constructor(
     /** hz:0e9fdf20:D24: al abrir una de sus ventanas se relee la cita y se ve si hay caja abierta donde entre o de donde salga el efectivo. */
     fun alAbrirSuVentana() {
         refrescar()
-        viewModelScope.launch { caja.cajaParaElServidor().let { leida -> _state.update { it.copy(caja = leida) } } }
+        // Al SERVIDOR sólo si aquí puede entrar o salir efectivo: quien nada más manda la liga puede no tener permiso de ver la caja.
+        val hayEfectivo = _state.value.run { dejandoloAqui != null || reservation?.depositPaidWith == EFECTIVO }
+        viewModelScope.launch { caja.cajaParaElServidor(preguntando = hayEfectivo).let { leida -> _state.update { it.copy(caja = leida) } } }
     }
 
     /** Lo que esta caja tiene sin terminar de esta cita, aunque se haya tocado en otra ficha que ya se cerró. */

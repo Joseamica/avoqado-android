@@ -19,6 +19,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
@@ -767,12 +768,28 @@ class PuertaDeLaCajaTest {
     /** hz:0e9fdf20:D24 (tableta, 28-dic): recién entrado, el aparato no sabía que otra caja ya la había abierto y mandaba a abrirla. */
     @Test
     fun `P1 el anticipo de una cita - antes de decir que falta abrir la caja se le pregunta al SERVIDOR`() = runTest {
-        suspend fun caja(client: OkHttpClient) = repo(FakeCashDrawerDao(), almacen(), client = client).cajaParaElServidor()
-        val abierta = conFoto("""{"success":true,"data":null}""", "srv-1", 5)
-        assertEquals(CashDrawerRepository.CajaParaElServidor.Abierta("srv-1"), caja(cashDrawerClient("/cash-drawer/current" to abierta)))
-        val cerrada = conFoto("""{"success":true,"data":null}""", null, 5)
-        assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, caja(cashDrawerClient("/cash-drawer/current" to cerrada)))
+        val vacio = """{"success":true,"data":null}"""
+        // Como al entrar: los ajustes ya dijeron cuál es su caja, y ninguna foto dice si está abierta.
+        suspend fun recienEntrado() = almacen().apply { deAjustes(VENUE_ID, null, "Caja principal", ninguna = false, efectiva = true) }
+        suspend fun caja(client: OkHttpClient, preguntando: Boolean = true) =
+            repo(FakeCashDrawerDao(), recienEntrado(), client = client).cajaParaElServidor(preguntando)
+        val abierta = cashDrawerClient("/cash-drawer/current" to conFoto(vacio, "srv-1", 5))
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Abierta("srv-1"), caja(abierta))
+        assertEquals("quien no mueve efectivo no pregunta", CashDrawerRepository.CajaParaElServidor.Cerrada, caja(abierta, preguntando = false))
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, caja(cashDrawerClient("/cash-drawer/current" to conFoto(vacio, null, 5))))
         assertEquals("sin respuesta, lo que sabe el aparato", CashDrawerRepository.CajaParaElServidor.Cerrada, caja(cashDrawerClient()))
+    }
+
+    /** Codex r6 #1: abrió y cerró sin internet y eso no ha subido. Contesta igual: no se queda en «Revisando la caja…». */
+    @Test
+    fun `el anticipo de una cita - una apertura por subir no lo deja esperando`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val cola = AlmacenDelCierre()
+        val sinRed = repo(dao, almacen(), almacen = cola)
+        sinRed.closeSession(sinRed.openSession(100_000).id, 100_000, null)
+        assertTrue("su apertura sigue en la cola", cola.laCola().any { it.kind == "OPEN" })
+        val contesta = withTimeoutOrNull(60_000) { repo(dao, almacen(), almacen = cola).cajaParaElServidor(preguntando = true) }
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, contesta)
     }
 
     /**
