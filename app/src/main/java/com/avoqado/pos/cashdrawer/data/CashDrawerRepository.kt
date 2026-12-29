@@ -1348,7 +1348,8 @@ class CashDrawerRepository @Inject constructor(
 
     suspend fun cajaParaElServidor(): CajaParaElServidor {
         if (enNinguna()) return CajaParaElServidor.Ninguna
-        val sesion = sesionVigenteDelCobro(null) ?: return CajaParaElServidor.Cerrada
+        // Otra caja pudo abrirla y este aparato todavía no enterarse: se le pregunta al SERVIDOR (guarda la foto) antes de mandar a abrirla.
+        val sesion = sesionVigenteDelCobro(null) ?: run { efectivoAntesDeAbrir(); sesionVigenteDelCobro(null) } ?: return CajaParaElServidor.Cerrada
         val id = idDeCajaParaElServidor(sesion) ?: run {
             sincronizarCajonPrimero()
             idDeCajaParaElServidor(sesion)

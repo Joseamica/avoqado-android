@@ -764,6 +764,17 @@ class PuertaDeLaCajaTest {
         )).efectivoAntesDeAbrir())
     }
 
+    /** hz:0e9fdf20:D24 (tableta, 28-dic): recién entrado, el aparato no sabía que otra caja ya la había abierto y mandaba a abrirla. */
+    @Test
+    fun `P1 el anticipo de una cita - antes de decir que falta abrir la caja se le pregunta al SERVIDOR`() = runTest {
+        suspend fun caja(client: OkHttpClient) = repo(FakeCashDrawerDao(), almacen(), client = client).cajaParaElServidor()
+        val abierta = conFoto("""{"success":true,"data":null}""", "srv-1", 5)
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Abierta("srv-1"), caja(cashDrawerClient("/cash-drawer/current" to abierta)))
+        val cerrada = conFoto("""{"success":true,"data":null}""", null, 5)
+        assertEquals(CashDrawerRepository.CajaParaElServidor.Cerrada, caja(cashDrawerClient("/cash-drawer/current" to cerrada)))
+        assertEquals("sin respuesta, lo que sabe el aparato", CashDrawerRepository.CajaParaElServidor.Cerrada, caja(cashDrawerClient()))
+    }
+
     /**
      * hz:nube0000:nadb8e1e: renovar la sesión corre DENTRO de la misma llamada (hasta 15 s) y el tope de la llamada no la corta: la hoja se
      * quedaba en «Revisando…» y nadie podía abrir la caja. A los 4 s se suelta, aunque ese hilo siga atorado.
