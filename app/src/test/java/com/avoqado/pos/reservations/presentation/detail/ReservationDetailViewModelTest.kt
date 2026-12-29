@@ -116,6 +116,7 @@ class ReservationDetailViewModelTest {
     ) = run {
         every { repo.tomarAviso(any()) } returns aviso
         every { repo.avisosDeHojas } returns avisosDeHojas
+        every { repo.tocaPedirAnticipo(any()) } returns false
         every { repo.yaLaMovieron } returns kotlinx.coroutines.flow.MutableSharedFlow()
     }.let { ReservationDetailViewModel(
         repository = repo,

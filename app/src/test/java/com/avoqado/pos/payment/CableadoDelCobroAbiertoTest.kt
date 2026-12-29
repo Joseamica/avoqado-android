@@ -126,4 +126,18 @@ class CableadoDelCobroAbiertoTest {
         val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
         assertTrue(pantalla.contains("comandaMandada=completion.comandaMandada,"))
     }
+
+    /**
+     * hz:f240839f:D15: en «Cobrar» nunca se cobra una mesa. Con «¿hay una mesa cobrándose?», la mesa de otra cuenta, pegada, le quitaba su
+     * orden a la venta y el resto salía como venta aparte: al abrir el cobro (F12), al confirmar el abono y al dividir.
+     */
+    @Test fun `la venta de Cobrar conserva su orden aunque haya otra mesa pegada`() {
+        val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
+        assertFalse(pantalla.contains("TableSession.Mode.PAYING"))
+        val abrir = pantalla.substringAfter("funproceedToPayment(")
+        val suelta = abrir.indexOf("cartViewModel.consumePendingTableCobrar()")
+        assertTrue(suelta in 0 until abrir.indexOf("cartViewModel.resolvePendingSplitOrderForCharge()"))
+        val delCobro = pantalla.substringAfter("onPaymentCommitted={completion->")
+        assertTrue(delCobro.contains("takeIf{!paymentFlowViewModel.cobroDeMesa&&completion.remainingBalanceCents>0}"))
+    }
 }

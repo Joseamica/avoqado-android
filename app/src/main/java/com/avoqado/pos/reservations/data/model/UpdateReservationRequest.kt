@@ -3,10 +3,9 @@ package com.avoqado.pos.reservations.data.model
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-/** Sólo lo que cambió: `null` no viaja. En los que se pueden vaciar, `JsonNull` sí viaja («Sin mesa», «Cualquiera», sin notas, sin correo). */
+/** Sin cliente: el de una reserva guardada no se cambia (hz:01434b10:D5). Sólo lo que cambió: `null` no viaja. En los que se pueden vaciar, `JsonNull` sí viaja («Sin mesa», «Cualquiera», sin notas, sin correo). */
 @Serializable
 data class UpdateReservationRequest(
-    val customerId: String? = null,
     val guestName: String? = null,
     val guestPhone: String? = null,
     val guestEmail: JsonElement? = null,

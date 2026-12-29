@@ -118,12 +118,32 @@ class LaFichaSePoneAlDiaTest {
     private fun toca(texto: String) = rule.onNode(hasText(texto) and hasClickAction()).performScrollTo().performClick()
     private val titulo = "Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?"
 
+    /** En la CPAD: el anticipo quedó pedido, y la ficha seguía ofreciendo pedirlo. */
+    @Test fun `D23 al pedir el anticipo se pierde la respuesta - vuelve el internet y la ficha ya dice que quedo pedido`() {
+        abrir(pregunta.copy(
+            depositAmount = null, depositStatus = null, depositRequestedAt = null, depositQuestion = null,
+            depositRequestable = com.avoqado.pos.reservations.data.model.AnticipoPorPedir(offered = true, ok = true, min = "10", max = "800"),
+        ))
+        sale("Pedir anticipo")
+        enElServidor = { Result.failure(java.net.SocketTimeoutException()) }
+        coEvery { api.requestDeposit("r1", any(), any(), any()) } returns Result.failure(java.net.SocketTimeoutException())
+        rule.runOnUiThread { vm.pedirAnticipo("300", true) }
+        rule.waitForIdle()
+        rule.runOnUiThread { conRed.value = false }
+        rule.waitForIdle()
+        enElServidor = { Result.success(sinPagar.copy(updatedAt = "2026-04-29T16:00:20.000Z")) }
+        rule.runOnUiThread { conRed.value = true }
+        rule.waitForIdle()
+        sale("Falta que lo pague")
+        coVerify(exactly = 1) { api.requestDeposit(any(), any(), any(), any()) }
+    }
+
     @Test fun `el pago del cliente aparece solo, y ya sin nada que esperar deja de preguntar`() {
         abrir(sinPagar)
-        sale("Pendiente")
+        sale("Falta que lo pague")
         enElServidor = { Result.success(sinPagar.copy(depositStatus = DepositStatus.PAID, updatedAt = "2026-04-29T16:00:20.000Z")) }
         pasan(29)
-        sale("Pendiente")
+        sale("Falta que lo pague")
         repasos(0)
         pasan(1)
         sale("Pagado")

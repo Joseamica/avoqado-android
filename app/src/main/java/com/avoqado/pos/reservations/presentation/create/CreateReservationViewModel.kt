@@ -22,6 +22,7 @@ import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
+import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.domain.minutosAlReservar
 import com.avoqado.pos.reservations.domain.seReserva
@@ -241,6 +242,25 @@ class CreateReservationViewModel @Inject constructor(
         else falla ?: "Revisando qué horarios están libres…"
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    private val _seOfreceAnticipo = MutableStateFlow(false)
+
+    /** hz:0e9fdf20:D23: el interruptor «Pedir anticipo», donde hay de dónde descontarlo. Cuánto se le puede pedir lo dice su ficha, ya creada. */
+    val ofreceAnticipo: StateFlow<Boolean> = combine(_seOfreceAnticipo, _isEditing, _draft, productsRepository.products) { seOfrece, editando, d, productos ->
+        seOfrece && !editando && (productos.find { it.id == d.productId }?.priceInCents ?: 0) > 0 &&
+            ReservationsCapability.fromPermissions(secureStorage.venuePermissions).canUpdate
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _pedirAnticipo = MutableStateFlow(false)
+    val pedirAnticipo: StateFlow<Boolean> = _pedirAnticipo.asStateFlow()
+
+    fun ponerPedirAnticipo(prendido: Boolean) {
+        _pedirAnticipo.value = prendido
+    }
+
+    /** La cita quedó creada: el id de la ficha que hay que abrir para pedir el anticipo, o null si no se pidió. */
+    fun fichaParaPedirAnticipo(): String? =
+        _result.value?.getOrNull()?.id?.takeIf { _pedirAnticipo.value && ofreceAnticipo.value }?.also(repository::pedirAnticipoAlAbrir)
+
     /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
     val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
         if (editando) deMesa else reservaMesas(secureStorage.venueType)
@@ -312,6 +332,7 @@ class CreateReservationViewModel @Inject constructor(
             if (turno <= ajustesPuestos) return@onSuccess
             ajustesPuestos = turno
             _staffAware.value = settings.isStaffAware
+            _seOfreceAnticipo.value = settings.depositRequestsOffered
             _minutosDeLosAjustes.value = settings.scheduling.defaultDurationMin ?: 60
             ponerMinutosSiFaltan()
             refreshStaffForCurrentProduct()
@@ -397,7 +418,7 @@ class CreateReservationViewModel @Inject constructor(
             guestName = r.guestName,
             guestPhone = r.guestPhone,
             guestEmail = r.guestEmail,
-            isGuest = r.customerId == null && !r.guestName.isNullOrBlank(),
+            isGuest = r.customerId == null,
             productId = r.productId,
             productName = r.product?.name,
             durationMinutes = r.duration,

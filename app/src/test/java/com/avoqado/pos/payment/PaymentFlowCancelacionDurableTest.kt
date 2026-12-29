@@ -114,6 +114,10 @@ class PaymentFlowCancelacionDurableTest {
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns emptyList()
         every { terminalPaymentService.intentoEnVuelo() } returns null
+        // Como el servicio real: el envío le dice a su venta con qué solicitud salió (hz:f240839f:D15).
+        every { terminalPaymentService.antesDelProximoEnvio = any() } answers {
+            terminalPaymentService.intentoEnVuelo()?.requestId?.let { firstArg<((String) -> Boolean)?>()?.invoke(it) }
+        }
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
@@ -641,6 +645,127 @@ class PaymentFlowCancelacionDurableTest {
         assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
         assertNull("la venta B no consume el carrito", viewModel.consumeCompletion())
         io.mockk.verify { terminalPaymentService.aplicarDesenlaceTardio("req-1", any(), any()) }
+    }
+
+    // hz:f240839f:D15 (Codex r1 #1): la tarjeta de la cuenta A se confirma cuando la cajera ya cobra la B. Su solicitud no es «la última» de B:
+    // al cancelar B antes de mandarla no se pregunta por A, y B nunca sale pagada con ese dinero.
+    @Test
+    fun `D15 cancelar una cuenta antes de mandarla no toma la tarjeta tardia de la cuenta anterior`() = runTest {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        }
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        every { terminalPaymentService.aplicarDesenlaceTardio(any(), any(), any()) } returns true
+
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        viewModel.salirDejandoPendiente()
+        viewModel.startPaymentFlow(
+            CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 900))),
+            resumeOrderId = "cuenta-b", desdeCuentasAbiertas = true,
+        )
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        advanceTimeBy(600_000) // contesta la terminal: A sí se cobró
+        runCurrent()
+        io.mockk.verify { terminalPaymentService.aplicarDesenlaceTardio("req-1", any(), any()) }
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertFalse("la cuenta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        assertNull(viewModel.consumeCompletion())
+        assertTrue("no se cancela el cobro de A desde B", store.todas().isEmpty())
+        assertTrue(viewModel.debeSalir.value)
+    }
+
+    // hz:f240839f:D15 (Codex r2): lo mismo si B se cancela en «Procesando pago…», antes de mandarla: el envío que sigue en el aire es de A.
+    @Test
+    fun `D15 cancelar una venta que aun no se manda no cancela ni adopta la tarjeta en vuelo de la anterior`() = runTest {
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        }
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+            kotlinx.coroutines.delay(60_000)
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-b")))
+        }
+
+        viewModel.startPaymentFlow(cardCart(), resumeOrderId = "cuenta-a", desdeCuentasAbiertas = true)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        assertTrue(viewModel.state.value is PaymentFlowState.SentToTerminal)
+        viewModel.salirDejandoPendiente()
+
+        cobrarConTarjeta(CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.ProductItem("prod-b"), name = "Café", unitPrice = 900))))
+        advanceTimeBy(1_000)
+        assertTrue("B todavía no se manda", viewModel.state.value is PaymentFlowState.Processing)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        assertNull(viewModel.consumeCompletion())
+        io.mockk.verify(exactly = 0) { terminalPaymentService.marcarCancelacionPedida("req-1") }
+        advanceTimeBy(70_000) // vuelve la creación de B: sólo se cancela B
+        runCurrent()
+        assertEquals(listOf("DELETE:order-b"), transporte.llamadas.filter { it.startsWith("DELETE") || it.startsWith("CANCEL") })
+        assertTrue(viewModel.debeSalir.value)
+    }
+
+    // Codex r3: B ya estaba abierta (otra pestaña) cuando salió la tarjeta de A. Ser distinta de la que había no prueba que sea suya.
+    @Test
+    fun `D15 cancelar una venta abierta antes no toma la tarjeta que otra venta mando despues`() = runTest {
+        coEvery { terminalPaymentService.resolveOutcome("req-1") } returns TerminalPaymentResult.Success(paymentId = "pay-a", requestId = "req-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("COMPLETED", false, paymentId = "pay-a"))
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+            kotlinx.coroutines.delay(60_000)
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-b")))
+        }
+
+        viewModel.startPaymentFlow(cardCart())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1") // la mandó otra pestaña
+        viewModel.selectTerminalAndPay("t1")
+        advanceTimeBy(1_000)
+        assertTrue("B todavía no se manda", viewModel.state.value is PaymentFlowState.Processing)
+        viewModel.cancelarVenta()
+        advanceTimeBy(70_000)
+        runCurrent()
+
+        assertFalse("la venta B no queda pagada con el dinero de A", viewModel.state.value is PaymentFlowState.Success)
+        io.mockk.verify(exactly = 0) { terminalPaymentService.marcarCancelacionPedida("req-1") }
+        assertEquals(listOf("DELETE:order-b"), transporte.llamadas.filter { it.startsWith("DELETE") || it.startsWith("CANCEL") })
+    }
+
+    // Codex r4: dos terminales a la vez. La otra terminó primero y el servicio ya no recuerda ésta: «Cancelar» sí.
+    @Test
+    fun `D15 cancelar un importe rapido pide cancelar su tarjeta aunque otra terminal haya terminado antes`() = runTest {
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        cobrarConTarjeta(CartState(items = listOf(CartItem(id = "line-b", type = CartItemType.CustomAmount, name = "Importe", unitPrice = 900))))
+        advanceTimeBy(1_000)
+        assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SentToTerminal)
+        every { terminalPaymentService.intentoEnVuelo() } returns null
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue("${transporte.llamadas}", "CANCEL:req-1" in transporte.llamadas)
     }
 
     // MARK: - Pendiente: ámbar, con salida

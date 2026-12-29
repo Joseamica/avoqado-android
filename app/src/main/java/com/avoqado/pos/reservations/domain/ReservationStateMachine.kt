@@ -11,6 +11,9 @@ enum class ReservationAction {
 
     /** hz:0e9fdf20:D4: «El negocio se los queda». */
     DEPOSIT_KEEP,
+
+    /** hz:0e9fdf20:D23: «Pedir anticipo», «Volver a mandar» y «Quitar anticipo», desde su sección de la ficha. */
+    DEPOSIT_REQUEST, DEPOSIT_SEND, DEPOSIT_REMOVE,
 }
 
 object ReservationStateMachine {

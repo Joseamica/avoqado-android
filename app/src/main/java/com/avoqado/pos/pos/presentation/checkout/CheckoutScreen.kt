@@ -270,21 +270,9 @@ fun CheckoutScreen(
     // sin reglas, todo esto es inerte y el cobro no se entera de que existe.
     val upsellViewModel: com.avoqado.pos.pos.presentation.upsell.UpsellViewModel = hiltViewModel()
     val upsellMoment by upsellViewModel.moment.collectAsState()
-    /**
-     * 🔴 COBRAR UNA MESA NO OFRECE UPSELL — todavía. No es un olvido, es un candado.
-     *
-     * Las mesas se cobran en su pantalla (`TableOrderScreen`), con UNA línea de monto
-     * libre; aquí no llegan. El pago se registra contra la
-     * ORDEN que ya vive en el server, no contra este carrito. Si el upsell metiera un
-     * postre aquí, el cliente lo PAGARÍA y la orden real nunca lo tendría: sin
-     * descuento de inventario, fuera de ventas por producto, y con $0 atribuido en el
-     * reporte (el ingreso sale de las líneas reales de la orden, a propósito).
-     *
-     * Cobrado sin registrar. Para habilitarlo hace falta el acomodador de mesa, que
-     * agrega vía ADD_ITEMS con comparación de versión contra el server — está en el
-     * spec y no está construido. Hasta entonces, mostrador y nada más.
-     */
-    val isTablePaying = tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
+    // Aquí nunca se cobra una mesa: se cobran en su pantalla (`TableOrderScreen`). Preguntar en cada paso «¿hay una mesa cobrándose?» le
+    // quitaba su cuenta a la venta de aquí cuando la mesa de antes seguía pegada (hz:f240839f:D15). La que llega así regresa al piso:
+    // `consumePendingTableCobrar`.
     val upsellContext = com.avoqado.pos.pos.presentation.upsell.UpsellContext.COUNTER
     LaunchedEffect(Unit) { upsellViewModel.refresh() }
 
@@ -369,7 +357,8 @@ fun CheckoutScreen(
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
-    LaunchedEffect(tableSessionActive?.orderId, tableSessionActive?.mode) {
+    // La sesión entera (hz:f240839f:D15): si algo de la mesa cambia justo al soltarla, `estacionar` se niega y hay que volver a intentarlo.
+    LaunchedEffect(tableSessionActive) {
         cartViewModel.consumePendingTableCobrar()
     }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
@@ -557,8 +546,8 @@ fun CheckoutScreen(
         if (!showCustomersSheet && !showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
     }
     val anticiposDelCliente: @Composable () -> Unit = {
-        // La cuenta de la mesa que se está cobrando no es noticia. La de una venta a medias no hace falta: nunca es la de una cita con anticipo.
-        AnticiposDelClienteRows(anticiposViewModel, cartState, tableSessionActive?.takeIf { isTablePaying }?.idsDeLaOrden.orEmpty(), onOpenReservation)
+        // La cuenta de una venta a medias no hace falta: nunca es la de una cita con anticipo.
+        AnticiposDelClienteRows(anticiposViewModel, cartState, emptySet(), onOpenReservation)
     }
     var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
@@ -706,12 +695,14 @@ fun CheckoutScreen(
     fun proceedToPayment(cart: CartState = cartViewModel.cartState.value, dudaRevisada: Boolean = false) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
+        // hz:f240839f:D15: F12 puede entrar antes de que corra el efecto que suelta la mesa pegada; este cobro se la llevaría.
+        cartViewModel.consumePendingTableCobrar()
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
         if (cartViewModel.detenerPorPagarDespues()) return
         // 🔴 D2 (spec punto 18): el descuento del cliente sin permiso ni PIN suficiente (carrito restaurado por otra sesión, cuenta que
         // creció tras el PIN) no llega al cobro: lo dice con el texto del 403. Todos los caminos al cobro pasan por aquí.
         // D9: si al descuento de cuenta le falta el PIN del gerente, se pide aquí; con él, el siguiente «Cobrar» ya sale.
-        if (!isTablePaying && cartViewModel.detenerCobroPorDescuentoDelCliente()) return
+        if (cartViewModel.detenerCobroPorDescuentoDelCliente()) return
         // Mientras se consulta un código leído, el cobro no se abre: lo leído entra ANTES de fotografiar el carrito, y un
         // vale no queda en la sesión de vales sin cobrarse. Lo cuenta el CARRITO, que sobrevive a que esta pantalla se
         // recree (pendientes, Codex r2 #1 a r4 #1). Es una fracción de segundo; el siguiente «Cobrar» ya abre. Todos los
@@ -719,19 +710,19 @@ fun CheckoutScreen(
         if (cartViewModel.hayConsultasDeCodigo) return
         // f998c8: la última puerta del motivo. Un carrito restaurado, una venta que regresó del cobro con saldo o cualquier camino
         // que no preguntó: lo que pide motivo y no lo trae se pide aquí, antes de fotografiar el carrito. Mesas tiene su propio flujo.
-        if (!isTablePaying && faltaMotivo { proceedToPayment() }) return
+        if (faltaMotivo { proceedToPayment() }) return
         cartViewModel.bloqueoDeEntrega()?.let { savedCartError = it; return }
         // D1 (26-oct): la primera parte de esta venta se guardó sin red; el resto se cobra en la MISMA venta cuando suba.
-        if (!isTablePaying && cartViewModel.detenerCobroPorParteEnEspera()) return
+        if (cartViewModel.detenerCobroPorParteEnEspera()) return
         // Regla 11 (vales) y tablero D3 (venta normal): una venta a medio cobrar sólo se cobra por su saldo; el carrito dice
         // qué quitar. Antes lo agregado se cobraba como venta nueva llevándose el saldo de la vieja.
         if (cartViewModel.detenerCobroDeVentaCambiada()) return
         // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
         // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
-        if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
+        if (cartViewModel.comboDetieneElCobro()) return
         // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta quedó sin respuesta: primero se le pregunta al SERVIDOR cómo terminó.
         if (revisionDelCobroAnterior != null) return
-        if (!isTablePaying && !dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
+        if (!dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
             // LAZY: se anota antes de que corra, o una que terminara al instante dejaría el aviso puesto.
             revisionDelCobroAnterior = checkoutScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 cartViewModel.revisarCobroEnDuda()
@@ -741,14 +732,14 @@ fun CheckoutScreen(
             return
         }
         // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
-        if (!isTablePaying) cartViewModel.avisoDeYaCobrado()?.let {
+        cartViewModel.avisoDeYaCobrado()?.let {
             tituloDelAviso = "Esta venta ya se cobró"
             savedCartError = it
             return
         }
         // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
         // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
-        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let {
+        cartViewModel.bloqueoPorMembresia()?.let {
             tituloDelAviso = com.avoqado.pos.pos.presentation.cart.TITULO_MEMBRESIA_SIN_PERMISO
             savedCartError = it
             return
@@ -771,12 +762,11 @@ fun CheckoutScreen(
         // Se resuelve AQUÍ, en el momento del cobro, contra el carrito real: si el
         // cajero agregó mercancía nueva el vínculo se rompe (y avisa) en vez de
         // cobrarle en silencio a la orden vieja algo que no tiene registrado.
-        // En mesa manda la sesión, que ya siembra su propia orden.
         //
         // El resultado se congela DENTRO del carrito (`chargingAgainstOrderId`),
         // no en un `remember` de esta pantalla: así sobrevive a que se recree la
         // Activity —girar la tablet— que antes borraba el vínculo y revivía el bug.
-        if (isTablePaying) cartViewModel.releaseChargingOrder() else cartViewModel.resolvePendingSplitOrderForCharge()
+        cartViewModel.resolvePendingSplitOrderForCharge()
         // Las hojas (la ficha cuando es hoja, la de tallas) son otra ventana y quedarían ENCIMA del cobro con su «Agregar»
         // vivo: cambiarían el carrito ya fotografiado. Pasa cuando el cobro lo abre otro, p. ej. el «No, gracias» del cliente
         // en su pantalla (pizarrón D8).
@@ -861,7 +851,7 @@ fun CheckoutScreen(
     }
 
     val admitePremio = com.avoqado.pos.customers.presentation.ventaAdmitePremio(
-        cartState, yaTieneOrden = isTablePaying || cartViewModel.hayVentaAMedias(), emiteVale = etiquetaDelVale != null,
+        cartState, yaTieneOrden = cartViewModel.hayVentaAMedias(), emiteVale = etiquetaDelVale != null,
     )
     val premioPorVer = com.avoqado.pos.customers.presentation.textoDePremiosPorCobrar(premiosDelCliente)?.takeIf { admitePremio }?.let { texto ->
         com.avoqado.pos.pos.presentation.cart.PremioPorVer(texto) {
@@ -900,9 +890,7 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        // `!isTablePaying`: ver la nota del candado arriba — en una mesa se cobraría
-        // un producto que la orden del server nunca registra.
-        if (!isTablePaying && upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext) != null) return
 
         proceedToPayment()
     }
@@ -1181,7 +1169,7 @@ fun CheckoutScreen(
                             // charged the pack without ever granting credits.
                             else if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
                             // D1 (founder «B»): en tienda, dividir pide conexión con Avoqado.
-                            else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) Unit
+                            else if (cartViewModel.detenerDividirSinConexion()) Unit
                             else showSplitPayment = true
                         },
                         referralCode = referralCodeState,
@@ -1745,7 +1733,7 @@ fun CheckoutScreen(
                     showComboNoSplitAlert = true // fase 2 (r9 #12): el combo se cobra en un solo pago
                 } else if (cartViewModel.hasCreditPack) {
                     showPackNoSplitAlert = true
-                } else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) {
+                } else if (cartViewModel.detenerDividirSinConexion()) {
                     // D1 (founder «B»): en tienda, dividir pide conexión con Avoqado.
                 } else {
                     // 🔴 El carrito de teléfono ocupa la pantalla completa: hay que
@@ -2603,8 +2591,10 @@ fun CheckoutScreen(
                     //
                     // En mesa NO: ese camino ya re-siembra su orden desde la sesión
                     // (`TableSession` en PAYING) y funciona; es el modelo a igualar.
+                    // Y manda de quién era ESTE cobro, no si hay una mesa cobrándose ahora (hz:f240839f:D15): la de otra cuenta, pegada, le quitaba
+                    // su orden a esta venta y el resto salía como venta aparte.
                     val ordenQueSigueViva = completion.orderId
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                     // 🔴 DINERO. Las tres ramas —y la decisión de si la venta
                     // terminó, que es la que suelta al cliente— viven en el
                     // `CartViewModel`: es lógica de negocio, y aquí arriba no había
@@ -2631,7 +2621,7 @@ fun CheckoutScreen(
                             // TABLE_SERVICE (PAYING): the session's charge target
                             // becomes the remainder so a re-entry never re-seeds
                             // the original (already partially paid) total.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.updateTableSessionRemaining(completion.remainingBalanceCents)
                             }
                         }
@@ -2644,7 +2634,7 @@ fun CheckoutScreen(
                             cartViewModel.consumePendingPackGrant()?.venta?.let(creditsViewModel::entregarCobradas)
                             // TABLE_SERVICE (PAYING): the table's order was just
                             // fully paid through the normal flow — release it.
-                            if (tableSessionActive?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING) {
+                            if (paymentFlowViewModel.cobroDeMesa) {
                                 tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
                             }
                         }
@@ -2659,7 +2649,7 @@ fun CheckoutScreen(
                     // se cobra contra la orden que le dé el servidor (una sola venta). Aunque ya hubiera orden (falló sólo el
                     // pago, Codex r2 #3): mientras su dinero no suba, el saldo del servidor no lo cuenta. Mesas: su sesión.
                     completion.parteEnCola
-                        ?.takeIf { !isTablePaying && completion.remainingBalanceCents > 0 }
+                        ?.takeIf { !paymentFlowViewModel.cobroDeMesa && completion.remainingBalanceCents > 0 }
                         ?.let(cartViewModel::esperarParteEnCola)
                     // Referral is real now: capture on actual payment success
                     // (a cancelled payment no longer leaves a dangling referral).
@@ -2758,7 +2748,7 @@ fun CheckoutScreen(
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
                     if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
+                    if (!paymentFlowViewModel.cobroDeMesa && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
