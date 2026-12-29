@@ -66,7 +66,7 @@ class QuitarDescuentoDeLaCuentaTest {
     private var cobroSinSubir: Boolean? = false
     private val cobrosLocales = mockk<CobrosLocalesDeLaCuenta> { coEvery { hayPendiente("v1", "o1") } answers { cobroSinSubir ?: throw IOException("disco") } }
     private fun vm() = QuitarDescuentoViewModel(repo, storage, planes, mockk(relaxed = true), cobrosLocales)
-    private fun contesta(respuesta: suspend () -> Result<Unit>) = coEvery { repo.removeOrderDiscount("v1", "o1", "d-1") } coAnswers { respuesta() }
+    private fun contesta(respuesta: suspend () -> Result<Unit>) = coEvery { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1") } coAnswers { respuesta() }
     private fun alReleer(cuenta: OrderDetail?) = coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } returns cuenta
     private fun QuitarDescuentoViewModel.mandar() = apply { abrir("o1", martes); quitar() }
 
@@ -103,7 +103,7 @@ class QuitarDescuentoDeLaCuentaTest {
         m.cuentaAlDia()
         assertNull(m.estado.value)
         assertEquals("o1", m.quitado.value)
-        coVerify(exactly = 1) { repo.removeOrderDiscount(any(), any(), any()) }
+        coVerify(exactly = 1) { repo.quitarDescuentoDesdeCuentas(any(), any(), any()) }
         coVerify(exactly = 0) { repo.cuentaEnSegundoPlano(any(), any()) }
     }
 
@@ -122,7 +122,7 @@ class QuitarDescuentoDeLaCuentaTest {
             assertEquals(TextosDeQuitarDescuento.COBRO_SIN_SUBIR, m.estado.value!!.aviso)
             assertFalse(m.estado.value!!.enviando)
         }
-        coVerify(exactly = 0) { repo.removeOrderDiscount(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.quitarDescuentoDesdeCuentas(any(), any(), any()) }
     }
 
     @Test fun `P1 se perdio la respuesta o lo quito otra caja - si la cuenta ya no lo trae, quedo`() = runTest(reloj) {
@@ -142,7 +142,7 @@ class QuitarDescuentoDeLaCuentaTest {
         val m = vm().mandar(); advanceUntilIdle()
         assertEquals("No sabemos si se quitó. Tócalo otra vez: no se quita dos veces.", m.estado.value!!.aviso)
         m.quitar(); advanceUntilIdle()
-        coVerify(exactly = 2) { repo.removeOrderDiscount("v1", "o1", "d-1") }
+        coVerify(exactly = 2) { repo.quitarDescuentoDesdeCuentas("v1", "o1", "d-1") }
         assertEquals("o1", m.quitado.value)
     }
 

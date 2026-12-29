@@ -474,4 +474,16 @@ class SalirDeLaMesaTest {
 
     private fun http(codigo: Int, mensaje: String) =
         retrofit2.HttpException(retrofit2.Response.error<Any>(codigo, """{"message":"$mensaje"}""".toResponseBody()))
+
+    /** hz:2eb4740a:D15: «Cuentas» deja de esperar a los 15 s y lo dice en su ventana; con el envío de Mesas eran 36 s y un aviso en el plano. */
+    @Test fun `desde Cuentas, quitar un descuento si se deja cortar y no le avisa al plano`() = runTest {
+        val m = Mundo()
+        m.contesta = { kotlinx.coroutines.awaitCancellation() }
+        assertNull(kotlinx.coroutines.withTimeoutOrNull(15_000) { m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1") })
+        assertEquals(15_000L, testScheduler.currentTime)
+        assertEquals(emptyList<Pair<String, AvisosDeMesa.Tipo>>(), m.avisos())
+        m.contesta = {}
+        assertTrue("y el siguiente toque sale", m.repo.quitarDescuentoDesdeCuentas(venue, "o1", "od1").isSuccess)
+        assertEquals(2, m.peticiones)
+    }
 }

@@ -1635,6 +1635,13 @@ class TableServiceRepository @Inject constructor(
     suspend fun removeOrderDiscount(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> =
         soloEnLinea(venueId, orderId, orderDiscountId, "No se pudo quitar el descuento") { apiService.removeOrderDiscount(venueId, orderId, orderDiscountId) }
 
+    /** Lo mismo desde «Cuentas», que tiene su tope y su «en duda» (como [voidItem]): el de Mesas no se deja cortar (hz:2eb4740a:D15, medido: 36 s). */
+    suspend fun quitarDescuentoDesdeCuentas(venueId: String, orderId: String, orderDiscountId: String): Result<Unit> = runCatching {
+        detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
+        apiService.removeOrderDiscount(venueId, orderId, orderDiscountId)
+        Unit
+    }.onFailure { Log.e(TAG, "❌ quitarDescuentoDesdeCuentas: ${it.message}") }
+
     /**
      * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
      *

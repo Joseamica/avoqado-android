@@ -106,7 +106,7 @@ class QuitarDescuentoViewModel @Inject constructor(
             // hz:14c40593:D14: ese cobro el SERVIDOR todavía no lo conoce, y subiría una cuenta ya cobrada. Sin poder leerlo, tampoco.
             val sinSubir = try { cobrosLocales.hayPendiente(venue, antes.orderId) } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
             if (sinSubir) { _estado.compareAndSet(enviando, antes.copy(aviso = TextosDeQuitarDescuento.COBRO_SIN_SUBIR)); return@launch }
-            val error = conTope { repository.removeOrderDiscount(venue, antes.orderId, antes.descuento.id) }.exceptionOrNull()
+            val error = conTope { repository.quitarDescuentoDesdeCuentas(venue, antes.orderId, antes.descuento.id) }.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             val yaNoLoTrae = error == null || (leida != null && leida.discounts.none { it.id == antes.descuento.id })
             val aviso = error?.let(::motivoDeNoQuitar)
