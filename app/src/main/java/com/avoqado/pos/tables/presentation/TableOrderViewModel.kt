@@ -3237,6 +3237,11 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** «Quitar» un descuento de la cuenta se ve con el permiso o con «PIN de gerente» (el 403 abre su teclado); si no, se esconde (14-dic). */
+    internal fun seVeQuitarDescuento(): Boolean = com.avoqado.pos.core.domain.RoleManager(secureStorage).run {
+        visibilityOf(canRemoveOrderDiscounts, pin.prendido()) != com.avoqado.pos.core.domain.ActionVisibility.HIDDEN
+    }
+
     /** Quita un descuento aplicado del cheque. */
     fun removeDiscount(orderDiscountId: String) {
         val session = tableSession.current() ?: return

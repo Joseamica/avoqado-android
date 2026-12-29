@@ -56,4 +56,15 @@ class PapelSinRedAutomaticoTest {
         assertEquals("también la del SERVIDOR", 7000, rebaja(null, del70, emptyList(), 3000).first)
         assertEquals("un pago parcial no: diría un total que no es", 0, rebaja(null, del70, emptyList(), 1500).first)
     }
+
+    /** El cobro lleva una sola línea de descuento, y la lee el CLIENTE: con dos distintos, el nombre del primero mentiría por el otro. */
+    @Test fun `la linea del cobro lleva su nombre, y con varios distintos dice Descuentos`() {
+        fun nombre(vararg descuentos: AppliedOrderDiscount) =
+            rebajaDeLaMesa(null, enviada.copy(discounts = descuentos.toList()), emptyList(), 8000).nombre
+        val hora = enviada.discounts.single()
+        assertEquals("Hora feliz", nombre(hora))
+        assertEquals("el mismo en dos productos sigue siendo uno", "Hora feliz", nombre(hora.copy(amount = 12.0), hora.copy(id = "d2", amount = 8.0)))
+        assertEquals("Descuentos", nombre(hora.copy(amount = 12.0), AppliedOrderDiscount("d2", "Cliente frecuente", 8.0)))
+        assertEquals("un SERVIDOR que no dice cuáles", "Descuento", nombre())
+    }
 }

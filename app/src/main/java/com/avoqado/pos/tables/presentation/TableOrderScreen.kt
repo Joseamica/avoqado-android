@@ -121,6 +121,7 @@ import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.pos.presentation.cart.AutomaticoEnElDetalle
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
@@ -245,7 +246,10 @@ internal fun renglonesDelPapelSinRed(viva: com.avoqado.pos.tables.data.TableSess
     else emptyList()
 
 /** Lo rebajado que enseña el cobro de una mesa: [cents] como línea aparte (0 = un solo importe) y sus [nombres] para el papel. */
-internal data class RebajaDeLaMesa(val cents: Int, val nombres: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>)
+internal data class RebajaDeLaMesa(val cents: Int, val nombres: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>) {
+    /** El de la línea única del cobro, que lee el CLIENTE: con varios distintos, el del primero mentiría por los demás. */
+    val nombre: String get() = if (nombres.size > 1) com.avoqado.pos.customerdisplay.VARIOS_DESCUENTOS else nombres.firstOrNull()?.name ?: "Descuento"
+}
 
 /**
  * hz:3d4be3d8:D3: los descuentos de la cuenta y los automáticos de sus rondas por subir. Éstos sólo cuentan si se cobra la cuenta ENTERA: los
@@ -1443,7 +1447,7 @@ fun TableOrderScreen(
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
                         // Este nombre también lo lee el CLIENTE en su pantalla: nunca la razón interna de un descuento viejo.
-                        name = rebaja.nombres.firstOrNull()?.name ?: "Descuento",
+                        name = rebaja.nombre,
                         value = rebaja.cents / 100.0,
                         type = "FIXED",
                     )
@@ -1998,7 +2002,7 @@ internal fun TableCheckPanel(
                     Switch(checked = hideSent, onCheckedChange = { onToggleHideSent() })
                 }
                 if (!hideSent) {
-                    SentCard(sentItems = sentItems, onSentItemTap = onSentItemTap, onCourseMenu = onCourseMenu)
+                    SentCard(sentItems = sentItems, descuentos = check?.discounts.orEmpty(), onSentItemTap = onSentItemTap, onCourseMenu = onCourseMenu)
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 }
             }
@@ -2229,6 +2233,7 @@ private fun EncabezadoDelTiempo(label: String, onMenu: () -> Unit) {
 @Composable
 private fun SentCard(
     sentItems: List<OrderDetailItem>,
+    descuentos: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
 ) {
@@ -2290,6 +2295,7 @@ private fun SentCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            descuentos.filter { it.itemId == item.id }.forEach { LineaDeRebaja(it.name, it.amount.aCentavos()) }
                             item.notes?.takeIf { it.isNotBlank() }?.let {
                                 Text(
                                     text = "Nota: $it",
@@ -3596,6 +3602,7 @@ internal fun DescuentosDeLaCuenta(
         val botonEnCurso by viewModel.botonEnCurso.collectAsState()
         val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
+        val cuenta by viewModel.check.collectAsState()
         var ahora by rememberAhoraDelNegocio(catalogViewModel::ahoraDelNegocio)
         // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
         val deCuenta = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja }
@@ -3609,6 +3616,8 @@ internal fun DescuentosDeLaCuenta(
             configurados = deCuenta.size,
             fueraDeHora = { if (it.id in enCamino) null else it.vigencia(ahora).razon },
             applied = aplicados,
+            renglones = cuenta?.items.orEmpty(),
+            seVeQuitar = viewModel.seVeQuitarDescuento(),
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
             onApply = { id ->
@@ -3674,6 +3683,9 @@ private fun OrderDiscountsDialog(
     /** hz:2eb4740a:D2: por qué no toca ahora, o null. */
     fueraDeHora: (com.avoqado.pos.pos.data.model.Discount) -> String?,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    /** hz:3d4be3d8:D3: los productos de la cuenta: con dos «Hora feliz», cada fila dice de cuál es. */
+    renglones: List<OrderDetailItem>,
+    seVeQuitar: Boolean,
     enCurso: String?,
     /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar (null = sin leerla todavía). */
     enLaCola: Set<String>?,
@@ -3718,6 +3730,9 @@ private fun OrderDiscountsDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(d.name, style = MaterialTheme.typography.bodyMedium)
+                                renglones.firstOrNull { it.id == d.itemId }?.let {
+                                    Text((if (it.quantity > 1) "${it.quantity}× " else "") + (it.productName ?: "Producto"), style = MaterialTheme.typography.bodySmall)
+                                }
                                 Text(
                                     "-" + centsDisplay(kotlin.math.round(d.amount * 100).toInt()),
                                     style = MaterialTheme.typography.bodySmall,
@@ -3733,7 +3748,7 @@ private fun OrderDiscountsDialog(
                                 }
                             }
                             val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados
-                            TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
+                            if (seVeQuitar) TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
                                 Text(
                                     when {
                                         enCurso == d.id -> "Quitando…"

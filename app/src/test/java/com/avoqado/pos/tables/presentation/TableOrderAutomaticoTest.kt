@@ -42,6 +42,7 @@ import org.junit.rules.TemporaryFolder
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
+import java.security.MessageDigest
 
 /** hz:3d4be3d8:D3 · El descuento automático en una mesa: entra al agregar, viaja con la ronda y se quita con un toque. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -230,6 +231,40 @@ class TableOrderAutomaticoTest {
         advanceUntilIdle()
 
         assertEquals(antes, reabierta.pending.value)
+    }
+
+    /** Actualizar la app a media comida: el archivo de antes no trae `automatico`, `automaticoQuitado` ni, en los descuentos, `itemId`. */
+    @Test fun `un borrador guardado por la version anterior conserva sus productos y sus precios`() = runTest {
+        val viejo = """
+            {"pending":[
+              {"item":{"id":"r1","type":{"type":"com.avoqado.pos.pos.data.model.CartItemType.ProductItem","productId":"cafe"},"name":"Café",
+                "subtitle":null,"unitPrice":5000,"quantity":3,"locked":false,"comboConExtras":false,"selectedModifiers":[{"groupId":"leches",
+                "groupName":"Leches","modifierId":"avena","modifierName":"Leche de avena","priceInCents":1535,"note":null}],"itemNote":"tibio",
+                "isCortesia":false,"itemDiscountPideAprobacion":false,"descuentoSugerido":false,"piezasEnCocina":0},
+               "course":"Postres","seat":2,"externalId":null},
+              {"item":{"id":"r2","type":{"type":"com.avoqado.pos.pos.data.model.CartItemType.ProductItem","productId":"limonada"},"name":"Limonada",
+                "unitPrice":10000,"quantity":1,"itemDiscountId":"d1","itemDiscountType":"PERCENTAGE","itemDiscountValue":10.0,
+                "itemDiscountName":"Empleados"},"course":null,"seat":null,"externalId":null},
+              {"item":{"id":"r3","type":{"type":"com.avoqado.pos.pos.data.model.CartItemType.ProductItem","productId":"jamon"},"name":"Jamón",
+                "unitPrice":42000,"quantity":1,"weightKg":0.537},"course":null,"seat":null,"externalId":null},
+              {"item":{"id":"r4","type":{"type":"com.avoqado.pos.pos.data.model.CartItemType.CustomAmount"},"name":"Descorche",
+                "unitPrice":15000,"quantity":1},"course":null,"seat":null,"externalId":null}],
+             "rounds":{},"createdAtLocal":{},"redirectOrderId":null,"preparationRouting":{},"originalOrderIdsQ16":[],"tomadaAqui":false,
+             "descartadas":[],"separadaDe":null,"separados":{},"tipoVisto":null,
+             "cachedCheck":{"id":"o1","orderNumber":"ORD-1","total":80.0,"discountAmount":20.0,"version":3,
+               "items":[{"id":"i1","productId":"limonada","productName":"Limonada","quantity":1,"unitPrice":100.0,"total":100.0}],
+               "discounts":[{"id":"od1","name":"Cliente frecuente","amount":20.0,"ticketName":null,"congeladoPorVales":false,"discountId":"d2"}]}}
+        """
+        val archivo = MessageDigest.getInstance("SHA-256").digest("venue-1\u0000o1".toByteArray()).joinToString("") { "%02x".format(it) }
+        carpeta.newFile("$archivo.json").writeText(viejo)
+
+        val mesa = vm() // a media hora feliz: lo que ya se capturó no se rebaja solo
+        mesa.loadCheck(); advanceUntilIdle()
+
+        assertEquals(listOf("Café" to 3 * 6535, "Limonada" to 9000, "Jamón" to 22554, "Descorche" to 15000), mesa.renglones().map { it.name to it.totalPrice })
+        assertEquals(listOf(null, "Empleados", null, null), mesa.renglones().map { it.nombreDelDescuento })
+        assertEquals(Triple("tibio", "Postres", 2), mesa.pending.value.first().let { Triple(it.item.itemNote, it.course, it.seat) })
+        assertEquals(20.0 to null, mesa.check.value?.discounts?.single()?.let { it.amount to it.itemId })
     }
 
     @Test fun `una ronda con una firma que el SERVIDOR no reconoce regresa a la mesa con su texto, y sin ella entra`() = runTest {

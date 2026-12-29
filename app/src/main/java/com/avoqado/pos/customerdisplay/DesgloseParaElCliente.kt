@@ -30,6 +30,9 @@ data class RenglonCliente(
 
 data class DescuentoCliente(val etiqueta: String, val cents: Int)
 
+/** El nombre de una línea que junta varios descuentos distintos (el cobro de una mesa): se lee solo, sin «Descuento (…)». */
+internal const val VARIOS_DESCUENTOS = "Descuentos"
+
 /**
  * Combos como en el ticket impreso ([ComboPrintLines]): el nombre del combo con la
  * SUMA de sus productos, y debajo cada producto sin precio. Una instancia = un combo.
@@ -77,7 +80,7 @@ fun descuentosParaElCliente(cart: CartState, premioCents: Int): List<DescuentoCl
     // Codex rumbo A r2 #7: con la cotización del combo, los descuentos del SERVIDOR tal cual (el mismo número que el carrito y el cobro).
     DescuentoCliente("Descuento en productos", cart.descuentoDeProductosMostradoCents).takeIf { it.cents > 0 },
     DescuentoCliente(
-        cart.orderDiscount?.name?.takeIf { it.isNotBlank() }?.let { "Descuento ($it)" } ?: "Descuento",
+        cart.orderDiscount?.name?.takeIf { it.isNotBlank() }?.let { if (it == VARIOS_DESCUENTOS) it else "Descuento ($it)" } ?: "Descuento",
         cart.descuentoDeCuentaMostradoCents,
     ).takeIf { it.cents > 0 },
     DescuentoCliente(

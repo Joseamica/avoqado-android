@@ -126,6 +126,14 @@ class DesgloseParaElClienteTest {
         assertEquals(cart.discountCents + 2_000, descuentos.sumOf { it.cents })
     }
 
+    /** hz:3d4be3d8:D3: el cobro de una mesa junta varios descuentos en una línea. */
+    @Test
+    fun `varios descuentos en una linea dicen Descuentos, sin parentesis`() {
+        val cart = CartState(items = listOf(producto("Cuenta Mesa 5", 10_000)),
+            orderDiscount = Discount(id = "order-discount", name = VARIOS_DESCUENTOS, value = 20.0, type = "FIXED"))
+        assertEquals(listOf(DescuentoCliente("Descuentos", 2_000)), descuentosParaElCliente(cart, premioCents = 0))
+    }
+
     @Test
     fun `P1 cuenta dividida - el cliente ve SU parte, no el total de la cuenta`() {
         val cart = CartState(items = listOf(producto("Comida", 80_000)))

@@ -202,7 +202,7 @@ class DescuentoFueraDeHoraPantallaTest(private val lista: Lista) {
         val sesion = TableSession().apply { start(TableSession.Active("t1", "5", "Patio", "o1", "ORD-1", 3, 10000, TableSession.Mode.ORDERING)) }
         val memoria = mockk<SecureStorage>(relaxed = true) {
             every { venueId } returns "v1"
-            every { venuePermissions } returns listOf("discounts:apply")
+            every { venuePermissions } returns listOf("discounts:apply", "orders:update") // con el segundo se ve «Quitar»
         }
         TableOrderViewModel(
             repositorio, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), memoria, cola, mockk(relaxed = true), red,

@@ -9,11 +9,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.tables.data.AppliedOrderDiscount
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,11 +38,12 @@ class MesaAutomaticoPantallaTest {
         automatico = AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma-hora", "2026-12-29T00:30:00Z"))
     private var pendientes by mutableStateOf(listOf(PendingLine(limonada, null)))
     private var enCola by mutableStateOf(emptyList<PendingLine>())
+    private var cuenta by mutableStateOf<OrderDetail?>(null)
 
     private fun mesa() = compose.setContent {
         AvoqadoTheme {
             TableCheckPanel(
-                check = null, isLoadingCheck = false, pendingLines = pendientes, queuedLines = enCola, selectedCourse = null, availableCourses = emptyList(),
+                check = cuenta, isLoadingCheck = false, pendingLines = pendientes, queuedLines = enCola, selectedCourse = null, availableCourses = emptyList(),
                 hideSent = false, isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
                 onCambiarAutomatico = { id, quitar -> pendientes = pendientes.map { if (it.item.id == id) it.copy(item = it.item.copy(automaticoQuitado = quitar)) else it } },
                 pendingCount = 1, pendingTotalCents = 8000, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo(0), saldoDeMesaConocido = true,
@@ -66,5 +71,20 @@ class MesaAutomaticoPantallaTest {
         mesa()
         compose.onNodeWithText("Hora feliz (20 %)", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Quitar Hora feliz", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** Ya en cocina, la rebaja sigue dicha bajo su producto. El precio del renglón es el de lista, como antes. */
+    @Test fun `enviado conserva el nombre de su descuento y su precio de siempre`() {
+        pendientes = emptyList()
+        cuenta = OrderDetail(id = "o1", total = 105.0, discountAmount = 25.0,
+            items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0), OrderDetailItem("i2", "agua", "Agua", 1, 30.0, 30.0)),
+            discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1", isAutomatic = true), AppliedOrderDiscount("d2", "Cliente frecuente", 5.0)))
+        mesa()
+        fun leer(texto: String) = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed().getBoundsInRoot()
+        val rebaja = leer("Hora feliz")
+        assertTrue("bajo la Limonada y sobre el Agua", rebaja.top >= leer("Limonada").bottom && rebaja.bottom <= leer("Agua").top)
+        assertTrue("cabe en 360 dp", leer("−$20.00").right <= 360.dp)
+        leer("$100.00")
+        compose.onNodeWithText("Cliente frecuente", useUnmergedTree = true).assertDoesNotExist() // el de toda la cuenta no es de un producto
     }
 }

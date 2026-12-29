@@ -73,22 +73,39 @@ internal fun avisoDePiezasAparte(antes: List<CartItem>, despues: List<CartItem>,
     }.ifEmpty { null }
 }
 
-/** «Hora feliz (20 %) −$10.00». Nada si no rebaja. Si no caben juntos, el importe baja al siguiente renglón: nunca se sale ni se corta. */
-@OptIn(ExperimentalLayoutApi::class)
+// `DiscountText` no se lee sobre la superficie oscura (3.4:1).
+private val colorDeLaRebaja: Color
+    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Success else DiscountText
+
+/** «Hora feliz (20 %) −$10.00». Nada si no rebaja. */
 @Composable
 internal fun LineaDelAutomatico(
     item: CartItem,
     modifier: Modifier = Modifier,
     estilo: TextStyle = MaterialTheme.typography.bodySmall,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    // `DiscountText` no se lee sobre la superficie oscura (3.4:1).
-    colorDelImporte: Color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Success else DiscountText,
+    colorDelImporte: Color = colorDeLaRebaja,
     maxLineas: Int = 2,
 ) {
     val automatico = item.automaticoALaVista ?: return
+    LineaDeRebaja(automatico.etiqueta, item.itemDiscountCents, modifier, estilo, color, colorDelImporte, maxLineas)
+}
+
+/** Una rebaja bajo su producto: «Hora feliz −$20.00». Si no caben juntos, el importe baja al siguiente renglón: nunca se sale ni se corta. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun LineaDeRebaja(
+    nombre: String,
+    cents: Int,
+    modifier: Modifier = Modifier,
+    estilo: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    colorDelImporte: Color = colorDeLaRebaja,
+    maxLineas: Int = 2,
+) {
     FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-        Text(text = automatico.etiqueta, style = estilo, color = color, maxLines = maxLineas, overflow = TextOverflow.Ellipsis)
-        Text(text = "−${formatMoneyFromCents(item.itemDiscountCents)}", style = estilo, color = colorDelImporte)
+        Text(text = nombre, style = estilo, color = color, maxLines = maxLineas, overflow = TextOverflow.Ellipsis)
+        Text(text = "−${formatMoneyFromCents(cents)}", style = estilo, color = colorDelImporte)
     }
 }
 
