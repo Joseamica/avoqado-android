@@ -1597,6 +1597,7 @@ fun CheckoutScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
+            com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
             Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
@@ -1620,6 +1621,7 @@ fun CheckoutScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { aperturaDeTarjetas = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
+            com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
             Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.VenderTarjetaScreen(venue, ajustes, apertura,
                 onSalir = { aperturaDeTarjetas = null },
                 onCuentaCancelada = { cuentaDeTarjetasCancelada = true },

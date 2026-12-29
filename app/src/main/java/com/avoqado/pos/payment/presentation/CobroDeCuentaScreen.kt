@@ -993,6 +993,7 @@ fun CobroDeCuentaScreen(
     Dialog(onDismissRequest = { salirAbierta() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         ImmersiveWindow()
+        com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
         DisposableEffect(Unit) {
             com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
             onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
@@ -1095,6 +1096,7 @@ private fun CobroDesdeLaCopia(orderId: String, cents: Int, onSalir: (CierreDeCue
     Dialog(onDismissRequest = { salir() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         ImmersiveWindow()
+        com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
         DisposableEffect(Unit) {
             com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
             onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }

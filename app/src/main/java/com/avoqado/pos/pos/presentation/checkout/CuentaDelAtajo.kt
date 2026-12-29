@@ -106,6 +106,7 @@ fun CuentaDelAtajo(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         ImmersiveWindow()
+        com.avoqado.pos.designsystem.components.VentanaSigueElGiro()
         Surface(modifier = Modifier.fillMaxSize().cuentaComoUso().anilloDeFoco(), color = MaterialTheme.colorScheme.surface) {
             // Codex v3-r2 #5: se cierra con lo que dice el cobro al terminar («Listo»), sin esperar a releer la cuenta.
             CompositionLocalProvider(LocalAlSalirDelCobroDeCuenta provides { id, cierre, sinRed ->
