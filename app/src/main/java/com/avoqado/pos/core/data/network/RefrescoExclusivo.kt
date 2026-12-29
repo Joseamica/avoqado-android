@@ -41,6 +41,9 @@ class RefrescoExclusivo @Inject constructor() {
 
     private val turnos = ConcurrentHashMap<String, ReentrantLock>()
 
+    /** ¿Alguien está renovando la de [quien] en este momento? */
+    fun ocupado(quien: String?): Boolean = turnos[quien.orEmpty()]?.isLocked == true
+
     /** [quien]: el `staffId` de quien es la llave. */
     fun <T> enExclusiva(quien: String?, bloque: () -> T): T = turnos.getOrPut(quien.orEmpty()) { ReentrantLock(true) }.withLock { bloque() }
 }

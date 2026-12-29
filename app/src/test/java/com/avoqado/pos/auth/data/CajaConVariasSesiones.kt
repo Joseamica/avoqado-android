@@ -60,6 +60,8 @@ abstract class CajaConVariasSesiones {
         var caido = false
         /** Tropieza (503) sólo al renovar la de estas personas. */
         val tropiezaCon = mutableSetOf<String>()
+        /** Con la sesión de estas personas no se abre la de nadie, y con qué código lo dice (403: no es de esta sucursal). */
+        val noAbreCon = mutableMapOf<String, Int>()
         /** Qué contesta a lo que sí atiende. */
         var respuesta: (ruta: String, quien: String, cuerpo: String) -> MockResponse = { _, _, _ -> MockResponse().setBody("{}") }
         /** Lo que sí se atendió: «ruta persona». */
@@ -116,6 +118,7 @@ abstract class CajaConVariasSesiones {
                 "\"pin\":" in cuerpo && (ruta.endsWith("/auth/switch-user") || ruta.endsWith("/auth/screen-unlock")) -> conSuPin(ruta, quien, cuerpo)
                 ruta.endsWith("/auth/switch-user") -> {
                     val entra = Regex(""""credencial":"credencial-([^"]+)"""").find(cuerpo)!!.groupValues[1]
+                    noAbreCon[quien]?.let { return no(it, """{"message":"No tienes acceso a este establecimiento"}""") }
                     if (entra in credencialesMalas) return no(422, """{"code":"CREDENCIAL_YA_NO_VALE","message":"Vuelve a poner tu PIN."}""")
                     aperturas += entra
                     abrir(entra).let { (a, r) -> MockResponse().setBody("""{"success":true,"accessToken":"$a","refreshToken":"$r"}""") }
