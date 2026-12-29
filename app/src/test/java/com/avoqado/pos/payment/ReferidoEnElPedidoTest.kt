@@ -152,13 +152,12 @@ class ReferidoEnElPedidoTest {
         assertEquals("ANA-2026", Json.decodeFromString(CreateOrderRequest.serializer(), ida).referralCode)
     }
 
-    /** Con tarjeta en la terminal la venta nace antes; en efectivo el código va en el cobro rápido. */
-    @Test fun `una venta de puros importes con referido lleva orden solo si quien arma el pedido lo dice`() {
-        assertTrue("con 15 %", OrderRepository.aceptaCrearOrden(venta(importe).pedido(creaOrden = true)))
-        assertTrue("programa en 0 %", OrderRepository.aceptaCrearOrden(venta(importe, descuento = null).pedido(creaOrden = true)))
-        assertFalse("sin permiso sigue como hoy", OrderRepository.aceptaCrearOrden(venta(importe).pedido()))
-        assertFalse("sin referido ni descuento, cobro rapido", OrderRepository.aceptaCrearOrden(
-            venta(importe, codigo = null, descuento = null).pedido(creaOrden = true)))
+    /** Codex r2: en efectivo el código va en el cobro rápido y con tarjeta en la petición a la terminal: por él nunca se crea una orden. */
+    @Test fun `una venta de puros importes no crea una orden solo por el referido`() {
+        val conCodigo = venta(importe, descuento = null).pedido(creaOrden = true)
+        assertEquals("ANA-2026", conCodigo.referralCode)
+        assertFalse(OrderRepository.aceptaCrearOrden(conCodigo))
+        assertFalse("con su 15 %, quien aplica descuentos sigue por el cobro rapido", OrderRepository.aceptaCrearOrden(venta(importe).pedido()))
     }
 
     private fun cobroRapido(codigo: String?) = OrderRepository.buildFastPaymentPayload(venueId = "venue-A", amount = 8500, tip = 0,
