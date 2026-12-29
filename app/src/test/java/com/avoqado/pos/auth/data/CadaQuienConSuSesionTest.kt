@@ -407,6 +407,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(401, pedir("/beto-1"))
         assertNull(almacen.userId)
         assertFalse(almacen.isLoggedIn)
+        assertEquals("Se le dice por qué salió", EL_PIN_YA_NO_SIRVE, almacen.motivoDelCierre)
         assertEquals("Lo guardado de Ana sigue pudiendo salir", 200, pedir("/ana-cobro", ana))
     }
 
@@ -420,6 +421,7 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(200, pedir("/carla-1"))
         assertEquals(200, pedir("/ana-cobro", ana))
         assertEquals(carla, almacen.generacion)
+        assertNull(almacen.motivoDelCierre)
     }
 
     @Test fun `sacaron la tablet durante la caida - no hay con que abrir la de Beto y se cierra`() {

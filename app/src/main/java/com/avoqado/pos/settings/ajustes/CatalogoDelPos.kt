@@ -252,9 +252,8 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "Se bloquea después de", "sin que nadie la toque",
                 "Se tapa sólo la pantalla del POS (la que usa el personal), sea la chica o la grande. La pantalla del cliente y el " +
                     "kiosco nunca se tapan.",
-                // Con nombre en la sesión termina «… la sesión (hoy, <nombre>).»: el nombre no se busca.
                 "Para entrar, cada quien escribe su propio PIN: el sistema reconoce quién es y entra con su nombre y sus permisos, " +
-                    "como «Cambiar usuario». Sin internet sólo entra quien tiene la sesión.",
+                    "como «Cambiar usuario». Sin internet entra quien ya había entrado con su PIN en este aparato.",
                 if (ctx.puedeCambiarBloqueo) {
                     "Sólo administradores, propietarios y superadmin pueden cambiar esto. En todos los planes."
                 } else {

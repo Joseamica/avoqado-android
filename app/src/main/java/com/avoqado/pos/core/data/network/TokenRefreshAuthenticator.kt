@@ -627,10 +627,15 @@ internal const val SUCURSAL_NO_OPERA = "VENUE_NOT_OPERATIONAL"
 
 /**
  * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403 o el de su sucursal suspendida. El de una llave
- * vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae ninguno.
+ * vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae ninguno. El de una credencial
+ * que ya no vale lo pone la caja: el del SERVIDOR («Escribe tu PIN para entrar.») no explica por qué salió (hz:45c542ef:D4).
  */
 internal fun motivoParaLaPersona(httpCode: Int, cuerpo: String?): String? =
-    ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) -> mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA } }
+    if (httpCode == TokenRefreshAuthenticator.CREDENCIAL_YA_NO_VALE) EL_PIN_YA_NO_SIRVE
+    else ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) -> mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA } }
+
+internal const val EL_PIN_YA_NO_SIRVE =
+    "Volvió el internet y el PIN con que entraste ya no sirve: te lo cambiaron o ya no tienes acceso a esta sucursal. Vuelve a iniciar sesión."
 
 /** ¿El cuerpo de un 401 dice que la sesión la cerró un relevo por PIN? Un cuerpo ilegible no lo prueba: `false`. */
 internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
