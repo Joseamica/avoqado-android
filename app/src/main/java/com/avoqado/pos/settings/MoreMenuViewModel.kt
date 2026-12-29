@@ -1,6 +1,9 @@
 package com.avoqado.pos.settings
 
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.addons.domain.AddonsManager
@@ -245,6 +248,10 @@ class MoreMenuViewModel @Inject constructor(
     /** La caja del aparato: «Más» la escucha para volver a pintar «Caja» al pasar a «Ninguna» o volver a una caja. */
     val cajaDelAparato: StateFlow<com.avoqado.pos.cashdrawer.data.CajaDelAparato?> =
         cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
+
+    // hz:ddb06eb6:D5: girar no cierra «Cierre del día». Vive aquí y no en rememberSaveable porque en un teléfono girar
+    // cambia de rama tablet/teléfono y lo guardado por posición se pierde (como «Clientes», hz:95925cb6:D10).
+    var cierreDelDiaAbierto by mutableStateOf(false)
 
     /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
     /** ¿Puede operar el cajón AHORA? Se lee al tocar «Caja»: la lista pudo cambiar con la pantalla abierta (Codex 4c r2 #4). */

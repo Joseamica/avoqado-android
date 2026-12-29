@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- **Girar la tablet ya no cierra «Cierre del día» (ANDROID y WINDOWS, hz:ddb06eb6:D5).** Al girar, la pantalla se cerraba y quedaba «Más». Ahora sigue donde estaba, también en un teléfono. Al cambiar de pestaña se comporta como «Caja». iOS: no aplica (en iOS girar no vuelve a armar la pantalla).
 - **Cobrar una cuenta desde «Más › Cuentas» justo después de cobrar una mesa ya no manda el dinero a la mesa (ANDROID y WINDOWS, hz:f240839f:D15).**
   Con internet lento, la mesa tarda unos segundos en soltarse; si en ese momento se cobraba otra cuenta, la caja apuntaba a la de la mesa:
   salía «Error en el pago» y la elegida seguía debiendo. Ahora siempre se cobra la que se eligió, y una venta dividida conserva su cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -10,6 +11,9 @@
   a la terminal y ésta lo confirmaba con otra cuenta en pantalla, al cancelar la segunda antes de mandarla la caja la daba por pagada con el
   dinero de la primera. El dinero siempre quedó en la primera; ahora «Cancelar» sólo toca la tarjeta que mandó esa venta, también con dos
   terminales a la vez.
+- **Al editar una reserva ya no se puede elegir a otro cliente, porque no se guardaba (ANDROID y WINDOWS, hz:01434b10:D5).** La tableta dejaba elegirlo y
+  decía «¡Reserva actualizada!», pero la reserva seguía a nombre del de antes. Ahora «Cliente» queda fijo y dice «Para cambiar de cliente, cancela esta
+  cita y agenda otra», como en Square. Los datos de un invitado sí se corrigen ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe

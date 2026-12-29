@@ -105,7 +105,6 @@ data class CreateReservationDraft(
         fun oVacio(dato: (CreateReservationDraft) -> String?): JsonElement? =
             if (dato(leida) != dato(this)) JsonPrimitive(dato(this)) else null
         return UpdateReservationRequest(
-            customerId = if (isGuest) null else siCambio { it.customerId },
             guestName = if (isGuest) siCambio { it.guestName } else null,
             // Borrado viaja vacío: el SERVIDOR no acepta `null` en el teléfono (hz:01434b10:D4).
             guestPhone = if (isGuest) siCambio { it.guestPhone.orEmpty() } else null,
