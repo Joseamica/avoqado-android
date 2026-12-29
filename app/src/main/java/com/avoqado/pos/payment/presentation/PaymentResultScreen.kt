@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.R
 import com.avoqado.pos.core.util.formatMoney
 
+import com.avoqado.pos.customers.data.model.ContactoOculto
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.TeclaDeAtajo
@@ -130,6 +131,10 @@ fun PaymentResultScreen(
     emailResultMessage: String? = null,
     onSendEmail: ((String) -> Unit)? = null,
     onClearEmailResult: (() -> Unit)? = null,
+    /** hz:e255fb63:D1: qué contacto tiene el cliente que quien cobra no ve (se averigua al abrir el envío): se manda «al del cliente». */
+    contactoOcultoDelCliente: @Composable () -> ContactoOculto? = { null },
+    onSendWhatsAppAlCliente: () -> Unit = {},
+    onSendEmailAlCliente: () -> Unit = {},
     isPrintingReceipt: Boolean = false,
     printResultMessage: String? = null,
     onPrintReceipt: (() -> Unit)? = null,
@@ -508,6 +513,8 @@ fun PaymentResultScreen(
         }
     }
 
+    val contactoOculto = if (showWhatsAppInput || showEmailInput) contactoOcultoDelCliente() else null
+
     // WhatsApp phone input dialog
     if (showWhatsAppInput) {
         WhatsAppReceiptDialog(
@@ -526,6 +533,10 @@ fun PaymentResultScreen(
                     if (cerrarDialogoDeRecibo(true)) showWhatsAppInput = false
                 }
             },
+            onAlCliente = {
+                onSendWhatsAppAlCliente()
+                if (cerrarDialogoDeRecibo(true)) showWhatsAppInput = false
+            }.takeIf { accionesDeRedHabilitadas && contactoOculto?.telefono == true },
             onDismiss = { if (!isSendingWhatsApp) showWhatsAppInput = false },
             confirmEnabled = accionesDeRedHabilitadas && telefonoCompleto(whatsAppPhoneDigits.trim(), whatsAppCountry.dialCode) && !isSendingWhatsApp,
             dismissEnabled = !isSendingWhatsApp,
@@ -548,6 +559,10 @@ fun PaymentResultScreen(
                     if (cerrarDialogoDeRecibo(true)) showEmailInput = false
                 }
             },
+            onAlCliente = {
+                onSendEmailAlCliente()
+                if (cerrarDialogoDeRecibo(true)) showEmailInput = false
+            }.takeIf { accionesDeRedHabilitadas && contactoOculto?.correo == true },
             onDismiss = { if (!isSendingEmail) showEmailInput = false },
             confirmEnabled = accionesDeRedHabilitadas && emailAddress.trim().isNotEmpty() && !isSendingEmail,
             dismissEnabled = !isSendingEmail,
@@ -673,6 +688,7 @@ private fun ReceiptInputDialog(
     onValueChange: (String) -> Unit,
     isSending: Boolean,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     confirmEnabled: Boolean,
     dismissEnabled: Boolean,
@@ -693,6 +709,7 @@ private fun ReceiptInputDialog(
             )
         },
     ) {
+        BotonAlContactoDelCliente(TEXTO_AL_CORREO_DEL_CLIENTE, onAlCliente, enabled = !isSending)
         AvoqadoPillTextField(
             value = value,
             onValueChange = onValueChange,
@@ -701,6 +718,17 @@ private fun ReceiptInputDialog(
             keyboardType = keyboardType,
         )
     }
+}
+
+internal const val TEXTO_AL_CORREO_DEL_CLIENTE = "Enviar al correo del cliente"
+internal const val TEXTO_AL_TELEFONO_DEL_CLIENTE = "Enviar al teléfono del cliente"
+
+/** Arriba del campo del recibo, en «Cobro exitoso» y en Transacciones: manda al contacto que quien cobra no ve. Sin [onClick] no sale. */
+@Composable
+internal fun BotonAlContactoDelCliente(texto: String, onClick: (() -> Unit)?, enabled: Boolean) {
+    if (onClick == null) return
+    OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) { Text(texto) }
+    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 }
 
 @Composable
@@ -713,6 +741,7 @@ private fun WhatsAppReceiptDialog(
     onDigitsChange: (String) -> Unit,
     isSending: Boolean,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     confirmEnabled: Boolean,
     dismissEnabled: Boolean,
@@ -732,6 +761,7 @@ private fun WhatsAppReceiptDialog(
             )
         },
     ) {
+        BotonAlContactoDelCliente(TEXTO_AL_TELEFONO_DEL_CLIENTE, onAlCliente, enabled = !isSending)
         AvoqadoPhoneInput(
             country = country,
             onCountryChange = onCountryChange,

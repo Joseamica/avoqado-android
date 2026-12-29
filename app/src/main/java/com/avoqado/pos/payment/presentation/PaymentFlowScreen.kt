@@ -1014,6 +1014,14 @@ fun PaymentFlowScreen(
                         isSendingEmail = emailSending,
                         emailResultMessage = emailResult,
                         onSendEmail = { email -> viewModel.sendReceiptEmail(email) },
+                        contactoOcultoDelCliente = {
+                            val clienteDeLaVenta by viewModel.clienteDeLaVenta.collectAsState()
+                            com.avoqado.pos.customers.presentation.contactoOcultoDelCliente(
+                                customersViewModel, clienteDeLaVenta, attachedCustomerName,
+                            )
+                        },
+                        onSendWhatsAppAlCliente = viewModel::sendReceiptWhatsAppAlCliente,
+                        onSendEmailAlCliente = viewModel::sendReceiptEmailAlCliente,
                         onClearEmailResult = { viewModel.clearEmailResult() },
                         isPrintingReceipt = printSending,
                         printResultMessage = printResult,
