@@ -747,7 +747,7 @@ class OrderRequestPromotionTest {
         )
 
         // Así arma el cobro de mesa su carrito: UN renglón con el saldo, cargo adentro.
-        paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 11500, quantity = 1))))
+        paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 11500, quantity = 1))), mesa = paymentViewModel.mesaPorCobrar())
         paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
         paymentViewModel.processCashPayment(11500)
         advanceUntilIdle()
@@ -1030,7 +1030,7 @@ class OrderRequestPromotionTest {
         paymentViewModel.setSplitConfig(split, selectedItemIds = cart.items.map { it.id },
             numberOfParts = if (split == "EQUALPARTS") 2 else null,
             customAmountCents = if (split == "CUSTOMAMOUNT") importe else null)
-        paymentViewModel.startPaymentFlow(cart)
+        paymentViewModel.startPaymentFlow(cart, mesa = paymentViewModel.mesaPorCobrar())
         paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
         paymentViewModel.processCashPayment(importe)
         advanceUntilIdle()
@@ -1087,7 +1087,7 @@ class OrderRequestPromotionTest {
             val cart = carritoT4()
             assertEquals(1500, cart.subtotalCents)
             paymentViewModel.setSplitConfig("FULLPAYMENT")
-            paymentViewModel.startPaymentFlow(cart)
+            paymentViewModel.startPaymentFlow(cart, mesa = paymentViewModel.mesaPorCobrar())
             paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
             paymentViewModel.processCashPayment(1500)
             advanceUntilIdle()
@@ -1142,7 +1142,7 @@ class OrderRequestPromotionTest {
         every { secureStorage.venueName } returns "Negocio A"
         tableSession.start(mesaT4())
         try {
-            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "apertura-A")
+            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "apertura-A", mesa = paymentViewModel.mesaPorCobrar())
             paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
             paymentViewModel.processCashPayment(11500)
             runCurrent(); assertTrue("El POST real del VM ya se suspendió", started.isCompleted)
@@ -1176,14 +1176,14 @@ class OrderRequestPromotionTest {
         every { secureStorage.venueName } returns "Negocio A"
         tableSession.start(mesaT4())
         try {
-            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "same-A")
+            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "same-A", mesa = paymentViewModel.mesaPorCobrar())
             paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
             paymentViewModel.processCashPayment(11500); runCurrent(); assertTrue(started.isCompleted)
             every { secureStorage.venueName } returns "Negocio B"
             tableSession.start(mesaT4(3000, "order-mesa-B", 20000))
             paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = "Cuenta B", unitPrice = 20000, quantity = 1,
-            ))), apertura = "same-A")
+            ))), apertura = "same-A", mesa = paymentViewModel.mesaPorCobrar())
             response.complete(Result.success(OrderRepository.CashPayResult("pay-A", null)))
             advanceUntilIdle()
             val r = impreso.captured
@@ -1202,11 +1202,11 @@ class OrderRequestPromotionTest {
         coEvery { printerService.autoPrintReceipt(capture(impreso)) } returns Unit
         tableSession.start(mesaT4()); every { secureStorage.venueName } returns "Negocio A"
         try {
-            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "old-A")
+            paymentViewModel.startPaymentFlow(carritoT4(), apertura = "old-A", mesa = paymentViewModel.mesaPorCobrar())
             tableSession.clear(); every { secureStorage.venueName } returns "Negocio B"
             paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(
                 type = CartItemType.ProductItem("p-nueva"), name = "Producto B", unitPrice = 11500, quantity = 1,
-            ))), apertura = "new-B")
+            ))), apertura = "new-B", mesa = paymentViewModel.mesaPorCobrar())
             paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
             paymentViewModel.processCashPayment(11500); advanceUntilIdle()
             val r = impreso.captured
@@ -1242,7 +1242,7 @@ class OrderRequestPromotionTest {
         tableSession.start(mesaT4(cargo = 0))
         try {
             // Así siembra «Pagar» de la pantalla de la mesa (TableOrderScreen): un CartState armado a mano, sin vendedor.
-            paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 11500, quantity = 1))))
+            paymentViewModel.startPaymentFlow(CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 11500, quantity = 1))), mesa = paymentViewModel.mesaPorCobrar())
             paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
             paymentViewModel.processCashPayment(11500)
             advanceUntilIdle()

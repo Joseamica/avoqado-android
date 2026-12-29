@@ -20,6 +20,7 @@ import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.StationInfo
+import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -103,8 +104,8 @@ class AvisoSinLiberarTest {
         every { repository.ownership } returns MutableStateFlow(mockk<TableServiceRepository.TableOwnership>(relaxed = true).also {
             every { it.isLockedForMe(any()) } returns ajena
         })
-        coEvery { repository.getOrderDetail("sucursal", "cuenta") } answers { Result.success(OrderDetail(
-            id = "cuenta", total = 1000.0, orderType = tipo, preBillBalance = PreBillBalance(100_000, 0, 100_000),
+        coEvery { repository.getOrderDetail("sucursal", any()) } answers { Result.success(OrderDetail(
+            id = secondArg(), total = 1000.0, orderType = tipo, preBillBalance = PreBillBalance(100_000, 0, 100_000),
             items = enLaCuenta.map { it.copy(serviceCourse = tiempo.takeUnless { sinTiempo }) })) }
         every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)
@@ -603,6 +604,63 @@ class AvisoSinLiberarTest {
             val antes = testScheduler.currentTime
             assertFalse("no llegó: se cobra como hoy", vm.avisarSinLiberar())
             assertEquals(1_000L, testScheduler.currentTime - antes)
+        }
+    }
+
+    /** 🔴 DINERO (hz:f240839f:D18, Codex r4 y r5): se pasaba a la otra cuenta de la mesa con «Pagar» a medias o con este aviso abierto, y se cobraba ÉSA. */
+    @Test fun `desde que se toca Pagar no se cambia de cuenta`() {
+        val otra = OpenCheckSummary("cuenta-2", "2", total = 1000.0, version = 1)
+        val bajada = CompletableDeferred<Unit>()
+        guardado = emptyList()
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { bajada.await(); guardado = listOf(flan); true }
+        conMesa { vm ->
+            launch { vm.avisarSinLiberar() }
+            runCurrent()
+            assertNull("mientras espera lo de cocina", vm.switchToCheck(otra))
+            assertEquals(CUENTA_SE_ACTUALIZA, vm.blockedNotice.value)
+            bajada.complete(Unit)
+            runCurrent()
+            assertNotNull("montaje: el aviso está abierto", vm.cobroDeLaMesa.avisoSinLiberar)
+            assertNull("con el aviso abierto", vm.switchToCheck(otra))
+            assertEquals("cuenta", session.current()?.orderId)
+            vm.cobroDeLaMesa.avisoSinLiberar = null
+            // Codex r6: con «Dividir importe» o con el cobro ya abierto (el selector que se quedó puesto).
+            vm.cobroDeLaMesa.dividiendo = true
+            assertNull("dividiendo", vm.switchToCheck(otra))
+            vm.cobroDeLaMesa.dividiendo = false
+            vm.cobroDeLaMesa.abierto = true
+            assertNull("cobrando", vm.switchToCheck(otra))
+            vm.cobroDeLaMesa.abierto = false
+            assertNotNull("sin cobrar, sí", vm.switchToCheck(otra))
+        }
+    }
+
+    /** Codex r7: la caja regresó sola a la otra cuenta y la pantalla todavía enseña la primera: ese toque no cobra la otra. */
+    @Test fun `con otra cuenta activa que la de la pantalla no se cobra`() = conMesa { vm ->
+        val vista = session.current()
+        assertTrue(vm.esLaCuentaALaVista(vista))
+        assertNotNull(vm.switchToCheck(OpenCheckSummary("cuenta-2", "2", total = 1000.0, version = 1)))
+        assertFalse(vm.esLaCuentaALaVista(vista))
+        assertEquals(CUENTA_SE_ACTUALIZA, vm.blockedNotice.value)
+        assertTrue("al día, sí", vm.esLaCuentaALaVista(session.current()))
+        // Abierta sin internet: al sincronizar cambia de id y sigue siendo la misma.
+        assertTrue(vm.esLaCuentaALaVista(session.current()?.copy(orderId = "local", localOrderId = "cuenta-2")))
+    }
+
+    /** …también mientras «Pagar» lee del aparato cuánto se debe (sin internet espera su turno): se guardaba el efectivo en la otra. */
+    @Test fun `mientras Pagar revisa la cola no se cambia de cuenta`() {
+        val otra = OpenCheckSummary("cuenta-2", "2", total = 1000.0, version = 1)
+        conMesa { vm ->
+            val disco = CompletableDeferred<Unit>()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers { disco.await(); TrabajoSinResolver(0, 0, emptySet(), 0) }
+            var abre: Boolean? = null
+            launch { abre = vm.preparePagar() }
+            runCurrent()
+            assertNull(vm.switchToCheck(otra))
+            disco.complete(Unit)
+            runCurrent()
+            assertEquals(true, abre)
+            assertEquals("cuenta" to TableSession.Mode.PAYING, session.current()?.let { it.orderId to it.mode })
         }
     }
 

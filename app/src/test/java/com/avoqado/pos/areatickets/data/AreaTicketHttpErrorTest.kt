@@ -1,5 +1,6 @@
 package com.avoqado.pos.areatickets.data
 
+import com.avoqado.pos.core.data.network.ServerErrorText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,5 +67,14 @@ class AreaTicketHttpErrorTest {
             error.message,
         )
         assertFalse(error.retryable)
+    }
+
+    @Test
+    fun `a quien ya dieron de baja no le dice que la terminal no tiene permiso`() {
+        fun texto(mensaje: String) = parseAreaTicketHttpError("""{"error":"Forbidden","message":"$mensaje"}""", 403).message
+
+        assertEquals(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL, texto("No access to this venue"))
+        assertEquals("Esta terminal no tiene permiso para realizar esta operación.", texto("Permission 'orders:read' required"))
+        assertEquals("Esta terminal no tiene permiso para realizar esta operación.", parseAreaTicketHttpError(null, 403).message)
     }
 }

@@ -189,7 +189,7 @@ import javax.inject.Inject
                     if (r.fallo.http !in setOf(401, 429)) store.quitar(llave)
                     val texto = when {
                         r.fallo.http == 401 -> TextosDeTarjetas.SIN_RED
-                        r.fallo.http == 403 && r.fallo.code == null -> TextosDeTarjetas.SIN_PERMISO_VENDER
+                        r.fallo.http == 403 && r.fallo.code == null && !r.fallo.sinAcceso -> TextosDeTarjetas.SIN_PERMISO_VENDER
                         else -> r.fallo.message ?: TextosDeTarjetas.SIN_RED
                     }
                     valor.value = Estado.Error(texto)

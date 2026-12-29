@@ -1,6 +1,7 @@
 package com.avoqado.pos.giftcards
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.LectorHidBus
@@ -139,6 +140,11 @@ class IdentificarTarjetaViewModelTest {
         vm.porCodigo("abcd"); request()
         assertEquals(EstadoDeIdentificacion.Error(TextosDeTarjetas.SIN_PERMISO_CONSULTAR),vm.estado.value)
         assertNull(vm.identificada.value)
+    }
+    @Test fun `D14 a quien ya dieron de baja se le dice eso, no que le falta un permiso`() = runBlocking {
+        enqueue("""{"error":"Forbidden","message":"No access to this venue"}""",403)
+        vm.porCodigo("abcd"); request()
+        assertEquals(EstadoDeIdentificacion.Error(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL),vm.estado.value)
     }
     @Test fun `401 es sesion sin respuesta y nunca muestra un mensaje tecnico`() = runBlocking {
         enqueue("""{"message":"Unauthorized"}""",401)

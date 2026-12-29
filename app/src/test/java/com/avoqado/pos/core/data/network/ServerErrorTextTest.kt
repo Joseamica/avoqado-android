@@ -61,6 +61,17 @@ class ServerErrorTextTest {
         assertTrue("dice que este cobro no quedó: $out", out.contains("no se registró"))
     }
 
+    /** hz:4c6cc82a:D14: sólo el texto exacto; uno parecido puede querer decir otra cosa y se deja como llegó. */
+    @Test
+    fun `No access to this venue se dice en espanol, y uno parecido no se toca`() {
+        assertEquals(
+            "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta.",
+            ServerErrorText.humanize("No access to this venue"),
+        )
+        val parecido = "No access to this venue's reports"
+        assertEquals(parecido, ServerErrorText.humanize(parecido))
+    }
+
     @Test
     fun `un mensaje ya en espanol se respeta tal cual`() {
         val msg = "La mesa ya tiene una cuenta abierta"

@@ -169,6 +169,9 @@ class TableSession @Inject constructor() {
         true
     }
 
+    /** 🔴 hz:f240839f:D18: cambia la cuenta abierta en un solo paso. `start(current().copy(…))` la revivía si su cobro subía y la cerraba en medio. */
+    fun cambiar(cambio: (Active) -> Active) = synchronized(lock) { _active.value?.let { start(cambio(it)) } }
+
     fun current(): Active? = synchronized(lock) { _active.value }
     fun sumarRondaSinRed(cents: Int) = synchronized(lock) {
         revision++
