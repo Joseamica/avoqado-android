@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -80,6 +83,8 @@ import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 
+import com.avoqado.pos.designsystem.components.PANEL_DE_BOTONES_APILADOS
+import com.avoqado.pos.designsystem.components.PANEL_DE_DOS_MITADES
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -121,6 +126,7 @@ internal fun TipoDeLaVenta(orderType: String, seOfrece: Boolean, modifier: Modif
     if (seOfrece) Box(modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) { SelectorDeTipo(orderType, onOrderTypeChange) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CartPanelView(
     cartState: CartState,
@@ -490,40 +496,46 @@ fun CartPanelView(
                 FranjaDeAnticipos(anticiposDelCliente)
                 HorizontalDivider()
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AvoqadoTheme.spacing.xl)
-                        .padding(vertical = AvoqadoTheme.spacing.xl),
-                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-                ) {
-                    // "Guardar carrito" button (outlined). En 360 dp, a la mitad, «Cobrar $800.00» se partía: ahí toma lo que sobra, como en Mesas (hz:0dc01bdd:D13).
-                    OutlinedButton(
-                        onClick = onSaveCart,
-                        enabled = cartState.items.none { it.locked },
-                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = if (useDenseTabletLayout) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val apilados = maxWidth < PANEL_DE_BOTONES_APILADOS // «Cobrar» se queda abajo, donde siempre
+                    val aLaMitad = useDenseTabletLayout && maxWidth >= PANEL_DE_DOS_MITADES
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AvoqadoTheme.spacing.xl)
+                            .padding(vertical = AvoqadoTheme.spacing.xl),
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                        maxItemsInEachRow = if (apilados) 1 else 2,
                     ) {
-                        Text(
-                            text = "Guardar carrito",
-                            style = if (useDenseTabletLayout) {
-                                MaterialTheme.typography.bodyMedium
-                            } else {
-                                MaterialTheme.typography.titleSmall
-                            },
+                        // "Guardar carrito" button (outlined). En un panel angosto, a la mitad, «Cobrar $800.00» se partía: ahí toma lo que sobra, como en Mesas (hz:0dc01bdd:D13).
+                        OutlinedButton(
+                            onClick = onSaveCart,
+                            enabled = cartState.items.none { it.locked },
+                            modifier = (if (aLaMitad || apilados) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+                            shape = RoundedCornerShape(50),
+                            contentPadding = if (aLaMitad) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+                        ) {
+                            Text(
+                                text = "Guardar carrito",
+                                style = if (useDenseTabletLayout) {
+                                    MaterialTheme.typography.bodyMedium
+                                } else {
+                                    MaterialTheme.typography.titleSmall
+                                },
+                            )
+                        }
+
+                        // "Cobrar" button (filled)
+                        PrimaryButton(
+                            text = primaryActionLabel ?: "Cobrar ${cartState.totalDisplay}",
+                            onClick = onCharge,
+                            modifier = Modifier.weight(1f),
+                            enabled = primaryActionEnabled,
+                            tecla = teclaCobrar,
+                            horizontalPadding = if (aLaMitad) AvoqadoTheme.adaptive.primaryButtonHorizontalPadding else AvoqadoTheme.spacing.md,
                         )
                     }
-
-                    // "Cobrar" button (filled)
-                    PrimaryButton(
-                        text = primaryActionLabel ?: "Cobrar ${cartState.totalDisplay}",
-                        onClick = onCharge,
-                        modifier = Modifier.weight(1f),
-                        enabled = primaryActionEnabled,
-                        tecla = teclaCobrar,
-                        horizontalPadding = if (useDenseTabletLayout) AvoqadoTheme.adaptive.primaryButtonHorizontalPadding else AvoqadoTheme.spacing.md,
-                    )
                 }
             }
         }

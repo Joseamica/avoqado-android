@@ -32,6 +32,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.designsystem.components.PANEL_DE_DOS_MITADES
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
@@ -94,17 +95,17 @@ class MesasEnPantallaAngostaTest {
     private var cambiando by mutableStateOf(false)
     private var cobros = 0
 
-    private fun pieDeLaCuenta(total: Double, letra: Float = 1f) = compose.setContent {
+    private fun pieDeLaCuenta(total: Double, letra: Float = 1f, ancho: Dp = Dp.Unspecified) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
-                TableCheckPanel(
+                Box(Modifier.width(ancho)) { TableCheckPanel(
                     check = OrderDetail(id = "o1", items = listOf(OrderDetailItem(id = "i1", productId = "a", productName = "Arrachera", unitPrice = total, total = total))),
                     isLoadingCheck = false, pendingLines = emptyList(), selectedCourse = null, availableCourses = emptyList(), hideSent = false,
                     isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
                     pendingCount = 0, pendingTotalCents = 0, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo((total * 100).toInt()),
                     saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = { cobros++ }, onGuardar = {},
                     cambiandoDeCuenta = cambiando,
-                )
+                ) }
             }
         }
     }
@@ -494,6 +495,19 @@ class MesasEnPantallaAngostaTest {
         listOf("Pagar \$12,540.00", "Guardar").forEach { assertEquals(it, 1, renglonesDe(it)) }
     }
 
+    /** hz:2eb4740a:D12: con la tableta parada la cuenta mide la mitad de la pantalla (300 dp) y «Pagar $92.00» se partía, a la izquierda. */
+    @Test
+    @Config(qualifiers = "w600dp-h1005dp-port-tvdpi")
+    fun `con la tableta parada, Pagar con su importe y Guardar caben en un renglon`() {
+        pieDeLaCuenta(12540.0, ancho = 300.dp)
+        listOf("Pagar \$12,540.00", "Guardar").forEach(::enUnRenglonCompleto)
+        // «Guardar» sigue abajo a la derecha, y donde estaba «Pagar» también: quien toca de memoria no abre el cobro.
+        val pagar = compose.onNodeWithText("Pagar \$12,540.00").getUnclippedBoundsInRoot()
+        val guardar = compose.onNodeWithText("Guardar").getUnclippedBoundsInRoot()
+        assertTrue("«Pagar» va arriba de «Guardar»", pagar.bottom <= guardar.top)
+        assertEquals("«Guardar» ocupa todo su renglón", 300f - 32f, (guardar.right - guardar.left).value, 1f)
+    }
+
     /** Auditoría r1 #7: con muchos tiempos, el elegido quedaba fuera de la fila y parecía que lo tocado iba a «Inmediato». */
     @Test
     fun `el tiempo elegido siempre queda a la vista`() {
@@ -521,6 +535,14 @@ class MesasEnPantallaAngostaTest {
     }
 
     /** Auditoría r1 #2: en la tableta y en WINDOWS todo se queda donde estaba; quien toca «Guardar» de memoria no abre el cobro. */
+    /** El panel más angosto que los conserva a la mitad. */
+    @Test
+    @Config(qualifiers = "w960dp-h600dp-land-mdpi")
+    fun `en la tableta mas chica acostada, a la mitad, tambien caben en un renglon`() {
+        pieDeLaCuenta(12540.0, ancho = PANEL_DE_DOS_MITADES)
+        listOf("Pagar \$12,540.00", "Guardar").forEach(::enUnRenglonCompleto)
+    }
+
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun `en la tableta Pagar y Guardar siguen mitad y mitad`() {

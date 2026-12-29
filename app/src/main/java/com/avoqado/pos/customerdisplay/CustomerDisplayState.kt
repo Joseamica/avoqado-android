@@ -468,8 +468,21 @@ class CustomerDisplayState @Inject constructor() {
         if (_content.value is CustomerContent.Done) scheduleRevert()
     }
 
+    /**
+     * hz:2eb4740a:D8: con «Mesas» a la vista, el cliente de enfrente es el de la mesa. La venta a medias de «Cobrar» sigue en la caja, pero
+     * a él no se le enseña, tampoco si cambia sola (un precio del panel). Un cobro o el «Gracias» que estén a la vista no se tocan.
+     */
+    private var mesasALaVista = false
+
+    fun atiendeMesas(si: Boolean) {
+        mesasALaVista = si
+        val c = _content.value
+        if (si && (c is CustomerContent.Cart || c is CustomerContent.Upsell)) show(CustomerContent.Idle)
+    }
+
     /** Carrito vacío = volver a la marca (no dejar un carrito fantasma). */
     fun showCart(state: com.avoqado.pos.pos.presentation.cart.CartState) {
+        if (mesasALaVista) return
         // El carrito VACÍO no quita el "Gracias": al cobrar, el carrito se vacía en el mismo instante y el gracias (con
         // el texto propio del negocio) duraba ~0.1 s (tablero D2, 21-oct). Lo quitan su tiempo o una venta nueva.
         if (state.items.isEmpty() && _content.value is CustomerContent.Done) return
