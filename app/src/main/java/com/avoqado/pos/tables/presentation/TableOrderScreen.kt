@@ -1,6 +1,5 @@
 package com.avoqado.pos.tables.presentation
 
-import com.avoqado.pos.core.util.rememberAlGirar
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.tables.domain.horaDeApertura
@@ -4324,7 +4323,7 @@ private fun NoSePuedeDeshacerDialog(onCerrar: () -> Unit, onFusionar: () -> Unit
 @Composable
 internal fun carritoDelCobro(semillaCents: Int, orderId: String?, descuentoCents: Int, nombre: String,
     armar: (String) -> com.avoqado.pos.pos.presentation.cart.CartState): com.avoqado.pos.pos.presentation.cart.CartState =
-    rememberAlGirar(semillaCents, orderId, descuentoCents) { armar(nombre) }
+    remember(semillaCents, orderId, descuentoCents) { armar(nombre) }
 
 /** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta que se abre el cobro y, si no se pudo, ahí mismo dice por qué. */
 @Composable

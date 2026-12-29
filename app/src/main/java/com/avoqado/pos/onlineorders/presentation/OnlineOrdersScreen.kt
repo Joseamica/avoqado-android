@@ -1,6 +1,5 @@
 package com.avoqado.pos.onlineorders.presentation
 
-import com.avoqado.pos.core.util.rememberAlGirar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -405,7 +404,7 @@ fun OnlineOrdersScreen(
  */
 @Composable
 private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobroAnteriorResuelto: (String) -> Unit) {
-    val carrito = rememberAlGirar(cobro) { carritoDelCobro(cobro) }
+    val carrito = remember(cobro) { carritoDelCobro(cobro) }
     // Mientras se cobra, la barra de pestañas no se puede tocar (igual que el cobro de mesas).
     DisposableEffect(Unit) {
         PaymentOverlayState.setPaying(true)

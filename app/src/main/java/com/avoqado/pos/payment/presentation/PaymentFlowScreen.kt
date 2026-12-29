@@ -1,6 +1,5 @@
 package com.avoqado.pos.payment.presentation
 
-import com.avoqado.pos.core.util.rememberAlGirar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -195,7 +194,7 @@ fun PaymentFlowScreen(
     val hojaMostrada = hojaDelSaldo
     val muestraSaldo = hojaMostrada != null
     val inicioDelToqueDeSaldo = if (habilitarPagoMixtoDeMesa) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
-    var preseleccionConsumida by rememberAlGirar { mutableStateOf(false) }
+    var preseleccionConsumida by rememberSaveable { mutableStateOf(false) }
     var reintentoDisponible by remember { mutableStateOf(false) }
     SideEffect {
         viewModel.configurarSaldo(ventaViva, fotoDeLaVenta, vaciarVenta, restaurarVenta, desdeCuentasAbiertas, alRestaurarSnapshot,

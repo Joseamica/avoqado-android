@@ -1,6 +1,5 @@
 package com.avoqado.pos.pos.presentation.checkout
 
-import com.avoqado.pos.core.util.rememberAlGirar
 import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -446,7 +445,7 @@ fun CheckoutScreen(
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
-    var tarjetaPreseleccionada by rememberAlGirar { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
+    var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
     // hz:a5bfa5e4:D6 (Codex r1 #7): saveable, para que girar la tablet no pierda la cuenta con saldo ni lo que pidió la cajera.
     var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
