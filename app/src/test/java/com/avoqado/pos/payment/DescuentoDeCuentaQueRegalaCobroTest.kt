@@ -103,6 +103,7 @@ class DescuentoDeCuentaQueRegalaCobroTest {
         every { roles.canCompOrders } returns false
         // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
         every { roles.canApplyDiscounts } returns true
+        every { roles.hasVenuePermission("orders:create") } returns true
         every { conexion.isConnected } returns enLinea
         every { conexion.isServerReachable } returns enLinea
         coEvery { coordinador.preauthorize("orders:comp") } returns true
@@ -201,13 +202,69 @@ class DescuentoDeCuentaQueRegalaCobroTest {
         assertEquals(llaves[0], llaves[1])
     }
 
+    // hz:nube0000:nab999b1: regalar entera una venta de puros importes crea su cuenta: el cobro rápido no lleva el descuento y no dejaba rastro.
+    private val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 10000)
+    private fun importeCon(porcentaje: Double) =
+        CartState(items = listOf(otroImporte), orderDiscount = Discount(id = "cmn3a6xr8000kn227eg8zeh50", name = "Cortesía", value = porcentaje))
+
     @Test
-    fun `venta rapida de puros importes libres - no pide PIN, va por el cobro rapido como hoy (Codex r2 #3)`() = runTest {
-        val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 10000)
-        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = Discount(id = "d", name = "Descuento", value = 100.0)))
+    fun `puros importes regalados - quien puede dar cortesias crea su cuenta con el descuento, sin PIN y sin FAST`() = runTest {
+        every { roles.canCompOrders } returns true
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        cobrarEnEfectivo(importeCon(100.0))
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { coordinador.preauthorize(any()) }
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+        nadaPorFast()
+        assertEquals(10000, pedidos.single().subtotal)
+        assertEquals(10000, pedidos.single().discount)
+        assertEquals("cmn3a6xr8000kn227eg8zeh50", pedidos.single().descuentoDeCatalogoId)
+    }
+
+    @Test
+    fun `puros importes regalados sin permiso de cortesia - pide el PIN antes de crear, como con productos`() = runTest {
+        cobrarEnEfectivo(importeCon(100.0))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { coordinador.preauthorize("orders:comp") }
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), "token-gerente") }
+        nadaPorFast()
+    }
+
+    @Test
+    fun `puros importes regalados y la respuesta perdida - la cola guarda la MISMA cuenta con la MISMA llave`() = runTest {
+        every { roles.canCompOrders } returns true
+        val llaves = mutableListOf<String>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), any(), any()) } returns
+            Result.failure(java.io.IOException("se cayó la red"))
+        cobrarEnEfectivo(importeCon(100.0))
+        advanceUntilIdle()
+
+        nadaPorFast()
+        val llave = llaves.single()
+        coVerify(exactly = 1) {
+            cashPaymentRepository.queueCashPayment(match { OrderRepository.aceptaCrearOrden(it) }, any(), any(), any(), any(), any(),
+                orderExternalId = llave, customerId = any(), idempotencyKey = llave, manualMethod = any(), tenderType = any(),
+                any(), any(), any(), venueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    @Test
+    fun `puros importes con un descuento que NO regala todo - sigue por el cobro rapido, sin PIN (D6, Codex r4 #7)`() = runTest {
+        cobrarEnEfectivo(importeCon(99.0))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `puros importes regalados sin Crear ordenes - sigue por el cobro rapido (el SERVIDOR rechazaria la cuenta)`() = runTest {
+        every { roles.hasVenuePermission("orders:create") } returns false
+        cobrarEnEfectivo(importeCon(100.0))
+        advanceUntilIdle()
+
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
