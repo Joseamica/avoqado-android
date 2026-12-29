@@ -1155,6 +1155,7 @@ class SecureStorage @Inject constructor(
         .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
         .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
         .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista la calculó el SERVIDOR para esta app (4c)
+        .putBoolean(KEY_LISTA_CON_CAJON, true)
         .remove(KEY_VERIFICADOR_DE_PIN)
         .remove(KEY_PIN_DE_LA_SESION)
 
@@ -1320,7 +1321,7 @@ class SecureStorage @Inject constructor(
     /** Un `commit` de [cambios]; si el disco no lo acepta, la memoria vuelve a como estaba (en ANDROID ya había cambiado). */
     private fun escribirOTodoIgual(cambios: (SharedPreferences.Editor) -> Unit): Boolean {
         val textos = LLAVES_DE_LA_ENTRADA.associateWith { prefs.getString(it, null) }
-        val banderas = listOf(KEY_LISTA_DE_PERMISOS_VIGENTE, KEY_LISTA_CON_SECCIONES).associateWith { prefs.getBoolean(it, false) }
+        val banderas = listOf(KEY_LISTA_DE_PERMISOS_VIGENTE, KEY_LISTA_CON_SECCIONES, KEY_LISTA_CON_CAJON).associateWith { prefs.getBoolean(it, false) }
         if (prefs.edit().also(cambios).commit()) return true
         prefs.edit().apply {
             textos.forEach { (llave, valor) -> if (valor == null) remove(llave) else putString(llave, valor) }
