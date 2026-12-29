@@ -1733,15 +1733,48 @@ class PaymentFlowViewModelTest {
         assertEquals("Sin conexión", (viewModel.state.value as PaymentFlowState.Error).message)
     }
 
-    /** El SERVIDOR no la suelta (409): cerrar la puerta dejaría a la cajera sin «Volver a consultar». */
+    /**
+     * Codex r6 #1: la tarjeta sigue viva en la terminal y el SERVIDOR no suelta la cuenta. Si el cobro abría «para consultarla», la terminal
+     * rechazaba, el cliente transfería y ahí se cancelaba la cuenta con el dinero ya recibido. Consultarla ya lo hace «Cobrar» antes de abrir.
+     */
     @Test
-    fun `con una tarjeta sin resolver de esa venta el cobro abre como siempre`() = runTest {
+    fun `P1 con una tarjeta sin resolver de esa venta no se ofrece otra forma de pago, y al rechazarse se suelta`() = runTest {
         hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
         every { terminalPaymentService.pendienteDeLaVenta("order-vales") } returns "req-1"
-        coEvery { areaTicketRepository.cancel(any()) } throws
-            com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "Ya tiene un pago", false)
+        coEvery { areaTicketRepository.cancel(any()) } throws com.avoqado.pos.areatickets.data.AreaTicketException(
+            CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE, "Hay un cobro en curso en la terminal para esta orden.", false,
+        )
         abrirCobroDeVales()
-        assertFalse(viewModel.state.value is PaymentFlowState.Error)
+
+        val esperando = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA, esperando.message)
+        assertTrue("sólo «Volver al carrito»", esperando.soloVolverAlCarrito)
+        viewModel.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        coEvery { areaTicketRepository.cancel(any()) } returns null // la terminal contestó «rechazada»
+        abrirCobroDeVales()
+        assertEquals(com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO, (viewModel.state.value as PaymentFlowState.Error).message)
+    }
+
+    /** Otra caja le abonó y esta copia no lo sabía: se relee. «Pedidos» sigue por el saldo de esa cuenta; el carrito, que trae los vales, no. */
+    @Test
+    fun `P1 si otra caja ya le abono, Pedidos cobra lo que falta y el carrito lo dice`() = runTest {
+        val saldo = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100))
+        for ((orden, renglones) in listOf("order-vales" to saldo, null to listOf(lineaDeVale("a", 100)))) {
+            var copia = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+            hayValesArmados(copia)
+            every { areaTicketRepository.session.current() } answers { copia }
+            coEvery { areaTicketRepository.cancel(any()) } throws
+                com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "La venta ya tiene abonos", false)
+            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "1.00")).also { copia = it } }
+            abrirCobroDeVales(orden, renglones)
+
+            val estado = viewModel.state.value
+            if (orden != null) assertFalse("$estado", estado is PaymentFlowState.Error)
+            else assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (estado as PaymentFlowState.Error).message)
+        }
     }
 
     @Test

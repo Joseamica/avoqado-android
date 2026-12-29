@@ -5746,8 +5746,9 @@ class PaymentFlowViewModel @Inject constructor(
      * 🔴 DINERO (hz:afea9bc6:D2, Codex r3 #3, r4 #1 y r5 #1). La cuenta de estos vales la armó OTRO cobro y no se pudo soltar al salir (se fue
      * el internet). Sólo sirve dentro del cobro que la armó (regla 4) y [AreaTicketRepository.materialize] la cancelaba al cobrar, con el
      * dinero ya recibido. Aquí es la entrada de TODO cobro (carrito, «Dividir cuenta», «Pedidos»): se suelta antes de ofrecer cómo pagar
-     * y los vales se vuelven a escanear. Con un abono no se toca. Con una tarjeta sin resolver de esta venta el SERVIDOR no la suelta y el
-     * cobro abre como siempre, para poder consultarla. true = todavía no se ofrece cómo pagar.
+     * y los vales se vuelven a escanear. Mientras el SERVIDOR no la suelte (una tarjeta sigue viva en la terminal) no se ofrece otra forma
+     * de pago: abrir «para consultarla» dejaba recibir una transferencia que se perdía al soltarla (Codex r6 #1); consultarla ya lo hizo
+     * «Cobrar» antes de abrir. Con un abono no se toca. true = todavía no se ofrece cómo pagar.
      */
     private fun soltarLosValesDeOtroCobro(faltaCents: Int): Boolean {
         val sesion = areaTicketRepository.session
@@ -5757,13 +5758,21 @@ class PaymentFlowViewModel @Inject constructor(
         _state.value = PaymentFlowState.Loading
         viewModelScope.launch {
             val fallo = runCatching { areaTicketRepository.cancel(soloSi = apartado.id) }.exceptionOrNull()
+            val codigo = (fallo as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code
+            // Otra caja ya le abonó y esta copia no lo sabía: se relee. «Pedidos» sigue por el saldo de esa cuenta; el carrito trae los vales.
+            if (codigo == "CHECKOUT_HAS_PAYMENT") runCatching { areaTicketRepository.refresh(objetivo = apartado) }
             if (otraVenta(venta)) return@launch
-            if (fallo != null && terminalPaymentService.pendienteDeLaVenta(apartado.order?.id) != null) {
+            val conAbono = sesion.current()?.takeIf { it.id == apartado.id }?.tieneAbono() == true
+            if (conAbono && createdOrderId == apartado.order?.id) {
                 cerradoPorElTotal = false
                 return@launch abrirSinLeer(faltaCents)
             }
-            val motivo = if (fallo == null) com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
-                else fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
+            val motivo = when {
+                fallo == null -> com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
+                conAbono -> VALES_CON_ABONO
+                codigo == CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
+                else -> fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
+            }
             _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
         return true
