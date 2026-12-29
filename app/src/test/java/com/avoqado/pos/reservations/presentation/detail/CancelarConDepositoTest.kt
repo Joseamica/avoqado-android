@@ -145,7 +145,7 @@ class CancelarConDepositoTest {
     private fun modelo(horaDeLaFicha: String? = null) = ReservationDetailViewModel(
         repo, { todo }, mockk<SecureStorage>(relaxed = true) { every { venueType } answers { giro } }, mockk(relaxed = true), mockk(relaxed = true),
         mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1", "startsAt" to horaDeLaFicha)), red,
-            mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) },
+            mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) }, mockk(),
     )
 
     private fun pintarLaHoja(asentada: Boolean = true): ReservationDetailViewModel {
@@ -822,7 +822,19 @@ class CancelarConDepositoTest {
         rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
         rule.ventanaQuieta()
         botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
-        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
+    }
+
+    /** hz:0e9fdf20:D24, Codex código r1 #4: lo de la caja se decide después, pero la falta se marca sólo en la hora que se vio. */
+    @Test fun `P1 No vino con lo que dejo en la caja dice que sigue, y lleva la hora que se vio`() {
+        ficha(alNoVenir.copy(depositPaidWith = "CASH", depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
+        rule.mainClock.advanceTimeBy(1_100) // la pregunta sale un segundo en gris
+        boton(NO_VINO.texto).performScrollTo().performClick()
+        rule.onNode(enVentana(A_LAS_DIEZ)).assertExists()
+        rule.onNode(enVentana("Dejó \$300.00 en efectivo. Después eliges si se le devuelven.")).assertExists()
+        rule.ventanaQuieta()
+        botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
     }
 
     @Test fun `P1 sin permiso de cancelar se marca y su dinero queda sin decidir`() {

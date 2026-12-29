@@ -37,5 +37,8 @@ class NombreDeLaFormaDePagoEnVentasTest {
     fun `la tarjeta de regalo y lo pagado en línea conservan su nombre`() {
         assertEquals("Tarjeta de regalo", venta(""""method":"OTHER","esSaldoDeTarjeta":true,"tenderLabel":"Saldo"""").methodDescription)
         assertEquals(PAGADO_EN_LINEA, venta(""""method":"OTHER","esPagadoEnLinea":true,"tenderLabel":"Anticipo"""").methodDescription)
+        // hz:0e9fdf20:D24: el que se dejó en la caja dice cómo; con un SERVIDOR anterior, como siempre.
+        assertEquals("Anticipo en efectivo", venta(""""method":"OTHER","esPagadoEnLinea":true,"tenderLabel":"Anticipo en efectivo"""").methodDescription)
+        assertEquals(PAGADO_EN_LINEA, venta(""""method":"OTHER","esPagadoEnLinea":true""").methodDescription)
     }
 }

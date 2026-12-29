@@ -546,6 +546,8 @@ data class OrderDetail(
     val esCuentaDeTarjetas: Boolean = false,
     /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos). El SERVIDOR lo manda aparte de `payments`; null en uno viejo. */
     val pagadoEnLineaCents: Int? = null,
+    /** hz:0e9fdf20:D24: cómo se llama ese pago ([com.avoqado.pos.transactions.data.model.nombreDelAnticipo]). */
+    val pagadoEnLineaEtiqueta: String? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Null = no se sabe (SERVIDOR o foto de antes). */
