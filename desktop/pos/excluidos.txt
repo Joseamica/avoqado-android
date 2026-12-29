@@ -16,7 +16,7 @@ com/avoqado/pos/auth/data/BiometricAuthManager.kt               # reemplazo: sin
 com/avoqado/pos/auth/data/EntrarConGoogle.kt             # reemplazo: navegador + 127.0.0.1 con PKCE (la Auth Tab de Chrome no existe en escritorio; PkceDeGoogle.kt sí se comparte) | huella: 1b5fe22810b74ec1b047defcb8421dc872e54e3c53867af5531032fbc5b741d3
 com/avoqado/pos/auth/presentation/LandingScreen.kt              # reemplazo: fondo fijo en vez del video (VideoView) | huella: 7751019f0e153d67de67e16f65430a6b90f72256fc37f68dfd2492cdd1d48244
 com/avoqado/pos/customerdisplay/CustomerDisplayPresentation.kt  # sin reemplazo: Presentation de Android (segunda pantalla); sólo la usa CustomerDisplayManager | huella: 196a20b945dc054dba38eb6f821ab516fd2f159c97252360a5ed860ce8d34add
-com/avoqado/pos/customerdisplay/CustomerDisplayManager.kt       # reemplazo: la pantalla del cliente en un segundo monitor (ventana propia: escritorio/VentanaDelCliente.kt) | huella: f3fd9f880b04dbfafc4a367c510b649477101c05a399a32dbb948f231158e06d
+com/avoqado/pos/customerdisplay/CustomerDisplayManager.kt       # reemplazo: la pantalla del cliente en un segundo monitor (ventana propia: escritorio/VentanaDelCliente.kt) | huella: f817f5e99ef8d456e2a8d68f4c09b55c94690ff74aeab68217ca9add20f86349
 com/avoqado/pos/customerdisplay/CashierDisplayGuard.kt          # reemplazo: DisplayManager/Activity en otro display | huella: 5a075646fb8e24d65733154fec879a615d20e88f915cdaa66dbf4782e83fd01c
 com/avoqado/pos/customerdisplay/CustomerTouchBridge.kt          # sin reemplazo: InputManager de Android; sólo lo usa CustomerDisplayManager | huella: 4a0f2bd67fff71fe80d09dd1599b3d0eac0d797e200c1297f6c7d3f8bfe94d74
 com/avoqado/pos/customerdisplay/DisplayRoles.kt                 # reemplazo: roles de displays de Android | huella: 1cbaafe6086cd2ff3aba87af3fecf20c6526f30adf4474a46dcd781e9e8eae04
@@ -24,13 +24,14 @@ com/avoqado/pos/printing/data/SunmiInnerPrinter.kt              # reemplazo: imp
 com/avoqado/pos/printing/data/UsbPrinterManager.kt              # reemplazo: USB host de Android | huella: 940752b42e8fc20a9363fe4c04c6b8ee2e6f8605e66edc1f2cf8ae95a3e99730
 com/avoqado/pos/printing/data/AreaTicketPdfGenerator.kt         # reemplazo: android.graphics.pdf | huella: 568ac1dc894b10ba5ff166b9fee1561f2f53c1474bc41c6218d168c23793900d
 com/avoqado/pos/scale/UsbSerialScaleManager.kt                  # reemplazo: báscula por un puerto COM de Windows (escritorio/bascula/), misma lógica de tramas | huella: 71997fa94f2cfa6a6d94f3b90298c8cd20aa8924f416407d79d5c6c7f27ed315
-com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: 0310033763a9ab505edf1bd8a51e0f6908f0327c0b5e9ef0fe8df7a45729aeff
+com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: 0b2ba97c56b6c87224801b7e4ead3bb7c3f6c4ebe7c2c2366104033b8ddd10f3
 com/avoqado/pos/settings/domain/ScreenPinningManager.kt         # reemplazo: fijar pantalla (modo kiosco) de Android | huella: d23efb3da30e0a9846ac6f9183d9b6504d24ed380120d25a604d577a8e240228
-com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 100b7b87012b167df527ac2fd0b293a347cf3590e7ee9c6eb0bb28eb5494969d
+com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 0fda6c52595b835a2b56340b26c65bd514c404df1eb54c9c33f448c0c0b85a84
+com/avoqado/pos/designsystem/components/VentanaSigueElGiro.kt # reemplazo: vacío (en la PC la ventana no gira) | huella: e69f2c2b86e4e2808ffe7b18620d2c7f5a07a2dd6ac8898aed00125502a4a0b6
 #
 # No se excluye de nada: sólo se vigila. Lo que Android declara aquí (servicios, receptores de arranque, permisos) lo da el
 # sistema; en escritorio se replica a mano en escritorio/Arranque.kt o se declara «no disponible en Windows».
-@manifiesto app/src/main/AndroidManifest.xml | huella: 3533695e7eab0b1cace65e652d1cf2cb243cc46ccb24da18df8774cc1d2e3b7d
+@manifiesto app/src/main/AndroidManifest.xml | huella: 2ddbdca4f4e88bbd7de4c8fe2477d604480687424ca51a3324b309aa8545e314
 
 com/avoqado/pos/giftcards/presentation/CompartirLiga.kt # reemplazo: portapapeles de Windows | huella: 4777ca9b23e97480c02d8d9bf906dbbe776da54c2b57a4d9ec97d9344cda0e25
 

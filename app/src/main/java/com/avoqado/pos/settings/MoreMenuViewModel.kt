@@ -257,6 +257,8 @@ class MoreMenuViewModel @Inject constructor(
     var articulosAbiertos by mutableStateOf(false)
     var mermasPorSubirAbiertas by mutableStateOf(false)
     var informesAbiertos by mutableStateOf(false)
+    var cuentasAbiertas by mutableStateOf(false)
+    var filtroDeCuentas by mutableStateOf<String?>(null)
     var presupuestosAbiertos by mutableStateOf(false)
     var soporteAbierto by mutableStateOf(false)
     var cambioDeModoAbierto by mutableStateOf(false)

@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -205,11 +206,14 @@ fun SelfieDeEntrada(
                 val captura = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
                 VistaDeCamara(captura = captura, onLista = { camaraLista = true }, onFallo = { falloLaCamara = true })
                 avisoDeCaptura?.let { Aviso(it) }
+                val pantalla = LocalView.current
                 PrimaryButton(
                     text = "Tomar foto",
                     onClick = {
                         tomando = true
                         avisoDeCaptura = null
+                        // Girar ya no rehace la pantalla: sin esto la foto saldría de lado.
+                        pantalla.display?.let { captura.targetRotation = it.rotation }
                         captura.takePicture(
                             ContextCompat.getMainExecutor(context),
                             object : ImageCapture.OnImageCapturedCallback() {

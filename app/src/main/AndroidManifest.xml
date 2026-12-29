@@ -91,13 +91,13 @@
             android:value="false" />
 
 
-        <!-- configChanges SÓLO del teclado (D15, 18-nov): conectar o desconectar una pistola USB/Bluetooth
-             o un teclado recreaba la pantalla y cerraba la hoja abierta a media venta. Giro, tema, idioma
-             y fuente siguen recreándola a propósito (ver CustomerDisplayManager y CartViewModel). -->
+        <!-- El teclado (D15, 18-nov): conectar una pistola o un teclado rehacía la pantalla y cerraba la hoja abierta a media venta.
+             El giro (founder, 28-dic, hz:254955fc:D1): rehacerla borraba lo que se iba tecleando en el cobro; ahora sólo se reacomoda.
+             Tema, idioma y fuente sí la siguen rehaciendo. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Avoqado">
             <intent-filter>
