@@ -532,7 +532,7 @@ class KDSRepositoryTest {
         val r = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("POST", r.method); assertEquals("/api/v1/mobile/venues/v1/orders/o1/delivery/deny", r.path)
         assertEquals("TOO_BUSY", JSONObject(r.body.readUtf8()).getString("reason"))
-        assertEquals("1", r.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        assertNull("con autorización de gerente activa, el «no» de permisos abre el teclado del PIN", r.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
         contesta(200, "<html>portal del WiFi"); assertEquals(TextosDeReparto.PEDIDO_SIN_CONFIRMAR, repo.denyDeliveryOrder("o1").exceptionOrNull()?.message)
         contesta(200, """{"ok":false}"""); assertTrue(repo.acceptDeliveryOrder("o1").isFailure)
     }

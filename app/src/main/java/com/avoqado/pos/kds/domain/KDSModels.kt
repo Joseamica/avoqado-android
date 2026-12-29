@@ -1,6 +1,7 @@
 package com.avoqado.pos.kds.domain
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 // MARK: - Domain Models
 
@@ -43,9 +44,9 @@ data class KDSOrder(
     val preparationVersion: Int = 0,
     /** Dónde imprimir esta comanda de delivery según el canal. `null` = servidor viejo o sin ajuste: como en el salón. */
     val impresionReparto: ImpresionReparto? = null,
-    /** El cliente de un pedido de reparto: su nombre, y su teléfono ya listo para leerse («+52 … · PIN …»). */
-    val customerName: String? = null,
-    val customerContact: String? = null,
+    /** El cliente de un pedido de reparto: su nombre, y su teléfono ya listo para leerse («+52 … · PIN …»). Nunca se escribe en el aparato. */
+    @Transient val customerName: String? = null,
+    @Transient val customerContact: String? = null,
     /** ¿El SERVIDOR deja cancelar el pedido ahora? Siempre `false` fuera de reparto. */
     val canCancelDelivery: Boolean = false,
 )

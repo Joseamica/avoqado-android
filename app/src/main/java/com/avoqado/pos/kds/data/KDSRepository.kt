@@ -83,12 +83,15 @@ class KDSRepository @Inject constructor(
         return KdsHttpException(code, codigo, mensaje, motivo = json?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" })
     }
 
-    /** Una acción de la cocina: la pantalla explica su propio error, sin el diálogo global de permisos. */
-    private fun accion(url: String, token: String, metodo: String, cuerpo: JSONObject? = null): Request =
+    /**
+     * Una acción de la cocina: la pantalla explica su propio error, sin el diálogo global de permisos. [conGerente]: donde el negocio deja
+     * que un gerente autorice con su PIN, el «no» de permisos abre su teclado.
+     */
+    private fun accion(url: String, token: String, metodo: String, cuerpo: JSONObject? = null, conGerente: Boolean = false): Request =
         Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $token")
-            .header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            .apply { if (!conGerente) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1") }
             .method(metodo, (cuerpo ?: JSONObject()).toString().toRequestBody("application/json".toMediaType()))
             .build()
 
@@ -697,7 +700,8 @@ class KDSRepository @Inject constructor(
     /** Los «no» regresan como [KdsHttpException] con el texto del SERVIDOR, que está escrito para leerse en la cocina. */
     private suspend fun responderDelivery(orderId: String, respuesta: String, reason: String?): Result<Unit> {
         val (venueId, token) = sesion() ?: return sinSesion()
-        return ejecutar(accion(ruta(venueId, "orders/$orderId/delivery/$respuesta"), token, "POST", reason?.let { JSONObject().put("reason", it) })).fold(
+        val cuerpo = reason?.let { JSONObject().put("reason", it) }
+        return ejecutar(accion(ruta(venueId, "orders/$orderId/delivery/$respuesta"), token, "POST", cuerpo, conGerente = true)).fold(
             // Sólo el `ok` del SERVIDOR dice que sí: un 200 de otra cosa (el portal del WiFi) no prueba nada.
             onSuccess = { body ->
                 if (runCatching { JSONObject(body).getBoolean("ok") }.getOrDefault(false)) Result.success(Unit)
