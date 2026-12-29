@@ -533,13 +533,16 @@ private fun MainScaffold(
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
     val sesionActual by overrideSecureStorage.generacionDeSesion.collectAsState()
     VentanaDeRechazo(remember { entryPoint.errorNotifier() }, sesionActual, tapada)
+    // Debajo de las dos de abajo, y con la misma llave: lo que falta saber o entregar de un anticipo (hz:0e9fdf20:D24).
+    key(isTablet) {
+        com.avoqado.pos.reservations.presentation.detail.EntregarLoDevuelto(
+            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId }, sesionActual,
+        )
+    }
     // Antes va el reembolso en camino y cómo quedó (hz:801a9cf9:D2): el PIN sale encima. Con [isTablet] de llave: en WINDOWS, al cruzar de
     // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
     key(isTablet) {
         com.avoqado.pos.transactions.presentation.PantallaDelReembolso(sesionActual)
-        com.avoqado.pos.reservations.presentation.detail.EntregarLoDevuelto(
-            remember { entryPoint.toquesEnLaCaja() }, remember(sesionActual) { overrideSecureStorage.venueId }, sesionActual,
-        )
         TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
     }
 
