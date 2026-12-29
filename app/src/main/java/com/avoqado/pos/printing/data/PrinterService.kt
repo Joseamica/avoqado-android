@@ -505,7 +505,8 @@ class PrinterService @Inject constructor(
             updateLastConnected(printer)
             Log.d(TAG, "Connected to printer: ${printer.name}")
         } catch (e: Exception) {
-            updateStatus(printer.id, PrinterStatus.Error(e.message ?: "Error desconocido"))
+            Log.w(TAG, "No conectó ${printer.name}: ${e.message}")
+            updateStatus(printer.id, PrinterStatus.Error(PrinterException.enLlano(e)))
             throw e
         }
     }
@@ -664,7 +665,8 @@ class PrinterService @Inject constructor(
             connectionEndpoints[printer.id] = "${printer.address}:$port"
         } catch (e: Exception) {
             socket.close()
-            throw PrinterException.ConnectionFailed(e.message ?: "No se pudo conectar a ${printer.address}:$port")
+            Log.w(TAG, "WiFi ${printer.address}:$port: ${e.message}")
+            throw PrinterException.ConnectionFailed("No responde")
         }
     }
 
@@ -709,7 +711,8 @@ class PrinterService @Inject constructor(
             connectionEndpoints[printer.id] = printer.address
         } catch (e: Exception) {
             try { socket.close() } catch (_: Exception) {}
-            throw PrinterException.ConnectionFailed(e.message ?: "No se pudo conectar por Bluetooth")
+            Log.w(TAG, "Bluetooth ${printer.address}: ${e.message}")
+            throw PrinterException.ConnectionFailed("No responde")
         }
     }
 
@@ -842,8 +845,10 @@ class PrinterService @Inject constructor(
             if (printer.connectionTypeEnum == PrinterConnectionType.WIFI) {
                 releaseWifiConnection(printer.id)
             }
-            updateStatus(printer.id, PrinterStatus.Error(e.message ?: "Error al imprimir"))
-            throw PrinterException.PrintFailed(e.message ?: "Error desconocido")
+            Log.w(TAG, "No imprimió ${printer.name}: ${e.message}")
+            val motivo = PrinterException.enLlano(e)
+            updateStatus(printer.id, PrinterStatus.Error(motivo))
+            throw PrinterException.PrintFailed(motivo)
         }
     }
 

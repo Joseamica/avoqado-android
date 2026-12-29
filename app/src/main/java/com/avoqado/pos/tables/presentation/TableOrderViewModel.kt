@@ -4130,6 +4130,7 @@ class TableOrderViewModel @Inject constructor(
         // Ya viene en palabras de cajero (la búsqueda de la impresora movida): se dice tal cual.
         com.avoqado.pos.printing.data.ImpresoraMovida.esAvisoParaCajero(raw) -> raw
         raw.contains("failed to connect", ignoreCase = true) ||
+            raw.contains("No responde", ignoreCase = true) ||
             raw.contains("Error de conexión", ignoreCase = true) ||
             raw.contains("timeout", ignoreCase = true) ||
             raw.contains("ETIMEDOUT", ignoreCase = true) ->
