@@ -546,6 +546,11 @@ class SecureStorage @Inject constructor(
         get() = prefs.getBoolean(KEY_LISTA_CON_SECCIONES, false) && !cerradaSinGuardar()   // ver [deLaSesion]
         set(value) { prefs.edit().putBoolean(KEY_LISTA_CON_SECCIONES, value).apply() }
 
+    /** hz:e255fb63:D1: como [listaConSecciones], para la casilla del cajón: `true` si la guardó una app que ya la conoce. */
+    var listaConCajon: Boolean
+        get() = prefs.getBoolean(KEY_LISTA_CON_CAJON, false) && !cerradaSinGuardar()   // ver [deLaSesion]
+        set(value) { prefs.edit().putBoolean(KEY_LISTA_CON_CAJON, value).apply() }
+
     /**
      * Guarda la lista vigente y su marca en UNA escritura, sólo si sigue siendo la sesión ([sello]) y la sucursal
      * ([venueId]) que mandaron la petición: una respuesta tardía no pisa los permisos de quien entró después (patrón D4).
@@ -554,8 +559,8 @@ class SecureStorage @Inject constructor(
     fun guardarPermisosDeLaSesionSi(sello: Long, venueId: String, permisos: List<String>): Boolean {
         if (generacion != sello || this.venueId != venueId) return false
         // Codex 4c r2 #2: la copia de esta sucursal en [venuesList] es la que instala «Cambiar de sucursal» sin red: también se pone al día.
-        fun copiaAlDia(v: StoredVenue) = v.permisosVigentes && v.listaConSecciones && v.permissions.toSet() == permisos.toSet()
-        fun yaValen() = listaDePermisosVigente && listaConSecciones && permisos.toSet() == venuePermissions.toSet() &&
+        fun copiaAlDia(v: StoredVenue) = v.permisosVigentes && v.listaConSecciones && v.listaConCajon && v.permissions.toSet() == permisos.toSet()
+        fun yaValen() = listaDePermisosVigente && listaConSecciones && listaConCajon && permisos.toSet() == venuePermissions.toSet() &&
             venuesList.none { it.id == venueId && !copiaAlDia(it) }
         // La misma lista ya vigente no se vuelve a escribir: el sondeo de ajustes no toca el disco en cada vuelta.
         if (yaValen()) return true
@@ -564,9 +569,10 @@ class SecureStorage @Inject constructor(
         val sucursales = venuesList
         val editor = prefs.edit().putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true).putBoolean(KEY_LISTA_CON_SECCIONES, true)
+            .putBoolean(KEY_LISTA_CON_CAJON, true)
         if (sucursales.any { it.id == venueId }) {
             val alDia = sucursales.map {
-                if (it.id == venueId) it.copy(permissions = permisos, permisosVigentes = true, listaConSecciones = true) else it
+                if (it.id == venueId) it.copy(permissions = permisos, permisosVigentes = true, listaConSecciones = true, listaConCajon = true) else it
             }
             editor.putString(KEY_VENUES_LIST, json.encodeToString(alDia))
         }
@@ -1126,6 +1132,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_REFRESH_TOKEN, refreshToken)
             .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_CAJON, true)
             .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista acaba de llegar del SERVIDOR a esta app (4c)
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
@@ -1331,6 +1338,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_USER_ROLE, venue.role)
             .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venue.permissions))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, venue.permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_CAJON, venue.listaConCajon)
             .putBoolean(KEY_LISTA_CON_SECCIONES, venue.listaConSecciones)   // 4c: la marca viaja con su lista (Codex 4c r2 #3)
             // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
             .remove(KEY_VERIFICADOR_DE_PIN)
@@ -1447,6 +1455,7 @@ class SecureStorage @Inject constructor(
             .remove(KEY_VENUE_PERMISSIONS)
             .remove(KEY_LISTA_DE_PERMISOS_VIGENTE)
             .remove(KEY_LISTA_CON_SECCIONES)
+            .remove(KEY_LISTA_CON_CAJON)
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_TERMINAL_ID)
@@ -1627,6 +1636,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_VENUE_PERMISSIONS = "venuePermissions"
         private const val KEY_LISTA_DE_PERMISOS_VIGENTE = "listaDePermisosVigente"
         private const val KEY_LISTA_CON_SECCIONES = "listaConSecciones"
+        private const val KEY_LISTA_CON_CAJON = "listaConCajon"
         private const val KEY_ACCESS_TOKEN = "accessToken"
         private const val KEY_REFRESH_TOKEN = "refreshToken"
         // Biometric
@@ -1720,6 +1730,8 @@ data class StoredVenue(
     // hz:a3cf9914:D28 (4c): la guardó una app que ya decide las secciones por casilla ([SecureStorage.listaConSecciones]).
     // Default false: la sucursal guardada por la app de antes decide por puesto hasta el siguiente login.
     val listaConSecciones: Boolean = false,
+    // hz:e255fb63:D1: igual, para la casilla del cajón ([SecureStorage.listaConCajon]).
+    val listaConCajon: Boolean = false,
     // [role] como lo llama el negocio (hz:2d212ea6:D3). Default null: el JSON ya persistido y un servidor viejo no lo traen.
     val roleDisplayName: String? = null,
 ) {

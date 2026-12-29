@@ -73,13 +73,10 @@ class PermisosRealesDelServerTest {
         delServer.forEach { (rol, esperados) ->
             assertEquals("implícitos de $rol", esperados, PermisosRealesDelServer.ImplicitosPorRol.getValue(rol).sorted())
         }
-        // Premisa del gate de inventario: al cajero le llega por dependencia, no
-        // porque alguien se lo diera. Si esto deja de ser cierto, el comentario de
-        // `RoleManager.canAccessInventory` se vuelve falso.
-        assertTrue(
-            "inventory:read del CASHIER tiene que seguir siendo IMPLÍCITO",
-            "inventory:read" in PermisosRealesDelServer.ImplicitosPorRol.getValue("CASHIER"),
-        )
+        // Desde «Permisos como Square» (hz:a3cf9914:D29) el server ya no agrega nada por dependencia: lo que puede un puesto es lo que
+        // está marcado. El cajero conserva `inventory:read`, ahora marcado; no le abre la pestaña (`RoleManager.canAccessInventory`).
+        assertTrue("el server ya no agrega implícitos", delServer.values.all { it.isEmpty() })
+        assertTrue("inventory:read" in PermisosRealesDelServer.PorRol.getValue("CASHIER"))
     }
 
     // MARK: - Los 5 nombres que el server estrenó y ningún cliente conocía
