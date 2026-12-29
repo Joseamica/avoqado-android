@@ -421,6 +421,13 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+    /** v31 — quién abrió el cajón sin una venta (hz:e255fb63:D1). Tabla nueva: nada que migrar. `MigracionDelCajonSinVentaTest`. */
+    val MIGRATION_30_31 = object : Migration(30, 31) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(com.avoqado.pos.cashdrawer.sinventa.AperturasSinVentaSql.CREAR_TABLA)
+        }
+    }
+
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {

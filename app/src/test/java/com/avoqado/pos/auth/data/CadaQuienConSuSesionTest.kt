@@ -45,6 +45,17 @@ class CadaQuienConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(200, pedir("/ana-cobro", ana))
     }
 
+    /** Cada lista guardada dice si ya trae la casilla del cajón (hz:e255fb63:D1). La de Ana la guardó la app de antes; la de Beto, ésta. */
+    @Test fun `la lista de Beto trae la marca del cajon aunque la de Ana no - y si el disco falla la de Ana sigue igual`() {
+        almacen.listaConCajon = false
+        fallaElDisco = true
+        assertFalse(almacen.entrarSinRed(almacen.generacion, persona("beto"), "credencial-beto", null))
+        fallaElDisco = false
+        assertFalse(almacen.listaConCajon)
+        entraSinRed("beto")
+        assertTrue(almacen.listaConCajon)
+    }
+
     // MARK: - La que decide
 
     @Test fun `P1 Ana Beto y Carla - al volver la red cada quien sube lo suyo con su sesion`() {

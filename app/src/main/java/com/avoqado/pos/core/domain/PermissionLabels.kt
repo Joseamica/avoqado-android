@@ -23,6 +23,7 @@ package com.avoqado.pos.core.domain
  */
 object PermissionLabels {
     private val LABELS = mapOf(
+        "cash-drawer:open-no-sale" to "abrir el cajón sin una venta",
         "cash-drawer:pay-out" to "retirar efectivo de la caja",
         "cash-machine:configure" to "emparejar la máquina de efectivo con esta caja",
         "giftCards:read" to "consultar tarjetas de regalo",

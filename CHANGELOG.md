@@ -14,6 +14,10 @@
 - **Al editar una reserva ya no se puede elegir a otro cliente, porque no se guardaba (ANDROID y WINDOWS, hz:01434b10:D5).** La tableta dejaba elegirlo y
   decía «¡Reserva actualizada!», pero la reserva seguía a nombre del de antes. Ahora «Cliente» queda fijo y dice «Para cambiar de cliente, cancela esta
   cita y agenda otra», como en Square. Los datos de un invitado sí se corrigen ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Abrir cajón» sin cobrar nada ya pide permiso y queda registrado (ANDROID y WINDOWS, hz:e255fb63:D1).** Antes lo abría cualquiera y nadie se enteraba.
+  Ahora lo abren cajeros, gerentes, administradores y dueños; al mesero le pide el PIN de alguien con permiso, y el dueño ve en el panel quién lo
+  tocó, a qué hora y quién lo autorizó. Sin internet, quien tiene permiso lo abre igual y el registro sube después. El cobro en efectivo no cambia. En «Configurar
+  impresora», el aviso de «Abrir cajón de dinero» ya se ve sin deslizar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Picar de más en la ficha de una cita ya no devuelve dinero, no cancela y no deja la caja en blanco (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Con la red
   lenta, si seguían picando, «Le cobramos todo», «No se presentó», «Deshacer llegada» o «Cancelar reserva» salían debajo del dedo y se confirmaban solas.
   Ahora su botón se prende cuando pasa un segundo sin tocar nada, también si falló, volvió el internet, cambió lo que dice la ventana, se escribe
