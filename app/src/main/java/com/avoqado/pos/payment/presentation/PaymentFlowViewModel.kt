@@ -413,7 +413,7 @@ class PaymentFlowViewModel @Inject constructor(
         return true
     }
 
-    fun abrirCajaDesdeElCobro(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+    fun abrirCajaDesdeElCobro(fondoCents: Int, papel: com.avoqado.pos.cashdrawer.data.PedidoDelPapel) { hojaDeLaCaja?.abrir(fondoCents, papel) }
 
     /** Cerrar la hoja o el aviso sin abrir: el cobro no empieza (la pantalla sale y el carrito queda igual). */
     fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }

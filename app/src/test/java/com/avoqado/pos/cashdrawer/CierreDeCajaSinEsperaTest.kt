@@ -444,7 +444,7 @@ class CierreDeCajaSinEsperaTest {
         val r = repo(servidor { if (va(it, "close")) { colgado.await(); aceptado() } else null })
         sinEsperarAlServidor { r.closeSession(caja, contado, null) }
 
-        sinEsperarAlServidor { PuertaDelCobro(r, mockk(relaxed = true)).abrir(50_000) }
+        sinEsperarAlServidor { PuertaDelCobro(r, mockk(relaxed = true)).abrir(50_000, SIN_PAPEL) }
 
         assertEquals(listOf("CLOSE", "OPEN"), almacen.laCola().map { it.kind })
         assertEquals(1, dao.sessions.values.count { it.status == "OPEN" })

@@ -99,7 +99,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     val puertaDeLaCajaEnPantalla: kotlinx.coroutines.flow.StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =
         hojaDeLaCaja?.estado ?: MutableStateFlow(null)
 
-    fun abrirCajaDesdeElCambio(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+    fun abrirCajaDesdeElCambio(fondoCents: Int, papel: com.avoqado.pos.cashdrawer.data.PedidoDelPapel) { hojaDeLaCaja?.abrir(fondoCents, papel) }
 
     /** Cerrar la hoja o el aviso: el cambio se queda en la elección de pago, sin nada guardado ni mandado. */
     fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }

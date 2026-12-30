@@ -37,7 +37,7 @@ import javax.inject.Inject
     val puertaDeLaCajaEnPantalla: kotlinx.coroutines.flow.StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =
         hojaDeLaCaja?.estado ?: MutableStateFlow(null)
 
-    fun abrirCajaDesdeLaVenta(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+    fun abrirCajaDesdeLaVenta(fondoCents: Int, papel: com.avoqado.pos.cashdrawer.data.PedidoDelPapel) { hojaDeLaCaja?.abrir(fondoCents, papel) }
 
     /** Cerrar la hoja o el aviso: no se creó la orden y el formulario queda como estaba. */
     fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }

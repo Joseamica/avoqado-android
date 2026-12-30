@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
+import com.avoqado.pos.cashdrawer.data.PedidoDelPapel
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
@@ -47,7 +48,7 @@ import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenDrawerSheet(
-    onConfirm: (amountCents: Int) -> Unit,
+    onConfirm: (amountCents: Int, papel: PedidoDelPapel) -> Unit,
     onDismiss: () -> Unit,
     /**
      * Lo ya cobrado en efectivo con la caja cerrada: el SERVIDOR lo suma solo al abrir, así que se pide el fondo SIN eso. 🔴 Sin valor por
@@ -56,6 +57,8 @@ fun OpenDrawerSheet(
     antes: EfectivoAntesDeAbrir?,
     /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
     revisando: Boolean,
+    /** hz:308c6202:D1: el interruptor del papel para firmar, como lo dejó este aparato. Sin default por lo mismo que [antes]. */
+    imprimir: Boolean,
     // Task 16 (hz:de3ca3e4:D1): lo que cambia cuando la hoja la pide un COBRO.
     titulo: String = "Abrir caja",
     abriendo: Boolean = false,
@@ -68,6 +71,7 @@ fun OpenDrawerSheet(
     // hz:1d0a1223:D1: contar el fondo pieza por pieza, opcional (ver [CloseDrawerSheet]).
     var conteo by rememberSaveable(stateSaver = ConteoSaver) { mutableStateOf(ConteoDeEfectivo()) }
     var contando by rememberSaveable { mutableStateOf(false) }
+    var conPapel by rememberSaveable { mutableStateOf(imprimir) }
 
     val abriendoAhora by rememberUpdatedState(abriendo)
     val contandoAhora by rememberUpdatedState(contando)
@@ -164,6 +168,7 @@ fun OpenDrawerSheet(
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
             LlamadaAContar(conteo, fondoCents(), enabled = !abriendo) { contando = true }
+            InterruptorDelPapel(conPapel, enabled = !abriendo) { conPapel = it }
 
             if (error != null) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
@@ -179,7 +184,7 @@ fun OpenDrawerSheet(
             Button(
                 onClick = {
                     foco.clearFocus() // baja el teclado: si no abrió, el motivo quedaba debajo
-                    fondoCents()?.let(onConfirm)
+                    fondoCents()?.let { onConfirm(it, PedidoDelPapel(conPapel, conteo)) }
                 },
                 enabled = sinRebote && !abriendo && !revisando && fondoCents() != null,
                 shape = RoundedCornerShape(50),

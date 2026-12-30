@@ -1,5 +1,7 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import com.avoqado.pos.cashdrawer.data.PapelDeApertura
+import com.avoqado.pos.cashdrawer.data.PedidoDelPapel
 import com.avoqado.pos.cashdrawer.data.ahoraMs
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.filter
@@ -132,7 +134,27 @@ class CashDrawerViewModel @Inject constructor(
     private val dedoAPin: DedoAPin? = null,
     /** hz:0e9fdf20:D24. Default, como [dedoAPin]. */
     private val anticipos: ToquesEnLaCaja? = null,
+    /** hz:308c6202:D1. Default, como [dedoAPin]. */
+    private val papelDeApertura: PapelDeApertura? = null,
 ) : ViewModel() {
+
+    // MARK: - El papel del monto inicial (hz:308c6202:D1)
+
+    val imprimiendoApertura: StateFlow<Boolean> = papelDeApertura?.imprimiendo ?: MutableStateFlow(false)
+
+    /** El botón de Caja ya lo mandó a la impresora: se celebra. Al abrir no se dice nada (sale el papel) y si no salió lo dice la franja. */
+    private val _aperturaEnviada = MutableStateFlow(false)
+    val aperturaEnviada: StateFlow<Boolean> = _aperturaEnviada.asStateFlow()
+
+    fun imprimeAlAbrir(): Boolean = papelDeApertura?.prendido() ?: false
+
+    fun imprimirApertura() {
+        papelDeApertura?.imprimir { _aperturaEnviada.value = true }
+    }
+
+    fun quitarAperturaEnviada() {
+        _aperturaEnviada.value = false
+    }
 
     /**
      * Conteo CIEGO de verdad (P1 Codex 27-ago): esconder el esperado sólo en la hoja de cierre no
@@ -729,7 +751,7 @@ class CashDrawerViewModel @Inject constructor(
     /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
     suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir(guardarFoto = false)
 
-    fun openSession(startingAmountCents: Int) {
+    fun openSession(startingAmountCents: Int, papel: PedidoDelPapel) {
         if (!_abriendoCaja.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             var guardada = false
@@ -737,6 +759,7 @@ class CashDrawerViewModel @Inject constructor(
                 repository.openSession(startingAmountCents) {
                     // La caja ya está en el aparato: se pinta sin esperar al servidor, «Por sincronizar» hasta que confirme.
                     guardada = true
+                    papelDeApertura?.alAbrir(it, papel)
                     pintarLaCaja(it)
                     _estadoDeLaApertura.value = repository.estadoDeApertura(it.id)
                     _abriendoCaja.value = false

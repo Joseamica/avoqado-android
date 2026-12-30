@@ -236,7 +236,7 @@ class AbrirCajaAvisaLoCobradoTest {
             "venta", "Caja principal", antes = EfectivoAntesDeAbrir(46_100, aLas911.toEpochMilli(), ahora), revisando = false,
         )
         var fondo: Int? = null
-        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(pidiendo, onAbrir = { fondo = it }, onCerrar = {}) } }
+        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(pidiendo, onAbrir = { cents, _ -> fondo = cents }, onCerrar = {}) } }
         rule.onNodeWithText("Abrir caja «Caja principal»").assertExists()
         rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
         rule.onNodeWithText("Con esos \$461.00, la caja empieza con \$1,461.00.").assertExists()
