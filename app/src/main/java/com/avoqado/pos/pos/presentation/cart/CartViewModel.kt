@@ -5141,6 +5141,10 @@ class CartViewModel @Inject constructor(
         // 🔴 hz:83064746:D5: dejarla para después abriría otra cuenta por lo que una tarjeta ya pagó.
         avisoDeYaCobrado()?.let { return ResultadoPagarDespues.Error(it) }
         val cliente = _selectedCustomer.value?.takeIf { it.id == customerId } ?: SelectedCustomer(customerId, "Cliente")
+        // hz:5e806e4b:D10: la cuenta es de quien TOCÓ. Se lee aquí, antes de las esperas de abajo: mientras puede entrar otra persona.
+        val suSello = secureStorage.generacion
+        val operadorId = secureStorage.userId
+        val operadorNombre = secureStorage.userFirstName
         _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, _cartState.value.sinCombo().totalCents, deUsarPuntos = atajoEnCurso)
         try {
             // Como el cobro (`hayConsultasDeCodigo`): lo leído antes del toque entra ANTES de capturar la venta.
@@ -5193,7 +5197,7 @@ class CartViewModel @Inject constructor(
                 stampRewardVersion = premio?.let { venta.pendingStampReward?.versionSiEsCombo() },
                 isOfflineReplay = reenvio,
                 createdAtLocal = capturadaEn.takeIf { reenvio },
-                operadorId = secureStorage.userId,
+                operadorId = operadorId,
             )
             val s = VentaSeparada(venta.copy(llavePagarDespues = llave), cliente, _referralCode.value, _referralValidation.value)
             val idDeLaCopia = venta.carritoGuardadoId ?: UUID.randomUUID().toString()
@@ -5213,6 +5217,8 @@ class CartViewModel @Inject constructor(
                 // y cierra su llave, vuelve a «Carritos guardados» (`PayLaterQueue.trasElRechazo`).
                 venta = comoCarritoGuardado(venta.copy(carritoGuardadoId = idDeLaCopia, llavePagarDespues = llave), cliente.name,
                     cliente, venueId),
+                operadorId = operadorId,
+                operadorNombre = operadorNombre,
             )
             _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, venta.totalCents, deUsarPuntos = atajoEnCurso)
             // Codex A-5: la copia guardada lleva la llave y la marca de cobro iniciado ANTES de mandar nada. Con premio (sin fila
@@ -5224,10 +5230,12 @@ class CartViewModel @Inject constructor(
             if (copia != null && !savedCartsRepository.prepararPagarDespues(copia, llave, vinculante = sinFila)) {
                 return ResultadoPagarDespues.Error(PAGAR_DESPUES_NO_SE_GUARDO)
             }
-            return if (sinFila) {
-                diferirConPremio(cola, s, venueId, cuerpo(reenvio = false))
-            } else {
-                diferirConFila(cola, s, fila, venueId, cuerpo(reenvio = false))
+            return withContext(com.avoqado.pos.core.data.network.PasadaConSello(suSello)) {
+                if (sinFila) {
+                    diferirConPremio(cola, s, venueId, cuerpo(reenvio = false))
+                } else {
+                    diferirConFila(cola, s, fila, venueId, cuerpo(reenvio = false))
+                }
             }
         } finally {
             pagarDespuesTomoLaFoto = false
