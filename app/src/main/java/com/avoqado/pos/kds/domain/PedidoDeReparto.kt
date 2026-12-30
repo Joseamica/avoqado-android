@@ -1,6 +1,5 @@
 package com.avoqado.pos.kds.domain
 
-import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.kds.data.nombreDeProveedor
 
@@ -161,8 +160,9 @@ object TextosDeReparto {
     fun frenarDetalle(app: String) = "Dejarás de recibir pedidos de $app. Se reanuda solo cuando pase el tiempo."
     /** No quedó frenada o reanudada. El «no» del SERVIDOR va con su texto; sin respuesta no se afirma nada: lo dice su renglón. */
     fun frenoFallido(app: String, e: Throwable): String = when {
-        nuncaSalio(e) -> sinConexion(app)
-        e is KdsHttpException && e.status < 500 -> "$app. ${e.message}"
-        else -> "$app. No se pudo confirmar. Su renglón dirá si está recibiendo pedidos."
+        noLlego(e) -> sinConexion(app)
+        // El «no» del SERVIDOR, o esta tablet ya no tiene sesión o sucursal: no salió y ya trae su texto.
+        (e is KdsHttpException && e.status < 500) || e is IllegalStateException -> "$app. ${e.message}"
+        else -> "$app. No se pudo confirmar. Con internet, su renglón dirá si está recibiendo pedidos."
     }
 }

@@ -158,4 +158,6 @@ data class CanalReparto(
     val pausadoHasta: String?,
     /** `ACTIVE`, `PAUSED`, `PENDING` o `DISABLED` (servidor). Sólo `ACTIVE` y `PAUSED` pueden traer pedidos. */
     val estado: String = "ACTIVE",
-)
+) {
+    val conectado get() = estado == "ACTIVE" || estado == "PAUSED"
+}

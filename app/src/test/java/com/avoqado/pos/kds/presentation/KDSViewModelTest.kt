@@ -2733,21 +2733,51 @@ class KDSViewModelTest {
         val vm = armar()
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(uber, rappi))
         coEvery { repo.snoozeDelivery("u", 60) } returns Result.success(Unit)
-        vm.pausarReparto("u", 60); advanceUntilIdle() // así se leen los renglones
+        vm.pausarReparto(uber, 60); advanceUntilIdle() // así se leen los renglones
         coEvery { repo.snoozeDelivery("r", 20) } returns Result.failure(java.net.UnknownHostException("Unable to resolve host"))
         coEvery { repo.snoozeDelivery("u", 20) } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, null, "El canal cambió."))
         coEvery { repo.reanudarDelivery("r") } returns Result.failure(java.net.SocketTimeoutException("timeout"))
-        vm.pausarReparto("r", 20); advanceUntilIdle()
-        vm.pausarReparto("u", 20); advanceUntilIdle()
+        vm.pausarReparto(rappi, 20); advanceUntilIdle()
+        vm.pausarReparto(uber, 20); advanceUntilIdle()
         // Sin respuesta no se sabe si quedó: lo dice el renglón, que se vuelve a leer.
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(uber, rappi.copy(pausado = true)))
-        vm.reanudarReparto("r"); advanceUntilIdle()
+        vm.reanudarReparto(rappi); advanceUntilIdle()
         assertEquals(listOf(
             "Sin conexión: Rappi tiene que enterarse ahora. Inténtalo cuando regrese la red.",
             "Uber Eats. El canal cambió.",
-            "Rappi. No se pudo confirmar. Su renglón dirá si está recibiendo pedidos.",
+            "Rappi. No se pudo confirmar. Con internet, su renglón dirá si está recibiendo pedidos.",
         ), vm.avisos.value.map { it.texto })
         assertEquals(listOf(false, true), vm.canalesReparto.value.map { it.pausado })
+    }
+
+    /** r5 #1 y #6: la lectura de antes de «Ya estamos al día» llegaba después y volvía a pintar «Rappi en pausa». */
+    @Test fun `P1 me sature - una lectura vieja no vuelve a pintar en pausa, y lo que no esta conectado no sale`() = runTest {
+        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = true, pausadoHasta = null, estado = "PAUSED")
+        val alDia = rappi.copy(pausado = false, estado = "ACTIVE")
+        val vieja = CompletableDeferred<Unit>()
+        val vm = armar()
+        var n = 0
+        coEvery { repo.fetchDeliveryChannels() } coAnswers {
+            if (n++ == 0) { vieja.await(); Result.success(listOf(rappi)) } else Result.success(listOf(alDia, rappi.copy(id = "u", estado = "PENDING")))
+        }
+        coEvery { repo.snoozeDelivery("r", 20) } returns Result.success(Unit)
+        coEvery { repo.reanudarDelivery("r") } returns Result.success(Unit)
+        vm.pausarReparto(rappi, 20); runCurrent() // su lectura se queda en camino
+        vm.reanudarReparto(rappi); runCurrent()
+        vieja.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(alDia), vm.canalesReparto.value)
+    }
+
+    /** r5 #4 y #5: la sesión que no se pudo renovar no salió de la tablet, y el nombre de la app es el de la ventana aunque la lista se vacíe. */
+    @Test fun `P1 me sature - sin poder renovar la sesion dice sin conexion y de que app`() = runTest {
+        val uber = CanalReparto(id = "u", proveedor = "UBER_EATS", pausado = false, pausadoHasta = null)
+        val vm = armar() // la lista de canales está vacía
+        coEvery { repo.snoozeDelivery("u", 20) } returns Result.failure(com.avoqado.pos.core.data.network.SesionSinRenovar("red:UnknownHostException"))
+        vm.pausarReparto(uber, 20); advanceUntilIdle()
+        coEvery { repo.snoozeDelivery("u", 20) } returns Result.failure(IllegalStateException("Sin sesión o sin sucursal"))
+        vm.pausarReparto(uber, 20); advanceUntilIdle()
+        assertEquals(listOf("Sin conexión: Uber Eats tiene que enterarse ahora. Inténtalo cuando regrese la red.", "Uber Eats. Sin sesión o sin sucursal"),
+            vm.avisos.value.map { it.texto })
     }
 
     // MARK: - D1 «Cancelar pedido»
@@ -2821,6 +2851,48 @@ class KDSViewModelTest {
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
     }
 
+    /** Como si ya hubieran pasado los 15 s que un «Listo» esconde su comanda (los cuenta el reloj del sistema, no el de la prueba). */
+    private fun KDSViewModel.sinProteccionDeLoRecienListo() =
+        (KDSViewModel::class.java.getDeclaredField("bumpsRecientes").apply { isAccessible = true }.get(this) as MutableMap<*, *>).clear()
+
+    /** r5 #2: la protección de 15 s ya se acabó y la última lectura falló: la que venía en camino la regresaba. */
+    @Test fun `P1 lo que el SERVIDOR ya dio por listo no regresa con una lectura que venia en camino, tarde lo que tarde`() = runTest {
+        for (enLote in listOf(false, true)) {
+            val vieja = CompletableDeferred<Unit>()
+            coEvery { repo.bumpOrder("k2") } returns Result.success(null)
+            coEvery { repo.bumpBatch(any()) } returns Result.success(1)
+            val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+            coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(comanda("k2", 2_000), comanda("k9", 9_000))) }
+            val sondeo = launch { vm.refrescar() }; runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns sinInternet
+            if (enLote) vm.marcarTodasListas() else vm.listo("k2")
+            runCurrent()
+            vm.sinProteccionDeLoRecienListo()
+            vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
+            assertEquals("enLote=$enLote", listOf("k9"), vm.comandas.value.map { it.id })
+            // Si otra pantalla la deshace, una lectura que salió después sí la trae.
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
+            vm.refrescar(); advanceUntilIdle()
+            assertEquals("enLote=$enLote", listOf("k2"), vm.comandas.value.map { it.id })
+        }
+    }
+
+    /** r5 #3: la lectura que ya venía en camino contesta bien después de que una acción no salió: no prueba que la red volvió. */
+    @Test fun `P1 una lectura que ya venia en camino no borra el aviso de una accion que no salio`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        val vm = armar(comandas = listOf(deUber()))
+        coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(deUber())) }
+        val sondeo = launch { vm.refrescar() }; runCurrent()
+        coEvery { repo.bumpOrder("k1") } returns Result.failure(IOException("timeout"))
+        vm.listo("k1"); runCurrent()
+        vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
+        assertEquals(listOf(AccionDeCocina.LISTO.sinRed), vm.avisos.value.map { it.texto })
+        assertEquals(true, vm.sinConexion.value)
+        vm.refrescar(); advanceUntilIdle()
+        assertEquals("una que salió después sí", emptyList<String>(), vm.avisos.value.map { it.texto })
+        assertEquals(false, vm.sinConexion.value)
+    }
+
     /** r1 #7: con dos lecturas en camino, la vieja que se rinde volvía a poner «Sin conexión» encima de la nueva, que sí contestó. */
     @Test fun `P1 una lectura vieja que falla no dice sin conexion si otra mas nueva ya contesto`() = runTest {
         val vieja = CompletableDeferred<Unit>()
@@ -2889,7 +2961,10 @@ class KDSViewModelTest {
         vm.refrescar(); runCurrent()
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
-        assertEquals("nunca en silencio: aquí no se sabe si se canceló o se recorrió de página", "#k1. ${AccionDeCocina.LISTO.sinRed}", vm.avisos.value.single().texto)
+        assertEquals("nunca en silencio: aquí no se sabe si se canceló o se recorrió de página",
+            "#k1 puede seguir pendiente. Búscala y márcala lista cuando vuelva la red.", vm.avisos.value.single().texto)
+        vm.refrescar(); advanceUntilIdle()
+        assertEquals("aquí no se ve: volver la red no lo resuelve ni lo quita", 1, vm.avisos.value.size)
     }
 
     /** r3 #4: que no esté en ESTA página no quiere decir que ya no exista: el error se tiene que leer. */

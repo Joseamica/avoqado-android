@@ -435,7 +435,7 @@ fun KDSScreen(
                         // muchas veces con guantes. Un menú desplegable aquí no se acierta.
                         OutlinedButton(
                             onClick = {
-                                viewModel.pausarReparto(canal.id, minutos)
+                                viewModel.pausarReparto(canal, minutos)
                                 cerrar()
                             },
                             modifier = Modifier
@@ -777,7 +777,7 @@ private fun TableroDeCocina(
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
     onPausar: (CanalReparto) -> Unit,
-    onReanudar: (String) -> Unit,
+    onReanudar: (CanalReparto) -> Unit,
 ) {
     Column(modifier = Modifier.testTag("kds-tablero")) {
         val actions: @Composable () -> Unit = {
@@ -832,7 +832,7 @@ private fun TableroDeCocina(
                 canal = canal,
                 ahora = tick,
                 onPausar = { onPausar(canal) },
-                onReanudar = { onReanudar(canal.id) },
+                onReanudar = { onReanudar(canal) },
             )
         }
 

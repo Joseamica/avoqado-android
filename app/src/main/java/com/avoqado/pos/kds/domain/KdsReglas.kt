@@ -1,5 +1,7 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.kds.data.KdsHttpException
@@ -281,6 +283,9 @@ const val RECHAZO_REQUIERE_PRO = "KITCHEN_DISPLAY_REQUIRES_PRO"
 /** Sin red o sin servidor (un 502-504 del proxy no dice nada del negocio). */
 fun esSinRed(error: Throwable): Boolean = error is IOException || (error is KdsHttpException && error.status in 502..504)
 
+/** Seguro no le llegó a nadie: no conectó, o la sesión venció y sin red no se pudo renovar (el SERVIDOR la regresó sin hacer nada). */
+internal fun noLlego(e: Throwable): Boolean = nuncaSalio(e) || e is SesionSinRenovar
+
 /** @param plan el plan que trae la pantalla de cocina (`PlanManager.requiredTierLabel("KITCHEN_DISPLAY")`). */
 fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTier.PRO.displayLabel): AvisoDeCocina = when {
     esSinRed(error) -> AvisoDeCocina(accion.sinRed, esError = false)
@@ -293,6 +298,8 @@ fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTi
 // MARK: - Textos (los MISMOS en `KDSReglas.swift`; los de la casilla, los del dashboard 3.2)
 
 object TextosDeCocina {
+    /** «Listo» sin respuesta de una que ya no está en lo que se ve (otra página): al volver la red sigue haciendo falta. */
+    fun listoFueraDeVista(comanda: KDSOrder) = "#${comanda.orderNumber} puede seguir pendiente. Búscala y márcala lista cuando vuelva la red."
     const val SIN_CONEXION = "Sin conexión: la pantalla se pone al día cuando vuelva la red"
     /** 3.5, D11: sin internet pero con el receptor del WiFi vivo — la pantalla sigue recibiendo. */
     const val SIN_INTERNET_CON_WIFI = "Sin internet: recibiendo por el WiFi del local"

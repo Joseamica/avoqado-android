@@ -6,7 +6,6 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ServerErrorText
-import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.ImpresionReparto
@@ -17,6 +16,7 @@ import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import com.avoqado.pos.kds.domain.Repartidor
 import com.avoqado.pos.kds.domain.RetiroRespuesta
 import com.avoqado.pos.kds.domain.TextosDeReparto
+import com.avoqado.pos.kds.domain.noLlego
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.etiquetaConTipo
@@ -479,7 +479,7 @@ class KDSRepository @Inject constructor(
             onFailure = { e ->
                 when {
                     e is KdsHttpException && e.status < 500 -> EstadoRepartidor.Rechazado(enEspanol(e))
-                    nuncaSalio(e) -> EstadoRepartidor.SinConexion
+                    noLlego(e) -> EstadoRepartidor.SinConexion
                     else -> EstadoRepartidor.SinRespuesta
                 }
             },
@@ -521,7 +521,7 @@ class KDSRepository @Inject constructor(
             },
             onFailure = { e ->
                 when {
-                    nuncaSalio(e) -> RetiroRespuesta.NoSalio
+                    noLlego(e) -> RetiroRespuesta.NoSalio
                     // «Ese intento ya no es el último»: pudo ser este mismo toque, con su respuesta perdida. El tablero dice cómo quedó.
                     e !is KdsHttpException || e.codigo == "RETRY_NOT_ELIGIBLE" -> RetiroRespuesta.Incierto
                     e.codigo == "PROVIDER_REJECTED" -> RetiroRespuesta.NoAceptado(yaEstabaListo = e.motivo == "ALREADY_READY")
@@ -668,7 +668,7 @@ class KDSRepository @Inject constructor(
             onFailure = { e ->
                 Log.e(TAG, "responderDelivery($respuesta) falló", e)
                 Result.failure(when {
-                    nuncaSalio(e) -> Exception(TextosDeReparto.PEDIDO_SIN_CONEXION)
+                    noLlego(e) -> Exception(TextosDeReparto.PEDIDO_SIN_CONEXION)
                     // Un 5xx sin código, uno de la propia app de reparto o una respuesta tardía no dicen si se enteró.
                     e is KdsHttpException && (e.status < 500 || (e.codigo != null && e.codigo != "RESULTADO_TARDIO" && !e.codigo.startsWith("HTTP 5"))) ->
                         KdsHttpException(e.status, e.codigo, enEspanol(e))
