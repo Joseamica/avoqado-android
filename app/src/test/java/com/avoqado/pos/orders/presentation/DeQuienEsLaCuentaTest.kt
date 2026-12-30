@@ -51,10 +51,12 @@ class DeQuienEsLaCuentaTest {
     @Test fun `con un nombre largo se corta el nombre y la hora de la cita se lee entera`() {
         val largo = "María Fernanda Guadalupe Hernández Villaseñor de la Garza"
         rule.setContent { Box(Modifier.width(240.dp)) { DeQuienEs(cuenta.copy(customerName = largo), "cita") } }
+        // Ancho pintado contra el que pide el texto (`hasVisualOverflow` no sirve: ver MesasEnPantallaAngostaTest).
         fun cortado(texto: String): Boolean {
-            val r = mutableListOf<TextLayoutResult>()
-            rule.onNodeWithText(texto).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(r)
-            return r.single().isLineEllipsized(0)
+            val nodo = rule.onNodeWithText(texto).fetchSemanticsNode()
+            val medidas = mutableListOf<TextLayoutResult>()
+            nodo.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(medidas)
+            return nodo.size.width + 1 < medidas.single().multiParagraph.maxIntrinsicWidth
         }
         assertTrue(cortado(largo))
         assertFalse(cortado(" · Cita 4:30 p. m."))
