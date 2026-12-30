@@ -437,7 +437,10 @@ con su hora y `sinEsperar`, y el SERVIDOR los rehace en el orden en que pasaron.
 🔴 Un solo camino de subida: al tocar, al poner el PIN y sola, la caja manda JUNTAS y en orden las pendientes de una persona (`subirLoDe`). Cómo quedó
 ella no lo deduce la caja: lo copia de `ahora` (en cada respuesta) y de `identify`; de dos respuestas vale la de `leidoEn` mayor. En la misma escritura
 guarda `hasta`, el orden del último toque de aquí que él ya cuenta: la hoja es ese turno más los toques posteriores, en el orden en que se tocaron. Nunca
-por hora ni con listas de llaves (se intentaron las dos). Sólo la salida sin aceptar cuenta siempre. Lo cuida `ChecadorAlAzarTest`.
+por hora ni con listas de llaves (se intentaron las dos). La excepción es `salidas`, en esa misma escritura: las que él no ha aceptado, que cuentan siempre. Lo
+cuida `ChecadorAlAzarTest`.
+🔴 El reloj de la caja no se compara con el del SERVIDOR (Codex r7 y r8; tampoco sirvió el monotónico: WINDOWS, un reinicio o una respuesta lenta lo rompen).
+Lo dice él: `details.hora` es a qué hora se tocó lo que rechaza, y `vigenteHasta` cuándo dará el turno abierto por olvidado (`null`: nunca).
 
 ---
 

@@ -113,7 +113,8 @@ class TimeEntryRepository @Inject constructor(
         if (memoria == null || cola == null || firma == null) return staff
         val turno = if (!staff.clockedIn) null else TurnoRecordado(
             staff.clockInTime.orEmpty(), staff.entryId, staff.llaveEntrada, enDescanso = staff.onBreak, descanso = staff.descanso,
-        ).let { if (r.leidoEn == null) it else it.enElRelojDe(cola.instante(), r.leidoEn) }
+            vigenteHasta = r.currentEntry?.run { if (vigenteHasta == null) SIN_LIMITE else enMs(vigenteHasta) },
+        )
         val conFirma = staff.copy(firma = firma)
         val persona = PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj())
         suspend fun hoja() = cola.deUnaVez {
@@ -161,7 +162,7 @@ class TimeEntryRepository @Inject constructor(
         return StaffData(
             id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,
             requireClockInPhoto = persona.pideFoto, firma = persona.firma, sinInternet = true,
-        ).conTurno(turno?.takeUnless { turnoAcabado(it.clockInTime, java.time.Instant.ofEpochMilli(reloj())) })
+        ).conTurno(turno?.takeUnless { it.yaAcabo(reloj()) })
     }
 
     /**
@@ -335,9 +336,12 @@ private fun StaffData.conTurno(t: TurnoRecordado?) = copy(
     descanso = t?.descanso, lastEntry = null,
 )
 
+/** Nadie marcó su salida y ya no es su turno: sin internet la caja ofrece «Entrada». Cuándo lo dice el SERVIDOR; si no lo ha dicho, [turnoAcabado]. */
+internal fun TurnoRecordado.yaAcabo(ahora: Long) = vigenteHasta?.let { ahora >= it } ?: turnoAcabado(clockInTime, java.time.Instant.ofEpochMilli(ahora))
+
 /**
- * Un turno que nadie cerró se da por acabado a las 4:00 del día siguiente, con 12 h por lo menos: es la regla con que el SERVIDOR cierra las
- * salidas olvidadas. Sin internet la caja la aplica sola, para ofrecer «Entrada» a quien ayer no marcó su salida.
+ * La regla de fábrica con que el SERVIDOR cierra las salidas olvidadas: a las 4:00 del día siguiente, con 12 h por lo menos. Para una Entrada que
+ * él todavía no conoce: el corte de la sucursal y el horario de la persona sólo los sabe él.
  */
 internal fun turnoAcabado(clockInTime: String, ahora: java.time.Instant): Boolean {
     val entrada = runCatching { java.time.Instant.parse(clockInTime) }.getOrNull() ?: return false

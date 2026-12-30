@@ -48,33 +48,43 @@ import org.junit.Test
 
 /**
  * Días al azar de una persona en dos cajas (hz:47a60776:D7): se va el internet, se pierden peticiones y respuestas, la app se cierra, alguien
- * mueve el reloj de una caja, la caja se reinicia y el gerente quita un descanso o cierra el turno. Tras poner el PIN, la hoja dice una de dos cosas:
+ * mueve el reloj de una caja, la caja se reinicia, el sistema da el turno por olvidado y el gerente quita un descanso o cierra el turno. La caja B es
+ * WINDOWS: no sabe en qué arranque va. Tras poner el PIN, la hoja dice una de dos cosas:
  *
  * 1. El SERVIDOR contestó con todo lo que esa caja tenía de ella: lo que él dice, tal cual.
  * 2. No contestó: lo último que le dijo a esa caja, más lo que se tocó en ella después, en ese orden.
  */
 class ChecadorAlAzarTest {
-    /** [entrada], la de verdad; [dicha], la que dice su hora. Con el reloj que nadie mueve se comparan las de verdad; de otro [arranque], las dichas. */
-    private data class Estado(val id: String?, val llave: String?, val entrada: Long, val descanso: String? = null, val dicha: Long = entrada, val arranque: Int = 0) {
+    /** [vigente]: cuándo lo dará el SERVIDOR por olvidado; null: nunca, o todavía no lo conoce. */
+    private data class Estado(val id: String?, val llave: String?, val entrada: Long, val descanso: String? = null, val vigente: Long? = null) {
         fun esEl(e: Estado) = (id != null && id == e.id) || (llave != null && llave == e.llave)
     }
 
-    /** Un toque que el SERVIDOR todavía no le contesta a esa caja. [veia]: el turno que enseñaba la hoja; [hora], la de verdad; [dicha], la de la caja. */
-    private class Toque(val llave: String, val tipo: TipoDeChecada, val hora: Long, val veia: Estado?, val dicha: Long, val arranque: Int, var choco: Boolean = false)
+    /**
+     * Un toque que el SERVIDOR no le ha aceptado a esa caja. [veia]: el turno que enseñaba la hoja. [hora]: la que dice la caja, hasta que él la
+     * rechaza y dice la suya; con ella se sabe si es de antes o de después de que empezó un turno que el toque no nombra.
+     */
+    private class Toque(val llave: String, val tipo: TipoDeChecada, val veia: Estado?, var hora: Long, var choco: Boolean = false)
 
     private fun Estado?.tras(t: Toque): Estado? = when (t.tipo) {
         // La que él ya conoce (la respuesta se perdió, y al repetirlas contestó cómo está ahora) sigue siendo la misma.
-        TipoDeChecada.ENTRADA -> if (t.choco || this?.llave == t.llave) this else Estado(null, t.llave, t.hora, dicha = t.dicha, arranque = t.arranque)
+        TipoDeChecada.ENTRADA -> if (t.choco || this?.llave == t.llave || (this != null && entrada > t.hora)) this else Estado(null, t.llave, t.hora)
         // Si salió de una Entrada que resultó repetida, salió del turno que ya estaba abierto (hz:5930cb52:D2).
         TipoDeChecada.SALIDA -> takeUnless { this != null && (t.veia!!.id == null || esEl(t.veia)) && esSuyo(t) }
         TipoDeChecada.INICIO_DESCANSO -> if (esSuyo(t)) this!!.copy(descanso = t.llave) else this
         TipoDeChecada.FIN_DESCANSO -> if (esSuyo(t) || (this?.descanso != null && descanso == t.veia?.descanso)) this!!.copy(descanso = null) else this
     }
-    private fun Estado?.esSuyo(t: Toque) = this != null && ((t.veia != null && esEl(t.veia)) || if (arranque == t.arranque) entrada <= t.hora else dicha <= t.dicha)
+    private fun Estado?.esSuyo(t: Toque) = this != null && ((t.veia != null && esEl(t.veia)) || entrada <= t.hora)
 
-    /** El SERVIDOR, con su regla de verdad en chico: `checadaDeCampo.service.ts` y `toquesDeDescanso.ts`. */
-    private class Servidor(var ahora: Long) {
-        class Turno(val id: String, val llave: String?, val entrada: Long, var salida: Long? = null, var llaveSalida: String? = null)
+    /** El SERVIDOR, con su regla de verdad en chico: `checadaDeCampo.service.ts` y `toquesDeDescanso.ts`. [dura]: cuándo da un turno por olvidado. */
+    private class Servidor(var ahora: Long, private val dura: Long?) {
+        /** [auto]: lo cerró el sistema, en 0 horas. */
+        class Turno(val id: String, val llave: String?, val entrada: Long, val limite: Long?) {
+            var salida: Long? = null
+            var llaveSalida: String? = null
+            var salioEn: String? = null
+            var auto = false
+        }
         class Marca(val llave: String, val inicio: Boolean, val hora: Long, val nombra: String?, var cuenta: Boolean = true)
 
         val turnos = mutableListOf<Turno>()
@@ -89,40 +99,51 @@ class ChecadorAlAzarTest {
         }.filter { it.second >= t.entrada && it.second < (t.salida ?: Long.MAX_VALUE) }
             .sortedWith(compareBy({ it.second }, { it.third }, { it.first.llave })).map { it.first to it.second }
         fun descanso(t: Turno): Marca? = enOrden(t).lastOrNull()?.first?.takeIf { it.inicio && it.cuenta }
-        fun estado(): Estado? = abierto()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave) }
+        fun estado(): Estado? = abierto()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave, it.limite) }
         fun leidoEn() = ahora * 1_000 + ++lecturas
 
         fun quitaElDescanso() { abierto()?.let(::descanso)?.cuenta = false }
         fun cierraElTurno() { abierto()?.salida = ahora }
+        private fun cierraElOlvidado() { abierto()?.takeIf { it.limite != null && ahora >= it.limite }?.apply { salida = entrada; auto = true } }
 
         private fun iso(ms: Long) = Instant.ofEpochMilli(ms).toString()
         private fun JsonObjectBuilder.comoQuedo() = putJsonObject("ahora") {
             val t = abierto()
             if (t == null) put("turno", JsonNull) else putJsonObject("turno") {
                 put("timeEntryId", t.id); put("clockInTime", iso(t.entrada)); put("llaveEntrada", t.llave)
-                put("descanso", descanso(t)?.llave)
+                put("descanso", descanso(t)?.llave); put("vigenteHasta", t.limite?.let(::iso))
             }
             put("leidoEn", leidoEn())
         }
 
-        fun registrar(c: JsonObject): Pair<Int, JsonObject> {
+        /** [caja]: la que la manda, y lo que dice su reloj (`x-device-time`). */
+        fun registrar(c: JsonObject, caja: Pair<String, Long>): Pair<Int, JsonObject> {
             fun texto(k: String) = c[k]?.jsonPrimitive?.contentOrNull
             val llave = texto("llave")!!
-            val hora = c["edadMs"]?.jsonPrimitive?.longOrNull?.let { ahora - it } ?: Instant.parse(texto("ocurrioAt")!!).toEpochMilli()
+            val espera = c["edadMs"]?.jsonPrimitive?.longOrNull ?: (caja.second - Instant.parse(texto("ocurrioAt")!!).toEpochMilli())
+            val hora = ahora - espera
             fun rechaza(status: Int, codigo: String) = status to buildJsonObject {
-                put("message", "No se pudo."); put("code", codigo); putJsonObject("details") { comoQuedo() }
+                put("message", "No se pudo."); put("code", codigo); putJsonObject("details") { if (espera >= 0) put("hora", iso(hora)); comoQuedo() }
             }
             fun queda(status: Int, t: Turno?) = status to buildJsonObject {
                 if (t != null) put("timeEntryId", t.id) else put("guardado", true)
                 comoQuedo()
             }
+            if (espera < 0) return rechaza(422, "HORA_FUERA_DE_RANGO")
+            cierraElOlvidado()
             when (texto("tipo")) {
                 "ENTRADA" -> {
                     turnos.find { it.llave == llave }?.let { return queda(200, it) }
                     if (llave in repetidas) return rechaza(409, "ENTRADA_REPETIDA")
                     if (abierto() != null) return rechaza(409, "YA_TIENE_ENTRADA")
-                    if (turnos.any { it.salida!! > hora }) return rechaza(409, "ENTRADA_SE_ENCIMA")
-                    return queda(201, Turno("te-${turnos.size + 1}", llave, hora).also { turnos += it })
+                    val encimada = turnos.filter { it.salida!! > hora }.maxByOrNull { it.salida!! }
+                    val anterior = turnos.filter { it.entrada <= hora }.maxByOrNull { it.entrada }
+                    if (encimada == null && anterior?.auto == true && hora < anterior.limite!!) return rechaza(409, "YA_TIENE_ENTRADA")
+                    // Una Salida por error y su Entrada segundos después, en la misma caja: la petición de la Salida pudo tardar más.
+                    val pegada = encimada != null && encimada.entrada <= hora && encimada.salioEn == caja.first && hora >= encimada.salida!! - 60_000
+                    if (encimada != null && !pegada) return rechaza(409, "ENTRADA_SE_ENCIMA")
+                    val empieza = if (pegada) encimada!!.salida!! else hora
+                    return queda(201, Turno("te-${turnos.size + 1}", llave, empieza, dura?.let { empieza + it }).also { turnos += it })
                 }
                 "SALIDA" -> {
                     turnos.find { it.llaveSalida == llave }?.let { return queda(200, it) }
@@ -130,12 +151,20 @@ class ChecadorAlAzarTest {
                     val sinConfirmar = listOfNotNull(deAntes) + (c["entradasSinConfirmar"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
                     val nombrados = turnos.filter { it.id == texto("timeEntryId") || (it.llave != null && it.llave in listOf(texto("llaveEntrada"), deAntes)) }
                     val sinNombre = texto("timeEntryId") == null && texto("llaveEntrada") == null
-                    val t = nombrados.maxByOrNull { it.entrada } ?: turnos.lastOrNull { sinNombre && it.entrada <= hora }
-                    if (t == null) return rechaza(404, "ENTRADA_NO_ENCONTRADA")
+                    fun delTurno() = turnos.filter { it.entrada <= hora }.maxByOrNull { it.entrada }?.takeIf { it.salida == null || (it.auto && hora <= it.limite!!) }
+                    val t = (if (sinNombre) delTurno() else nombrados.maxByOrNull { it.entrada }) ?: return rechaza(404, "ENTRADA_NO_ENCONTRADA")
                     val falta = deAntes != null && turnos.none { it.llave == deAntes }
-                    if (t.salida != null) return if (falta) rechaza(404, "ENTRADA_NO_ENCONTRADA") else rechaza(409, "YA_TIENE_SALIDA")
-                    if (hora < t.entrada) return rechaza(422, "SALIDA_ANTES_DE_ENTRADA")
-                    t.salida = hora
+                    if (t.salida != null && !t.auto) return if (falta) rechaza(404, "ENTRADA_NO_ENCONTRADA") else rechaza(409, "YA_TIENE_SALIDA")
+                    // Un toque apenas antes de la entrada (la red la atrasó) queda en ella.
+                    val sale = if (hora >= t.entrada - 60_000) maxOf(hora, t.entrada) else return rechaza(422, "SALIDA_ANTES_DE_ENTRADA")
+                    if (t.auto && sale > t.limite!!) {   // llegó después de su día: se anota para el gerente y no lo estira
+                        if (falta) return rechaza(404, "ENTRADA_NO_ENCONTRADA")
+                        if (t.llaveSalida != null) return rechaza(409, "YA_TIENE_SALIDA")
+                        t.llaveSalida = llave
+                        return queda(201, t)
+                    }
+                    if (turnos.any { it.entrada > t.entrada && it.entrada < sale }) return rechaza(409, "SALIDA_SE_ENCIMA")
+                    t.salida = sale; t.auto = false; t.salioEn = caja.first
                     t.llaveSalida = llave
                     repetidas += sinConfirmar.filter { k -> turnos.none { it.llave == k } }
                     return queda(201, t)
@@ -148,16 +177,17 @@ class ChecadorAlAzarTest {
         }
 
         /** [cuantas]: truena en la que sigue, y ahí se detiene. */
-        fun registrarJuntas(c: JsonObject, cuantas: Int) = buildJsonObject {
+        fun registrarJuntas(c: JsonObject, caja: Pair<String, Long>, cuantas: Int) = buildJsonObject {
             putJsonArray("checadas") {
                 for (checada in c["checadas"]!!.jsonArray.map { it.jsonObject }.take(cuantas)) {
-                    val (status, cuerpo) = registrar(checada)
+                    val (status, cuerpo) = registrar(checada, caja)
                     add(buildJsonObject { put("llave", checada["llave"]!!); put("status", status); put("cuerpo", cuerpo) })
                 }
             }
         }
 
         fun identificar(): JsonObject {
+            cierraElOlvidado()
             val t = abierto()
             return buildJsonObject {
                 put("success", true)
@@ -166,7 +196,7 @@ class ChecadorAlAzarTest {
                 if (t != null) putJsonObject("currentEntry") {
                     val d = descanso(t)
                     put("id", t.id); put("status", if (d != null) "ON_BREAK" else "CLOCKED_IN"); put("isOnBreak", d != null); put("clockInTime", iso(t.entrada))
-                    put("llaveEntrada", t.llave)
+                    put("llaveEntrada", t.llave); put("vigenteHasta", t.limite?.let(::iso))
                     if (d != null) putJsonObject("activeBreak") { put("id", "b-${d.llave}"); put("llaveInicio", d.llave) }
                 } else turnos.maxByOrNull { it.salida!! }?.let { u ->
                     putJsonObject("lastEntry") { put("id", u.id); put("clockInTime", iso(u.entrada)); put("clockOutTime", iso(u.salida!!)); put("llaveEntrada", u.llave) }
@@ -178,7 +208,7 @@ class ChecadorAlAzarTest {
 
     private enum class Red { BIEN, NO_HAY, MALA }
 
-    private inner class Caja(val nombre: String, val servidor: Servidor, val azar: Random) {
+    private inner class Caja(val nombre: String, val servidor: Servidor, val azar: Random, val esWindows: Boolean = false) {
         var red = Red.BIEN
         var desfase = 0L
         private var arranque = 1
@@ -193,6 +223,8 @@ class ChecadorAlAzarTest {
         private val sinContestar = LinkedHashMap<String, Toque>()
         /** El SERVIDOR contestó la última pregunta con todo lo de esta caja. */
         private var contesto = false
+        /** Ya puso su PIN aquí con internet: desde entonces la caja la reconoce siempre. */
+        private var laConoce = false
 
         private val cliente = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val peticion = chain.request()
@@ -200,30 +232,37 @@ class ChecadorAlAzarTest {
             val esPin = peticion.url.encodedPath.endsWith("identify")
             if (esPin) contesto = false
             val suerte = if (red == Red.MALA) azar.nextInt(8) else 7
-            servidor.ahora += azar.nextLong(3_000)
+            val deLaCaja = nombre to servidor.ahora + desfase
+            servidor.ahora += demora()
             if (red == Red.NO_HAY || suerte == 0) throw IOException("no llegó")
             if (suerte == 1) return@Interceptor respuesta(chain, 503, """{"message":"Mantenimiento"}""")
-            val dicho = if (esPin) servidor.identificar() else servidor.registrarJuntas(cuerpo, if (suerte == 3) azar.nextInt(3) else Int.MAX_VALUE)
+            val dicho = if (esPin) servidor.identificar() else servidor.registrarJuntas(cuerpo, deLaCaja, if (suerte == 3) azar.nextInt(3) else Int.MAX_VALUE)
             val quedo = servidor.estado()
-            servidor.ahora += azar.nextLong(3_000)
+            servidor.ahora += demora()
             if (suerte == 2) throw IOException("no regresó")
             val contestadas = dicho["checadas"]?.jsonArray.orEmpty().map { it.jsonObject }
             contestadas.forEach {
                 contestada(it["llave"]!!.jsonPrimitive.content, it["status"]!!.jsonPrimitive.content.toInt(), it["cuerpo"]!!.jsonObject)
             }
             // Lo que contesta el PIN sólo vale si ya cuenta todo lo de esta caja; lo que contesta a sus checadas cuenta hasta la última.
+            if (esPin) laConoce = true
             if (esPin || contestadas.isNotEmpty()) {
                 contesto = sinContestar.values.none { !it.choco }
-                if (!esPin || contesto) base = quedo?.copy(arranque = arranque)
+                if (!esPin || contesto) base = quedo
             }
             respuesta(chain, 200, dicho.toString())
         }).build()
 
         private fun contestada(llave: String, status: Int, dicho: JsonObject) {
             val t = sinContestar[llave] ?: return
-            val sigueEnLaFila = status in setOf(404, 409) && dicho["code"]!!.jsonPrimitive.content !in setOf("YA_TIENE_SALIDA", "ENTRADA_REPETIDA")
-            if (sigueEnLaFila) t.choco = true else sinContestar -= llave
+            val sigueEnLaFila = status in setOf(404, 409) && dicho["code"]!!.jsonPrimitive.content !in setOf("YA_TIENE_SALIDA", "ENTRADA_REPETIDA", "SALIDA_SE_ENCIMA")
+            if (!sigueEnLaFila) { sinContestar -= llave; return }
+            t.choco = true
+            t.hora = Instant.parse(dicho["details"]!!.jsonObject["hora"]!!.jsonPrimitive.content).toEpochMilli()
         }
+
+        /** Casi siempre poco; a veces, más de lo que separa a dos marcas. */
+        private fun demora() = azar.nextLong(if (azar.nextInt(6) == 0) 20_000L else 3_000L)
 
         private fun respuesta(chain: Interceptor.Chain, status: Int, cuerpo: String) = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
             .code(status).message("-").body(cuerpo.toResponseBody("application/json".toMediaType())).build()
@@ -232,6 +271,7 @@ class ChecadorAlAzarTest {
 
         fun abrirLaApp() {
             val reloj = { servidor.ahora + desfase }
+            if (esWindows) arranque++
             val memoria = MemoriaDelChecador(almacen).apply { ahora = reloj }
             cola = ColaDeChecadas(
                 dao, TransporteHttpDeChecadas(cliente), memoria,
@@ -239,7 +279,7 @@ class ChecadorAlAzarTest {
                     every { isConnected } returns MutableStateFlow(true)
                     every { isServerReachable } returns MutableStateFlow(true)
                 },
-            ).apply { this.reloj = reloj; instante = { InstanteMonotonico("$nombre-$arranque", servidor.ahora) } }
+            ).apply { this.reloj = reloj; instante = { InstanteMonotonico(if (esWindows) "p:$arranque" else "$nombre-$arranque", servidor.ahora) } }
             repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, cliente, memoria, cola).apply { this.reloj = reloj }
         }
 
@@ -255,10 +295,17 @@ class ChecadorAlAzarTest {
 
         /** Pone su PIN y mira la hoja. null: esta caja no la conoce y no hay internet. */
         suspend fun ponSuPin(): StaffData? {
-            val hoja = repo.identifyStaff(PIN).getOrNull().also { acabaLoQueSube() } ?: return null
+            val alTocar = servidor.ahora + desfase
+            val hoja = repo.identifyStaff(PIN).getOrNull().also { acabaLoQueSube() }
+            if (hoja == null) assertTrue("No la reconoce\n$historia", !laConoce)
+            if (hoja == null) return null
             // Una Salida que choca se reintenta 48 h, y mientras cuenta: quien ya la marcó no la marca otra vez, más tarde (hz:5930cb52:D2).
             val falta = sinContestar.values.filter { !contesto || it.tipo == TipoDeChecada.SALIDA }
-            val debe = falta.fold(base) { e, t -> e.tras(t) }
+            val sabe = falta.fold(base) { e, t -> e.tras(t) }
+            // Sin respuesta, su turno acaba cuando dijo el SERVIDOR, por el reloj de la caja.
+            val alVer = servidor.ahora + desfase
+            if (!contesto && sabe?.vigente != null && sabe.vigente in alTocar + 1..alVer) return hoja   // acabó mientras preguntaba: puede decir las dos
+            val debe = sabe?.takeUnless { !contesto && it.vigente != null && alVer >= it.vigente }
             anota("$nombre PIN ${if (contesto) "contestó" else "sin respuesta"} → ${enPalabras(hoja.clockedIn, hoja.onBreak)}")
             assertEquals(
                 "${if (contesto) "CON RESPUESTA" else "SIN RESPUESTA"}\n$historia",
@@ -272,7 +319,7 @@ class ChecadorAlAzarTest {
         suspend fun toca(hoja: StaffData, tipo: TipoDeChecada) {
             val llave = java.util.UUID.nameUUIDFromBytes("$nombre-${azar.nextLong()}".toByteArray()).toString()
             val veia = if (hoja.clockedIn) Estado(hoja.entryId, hoja.llaveEntrada, 0, hoja.descanso) else null
-            sinContestar[llave] = Toque(llave, tipo, servidor.ahora, veia, servidor.ahora + desfase, arranque)
+            sinContestar[llave] = Toque(llave, tipo, veia, servidor.ahora + desfase)
             anota("$nombre toca $tipo ${llave.take(4)}")
             val rechazo = repo.checar(hoja, tipo, PIN, llave = llave).exceptionOrNull() as? ErrorDelServidor
             acabaLoQueSube()
@@ -286,11 +333,12 @@ class ChecadorAlAzarTest {
 
     private suspend fun unDia(semilla: Int) {
         val azar = Random(semilla)
-        val servidor = Servidor(Instant.parse("2026-12-25T14:00:00Z").toEpochMilli())
-        val cajas = listOf(Caja("A", servidor, azar), Caja("B", servidor, azar))
+        val dura = if (azar.nextInt(3) == 0) azar.nextLong(60, 480) * 60_000 else null
+        val servidor = Servidor(Instant.parse("2026-12-25T14:00:00Z").toEpochMilli(), dura)
+        val cajas = listOf(Caja("A", servidor, azar), Caja("B", servidor, azar, esWindows = true))
         fun todas(que: String) = cajas.forEach { it.anota(que) }
         repeat(14) {
-            servidor.ahora += azar.nextLong(30_000, 45 * 60_000)
+            servidor.ahora += if (azar.nextInt(3) == 0) azar.nextLong(1_000, 15_000) else azar.nextLong(30_000, 45 * 60_000)
             if (azar.nextInt(12) == 0) { servidor.quitaElDescanso(); todas("GERENTE quita el descanso abierto") }
             if (azar.nextInt(25) == 0) { servidor.cierraElTurno(); todas("GERENTE cierra el turno") }
             val caja = cajas[if (azar.nextInt(5) < 3) 0 else 1]

@@ -68,6 +68,8 @@ data class CurrentEntryPayload(
     val activeBreak: ActiveBreakPayload? = null,
     /** La llave del toque que lo abrió, en este aparato o en otro (hz:5930cb52:D2). Un SERVIDOR viejo no la manda. */
     val llaveEntrada: String? = null,
+    /** Cuándo lo dará el SERVIDOR por olvidado; null: nunca, el negocio apagó esa regla. Uno viejo no lo manda: "". */
+    val vigenteHasta: String? = "",
 )
 
 @Serializable

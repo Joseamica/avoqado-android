@@ -26,17 +26,18 @@ data class TurnoRecordado(
     val enDescanso: Boolean = false,
     /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
-    /** Cuándo empezó en el reloj de esta caja que nadie mueve, como en [ChecadaPendienteEntity]; null si no se sabe ([enElRelojDe]). */
-    val arranque: String? = null,
-    val instanteMs: Long? = null,
+    /** Cuándo lo dará el SERVIDOR por olvidado (ms); [SIN_LIMITE] si el negocio apagó esa regla. null: no lo dijo ([yaAcabo]). */
+    val vigenteHasta: Long? = null,
 )
+
+internal const val SIN_LIMITE = Long.MAX_VALUE
 
 /**
  * Cómo quedó una persona según el SERVIDOR, que cuenta lo de todos los aparatos. La caja lo copia, no lo deduce de sus toques (hz:47a60776:D7).
  * [leidoEn]: cuándo lo leyó, con el reloj de su base: de dos respuestas vale la mayor, lleguen en el orden que lleguen. [hasta]: el último toque de
- * esta caja ([ChecadaPendienteEntity.orden]) que ya contaba.
+ * esta caja ([ChecadaPendienteEntity.orden]) que ya contaba. [salidas]: las de esos toques que no ha aceptado, por su llave, con su hora.
  */
-data class ComoQuedo(val turno: TurnoRecordado?, val leidoEn: Long, val hasta: Long = 0)
+data class ComoQuedo(val turno: TurnoRecordado?, val leidoEn: Long, val hasta: Long = 0, val salidas: Map<String, Long> = emptyMap())
 
 /** Una persona que ya se identificó en esta caja con internet. [firma]: con ella suben sus checadas (la emite el SERVIDOR). */
 @Serializable
@@ -51,7 +52,11 @@ data class PersonaRecordada(
     val vistoEn: Long,
     /** El último toque de esta caja que [turno] ya cuenta ([ComoQuedo.hasta]). Va junto con él: así, si la app muere, ninguno se cuenta dos veces. */
     val hasta: Long = 0,
-)
+    /** Sus Salidas de esta caja que el SERVIDOR no ha aceptado ([ComoQuedo.salidas]). También van junto con él. */
+    val salidas: Map<String, Long> = emptyMap(),
+) {
+    internal fun quedo(v: ComoQuedo) = copy(turno = v.turno, hasta = v.hasta, salidas = v.salidas)
+}
 
 /**
  * Con qué entra alguien sin internet (hz:45c542ef:D4): quién es y qué puede hacer, como lo dijo el SERVIDOR la última vez, y la [credencial]
@@ -112,20 +117,20 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
             val quien = venueId to persona.staffId
             val llave = r.llaveDe(pin)
             val suya = r.personas.entries.firstOrNull { it.value.staffId == persona.staffId }
-            val sabia = suya?.value?.run { ComoQuedo(turno, 0, hasta) } ?: masNuevo[quien]
-            val dicho = ComoQuedo(persona.turno, leidoEn ?: 0, sabia?.hasta ?: 0)
+            val sabia = suya?.value?.run { ComoQuedo(turno, 0, hasta, salidas) } ?: masNuevo[quien]
+            val dicho = ComoQuedo(persona.turno, leidoEn ?: 0, sabia?.hasta ?: 0, sabia?.salidas.orEmpty())
             val vale = if (!completo && sabia != null) sabia else if (leidoEn == null) dicho else elMasNuevo(quien, dicho)
             // A una pregunta más nueva ya le contestaron, o ese PIN ya es de otra persona o de nadie: de ésta sólo sirve su turno.
             if ((suya != null && (preguntado[quien] ?: 0) > preguntadoEn) || (delPin[llave] ?: 0) > preguntadoEn) {
                 if (suya != null && leidoEn != null) {
-                    escribir(epoca, venueId, r.copy(personas = r.personas + (suya.key to suya.value.copy(turno = vale.turno, hasta = vale.hasta))))
+                    escribir(epoca, venueId, r.copy(personas = r.personas + (suya.key to suya.value.quedo(vale))))
                 }
-                return@seguro persona.copy(turno = vale.turno, hasta = vale.hasta)
+                return@seguro persona.quedo(vale)
             }
             preguntado[quien] = preguntadoEn
             delPin[llave] = preguntadoEn
             val otras = r.personas.filterValues { it.staffId != persona.staffId && vigente(it.vistoEn) }
-            persona.copy(turno = vale.turno, hasta = vale.hasta).also { escribir(epoca, venueId, r.copy(personas = otras + (llave to it))) }
+            persona.quedo(vale).also { escribir(epoca, venueId, r.copy(personas = otras + (llave to it))) }
         }
     }
 
@@ -214,16 +219,20 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         val antes = masNuevo[quien]
         // Lo leyó después de guardar lo de la otra respuesta: también lo cuenta.
         val hasta = maxOf(antes?.hasta ?: 0, nuevo.hasta)
-        return (if (antes != null && antes.leidoEn > nuevo.leidoEn) antes else nuevo).copy(hasta = hasta).also { masNuevo[quien] = it }
+        return (if (antes != null && antes.leidoEn > nuevo.leidoEn) antes else nuevo).copy(hasta = hasta, salidas = nuevo.salidas).also { masNuevo[quien] = it }
     }
 
     /** El último toque de [staffId] en esta caja al que el SERVIDOR ya contestó, y con el que ya se sabe cómo quedó. */
     fun hasta(venueId: String, staffId: String): Long = synchronized(candado) { maxOf(de(venueId, staffId)?.hasta ?: 0, masNuevo[venueId to staffId]?.hasta ?: 0) }
 
+    /** Las de [ComoQuedo.salidas]. */
+    fun salidas(venueId: String, staffId: String): Map<String, Long> =
+        synchronized(candado) { de(venueId, staffId)?.salidas ?: masNuevo[venueId to staffId]?.salidas.orEmpty() }
+
     /** El SERVIDOR contestó a lo que se tocó aquí cómo quedó [staffId]: se copia, sin saber su PIN, si no se sabe algo más nuevo. */
     fun quedo(venueId: String, staffId: String, como: ComoQuedo) = synchronized(candado) {
         val vale = elMasNuevo(venueId to staffId, como)   // aunque la caja no la conozca: una respuesta a su PIN puede venir en camino
-        cambiar(venueId, staffId) { it.copy(turno = vale.turno, hasta = maxOf(it.hasta, vale.hasta)) }
+        cambiar(venueId, staffId) { it.quedo(vale.copy(hasta = maxOf(it.hasta, vale.hasta))) }
     }
 
     /** Cambia lo que se recuerda de [staffId] sin saber su PIN. */

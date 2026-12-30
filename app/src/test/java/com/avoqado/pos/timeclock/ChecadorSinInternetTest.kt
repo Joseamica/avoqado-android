@@ -122,10 +122,12 @@ class ChecadorSinInternetTest {
 
     @After fun apagar() = server.shutdown()
 
+    /** Lo que además dice el SERVIDOR del turno abierto. */
+    private var masDelTurno = ""
     private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana", llave: String? = null, quien: String = "ana") =
         identify(MockResponse().setBody(
             """{"success":true,"staff":{"id":"$quien","firstName":"Ana","lastName":"Ruiz","role":"WAITER","roleDisplayName":"Mesera"},"requireClockInPhoto":true,
-               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null},"llaveEntrada":${llave?.let { "\"$it\"" }}}""" }}
+               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null},"llaveEntrada":${llave?.let { "\"$it\"" }}$masDelTurno}""" }}
                ${firma?.let { ""","firma":"$it"""" }.orEmpty()}}""",
         ))
     private fun rechazaIdentify(status: Int, code: String? = null, mensaje: String = "PIN inválido") = identify(
@@ -513,6 +515,29 @@ class ChecadorSinInternetTest {
         val ana = identificada()
         assertFalse(ana.clockedIn)
         assertNull(ana.entryId)
+    }
+
+    /** El corte de la sucursal, el horario de la persona y si el negocio apagó la regla sólo los sabe el SERVIDOR (Codex r8 #3). */
+    @Test fun `sin internet el turno acaba cuando dijo el SERVIDOR, tambien despues de iniciar un descanso`() = runBlocking {
+        suspend fun alas(hora: String) = run { ahora = Instant.parse(hora); identificada().clockedIn }
+        ahora = Instant.parse("2026-12-26T12:00:00Z")
+        masDelTurno = ""","vigenteHasta":null"""   // el negocio apagó la salida olvidada
+        contestaIdentify(turno = "te-1", desde = "2026-12-26T00:00:00.000Z")
+        identificada()
+        hayRed = false
+        assertTrue(alas("2026-12-28T00:00:00Z"))
+
+        hayRed = true
+        masDelTurno = ""","vigenteHasta":"2026-12-26T14:00:00.000Z""""   // de noche: hasta las 8:00
+        contestaIdentify(turno = "te-1", desde = "2026-12-26T00:00:00.000Z")
+        ahora = Instant.parse("2026-12-26T12:05:00Z")
+        val ana = identificada()
+        hayRed = false
+        assertTrue(alas("2026-12-26T12:10:00Z"))
+        repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        assertEquals("k-9", identificada().descanso)
+        assertTrue(alas("2026-12-26T13:59:00Z"))
+        assertFalse(alas("2026-12-26T14:00:00Z"))
     }
 
     @Test fun `cuando se acaba un turno que nadie cerro`() {

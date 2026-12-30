@@ -96,6 +96,8 @@ sealed interface RespuestaDeChecada {
         val definitivo: Boolean,
         val status: Int,
         val clockOutTime: String? = null,
+        /** A qué hora se tocó según el SERVIDOR (ms): la de la caja puede ir corrida. */
+        val hora: Long? = null,
         override val ahora: ComoQuedo? = null,
     ) : RespuestaDeChecada
 
@@ -144,6 +146,7 @@ private val json = Json { ignoreUnknownKeys = true }
 
 private fun JsonObject.dato(llave: String): JsonPrimitive? = this[llave] as? JsonPrimitive
 private fun JsonObject.texto(llave: String): String? = dato(llave)?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun enMs(iso: String?): Long? = runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull()
 
 private fun JsonObject.comoQuedo(): ComoQuedo? {
     val ahora = this["ahora"] as? JsonObject ?: return null
@@ -152,6 +155,7 @@ private fun JsonObject.comoQuedo(): ComoQuedo? {
         JsonNull -> null
         is JsonObject -> TurnoRecordado(
             t.texto("clockInTime") ?: return null, t.texto("timeEntryId"), t.texto("llaveEntrada"), enDescanso = t.texto("descanso") != null, t.texto("descanso"),
+            vigenteHasta = if (t["vigenteHasta"] == JsonNull) SIN_LIMITE else enMs(t.texto("vigenteHasta")),
         )
         else -> return null
     }
@@ -204,6 +208,7 @@ internal fun leerRespuestaDeChecada(r: RespuestaHttp, tipo: TipoDeChecada): Resp
         definitivo = esDeForma || codigo in DEFINITIVOS,
         status = r.code,
         clockOutTime = detalles?.texto("clockOutTime"),
+        hora = enMs(detalles?.texto("hora")),
         ahora = detalles?.comoQuedo(),
     )
 }
@@ -236,20 +241,8 @@ internal fun lasQueSuben(filas: List<ChecadaPendienteEntity>, ahora: Long): List
     return juntas
 }
 
-/** El turno con su comienzo en el reloj de esta caja que nadie mueve ([ahora]): hace lo que llevaba cuando lo leyó el SERVIDOR ([leidoEn]). */
-internal fun TurnoRecordado.enElRelojDe(ahora: InstanteMonotonico, leidoEn: Long): TurnoRecordado {
-    val empezo = runCatching { Instant.parse(clockInTime).toEpochMilli() }.getOrNull() ?: return this
-    return copy(arranque = ahora.arranque, instanteMs = ahora.ms - (leidoEn / 1_000 - empezo))
-}
-
-/**
- * Empezó después de que se tocó [f]. Como el SERVIDOR: con el reloj que nadie mueve, y si no se puede (otro arranque, WINDOWS), con la hora del
- * aparato. Comparar la hora de la caja con la del SERVIDOR falla en cuanto alguien le mueve el reloj (Codex r7 de hz:47a60776:D7).
- */
-private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity): Boolean {
-    if (instanteMs != null && f.instanteMs != null && arranque == f.arranque && arranque?.startsWith("p:") == false) return instanteMs > f.instanteMs
-    return runCatching { Instant.parse(clockInTime).toEpochMilli() > f.ocurrioAt }.getOrDefault(false)
-}
+/** Empezó después de que se tocó [f]. Sólo decide si [f] no nombra el turno que se ve. */
+private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity) = (enMs(clockInTime) ?: 0) > f.ocurrioAt
 
 /** El descanso [f] es del turno que enseñaba la hoja, o termina el que está abierto, o, como lo acomoda el SERVIDOR, es del que ya había empezado. */
 private fun TurnoRecordado.esDe(f: ChecadaPendienteEntity) =
@@ -257,16 +250,14 @@ private fun TurnoRecordado.esDe(f: ChecadaPendienteEntity) =
         (f.llaveEntrada != null && f.llaveEntrada == llaveEntrada) || !empezoDespuesDe(f)
 
 /** [this] después de lo que se tocó en [f]. */
-internal fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String? = f.timeEntryId): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
+internal fun TurnoRecordado?.tras(f: ChecadaPendienteEntity): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
     // La confirmación de una que ya se conoce no termina el descanso que empezó mientras tanto.
     TipoDeChecada.ENTRADA ->
-        this?.takeIf { (timeEntryId != null && it.timeEntryId == timeEntryId) || it.llaveEntrada == f.llave || it.empezoDespuesDe(f) }
-            ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave, arranque = f.arranque, instanteMs = f.instanteMs)
-    // Sale de los que nombra y del que el SERVIDOR dice que cerró ([timeEntryId]); si no hay ninguno, del que ya había empezado.
+        this?.takeIf { it.llaveEntrada == f.llave || it.empezoDespuesDe(f) } ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), llaveEntrada = f.llave)
+    // Sale de los que nombra; si no nombra ninguno que se sepa, del que ya había empezado.
     TipoDeChecada.SALIDA -> this?.takeUnless {
-        val suyos = setOfNotNull(timeEntryId, f.timeEntryId)
         (f.llaveEntrada != null && it.llaveEntrada == f.llaveEntrada) ||
-            if (suyos.isNotEmpty() && it.timeEntryId != null) it.timeEntryId in suyos else !it.empezoDespuesDe(f)
+            if (f.timeEntryId != null && it.timeEntryId != null) it.timeEntryId == f.timeEntryId else !it.empezoDespuesDe(f)
     }
     TipoDeChecada.INICIO_DESCANSO -> if (this?.esDe(f) == true) copy(enDescanso = true, descanso = f.llave) else this
     // Termina el que haya, lo nombre o no.
@@ -277,10 +268,14 @@ internal fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String
  * Cómo está alguien según esta caja: lo último que le dijo el SERVIDOR ([turno], que ya cuenta hasta el toque [hasta]) y encima lo que tocó aquí
  * después, en el orden en que lo tocó. Nunca se acomoda un toque dentro de una respuesta que no se sabe si lo contaba (hz:47a60776:D7).
  *
- * Una Salida que el SERVIDOR no ha aceptado cuenta siempre: quien ya la marcó no la marca otra vez, más tarde (hz:5930cb52:D2).
+ * Una Salida que él no ha aceptado ([salidas]) también cuenta: quien ya la marcó no la marca otra vez, más tarde (hz:5930cb52:D2). Con la hora que
+ * él le calculó: la de la caja puede ir corrida, y el turno trae la del SERVIDOR (Codex r8).
  */
-internal fun turnoConLoGuardado(turno: TurnoRecordado?, hasta: Long, filas: List<ChecadaPendienteEntity>): TurnoRecordado? =
-    filas.filter { it.orden > hasta || it.tipo == TipoDeChecada.SALIDA.name }.fold(turno) { t, f -> t.tras(f) }
+internal fun turnoConLoGuardado(turno: TurnoRecordado?, hasta: Long, salidas: Map<String, Long>, filas: List<ChecadaPendienteEntity>): TurnoRecordado? =
+    filas.fold(turno) { t, f ->
+        val hora = salidas[f.llave]
+        if (f.orden > hasta) t.tras(f) else if (hora != null) t.tras(f.copy(ocurrioAt = hora)) else t
+    }
 
 /**
  * Cuánto lleva esperando una checada, medido con el reloj que nadie mueve a mano; null si no se puede saber (el aparato se reinició) y
@@ -405,7 +400,7 @@ class ColaDeChecadas @Inject constructor(
 
     /** El turno de [persona] como lo sabe esta caja ([turnoConLoGuardado]). */
     suspend fun turnoAhora(venueId: String, persona: PersonaRecordada): TurnoRecordado? =
-        turnoConLoGuardado(persona.turno, persona.hasta, suyas(venueId, persona.staffId))
+        turnoConLoGuardado(persona.turno, persona.hasta, persona.salidas, suyas(venueId, persona.staffId))
 
     private suspend fun suyas(venueId: String, staffId: String) = dao.pendientesDe(staffId).filter { it.venueId == venueId }
 
@@ -463,19 +458,36 @@ class ColaDeChecadas @Inject constructor(
     /** El único camino por el que sube algo: al tocarlo, al poner el PIN y sola. */
     private suspend fun subirLoDe(staffId: String, conPrisa: Boolean) = candado(staffId).withLock {
         while (true) {
-            val juntas = conSuFoto(lasQueSuben(dao.pendientesDe(staffId), reloj())).ifEmpty { return@withLock }
+            val pendientes = dao.pendientesDe(staffId)
+            val juntas = conSuFoto(lasQueSuben(pendientes, reloj())).ifEmpty { return@withLock }
             val filas = juntas.map { it.fila }
-            val respuesta = transporte.enviar(juntas, conPrisa)
-            val llego = instante()
-            val dichas = filas.zip(leerRespuestas(respuesta, filas))
+            val dichas = filas.zip(leerRespuestas(transporte.enviar(juntas, conPrisa), filas))
             deUnaVez {
                 // Primero cómo quedó y hasta qué toque lo cuenta, en una sola escritura; luego las filas. Si la app muere en medio, ninguno se cuenta dos veces.
                 val contestadas = dichas.takeWhile { it.second !is RespuestaDeChecada.SinSaber }
                 contestadas.lastOrNull { it.second.ahora != null }?.second?.ahora
-                    ?.let { memoria.quedo(filas[0].venueId, staffId, it.copy(turno = it.turno?.enElRelojDe(llego, it.leidoEn), hasta = contestadas.last().first.orden)) }
+                    ?.let { memoria.quedo(filas[0].venueId, staffId, it.copy(hasta = contestadas.last().first.orden, salidas = salidasSinAceptar(pendientes, contestadas))) }
                 for ((f, r) in dichas) anotar(f, r)?.let { esperando[f.llave]?.complete(it) }   // siempre, aunque ya nadie espere
             }
         }
+    }
+
+    /**
+     * Las Salidas que el SERVIDOR no ha aceptado, de los toques que su respuesta ya cuenta ([ComoQuedo.hasta]), con la hora que él les calculó. A la que
+     * no le tocó subir (habla de una Entrada que chocó) no se la ha dicho: la de la caja. Una ya aceptada no está, aunque su fila siga en el disco.
+     */
+    private fun salidasSinAceptar(pendientes: List<ChecadaPendienteEntity>, contestadas: List<Pair<ChecadaPendienteEntity, RespuestaDeChecada>>): Map<String, Long> {
+        val ultima = contestadas.last().first
+        val yaContaba = memoria.hasta(ultima.venueId, ultima.staffId)
+        val deAntes = memoria.salidas(ultima.venueId, ultima.staffId)
+        val dichas = contestadas.associate { (f, r) -> f.llave to r }
+        return pendientes.filter { it.tipo == TipoDeChecada.SALIDA.name && it.orden <= maxOf(ultima.orden, yaContaba) }.mapNotNull { f ->
+            when (val r = dichas[f.llave]) {
+                null -> (deAntes[f.llave] ?: f.ocurrioAt.takeIf { f.orden > yaContaba })?.let { f.llave to it }
+                is RespuestaDeChecada.Rechazada -> if (r.definitivo) null else f.llave to (r.hora ?: f.ocurrioAt)
+                else -> null
+            }
+        }.toMap()
     }
 
     /** Las primeras de [filas] que caben juntas con su foto: una, por lo menos. */
