@@ -5057,7 +5057,7 @@ class PaymentFlowViewModel @Inject constructor(
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
         if (sigueElToque != null && (_state.value !is PaymentFlowState.SelectingPaymentMethod || !sigueElToque())) return false
         actualizarFilaDeSaldo()
-        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false && mio == generacionDeToques
+        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false && mio == generacionDeToques && !cancelandoEstaVenta()
     }
 
     suspend fun cobrarConSaldo(
@@ -5069,7 +5069,8 @@ class PaymentFlowViewModel @Inject constructor(
         // D7 (r12 #5): la apertura también sin cobro mixto: un toque que esperó al disco no cobra en el cobro siguiente ni en el cerrado.
         val apertura = ventaEnCurso
         val mio = generacionDeToques // D7 v17: también sin cobro mixto, una salida lo anula
-        fun puedeEnviar(): Boolean = mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && sigueLaHoja?.invoke() != false &&
+        fun puedeEnviar(): Boolean = mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && !cancelandoEstaVenta() &&
+            sigueLaHoja?.invoke() != false &&
             (sigueElToque == null || _state.value is PaymentFlowState.SelectingPaymentMethod && sigueElToque())
 
         val sinEnviar = DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
@@ -6728,7 +6729,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * La cajera ya eligió cancelar y la venta se está borrando: un toque de la pantalla anterior (Esc y F4 juntos, hz:afea9bc6:D5) no
-     * cobra ni quita la cancelación de la pantalla. Lo miran los puntos por donde pasa todo cobro: tarjeta, efectivo y elegir forma.
+     * cobra ni quita la cancelación de la pantalla. Lo miran los puntos por donde pasa todo cobro: tarjeta, efectivo, saldo y elegir forma.
      */
     private fun cancelandoEstaVenta(): Boolean =
         _state.value is PaymentFlowState.CancelandoCobro || _state.value is PaymentFlowState.CancelacionPendiente
