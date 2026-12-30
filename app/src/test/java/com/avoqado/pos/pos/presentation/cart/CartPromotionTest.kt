@@ -330,6 +330,24 @@ class CartPromotionTest {
         assertEquals(11400, vm.cartState.value.totalCents)
     }
 
+    /** hz:15ec4b14:D12 (Codex r2 #4): quitar el último combo de una venta que sí se cobró es «Vaciar», como quitar el último producto. */
+    @Test
+    fun `quitar el combo de una venta ya cobrada empieza otra venta`() {
+        val cobradas = mutableSetOf<String>()
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { firstArg<String>() in cobradas }
+        every { terminal.ventaCobradaEn(any()) } answers { 1_000L.takeIf { firstArg<String>() in cobradas } }
+        val vm = createViewModel(terminal = terminal)
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        cobradas += vm.cartState.value.llaveParaLaMaquina
+        assertEquals(1_000L, vm.yaCobradoConTarjeta())
+
+        vm.quitarPromocion(vm.cartState.value.items.first().promotionInstanceId!!)
+        vm.aplicarPromocion(dosPorUno, emptyMap())
+
+        assertEquals("la venta siguiente se puede cobrar", null, vm.yaCobradoConTarjeta())
+    }
+
     @Test
     fun `quitar una promocion no toca a las demas`() {
         val vm = createViewModel()

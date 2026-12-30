@@ -1027,8 +1027,14 @@ class SecureStorage @Inject constructor(
         }
 
     /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
-    fun guardarSucursales(value: List<StoredVenue>): Boolean =
-        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
+    fun guardarSucursales(value: List<StoredVenue>, conPin: Boolean): Boolean =
+        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).putBoolean(KEY_ENTRO_CON_PIN, conPin).commit()
+
+    /**
+     * hz:15ec4b14:D12: quien está entró con su PIN, que sólo abre esta sucursal. No se sabe si trabaja en otras (el SERVIDOR no lo dice, a
+     * propósito): por eso «Más» lo explica al tocar «Sucursal», en vez de apagarla sin razón o de adivinar.
+     */
+    val entroConPin: Boolean get() = prefs.getBoolean(KEY_ENTRO_CON_PIN, false)
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -1845,6 +1851,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_TERMINAL_ID = "terminalId"
         private const val KEY_USER_PIN = "userPin"
         private const val KEY_VENUES_LIST = "venuesList"
+        private const val KEY_ENTRO_CON_PIN = "entroConPin"
         private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"

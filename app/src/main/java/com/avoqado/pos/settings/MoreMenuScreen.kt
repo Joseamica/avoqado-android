@@ -174,6 +174,8 @@ fun MoreMenuScreen(
     val puedeCambiarVales = papelDelAparato?.puedeConfigurar() == true
     val avisoVales = if (puedeCambiarVales) null else "Pídele a tu administrador que lo configure"
     var showVenueSwitcher by remember { mutableStateOf(false) }
+    var explicaElPin by remember { mutableStateOf(false) }
+    val tocarSucursal = { if (viewModel.hasMultipleVenues) showVenueSwitcher = true else explicaElPin = true }
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
     var showArticles by viewModel::articulosAbiertos
@@ -430,8 +432,8 @@ fun MoreMenuScreen(
                 Card(
                     modifier = Modifier
                         .weight(if (valorVales != null) 0.45f else 0.65f)
-                        .clickable(enabled = viewModel.hasMultipleVenues && !isSwitching) {
-                            showVenueSwitcher = true
+                        .clickable(enabled = (viewModel.hasMultipleVenues || viewModel.conPinNoCambiaDeSucursal) && !isSwitching) {
+                            tocarSucursal()
                         },
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                     colors = CardDefaults.cardColors(
@@ -565,8 +567,8 @@ fun MoreMenuScreen(
                 value = venueName,
                 hint = if (viewModel.hasMultipleVenues) "Toca para cambiar" else null,
                 dense = denseMenu,
-                enabled = viewModel.hasMultipleVenues && !isSwitching,
-                onClick = { showVenueSwitcher = true },
+                enabled = (viewModel.hasMultipleVenues || viewModel.conPinNoCambiaDeSucursal) && !isSwitching,
+                onClick = tocarSucursal,
                 trailing = {
                     if (isSwitching) {
                         CircularProgressIndicator(
@@ -1418,6 +1420,17 @@ fun MoreMenuScreen(
                     onClick = viewModel::clearSessionGuard,
                     fullWidth = true,
                 )
+            },
+        ) {}
+    }
+
+    if (explicaElPin) {
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Con PIN sólo abres esta sucursal",
+            description = "Para cambiar, cierra sesión y entra con tu correo.",
+            onDismiss = { explicaElPin = false },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(text = "Entendido", onClick = { explicaElPin = false }, fullWidth = true)
             },
         ) {}
     }

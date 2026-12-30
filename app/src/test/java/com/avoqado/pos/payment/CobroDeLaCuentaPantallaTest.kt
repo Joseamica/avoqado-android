@@ -110,6 +110,79 @@ class CobroDeLaCuentaPantallaTest {
         rule.onNodeWithText("La cuenta cambió: antes faltaban $1,300.00.").assertExists()
     }
 
+    // hz:15ec4b14:D22: la cita que su paquete ya pagó ofrecía «Cerrar cuenta ($0.00)», con propina y forma de pago por cero pesos.
+    @Test fun `la que su paquete ya pago no pide cerrarla, y si le agregan algo se cobra`() {
+        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", pagadaConPaquete = true)
+        val enCero = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true,
+            items = listOf(com.avoqado.pos.tables.data.OrderDetailItem("i1", productName = "Masaje", quantity = 1, unitPrice = 0.0, total = 0.0)))
+        detalle.value = enCero
+        every { vm.solicitudes } returns MutableStateFlow(emptyList())
+        coEvery { vm.noConfirmoEnLinea(any()) } returns null
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        rule.setContent { Column { AccionesDeCuentaAbierta(order, {}, {}, {}, viewModel = vm, agregar = agregar) } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Cerrar cuenta ($0.00)").assertDoesNotExist()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
+
+        detalle.value = enCero.copy(preBillBalance = PreBillBalance(5_000, 0, 5_000), pagadaConPaquete = null)
+        rule.waitForIdle()
+        rule.onNode(hasText("Cobrar $50.00") and hasClickAction()).assertIsEnabled()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
+    }
+
+    // Codex r4 #1: otra caja quitó la crema de $280 después de abrir la ficha: arriba seguía «Sin pagar» y su total.
+    @Test fun `si otra caja la deja pagada con paquete, o le agrega algo, se vuelve a leer la ficha entera, una vez`() {
+        val abierta = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", total = 280.0)
+        val debe = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(28_000, 0, 28_000))
+        val pagada = debe.copy(preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true)
+        val arriba = MutableStateFlow(abierta)
+        var relecturas = 0
+        detalle.value = debe
+        every { vm.solicitudes } returns MutableStateFlow(emptyList())
+        coEvery { vm.noConfirmoEnLinea(any()) } returns null
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        rule.setContent { Column { AccionesDeCuentaAbierta(arriba.collectAsState().value, {}, {}, { relecturas++ }, viewModel = vm, agregar = agregar) } }
+        rule.waitForIdle()
+        assertEquals(0, relecturas)
+
+        detalle.value = pagada // lo que trae el toque de «Cobrar $280.00»
+        rule.waitForIdle()
+        assertEquals(1, relecturas)
+        // Codex r5 #1: esa relectura falló (500, WiFi malo) y arriba sigue lo de antes: no se contradice y se puede volver a pedir.
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
+        rule.onNodeWithText("La cuenta cambió. Actualizar").performClick()
+        rule.waitForIdle()
+        assertEquals(2, relecturas)
+        arriba.value = abierta.copy(total = 0.0, pagadaConPaquete = true) // ya se releyó
+        rule.waitForIdle()
+        assertEquals(2, relecturas)
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
+
+        detalle.value = debe // y al revés: le agregan algo
+        rule.waitForIdle()
+        assertEquals(3, relecturas)
+    }
+
+    // hz:15ec4b14:D22 (Codex r3 #9): desde la ficha de la cita se tocó «Cobrar $25.00» y otra caja acababa de quitar ese producto.
+    @Test fun `en la ventana del cobro la que su paquete ya pago tampoco se cierra, y la que quedo gratis si`() {
+        val conPaquete = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true,
+            items = listOf(com.avoqado.pos.tables.data.OrderDetailItem("i1", productName = "Masaje", quantity = 1, unitPrice = 0.0, total = 0.0)))
+        detalle.value = conPaquete
+        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm) }
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
+        rule.onNodeWithText("Cerrar cuenta ($0.00)").assertDoesNotExist()
+
+        detalle.value = conPaquete.copy(pagadaConPaquete = null) // con un producto gratis: hay que cerrarla para que salga del inventario
+        rule.waitForIdle()
+        rule.onNodeWithText("Cerrar cuenta ($0.00)").assertExists()
+    }
+
     // Codex botones r2 #3: otra caja la terminó de pagar mientras se leía «La cuenta cambió…».
     @Test fun `el aviso del importe viejo no tapa que ya no se debe nada`() {
         coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { detalle.value = null; mensaje.value = SIN_SALDO_PENDIENTE; OfertaDeLaCuenta.NADA }

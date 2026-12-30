@@ -4068,7 +4068,7 @@ class PaymentFlowViewModel @Inject constructor(
                 if (idDelPago == null || ordenDelPago != apertura.orderId) {
                     _state.value = leyendo.copy(paso = Paso.REINTENTAR)
                     if (contextoIncompatible || idDelPago != null && ordenDelPago != null) {
-                        resolverCobroAnterior("El cobro anterior sí se había realizado")
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO)
                     }
                     return@launch
                 }
@@ -6574,7 +6574,7 @@ class PaymentFlowViewModel @Inject constructor(
                 pedirLecturaDelPagoMixto(LecturaMixta.APROBADO_HEREDADO, solicitudAprobada = requestId)
                 return
             }
-            resolverCobroAnterior("El cobro anterior sí se había realizado", cobroQueSiPaso = requestId)
+            resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO, cobroQueSiPaso = requestId)
             return
         }
         if (requestId == undeterminedRequestId) {
@@ -9320,7 +9320,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // viejo pasara volando mientras la pantalla ya le pedía otra cosa.
                         // Vuelve a donde estaba, con el carrito intacto, y él decide. H2: la entrada queda marcada en
                         // disco hasta que se cierre «Cobro anterior resuelto» (o venza su ventana).
-                        resolverCobroAnterior("El cobro anterior sí se había realizado", cobroQueSiPaso = requestId)
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO, cobroQueSiPaso = requestId)
                     } else {
                         applyCardCharged(outcome.copy(requestId = outcome.requestId ?: requestId), total, intentoMixto = intentoMixto)
                     }
@@ -9337,7 +9337,7 @@ class PaymentFlowViewModel @Inject constructor(
                         releerTrasCambioDeOtraCaja(outcome.message,
                             if (outcome.cuentaCambio || outcome.cuentaNoCobrable) LecturaMixta.SALDO_CAMBIO else LecturaMixta.RECONEXION)
                     } else if (fromPreviousSale) {
-                        resolverCobroAnterior("El cobro anterior no se realizó")
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_NO_PASO)
                     } else if (releerPagoMixtoPorCambio(outcome)) {
                         return@launch
                     } else if (outcome.cuentaCambio && (apartadoDelCobro != null || esCobroDeVales())) {
@@ -9716,7 +9716,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.CancelandoCobro || estado is PaymentFlowState.CancelacionPendiente) return
 
         val esDeVales = esCobroDeVales()
-        // D1: el cobro ya conservado consta cancelado: nunca se vuelve a cancelar. «Cancelar venta», o «Cancelar» tras «Reintentar
+        // D1: el cobro ya conservado consta cancelado: nunca se vuelve a cancelar. «Volver al carrito», o «Cancelar» tras «Reintentar
         // tarjeta» antes de que salga el cobro nuevo, borran la orden directo.
         val cobro = if (estado is PaymentFlowState.Error && estado.source == PaymentErrorSource.CANCELADO) null
         else objetivoDeCancelacion(estado)?.takeIf { it.requestId != cobroConservado }

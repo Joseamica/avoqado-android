@@ -225,6 +225,10 @@ class MoreMenuViewModel @Inject constructor(
     val hasMultipleVenues: Boolean
         get() = secureStorage.venuesList.size > 1
 
+    /** hz:15ec4b14:D12: tocar «Sucursal» dice por qué no se cambia, en vez de no hacer nada. */
+    val conPinNoCambiaDeSucursal: Boolean
+        get() = !hasMultipleVenues && secureStorage.entroConPin
+
     /** Para armar los atajos al panel web: sin él no se puede saber a qué negocio llevar. */
     val venueSlug: String?
         get() = secureStorage.venueSlug
