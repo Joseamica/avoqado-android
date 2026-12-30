@@ -66,6 +66,8 @@ data class AreaTicketPdfExport(
 data class AreaTicketOperationsState(
     val loading: Boolean = true,
     val submitting: Boolean = false,
+    /** Lo que se espera es un papel de un vale que ya existe: la pantalla no puede decir «Emitiendo». */
+    val reimprimiendo: Boolean = false,
     val preparingPdf: Boolean = false,
     val settings: AreaTicketSettingsData? = null,
     val pending: List<AreaTicket> = emptyList(),
@@ -90,6 +92,9 @@ data class AreaTicketOperationsState(
                 it.terminal.fulfillmentArea?.active == true &&
                 it.terminal.defaultWorkspace == "AREA_OPERATIONS"
         } == true
+
+    /** Lo que dice la pantalla mientras [issuing]. */
+    val textoDeEspera: String get() = if (reimprimiendo) "Reimprimiendo vale…" else "Emitiendo vale…"
 
     val deliveryWorkspace: Boolean
         get() = settings?.let {
@@ -398,7 +403,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
         if (_state.value.submitting || _state.value.preparingPdf) return
         val venueId = secureStorage.venueId
         viewModelScope.launch {
-            _state.value = _state.value.copy(submitting = true, error = null)
+            _state.value = _state.value.copy(submitting = true, reimprimiendo = true, error = null)
             runCatching {
                 val resolution = repository.resolveCheckoutScan(code)
                 val ticket = resolution.ticket
@@ -418,6 +423,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 secureStorage.pendingAreaTicketPrintVenueId = null
                 _state.value = _state.value.copy(
                     submitting = false,
+                    reimprimiendo = false,
                     pendingReprintCode = null,
                     message = consumeOutputWarning() ?: "Vale ${ticket.code} reimpreso correctamente.",
                 )
@@ -425,6 +431,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
             }.onFailure { error ->
                 _state.value = _state.value.copy(
                     submitting = false,
+                    reimprimiendo = false,
                     error = error.message ?: "No se pudo reimprimir el vale $code.",
                 )
             }

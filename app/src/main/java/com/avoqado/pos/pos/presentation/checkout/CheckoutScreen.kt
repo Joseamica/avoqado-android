@@ -867,7 +867,7 @@ fun CheckoutScreen(
 
     // Codex final #3: mientras se emite, el botón lo dice y no se toca; el velo del final bloquea lo demás.
     val etiquetaDelVale = when {
-        areaOperationsState.issuing -> "Emitiendo vale…"
+        areaOperationsState.issuing -> areaOperationsState.textoDeEspera
         areaOperationsState.issueWorkspace -> "Emitir vale ${cartState.totalDisplay}"
         else -> null
     }
@@ -3162,7 +3162,7 @@ fun CheckoutScreen(
             ) {
                 CircularProgressIndicator()
                 Text(
-                    text = "Emitiendo vale…",
+                    text = areaOperationsState.textoDeEspera,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

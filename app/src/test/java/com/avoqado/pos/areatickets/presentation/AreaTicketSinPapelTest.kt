@@ -150,6 +150,26 @@ class AreaTicketSinPapelTest {
     }
 
     @Test
+    fun `P2 al reimprimir la pantalla no dice que se emite otro vale`() = runTest {
+        val vm = abrirCobrar()
+        val dichos = mutableListOf<String>()
+        hayImpresora = true
+        coEvery { repository.recordPrint(any(), any(), any(), any(), any(), any()) } answers {
+            dichos += vm.state.value.textoDeEspera
+        }
+        vm.issue(carrito()) {}
+        hayImpresora = false
+        emitirYCerrarElAviso(vm)
+        dichos.removeAt(dichos.lastIndex)
+
+        hayImpresora = true
+        vm.reimprimirValeSinPapel()
+
+        assertEquals(listOf("Emitiendo vale…", "Reimprimiendo vale…"), dichos)
+        assertEquals("Al terminar vuelve a lo normal", "Emitiendo vale…", vm.state.value.textoDeEspera)
+    }
+
+    @Test
     fun `P2 al volver a Cobrar se quitan solos los que ya no sirven`() = runTest {
         val vm = abrirCobrar()
         emitirYCerrarElAviso(vm)
