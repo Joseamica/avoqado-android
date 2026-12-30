@@ -55,6 +55,8 @@ import javax.inject.Singleton
 private const val TAG = "📦 ArticlesRepo"
 private val JSON_MEDIA = "application/json".toMediaType()
 
+private val LECTURA_VIEJA = Result.failure<Unit>(IllegalStateException("Ya se sabe algo más nuevo"))
+
 /** hz:212e7ce1:D2: la petición salió y no hubo respuesta. Al editar, «Guardar» otra vez manda lo mismo y no daña; una alta repetida sí crearía otra. */
 internal const val NO_SABEMOS_SI_SE_GUARDO =
     "No sabemos si se guardó: se cortó la conexión o el servidor tardó en contestar. Toca «Guardar» otra vez para confirmarlo."
@@ -195,9 +197,10 @@ class ArticlesRepository @Inject constructor(
 
     /**
      * ¿Es el «no» por el permiso de LECTURA de [lista], para quien sigue adentro? Si sí, la marca y contesta `true`. Otro 403
-     * nuestro (sin acceso al negocio, plan) no culpa al puesto ni vacía la lista: queda el aviso genérico (Codex r1 de D7).
+     * nuestro (sin acceso al negocio, plan) no culpa al puesto ni vacía la lista: queda el aviso genérico (Codex r1 de D7). Uno que
+     * [llegoTarde] tampoco vacía nada: ya se sabe algo más nuevo.
      */
-    private fun negadaAlPuesto(lista: ArticleSection, code: Int, body: String, sello: Long): Boolean {
+    private fun negadaAlPuesto(lista: ArticleSection, code: Int, body: String, sello: Long, turno: Long, vaciar: () -> Unit = {}): Boolean {
         val permiso = when (lista) {
             ArticleSection.DISCOUNTS -> "discounts:read"
             ArticleSection.COUPONS -> "coupons:read"
@@ -206,6 +209,8 @@ class ArticlesRepository @Inject constructor(
             else -> "menu:read"
         }
         if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body, permiso) || !sigue(sello)) return false
+        if (llegoTarde(lista, turno)) return true
+        vaciar()
         _listasNegadas.update { it + lista }
         _lecturas.update { it + (lista to Lectura.Hecha) } // contestó: el «no» lo dice [listasNegadas]
         return true
@@ -243,14 +248,21 @@ class ArticlesRepository @Inject constructor(
     private val ultimaPuesta = java.util.concurrent.ConcurrentHashMap<ArticleSection, Long>()
 
     /**
-     * hz:212e7ce1:D2: ¿ya se enseña una lectura que salió después de ésta? La que salió tras un guardado cortado puede contestar luego de la que
-     * confirmó el siguiente: ponerla enseñaría lo viejo, y «Guardar» sin tocar ya no lo corregiría.
+     * hz:212e7ce1:D2: ¿ya se sabe algo más nuevo que lo que trae esta lectura: otra que salió después, un «no» del SERVIDOR o un guardado que
+     * entró ([releer])? Ponerla enseñaría lo viejo, y «Guardar» sin tocar ya no lo corregiría. Cuenta como fallo, para que quien insiste vuelva
+     * a leer: dos lecturas a la vez no siempre se contestan en el orden en que salieron.
      */
     @Synchronized
     private fun llegoTarde(lista: ArticleSection, turno: Long): Boolean {
         if (turno < (ultimaPuesta[lista] ?: 0L)) return true
         ultimaPuesta[lista] = turno
         return false
+    }
+
+    /** Tras un guardado que entró: lo que se haya leído antes ya no se pone, aunque esta lectura falle. */
+    private suspend fun releer(lista: ArticleSection, leer: suspend () -> Result<Unit>) {
+        llegoTarde(lista, turnoDeLectura.incrementAndGet())
+        leer()
     }
 
     /** [error] `null` = el SERVIDOR contestó, pero mal. */
@@ -268,12 +280,6 @@ class ArticlesRepository @Inject constructor(
      */
     @Volatile
     private var productosNegados = false
-
-    /** Turno de cada carga de productos: una respuesta que salió ANTES de un «no» ya aplicado no se publica (Codex r3 de D4). */
-    private val turnoDeProductos = java.util.concurrent.atomic.AtomicLong(0)
-
-    @Volatile
-    private var turnoNegado = -1L
 
     /**
      * ¿Puede quien está adentro leer el menú? La copia guardada del cobro sólo se le enseña a quien la podría pedir
@@ -308,7 +314,6 @@ class ArticlesRepository @Inject constructor(
         _listasNegadas.value = emptySet()
         _lecturas.value = emptyMap()
         productosNegados = false
-        turnoNegado = -1L
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
         return true
     }
@@ -372,10 +377,9 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchProducts(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.PRODUCTS, _products.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.PRODUCTS, _products.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -388,7 +392,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleProduct.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (turno < turnoNegado) return Result.failure(IllegalStateException("Salió antes de un «no» del servidor"))
+                if (llegoTarde(ArticleSection.PRODUCTS, turno)) return LECTURA_VIEJA
                 _products.value = list
                 _vistaSinConexion.value = false
                 productosNegados = false
@@ -405,16 +409,14 @@ class ArticlesRepository @Inject constructor(
                 // hz:4e87da3e:D4: un 401 «fue un relevo» (otra persona entró con su PIN) no niega nada a quien está: no vacía la lista.
                 val negado = (code == 401 && !com.avoqado.pos.core.data.network.esRechazoPorRelevo(body)) ||
                     (code == 403 && RespuestaProhibida.esRechazoDeAcceso(body))
-                if (negado && sigue(sello)) {
+                if (negado && sigue(sello) && !llegoTarde(ArticleSection.PRODUCTS, turno)) {
                     productosNegados = true
-                    // El mayor: un «no» de una consulta más vieja no le reabre la puerta a otra intermedia (Codex r4 de D4).
-                    turnoNegado = maxOf(turnoNegado, turno)
                     _products.value = emptyList()
                     _vistaSinConexion.value = false
                 }
                 if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
                 // D7: si el «no» es del puesto, la sección lo dice en su lugar; sin el aviso rojo encima.
-                val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello)
+                val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello, turno)
                 if (!delPuesto) sinCargar(ArticleSection.PRODUCTS, sello, _products.value.isEmpty())
                 Result.failure(e)
             }
@@ -511,7 +513,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Product $productId updated")
-                fetchProducts()
+                releer(ArticleSection.PRODUCTS) { fetchProducts() }
                 true
             } else {
                 Log.e(TAG, "❌ updateProduct error: HTTP $code")
@@ -538,7 +540,7 @@ class ArticlesRepository @Inject constructor(
             val (code, _) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Product $productId deleted")
-                fetchProducts()
+                releer(ArticleSection.PRODUCTS) { fetchProducts() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteProduct error: HTTP $code")
@@ -571,7 +573,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleCategory.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (llegoTarde(ArticleSection.CATEGORIES, turno)) return Result.success(Unit)
+                if (llegoTarde(ArticleSection.CATEGORIES, turno)) return LECTURA_VIEJA
                 _categories.value = list
                 leida(ArticleSection.CATEGORIES)
                 Log.d(TAG, "✅ Loaded ${list.size} categories")
@@ -579,9 +581,9 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCategories error: HTTP $code")
-                if (negadaAlPuesto(ArticleSection.CATEGORIES, code, body, sello)) {
-                    _categories.value = emptyList()
-                } else sinCargar(ArticleSection.CATEGORIES, sello, _categories.value.isEmpty())
+                if (!negadaAlPuesto(ArticleSection.CATEGORIES, code, body, sello, turno) { _categories.value = emptyList() }) {
+                    sinCargar(ArticleSection.CATEGORIES, sello, _categories.value.isEmpty())
+                }
                 Result.failure(Exception("Categories HTTP $code"))
             }
         } catch (e: Exception) {
@@ -605,7 +607,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Category created")
-                fetchCategories()
+                releer(ArticleSection.CATEGORIES) { fetchCategories() }
                 true
             } else {
                 Log.e(TAG, "❌ createCategory error: HTTP $code")
@@ -631,7 +633,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Category $categoryId updated")
-                fetchCategories()
+                releer(ArticleSection.CATEGORIES) { fetchCategories() }
                 true
             } else {
                 Log.e(TAG, "❌ updateCategory error: HTTP $code")
@@ -660,7 +662,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Category $categoryId deleted")
-                fetchCategories()
+                releer(ArticleSection.CATEGORIES) { fetchCategories() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteCategory error: HTTP $code")
@@ -693,7 +695,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ModifierGroup.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (llegoTarde(ArticleSection.MODIFIERS, turno)) return Result.success(Unit)
+                if (llegoTarde(ArticleSection.MODIFIERS, turno)) return LECTURA_VIEJA
                 _modifierGroups.value = list
                 leida(ArticleSection.MODIFIERS)
                 Log.d(TAG, "✅ Loaded ${list.size} modifier groups")
@@ -701,9 +703,9 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchModifierGroups error: HTTP $code")
-                if (negadaAlPuesto(ArticleSection.MODIFIERS, code, body, sello)) {
-                    _modifierGroups.value = emptyList()
-                } else sinCargar(ArticleSection.MODIFIERS, sello, _modifierGroups.value.isEmpty())
+                if (!negadaAlPuesto(ArticleSection.MODIFIERS, code, body, sello, turno) { _modifierGroups.value = emptyList() }) {
+                    sinCargar(ArticleSection.MODIFIERS, sello, _modifierGroups.value.isEmpty())
+                }
                 Result.failure(Exception("ModifierGroups HTTP $code"))
             }
         } catch (e: Exception) {
@@ -727,7 +729,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Modifier group created")
-                fetchModifierGroups()
+                releer(ArticleSection.MODIFIERS) { fetchModifierGroups() }
                 true
             } else {
                 Log.e(TAG, "❌ createModifierGroup error: HTTP $code")
@@ -753,7 +755,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Modifier group $groupId updated")
-                fetchModifierGroups()
+                releer(ArticleSection.MODIFIERS) { fetchModifierGroups() }
                 true
             } else {
                 Log.e(TAG, "❌ updateModifierGroup error: HTTP $code")
@@ -778,7 +780,7 @@ class ArticlesRepository @Inject constructor(
             val (code, _) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Modifier group $groupId deleted")
-                fetchModifierGroups()
+                releer(ArticleSection.MODIFIERS) { fetchModifierGroups() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteModifierGroup error: HTTP $code")
@@ -811,7 +813,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Modifier added to group $groupId")
-                fetchModifierGroups()
+                releer(ArticleSection.MODIFIERS) { fetchModifierGroups() }
                 idCreado = idEnLaRespuesta(responseBody)
                 if (idCreado == null) {
                     // Un 2xx sin id casi siempre es un portal de WiFi o un proxy, no nuestra API. Si fuera nuestra, ya se
@@ -848,7 +850,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Modifier $modifierId updated in group $groupId")
-                fetchModifierGroups()
+                releer(ArticleSection.MODIFIERS) { fetchModifierGroups() }
                 true
             } else {
                 Log.e(TAG, "❌ updateModifier error: HTTP $code")
@@ -881,7 +883,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminDiscount.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (llegoTarde(ArticleSection.DISCOUNTS, turno)) return Result.success(Unit)
+                if (llegoTarde(ArticleSection.DISCOUNTS, turno)) return LECTURA_VIEJA
                 _discounts.value = list
                 leida(ArticleSection.DISCOUNTS)
                 Log.d(TAG, "✅ Loaded ${list.size} discounts")
@@ -889,9 +891,9 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchDiscounts error: HTTP $code")
-                if (negadaAlPuesto(ArticleSection.DISCOUNTS, code, body, sello)) {
-                    _discounts.value = emptyList()
-                } else sinCargar(ArticleSection.DISCOUNTS, sello, _discounts.value.isEmpty())
+                if (!negadaAlPuesto(ArticleSection.DISCOUNTS, code, body, sello, turno) { _discounts.value = emptyList() }) {
+                    sinCargar(ArticleSection.DISCOUNTS, sello, _discounts.value.isEmpty())
+                }
                 Result.failure(Exception("Discounts HTTP $code"))
             }
         } catch (e: Exception) {
@@ -915,7 +917,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Discount created")
-                fetchDiscounts()
+                releer(ArticleSection.DISCOUNTS) { fetchDiscounts() }
                 true
             } else {
                 Log.e(TAG, "❌ createDiscount error: HTTP $code")
@@ -941,7 +943,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Discount $discountId updated")
-                fetchDiscounts()
+                releer(ArticleSection.DISCOUNTS) { fetchDiscounts() }
                 true
             } else {
                 Log.e(TAG, "❌ updateDiscount error: HTTP $code")
@@ -966,7 +968,7 @@ class ArticlesRepository @Inject constructor(
             val (code, _) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Discount $discountId deleted")
-                fetchDiscounts()
+                releer(ArticleSection.DISCOUNTS) { fetchDiscounts() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteDiscount error: HTTP $code")
@@ -999,7 +1001,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminCoupon.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (llegoTarde(ArticleSection.COUPONS, turno)) return Result.success(Unit)
+                if (llegoTarde(ArticleSection.COUPONS, turno)) return LECTURA_VIEJA
                 _coupons.value = list
                 leida(ArticleSection.COUPONS)
                 Log.d(TAG, "✅ Loaded ${list.size} coupons")
@@ -1007,9 +1009,9 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCoupons error: HTTP $code")
-                if (negadaAlPuesto(ArticleSection.COUPONS, code, body, sello)) {
-                    _coupons.value = emptyList()
-                } else sinCargar(ArticleSection.COUPONS, sello, _coupons.value.isEmpty())
+                if (!negadaAlPuesto(ArticleSection.COUPONS, code, body, sello, turno) { _coupons.value = emptyList() }) {
+                    sinCargar(ArticleSection.COUPONS, sello, _coupons.value.isEmpty())
+                }
                 Result.failure(Exception("Coupons HTTP $code"))
             }
         } catch (e: Exception) {
@@ -1033,7 +1035,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Coupon created")
-                fetchCoupons()
+                releer(ArticleSection.COUPONS) { fetchCoupons() }
                 true
             } else {
                 Log.e(TAG, "❌ createCoupon error: HTTP $code")
@@ -1059,7 +1061,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Coupon $couponId updated")
-                fetchCoupons()
+                releer(ArticleSection.COUPONS) { fetchCoupons() }
                 true
             } else {
                 Log.e(TAG, "❌ updateCoupon error: HTTP $code")
@@ -1084,7 +1086,7 @@ class ArticlesRepository @Inject constructor(
             val (code, _) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Coupon $couponId deleted")
-                fetchCoupons()
+                releer(ArticleSection.COUPONS) { fetchCoupons() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteCoupon error: HTTP $code")
@@ -1123,7 +1125,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, CreditPack.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                if (llegoTarde(ArticleSection.CREDIT_PACKS, turno)) return Result.success(Unit)
+                if (llegoTarde(ArticleSection.CREDIT_PACKS, turno)) return LECTURA_VIEJA
                 _creditPacks.value = list
                 leida(ArticleSection.CREDIT_PACKS)
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
@@ -1131,9 +1133,9 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCreditPacks error: HTTP $code")
-                if (negadaAlPuesto(ArticleSection.CREDIT_PACKS, code, body, sello)) {
-                    _creditPacks.value = emptyList()
-                } else sinCargar(ArticleSection.CREDIT_PACKS, sello, _creditPacks.value.isEmpty())
+                if (!negadaAlPuesto(ArticleSection.CREDIT_PACKS, code, body, sello, turno) { _creditPacks.value = emptyList() }) {
+                    sinCargar(ArticleSection.CREDIT_PACKS, sello, _creditPacks.value.isEmpty())
+                }
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1159,7 +1161,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Credit pack created")
-                fetchCreditPacks()
+                releer(ArticleSection.CREDIT_PACKS) { fetchCreditPacks() }
                 true
             } else {
                 Log.e(TAG, "❌ createCreditPack error: HTTP $code")
@@ -1185,7 +1187,7 @@ class ArticlesRepository @Inject constructor(
             val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Credit pack $packId updated")
-                fetchCreditPacks()
+                releer(ArticleSection.CREDIT_PACKS) { fetchCreditPacks() }
                 true
             } else {
                 Log.e(TAG, "❌ updateCreditPack error: HTTP $code")
@@ -1210,7 +1212,7 @@ class ArticlesRepository @Inject constructor(
             val (code, _) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Credit pack $packId deleted")
-                fetchCreditPacks()
+                releer(ArticleSection.CREDIT_PACKS) { fetchCreditPacks() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteCreditPack error: HTTP $code")

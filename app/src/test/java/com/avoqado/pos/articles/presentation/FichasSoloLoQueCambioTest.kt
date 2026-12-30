@@ -19,6 +19,7 @@ import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.ModifierGroup
@@ -67,6 +68,8 @@ class FichasSoloLoQueCambioTest {
         return respuestas.removeFirstOrNull() ?: true
     }
 
+    private val negadas = MutableStateFlow<Set<ArticleSection>>(emptySet())
+
     private val repository = mockk<ArticlesRepository>(relaxed = true) {
         every { products } returns MutableStateFlow(listOf(ArticleProduct("lagree", "Lagree"), ArticleProduct("shake", "Shake")))
         every { categories } returns MutableStateFlow(listOf(ArticleCategory("c1", "Bebidas"), ArticleCategory("c2", "Postres")))
@@ -75,7 +78,7 @@ class FichasSoloLoQueCambioTest {
         every { errorMessage } returns MutableStateFlow(null)
         every { isLoading } returns MutableStateFlow(false)
         every { lecturas } returns MutableStateFlow(emptyMap())
-        every { listasNegadas } returns MutableStateFlow(emptySet())
+        every { listasNegadas } returns negadas
         coEvery { updateCategory("c1", any()) } answers { manda("categoria", secondArg()) }
         coEvery { updateModifierGroup("g1", any()) } answers { manda("grupo", secondArg()) }
         coEvery { updateModifier("g1", any(), any()) } answers { manda(secondArg(), thirdArg()) }
@@ -243,6 +246,19 @@ class FichasSoloLoQueCambioTest {
         )
     }
 
+    /** Codex r2 #6: la hoja dice «conserva las categorías que ya tiene»; mandar las de cuando se abrió quitaba las que sí entraron. */
+    @Test fun `descuento - el alcance que viajo ya no se manda si el servidor deja de ensenar el menu`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }
+        tocar("Postres")
+        guardarYFalla()
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        rule.waitForIdle()
+        guardar()
+        seMando("""descuento {"scope":"CATEGORY","targetCategoryIds":["c1","c2"]}""")
+        assertEquals(1, cierres)
+    }
+
     // MARK: - Paquete
 
     private val diezClases = CreditPack(
@@ -331,19 +347,48 @@ class FichasSoloLoQueCambioTest {
         guardar()
         seMando(
             """grupo {"allowMultiple":true,"minSelections":1,"maxSelections":null}""",
-            """grupo {"allowMultiple":false,"minSelections":0,"maxSelections":null}""",
+            """grupo {"allowMultiple":false,"minSelections":0}""",
         )
     }
 
-    /** El máximo que viajó regresa al de antes, y con él va el mínimo: solo, el SERVIDOR lo rechazaría por pedir 2 de una. */
-    @Test fun `grupo - si ya viajo el maximo, al volver a una sola opcion van los dos`() {
+    /** Con una sola opción el máximo no se ve ni limita nada, y el mínimo de 2 lo ajusta el SERVIDOR, que lo hace si no viaja ninguno. */
+    @Test fun `grupo - el maximo que ya viajo no va al volver a una sola opcion`() {
         respuestas += false
         abrirGrupo(leches.copy(minSelections = 2, maxSelections = 3))
         escribir("Máx", "5")
         guardarYFalla()
         interruptor(1)
         guardar()
-        seMando("""grupo {"maxSelections":5}""", """grupo {"allowMultiple":false,"minSelections":0,"maxSelections":3}""")
+        seMando("""grupo {"maxSelections":5}""", """grupo {"allowMultiple":false}""")
+    }
+
+    /** Codex r2 #1: nadie tocó aquí el máximo; mandarlo regresaba el que la dueña acababa de cambiar. */
+    @Test fun `grupo - el minimo que ya viajo no se lleva al maximo que nadie toco`() {
+        respuestas += false
+        abrirGrupo(leches.copy(maxSelections = 4))
+        escribir("Mín", "2")
+        guardarYFalla()
+        interruptor(1)
+        guardar()
+        seMando("""grupo {"minSelections":2}""", """grupo {"allowMultiple":false,"minSelections":0}""")
+    }
+
+    /** Codex r2 #2: el SERVIDOR ya había dejado el mínimo en 1 y no lo decía; apagar «Requerido» tiene que quitarlo, haya llegado o no. */
+    @Test fun `grupo - con una sola opcion, Requerido viaja con su minimo`() {
+        respuestas += false
+        abrirGrupo(leches.copy(required = true, minSelections = 2))
+        interruptor(1)
+        guardarYFalla()
+        interruptor(0)
+        guardar()
+        seMando("""grupo {"allowMultiple":false}""", """grupo {"allowMultiple":false,"required":false,"minSelections":0}""")
+    }
+
+    @Test fun `grupo - de una sola opcion, corregir el nombre no manda el minimo que no se ve`() {
+        abrirGrupo(leches.copy(allowMultiple = false, minSelections = 1))
+        escribir("Nombre del grupo (ej: Tamaño)", "Tipo de leche")
+        guardar()
+        seMando("""grupo {"name":"Tipo de leche"}""")
     }
 
     /** El precio sí entró y falló el paso siguiente: regresarlo a como estaba tiene que viajar. */

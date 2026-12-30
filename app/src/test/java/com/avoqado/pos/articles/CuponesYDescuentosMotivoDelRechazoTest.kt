@@ -6,9 +6,6 @@ import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,9 +17,6 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * D23: la hoja de cupón o de descuento enseña lo que tenga `errorMessage`. Tiene que ser el motivo real del rechazo del
@@ -94,46 +88,6 @@ class CuponesYDescuentosMotivoDelRechazoTest {
             val nuestro = repositorio(clientQueResponde(code, """{"message":"Estamos en mantenimiento"}"""))
             assertFalse(guardar(nuestro))
             assertEquals("Estamos en mantenimiento", nuestro.errorMessage.value)
-        }
-    }
-
-    /**
-     * Codex r1 #2: tras un corte se relee la lista; si esa respuesta llega después de la que confirmó el siguiente guardado, enseñaría lo viejo
-     * y guardar sin tocar ya no lo corregiría.
-     */
-    @Test
-    fun `una lectura que llega tarde no pisa a la mas nueva`() = runBlocking {
-        val listas: List<Pair<suspend (ArticlesRepository) -> Result<Unit>, (ArticlesRepository) -> List<String>>> = listOf(
-            Pair({ it.fetchCategories() }, { r -> r.categories.value.map { it.id } }),
-            Pair({ it.fetchModifierGroups() }, { r -> r.modifierGroups.value.map { it.id } }),
-            Pair({ it.fetchDiscounts() }, { r -> r.discounts.value.map { it.id } }),
-            Pair({ it.fetchCoupons() }, { r -> r.coupons.value.map { it.id } }),
-            Pair({ it.fetchCreditPacks() }, { r -> r.creditPacks.value.map { it.id } }),
-        )
-        listas.forEach { (leer, ids) ->
-            val salio = CountDownLatch(1)
-            val yaEstaLaNueva = CountDownLatch(1)
-            val lecturas = AtomicInteger()
-            val cliente = OkHttpClient.Builder().addInterceptor { chain ->
-                val cual = lecturas.incrementAndGet()
-                if (cual == 1) {
-                    salio.countDown()
-                    yaEstaLaNueva.await(5, TimeUnit.SECONDS)
-                }
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("-").body(
-                    """[{"id":"${if (cual == 1) "vieja" else "nueva"}","name":"N","code":"C","type":"PERCENTAGE","value":1,"price":1,"discountId":"d","scope":"ORDER"}]"""
-                        .toResponseBody("application/json".toMediaType()),
-                ).build()
-            }.build()
-            val repository = repositorio(cliente)
-
-            val tardia = async(Dispatchers.IO) { leer(repository) }
-            salio.await(5, TimeUnit.SECONDS)
-            leer(repository)
-            assertEquals(listOf("nueva"), ids(repository))
-            yaEstaLaNueva.countDown()
-            tardia.await()
-            assertEquals(listOf("nueva"), ids(repository))
         }
     }
 

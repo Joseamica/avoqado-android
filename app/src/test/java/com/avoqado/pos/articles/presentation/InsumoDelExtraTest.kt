@@ -315,6 +315,14 @@ class InsumoDelExtraTest {
         sinTocarElInventario(guarda())
     }
 
+    /** Codex r2 #4: 30.00 es lo mismo que 30.0; mandarlo regresaba la cantidad que el panel corrigió mientras tanto. */
+    @Test fun `escribir la misma cantidad con otros decimales no toca el inventario`() {
+        abrir(ligado())
+        campo("30.0").performTextReplacement("30.00")
+        campo("10.0").performTextReplacement("12")
+        sinTocarElInventario(guarda())
+    }
+
     // MARK: - Reabrir un extra ya ligado
 
     @Test fun `al reabrir se ve el insumo, su cantidad y su unidad`() {

@@ -576,14 +576,22 @@ class ArticlesViewModel @Inject constructor(
                 // hz:5fad4f26:D10: si quitar opciones deja el grupo sin vender lo decide el SERVIDOR al archivar (`minimoDelGrupo.ts`, que
                 // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
                 // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13): el SERVIDOR no acepta `null` ahí, es 0, o 1 si es obligatorio.
-                // Vaciar el «Máx» = sin máximo, `null`. Sin selección múltiple ni se ven: no viajan, y el SERVIDOR ajusta el mínimo solo.
-                // Salvo si esta hoja ya mandó alguno: escondido, se quedaría el mínimo que nadie pidió (hz:212e7ce1:D2, Codex r1 #8).
-                val limites = setOf("minSelections", "maxSelections")
-                val enPantalla = ModifierGroup(
-                    groupId, name = name, required = required, allowMultiple = allowMultiple, minSelections = minSelections,
-                    maxSelections = if (allowMultiple) maxSelections else abiertoCon?.maxSelections,
-                ).comoLaEnsenaLaFicha() - (if (allowMultiple || limites.any { it in enDuda }) emptySet() else limites)
-                val datos = soloLoQueCambio(abiertoCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla, enDuda, REGLA_DEL_GRUPO)
+                // Vaciar el «Máx» = sin máximo, `null`.
+                val viajan = soloLoQueCambio(
+                    abiertoCon?.comoLaEnsenaLaFicha().orEmpty(),
+                    ModifierGroup(
+                        groupId, name = name, required = required, allowMultiple = allowMultiple, minSelections = minSelections, maxSelections = maxSelections,
+                    ).comoLaEnsenaLaFicha(),
+                    enDuda,
+                    if (allowMultiple) REGLA_DEL_GRUPO else REGLA_DE_UNA_SOLA,
+                )
+                // Con una sola opción no se ven. El máximo no limita nada: no viaja. El mínimo lo ajusta el SERVIDOR al apagar «Permitir múltiples»;
+                // viaja con «Requerido» o si esta hoja ya mandó otro, que se quedaría escondido (hz:212e7ce1:D2, Codex r1 #8, r2 #1 y #2).
+                val datos = when {
+                    allowMultiple -> viajan
+                    "required" in viajan || "minSelections" in enDuda -> viajan - "maxSelections"
+                    else -> viajan - "maxSelections" - "minSelections"
+                }
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
                 // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
                 // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
@@ -852,7 +860,7 @@ class ArticlesViewModel @Inject constructor(
         if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
         val alAbrir = abiertoCon?.let { fichaDelDescuento(it.name, it.discountType, it.value, it.active ?: true, it.requiresApproval ?: false) }.orEmpty()
         val enPantalla = fichaDelDescuento(name, type, value, active, requiresApproval)
-        val alcance = if (enviarAlcance || "scope" in enDuda) alcanceDelDescuento(scope, targetItemIds, targetCategoryIds) else emptyMap()
+        val alcance = if (enviarAlcance) alcanceDelDescuento(scope, targetItemIds, targetCategoryIds) else emptyMap()
         guardar(soloLoQueCambio(alAbrir, enPantalla, enDuda, TIPO_Y_NUMERO) + alcance, onResult, repository::fetchDiscounts, enDuda) {
             repository.updateDiscount(discountId, it)
         }
@@ -1079,6 +1087,9 @@ private val INVENTARIO = mapOf("trackInventory" to setOf("inventoryMethod"), "in
 
 /** Al apagar «Permitir múltiples» el SERVIDOR ajusta el mínimo solo: cambiarlo manda también los dos números que se ven. */
 private val REGLA_DEL_GRUPO = mapOf("allowMultiple" to setOf("minSelections", "maxSelections"))
+
+/** Con una sola opción el mínimo no se ve: lo dice «Requerido», 1 o 0. Un 1 escondido seguiría exigiendo lo que ya es opcional. */
+private val REGLA_DE_UNA_SOLA = mapOf("required" to setOf("minSelections"))
 
 /** 15 no dice si es % o pesos: si otra persona cambió el tipo, el número solo quedaría con otro sentido (igual que el panel, hz:ca356e9f:D1). */
 private val TIPO_Y_NUMERO = mapOf("type" to setOf("value"), "value" to setOf("type"))
