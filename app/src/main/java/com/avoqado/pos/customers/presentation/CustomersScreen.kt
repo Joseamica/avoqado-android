@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.domain.tituloSinResultados
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -349,7 +350,7 @@ private fun TabletCustomersLayout(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = "No se encontraron clientes",
+                            text = tituloSinResultados(avisoDeGuardados),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -638,7 +639,7 @@ private fun PhoneCustomersLayout(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "No se encontraron clientes",
+                        text = tituloSinResultados(avisoDeGuardados),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -721,6 +722,7 @@ private fun CustomerListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            AvisoDeNombreRepetido(customer)
         }
     }
 }
@@ -789,27 +791,31 @@ private fun CustomerDetailPanel(
 
         // Contact section
         DetailSectionCard(title = "Contacto") {
-            if (customer.phone != null) {
+            val telefono = customer.telefonoVisible
+            val correo = customer.correoVisible
+            if (telefono != null) {
                 DetailRow(
                     icon = Icons.Filled.Phone,
                     label = "Teléfono",
-                    value = customer.phone,
+                    value = telefono,
+                    oculto = customer.phone == null,
                 )
             }
-            if (customer.phone != null && customer.email != null) {
+            if (telefono != null && correo != null) {
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.padding(start = 48.dp),
                 )
             }
-            if (customer.email != null) {
+            if (correo != null) {
                 DetailRow(
                     icon = Icons.Filled.Email,
                     label = "Correo",
-                    value = customer.email,
+                    value = correo,
+                    oculto = customer.email == null,
                 )
             }
-            if (customer.phone == null && customer.email == null) {
+            if (telefono == null && correo == null) {
                 Text(
                     text = "Sin información de contacto",
                     style = MaterialTheme.typography.bodyMedium,
@@ -953,6 +959,8 @@ private fun DetailRow(
     icon: ImageVector,
     label: String,
     value: String,
+    /** El dato existe pero esta persona no lo ve: en gris. */
+    oculto: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -978,7 +986,7 @@ private fun DetailRow(
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (oculto) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -990,10 +998,7 @@ private fun DetailRow(
  * Builds a contact line like "phone | email" for the list row
  */
 private fun buildContactLine(customer: Customer): String? {
-    val parts = mutableListOf<String>()
-    customer.phone?.let { parts.add(it) }
-    customer.email?.let { parts.add(it) }
-    return if (parts.isNotEmpty()) parts.joinToString(" | ") else null
+    return listOfNotNull(customer.telefonoVisible, customer.correoVisible).joinToString(" | ").ifEmpty { null }
 }
 
 /**

@@ -72,7 +72,9 @@ import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.tituloDelPremio
+import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsState
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
+import com.avoqado.pos.areatickets.presentation.textoDeValesSinPapel
 import com.avoqado.pos.areatickets.presentation.valePendienteDeImpresionMessage
 import com.avoqado.pos.core.util.formatMoney
 
@@ -223,6 +225,7 @@ fun CheckoutScreen(
     // pantalla se reintentan los registros de impresión de vales que salieron sin poder avisarse a Avoqado.
     LifecycleResumeEffect(Unit) {
         areaTicketOperations.retryPendingPrintRecords()
+        areaTicketOperations.revisarValesSinPapel()
         onPauseOrDispose { }
     }
     // Regla 10 (vales, r7): la venta con abono que el carrito no trae, para el aviso fijo «Cobrar saldo».
@@ -865,7 +868,7 @@ fun CheckoutScreen(
 
     // Codex final #3: mientras se emite, el botón lo dice y no se toca; el velo del final bloquea lo demás.
     val etiquetaDelVale = when {
-        areaOperationsState.issuing -> "Emitiendo vale…"
+        areaOperationsState.issuing -> areaOperationsState.textoDeEspera
         areaOperationsState.issueWorkspace -> "Emitir vale ${cartState.totalDisplay}"
         else -> null
     }
@@ -1132,6 +1135,7 @@ fun CheckoutScreen(
                         .fillMaxHeight(),
                 ) {
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    AvisoValesSinPapel(areaOperationsState, onReimprimir = areaTicketOperations::reimprimirValeSinPapel)
                     saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
                     Box(modifier = Modifier.weight(1f)) {
@@ -1348,6 +1352,7 @@ fun CheckoutScreen(
                     }
 
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    AvisoValesSinPapel(areaOperationsState, onReimprimir = areaTicketOperations::reimprimirValeSinPapel)
                     saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
 
@@ -2503,7 +2508,11 @@ fun CheckoutScreen(
             },
             actionButton = {
                 PrimaryButton(
-                    text = if (areaOperationsState.submitting) "Reimprimiendo…" else "Reimprimir",
+                    text = when {
+                        areaOperationsState.reimprimiendo -> "Reimprimiendo…"
+                        areaOperationsState.submitting -> "Imprimiendo…" // el original va saliendo
+                        else -> "Reimprimir"
+                    },
                     onClick = {
                         areaTicketOperations.reprintPending { ventaQueEmitio ->
                             // J7: la emisión ya terminó la venta del vale; reimprimirlo nunca vacía otra venta en pantalla.
@@ -2739,7 +2748,7 @@ fun CheckoutScreen(
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{ _, _ ->
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
-                    if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
+                    if (paymentFlowViewModel.motivoSinDividir() != null) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
                     if (!paymentFlowViewModel.cobroDeMesa && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
@@ -3159,7 +3168,7 @@ fun CheckoutScreen(
             ) {
                 CircularProgressIndicator()
                 Text(
-                    text = "Emitiendo vale…",
+                    text = areaOperationsState.textoDeEspera,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -3913,6 +3922,28 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
         )
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
         PrimaryButton(text = "Cobrar saldo", onClick = onCobrar)
+    }
+}
+
+/** hz:fb957f68:D2: el aviso de un vale que no salió en papel se cerró con la X. Fija hasta que salga o el vale ya no sirva. */
+@Composable
+private fun AvisoValesSinPapel(estado: AreaTicketOperationsState, onReimprimir: () -> Unit) {
+    val texto = textoDeValesSinPapel(estado.enLaFranja) ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(com.avoqado.pos.designsystem.theme.Warning.copy(alpha = 0.15f))
+            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        PrimaryButton(text = "Reimprimir", onClick = onReimprimir, enabled = !estado.submitting && !estado.preparingPdf)
     }
 }
 

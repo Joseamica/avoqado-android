@@ -739,7 +739,7 @@ enum class EstadoDeLaApertura {
     /** El servidor ya conoce esta caja (o no hay caja que mirar). */
     CONFIRMADA,
 
-    /** Su `OPEN` sigue en la cola: se sincroniza sola al volver la red. Banda ámbar. */
+    /** Su `OPEN` sigue en la cola: va en camino o no ha podido llegar. No dice si hay internet: «Por sincronizar» junto a quién la abrió. */
     PENDIENTE,
 
     /** El servidor la rechazó de plano. De eso ya avisa el aviso ROJO, que además ofrece Reintentar. */
@@ -897,7 +897,7 @@ internal fun estadoDeLosCobros(cola: List<PendingDrawerOp>, ahora: Long): Estado
 internal fun textoDeCobrosRetenidos(estado: EstadoDeLosCobros): String? = when (estado) {
     EstadoDeLosCobros.LIBRES -> null
     EstadoDeLosCobros.ESPERANDO_LA_APERTURA ->
-        "La apertura de caja aún no llega al servidor: los cobros se enviarán en cuanto llegue"
+        "Falta terminar de sincronizar la caja: los cobros que esperan se envían solos"
     EstadoDeLosCobros.ENVIADOS_SIN_CAJA ->
         "Cobros enviados sin caja: la apertura sigue pendiente"
 }
@@ -3188,7 +3188,7 @@ class CashDrawerRepository @Inject constructor(
      * turno. Al vencer, el retiro ya está en la cola y la pantalla lo dice; lo sube el replay con la misma llave y la misma autorización.
      *
      * 8 s: un envío con 3 s ± 1 de demora tarda 3–4 s y cabe dos veces. Sólo se pasa con la sesión vencida Y esa red (401, renovar,
-     * repetir: 9–12 s), y ahí lo único que cambia es el aviso: «se subirá» en vez de confirmado.
+     * repetir: 9–12 s), y ahí lo único que cambia es el aviso: «falta sincronizarlo» en vez de confirmado.
      */
     internal var topeDelRetiroMs = 8_000L
 
@@ -4032,8 +4032,13 @@ class CashDrawerRepository @Inject constructor(
      * 🔴 «Esta caja todavía no llega al servidor» — lo que la pantalla necesita para DECIRLO.
      * Ver [estadoDeAperturaVisible].
      */
-    fun estadoDeApertura(sessionId: String?): EstadoDeLaApertura =
-        estadoDeAperturaVisible(pendientes(), sessionId)
+    fun estadoDeApertura(sessionId: String?): EstadoDeLaApertura {
+        val estado = estadoDeAperturaVisible(pendientes(), sessionId)
+        // hz:8095744c:D10: se perdió la respuesta, pero `/current` ya la devolvió con MI llave (sólo así nace un alias con [servidor]): el
+        // SERVIDOR la tiene. Su `OPEN` sigue en la cola y los cobros esperan igual; esto sólo decide qué dice la pantalla.
+        val yaLaTiene = estado == EstadoDeLaApertura.PENDIENTE && aliasDeCajas().any { it.servidor == sessionId }
+        return if (yaLaTiene) EstadoDeLaApertura.CONFIRMADA else estado
+    }
 
     /**
      * 🔴 Le pone llave determinista a los movimientos legados ANTES de reproducir (P2 #6).

@@ -23,6 +23,38 @@ const val AVISO_SIN_RED_CLIENTES = "Sin conexión: buscando sólo entre los clie
  */
 const val AVISO_SERVIDOR_FALLO_CLIENTES = "No se pudo buscar en el servidor: mostrando sólo los clientes guardados en este aparato"
 
+/** hz:e255fb63:D1: se buscó un teléfono o un correo y aquí hay clientes con ese dato oculto: «no se encontró» sería mentira. */
+const val AVISO_SOLO_POR_NOMBRE_SIN_RED = "Sin conexión sólo puedes buscar por nombre"
+const val AVISO_SOLO_POR_NOMBRE_SERVIDOR = "No se pudo buscar en el servidor: por ahora sólo puedes buscar por nombre"
+
+/** El aviso ámbar cuando la lista sale de lo [guardados]. */
+fun avisoDeBusquedaEnGuardados(texto: String, guardados: List<Customer>, sinRed: Boolean): String {
+    val soloPorNombre = (esTextoDeTelefono(texto) || '@' in texto) && guardados.any { it.contactoOculto != null }
+    return when {
+        soloPorNombre -> if (sinRed) AVISO_SOLO_POR_NOMBRE_SIN_RED else AVISO_SOLO_POR_NOMBRE_SERVIDOR
+        sinRed -> AVISO_SIN_RED_CLIENTES
+        else -> AVISO_SERVIDOR_FALLO_CLIENTES
+    }
+}
+
+fun esAvisoSoloPorNombre(aviso: String?): Boolean =
+    aviso == AVISO_SOLO_POR_NOMBRE_SIN_RED || aviso == AVISO_SOLO_POR_NOMBRE_SERVIDOR
+
+/** «No se encontraron clientes» sólo cuando de verdad se buscó por lo que se escribió. */
+fun tituloSinResultados(aviso: String?): String =
+    if (esAvisoSoloPorNombre(aviso)) "Busca por nombre" else "No se encontraron clientes"
+
+/** `nombreRepetido` sin red: entre lo [guardados], como lo cuenta el servidor (mismo nombre a la vista). */
+fun marcarNombresRepetidos(encontrados: List<Customer>, guardados: List<Customer>): List<Customer> {
+    if (encontrados.none { it.contactoOculto != null }) return encontrados
+    fun aLaVista(c: Customer) = sinAcentos(c.fullName).trim().replace(ESPACIOS, " ")
+    val cuantos = guardados.groupingBy(::aLaVista).eachCount()
+    return encontrados.map { if (it.contactoOculto != null && (cuantos[aLaVista(it)] ?: 0) > 1) it.copy(nombreRepetido = true) else it }
+}
+
+/** Con [Customer.nombreRepetido]: por qué no se distinguen y cómo encontrar al bueno. Avisa, no bloquea. */
+const val AVISO_NOMBRE_REPETIDO = "Hay otra persona con este nombre: pide su teléfono o correo completo"
+
 private val SOLO_TELEFONO = Regex("^[0-9 +\\-()]+$")
 private val NO_DIGITO = Regex("[^0-9]")
 private val ESPACIOS = Regex("\\s+")

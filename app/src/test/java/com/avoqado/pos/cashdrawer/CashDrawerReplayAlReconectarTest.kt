@@ -635,7 +635,7 @@ class CashDrawerReplayAlReconectarTest {
     fun `P2 el estado visible dice que los cobros esperan y despues que salieron sin caja`() {
         assertEquals(null, textoDeCobrosRetenidos(EstadoDeLosCobros.LIBRES))
         assertEquals(
-            "La apertura de caja aún no llega al servidor: los cobros se enviarán en cuanto llegue",
+            "Falta terminar de sincronizar la caja: los cobros que esperan se envían solos",
             textoDeCobrosRetenidos(EstadoDeLosCobros.ESPERANDO_LA_APERTURA),
         )
         assertEquals(

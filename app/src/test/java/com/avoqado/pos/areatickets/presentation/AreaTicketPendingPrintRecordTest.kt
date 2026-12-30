@@ -62,8 +62,7 @@ class AreaTicketPendingPrintRecordTest {
     // El disco, respaldado con variables: el "" del mock relajado no es ni una lista ni un negocio.
     private var negocio: String? = "v1"
     private var guardado: String? = null
-    private var codigoPendiente: String? = null
-    private var negocioDelPendiente: String? = null
+    private val porImprimir = ValesSinPapelDePrueba(secureStorage).lista
     private var discoAcepta = true
     /** Lo que se le pidió al disco cuando NO lo aceptó. */
     private var rechazado: String? = null
@@ -76,23 +75,16 @@ class AreaTicketPendingPrintRecordTest {
         every { secureStorage.venueId } answers { negocio }
         every { secureStorage.venueDisplayName } returns "La Galeterie"
         every { secureStorage.pendingAreaTicketPrintRecords } answers { guardado }
-        every { secureStorage.commitAreaTicketPrintRecords(any(), any()) } answers {
+        every { secureStorage.commitAreaTicketPrintRecords(any(), any(), any()) } answers {
             if (!discoAcepta) {
                 rechazado = firstArg()
                 false
             } else {
                 guardado = firstArg()
-                if (secondArg()) {
-                    codigoPendiente = null
-                    negocioDelPendiente = null
-                }
+                thirdArg<String?>()?.let { porImprimir -= it }
                 true
             }
         }
-        every { secureStorage.pendingAreaTicketPrintCode } answers { codigoPendiente }
-        every { secureStorage.pendingAreaTicketPrintCode = any() } answers { codigoPendiente = firstArg() }
-        every { secureStorage.pendingAreaTicketPrintVenueId } answers { negocioDelPendiente }
-        every { secureStorage.pendingAreaTicketPrintVenueId = any() } answers { negocioDelPendiente = firstArg() }
 
         // Por default todo sale bien: cada prueba sólo sobreescribe lo que le toca.
         coEvery { repository.settings() } returns settings("AVOQADO")
@@ -119,7 +111,7 @@ class AreaTicketPendingPrintRecordTest {
         assertNull(vm.state.value.error)
         assertTrue(vm.state.value.message.orEmpty().contains(CODIGO))
         assertEquals(listOf(TICKET), pendientes().map { it.ticketId })
-        assertNull("Al reabrir la app tampoco se ofrece reimprimir", codigoPendiente)
+        assertEquals("Al reabrir la app tampoco se ofrece reimprimir", emptyList<String>(), porImprimir)
     }
 
     @Test
@@ -129,7 +121,7 @@ class AreaTicketPendingPrintRecordTest {
         vm.issue(carrito()) {}
 
         coVerifyOrder {
-            secureStorage.commitAreaTicketPrintRecords(any(), true)
+            secureStorage.commitAreaTicketPrintRecords(any(), "v1", CODIGO)
             repository.recordPrint(any(), true, any(), any(), any(), any())
         }
     }
@@ -203,10 +195,10 @@ class AreaTicketPendingPrintRecordTest {
 
     @Test
     fun `P1 el PDF guardado con registro fallido no deja reimpresion pendiente`() = runTest {
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         coEvery { repository.recordPrint(any(), any(), any(), any(), any(), any()) } throws SIN_RED
         val vm = viewModel()
+        vm.abrirValeSinPapel()
         assertEquals(CODIGO, vm.state.value.pendingReprintCode)
 
         vm.preparePendingPdf()
@@ -218,7 +210,7 @@ class AreaTicketPendingPrintRecordTest {
         assertNull(vm.state.value.pendingReprintCode)
         assertNull(vm.state.value.pdfExport)
         assertEquals("Vale guardado como PDF por el operador.", pendientes().single().reason)
-        assertNull(codigoPendiente)
+        assertEquals(emptyList<String>(), porImprimir)
     }
 
     // -- 7. Cambio de negocio a media cola -----------------------------------------------------------
@@ -277,16 +269,17 @@ class AreaTicketPendingPrintRecordTest {
 
     @Test
     fun `J7 el pendiente que viene del disco (tras reiniciar) no termina ninguna venta`() = runTest {
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
 
         var alReimprimir: String? = "no se llamó"
         vm.reprintPending { alReimprimir = it }
         assertNull(alReimprimir)
 
-        codigoPendiente = CODIGO
+        porImprimir += CODIGO
         val otra = viewModel()
+        otra.abrirValeSinPapel()
         otra.preparePendingPdf()
         withTimeout(5_000) {
             while (otra.state.value.pdfExport == null) yield()
@@ -303,15 +296,16 @@ class AreaTicketPendingPrintRecordTest {
         var llave: String? = "llave-de-otro-vale-en-curso"
         every { secureStorage.llaveDeEmisionDeVales("v1") } answers { llave }
         every { secureStorage.guardarIntentoDeVale("v1", any(), any()) } answers { llave = secondArg(); LlaveDeEmisionDeVales.Guardado.SI }
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
 
         vm.reprintPending {}
         assertNull("El papel salió", vm.state.value.pendingReprintCode)
 
-        codigoPendiente = CODIGO
+        porImprimir += CODIGO
         val otra = viewModel()
+        otra.abrirValeSinPapel()
         otra.preparePendingPdf()
         withTimeout(5_000) {
             while (otra.state.value.pdfExport == null) yield()
@@ -341,9 +335,9 @@ class AreaTicketPendingPrintRecordTest {
     @Test
     fun `si el disco no guarda, avisa y manda el registro igual - al reimprimir`() = runTest {
         discoAcepta = false
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
 
         vm.reprintPending {}
 
@@ -357,9 +351,9 @@ class AreaTicketPendingPrintRecordTest {
     @Test
     fun `si el disco no guarda, avisa y manda el registro igual - al guardar el PDF`() = runTest {
         discoAcepta = false
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
 
         vm.preparePendingPdf()
         withTimeout(5_000) {
@@ -389,7 +383,7 @@ class AreaTicketPendingPrintRecordTest {
 
         assertEquals(areaTicketPrintFailureMessage(CODIGO, IllegalStateException()), vm.state.value.error)
         assertEquals(CODIGO, vm.state.value.pendingReprintCode)
-        assertEquals("El papel no salió: la reimpresión sigue a salvo en disco", CODIGO, codigoPendiente)
+        assertEquals("El papel no salió: la reimpresión sigue a salvo en disco", listOf(CODIGO), porImprimir)
         assertNull("Un intento fallido no va a la lista de salidas", guardado)
     }
 
@@ -404,7 +398,7 @@ class AreaTicketPendingPrintRecordTest {
 
         assertEquals(areaTicketPrintFailureMessage(CODIGO, IllegalStateException()), vm.state.value.error)
         assertEquals(CODIGO, vm.state.value.pendingReprintCode)
-        assertEquals(CODIGO, codigoPendiente)
+        assertEquals(listOf(CODIGO), porImprimir)
         assertNull(guardado)
     }
 
@@ -460,15 +454,14 @@ class AreaTicketPendingPrintRecordTest {
         for (sinNegocio in listOf<String?>(null, "")) {
             negocio = sinNegocio
             guardado = null
-            codigoPendiente = null
-            negocioDelPendiente = null
+            porImprimir.clear()
             val vm = viewModel()
 
             vm.issue(carrito()) {}
 
             assertNull("negocio=«$sinNegocio»", guardado)
             assertEquals(CODIGO, vm.state.value.pendingReprintCode)
-            assertEquals(CODIGO, codigoPendiente)
+            assertEquals(listOf(CODIGO), porImprimir)
             assertEquals("Selecciona una sucursal antes de continuar.", vm.state.value.error)
         }
     }
@@ -497,9 +490,9 @@ class AreaTicketPendingPrintRecordTest {
 
     @Test
     fun `P2 reimprimir registra la salida en el negocio del inicio aunque cambie a media operacion`() = runTest {
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
         // Mientras se busca el vale, el cajero cambia de negocio.
         coEvery { repository.resolveCheckoutScan(CODIGO) } coAnswers {
             negocio = "v2"
@@ -515,9 +508,9 @@ class AreaTicketPendingPrintRecordTest {
 
     @Test
     fun `P2 el PDF registra la salida en el negocio del inicio aunque cambie a media operacion`() = runTest {
-        codigoPendiente = CODIGO
-        negocioDelPendiente = "v1"
+        porImprimir += CODIGO
         val vm = viewModel()
+        vm.abrirValeSinPapel()
         coEvery { repository.resolveCheckoutScan(CODIGO) } coAnswers {
             negocio = "v2"
             AreaTicketScanData(type = "AREA_TICKET", code = CODIGO, ticket = vale())

@@ -63,15 +63,11 @@ fun EstimateDetailView(
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
         // Customer section
-        if (estimate.nombreDelCliente != null || estimate.customerEmail != null || estimate.customerPhone != null) {
+        if (estimate.nombreDelCliente != null || estimate.correoVisible != null || estimate.telefonoVisible != null) {
             DetailSectionCard(title = "Cliente") {
                 estimate.nombreDelCliente?.let { DetailInfoRow("Nombre", it) }
-                if (estimate.customerEmail != null) {
-                    DetailInfoRow("Correo", estimate.customerEmail)
-                }
-                if (estimate.customerPhone != null) {
-                    DetailInfoRow("Teléfono", estimate.customerPhone)
-                }
+                estimate.correoVisible?.let { DetailInfoRow("Correo", it, oculto = estimate.customerEmail == null) }
+                estimate.telefonoVisible?.let { DetailInfoRow("Teléfono", it, oculto = estimate.customerPhone == null) }
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
@@ -210,7 +206,7 @@ private fun DetailSectionCard(
 // MARK: - Detail Info Row
 
 @Composable
-private fun DetailInfoRow(label: String, value: String) {
+private fun DetailInfoRow(label: String, value: String, oculto: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -225,7 +221,7 @@ private fun DetailInfoRow(label: String, value: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (oculto) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         )
     }
 }

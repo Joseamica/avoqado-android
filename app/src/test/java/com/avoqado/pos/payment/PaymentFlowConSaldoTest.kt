@@ -256,6 +256,24 @@ class PaymentFlowConSaldoTest {
             subject.viewModelScope.cancel()
         }
     }
+    /** hz:afea9bc6:D5 (Codex r5): la X ya mandó cancelar la venta; un «Pagar con saldo» o «Tarjeta de regalo» que llega tarde no hace nada. */
+    @Test fun conLaVentaCancelandoseElSaldoNoCobraNiAbreSuHoja()=runTest {
+        val subject=vm("o")
+        assertTrue("montaje: antes de cancelar sí abre",subject.abrirHojaDeSaldo())
+        @Suppress("UNCHECKED_CAST")
+        val fase=PaymentFlowViewModel::class.java.getDeclaredField("_state").apply { isAccessible=true }.get(subject) as MutableStateFlow<PaymentFlowState>
+        val antes=server.requestCount
+        for (cancelando in listOf(PaymentFlowState.CancelandoCobro(10000),PaymentFlowState.CancelacionPendiente(10000,sinRed=true))) {
+            fase.value=cancelando
+            server.enqueue(response())
+            assertTrue("$cancelando",subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
+            assertFalse("$cancelando",subject.abrirHojaDeSaldo())
+            assertEquals("sigue cancelando",cancelando,subject.state.value)
+        }
+        assertEquals("no sale ningún canje",antes,server.requestCount)
+        assertEquals("el carrito no se vacía",0,cleared)
+        assertTrue(store.delNegocio("a").isEmpty())
+    }
     /** 🔴 hz:83064746:D5: una tarjeta anterior de esta venta ya la pagó (aprobada tarde): el saldo de una tarjeta de regalo tampoco cobra. */
     @Test fun laVentaQueYaPagoUnaTarjetaNoSeCobraConSaldo()=runTest {
         val subject=vm(null)

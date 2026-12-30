@@ -50,8 +50,13 @@ object RespuestaProhibida {
      * hz:ddfcd1d0:D5: ¿el «no» es porque la sucursal tiene las ventas apagadas? Lo dice el campo `code` (`ventasApagadas.ts` del
      * SERVIDOR), no el texto: no es falta de permiso y ningún puesto lo arregla.
      */
-    fun esVentasApagadas(cuerpo: String): Boolean =
-        (objeto(cuerpo)?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content == "VENUE_SALES_DISABLED"
+    fun esVentasApagadas(cuerpo: String): Boolean = codigo(cuerpo) == "VENUE_SALES_DISABLED"
+
+    /** hz:e255fb63:D1: se quiso cambiar un contacto que ya existe y esta persona no ve. Lo dice, con su texto, el formulario que lo mandó. */
+    const val CONTACTO_OCULTO = "CONTACTO_OCULTO"
+    fun esContactoOculto(cuerpo: String): Boolean = codigo(cuerpo) == CONTACTO_OCULTO
+
+    private fun codigo(cuerpo: String): String? = (objeto(cuerpo)?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /**
      * hz:133bb4b6:D4: ¿es el «no» de `validateVenueAccess` del SERVIDOR, el que compara la sucursal de la URL con la del token? Su texto

@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.AliasDeCaja
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
 import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.aliasTrasPodar
@@ -203,6 +204,30 @@ class CashDrawerAliasDeCajaTest {
             conRed.syncFromApi()
 
             assertEquals("llave $llave", esperado, conRed.idDeCajaParaElServidor(local))
+        }
+    }
+
+    /** hz:8095744c:D10 (Codex r5 #3): el SERVIDOR ya la tiene; «Por sincronizar» sobraba hasta 2 min. Su apertura sigue en la cola, como antes. */
+    @Test
+    fun `la apertura que el SERVIDOR reconoce por su llave ya no sale Por sincronizar, y la de otra llave si`() = runTest {
+        for ((otraLlave, esperado) in listOf<Pair<String?, EstadoDeLaApertura>>(
+            null to EstadoDeLaApertura.CONFIRMADA, "llave-de-otro-aparato" to EstadoDeLaApertura.PENDIENTE,
+        )) {
+            val almacen = Almacen()
+            val dao = FakeCashDrawerDao()
+            val local = repo(almacen, cliente(), dao).openSession(100_000).id
+            val mia = llaveDeLaApertura(almacen, local)
+            val conRed = repo(almacen, cliente(
+                "/cash-drawer/current" to (200 to {
+                    sesionJson("srv-MIA", eventoJson("srv-ev-open", "OPEN", "1000.00", localId = otraLlave ?: mia), startingAmount = 1000.00)
+                }),
+            ), dao)
+            assertEquals("antes de preguntar", EstadoDeLaApertura.PENDIENTE, conRed.estadoDeApertura(local))
+
+            conRed.syncFromApi()
+
+            val apertura = almacen.laCola().single { it.kind == "OPEN" }
+            assertEquals("otra llave: $otraLlave", esperado, conRed.estadoDeApertura(apertura.sessionId))
         }
     }
 

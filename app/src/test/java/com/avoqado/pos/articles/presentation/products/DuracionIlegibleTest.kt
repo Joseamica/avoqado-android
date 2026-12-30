@@ -53,7 +53,7 @@ class DuracionIlegibleTest {
     private fun verificaGuardado(veces: Int, duracion: Int?) = verify(exactly = veces) {
         vm.updateProduct(
             any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
-            durationMinutes = duracion?.let { eq(it) } ?: isNull(), any(), any(), any(),
+            durationMinutes = duracion?.let { eq(it) } ?: isNull(), any(), any(), any(), any(),
         )
     }
 
@@ -66,7 +66,7 @@ class DuracionIlegibleTest {
         }
         verify(exactly = 0) {
             vm.updateProduct(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }

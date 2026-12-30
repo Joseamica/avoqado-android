@@ -468,8 +468,10 @@ fun PaymentFlowScreen(
     // 🔴 D2 v7: «Cancelar» (la X, Esc) es la decisión de la cajera sobre esta venta. Primero se borran —y se espera— sus
     // apartados de efectivo (p. ej. el del 409 de precio); si no se pudo, el aviso lo dice y la pantalla no se cierra. Sin
     // apartados sale en el mismo toque, como siempre.
+    // hz:afea9bc6:D5: con la venta ya creada y sin cobrar, la cancela y espera a que conste, como «Cancelar» tras un error.
     val cancelarElCobro: () -> Unit = {
-        alcanceDelCancelar.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (viewModel.ventaCreadaSinCobrar()) viewModel.cancelarVenta()
+        else alcanceDelCancelar.launch(start = CoroutineStart.UNDISPATCHED) {
             if (viewModel.descartarApartadosDeEstaVenta()) salirSinCobrar()
         }
     }
@@ -793,9 +795,8 @@ fun PaymentFlowScreen(
                     alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal,
                     // D15: con $0 no hay nada que dividir.
                     // Fase 2 (hz:ca384958:D3): con un combo, en gris con su motivo (un solo pago).
-                    motivoSinDividir = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
-                        .takeIf { onSplitImporte != null && viewModel.unSoloPagoPorCombo() },
-                    onSplitImporte = onSplitImporte.takeUnless { viewModel.unSoloPagoPorCombo() || viewModel.ventaRapidaEnCero() ||
+                    motivoSinDividir = onSplitImporte?.let { viewModel.motivoSinDividir() },
+                    onSplitImporte = onSplitImporte.takeUnless { viewModel.motivoSinDividir() != null || viewModel.ventaRapidaEnCero() ||
                         (pagoMixto != null && sinRedEnElCobro) || preparacion?.pagos?.isNotEmpty() == true ||
                         // Codex recibo r4: con un cambio por entregar a la vista, primero «Listo». El recibo de «Dividir cuenta» no
                         // enseña el aviso de la mesa y el cliente del abono podía irse sin su cambio.
@@ -864,7 +865,7 @@ fun PaymentFlowScreen(
                     // sin más la dejaba abierta para siempre. Sin nada que cancelar, sale igual.
                     onCancel = { if (toqueDeLaFaseVigente(currentState)) viewModel.cancelarVenta() },
                     avisoDeOtroCobro = avisoDeOtroCobro,
-                    onRevisarAviso = { viewModel.revisarCobroDeOtraVenta(it) },
+                    onRevisarAviso = viewModel::revisarCobroDeOtraVenta.takeIf { viewModel.puedeRevisarOtroCobro() },
                     onEntendidoAviso = { viewModel.descartarAvisoDeOtroCobro(it) },
                     segundoAviso = segundoAviso,
                     sinLista = currentState.sinLista,
@@ -1014,6 +1015,14 @@ fun PaymentFlowScreen(
                         isSendingEmail = emailSending,
                         emailResultMessage = emailResult,
                         onSendEmail = { email -> viewModel.sendReceiptEmail(email) },
+                        contactoOcultoDelCliente = {
+                            val clienteDeLaVenta by viewModel.clienteDeLaVenta.collectAsState()
+                            com.avoqado.pos.customers.presentation.contactoOcultoDelCliente(
+                                customersViewModel, clienteDeLaVenta, attachedCustomerName,
+                            )
+                        },
+                        onSendWhatsAppAlCliente = viewModel::sendReceiptWhatsAppAlCliente,
+                        onSendEmailAlCliente = viewModel::sendReceiptEmailAlCliente,
                         onClearEmailResult = { viewModel.clearEmailResult() },
                         isPrintingReceipt = printSending,
                         printResultMessage = printResult,
