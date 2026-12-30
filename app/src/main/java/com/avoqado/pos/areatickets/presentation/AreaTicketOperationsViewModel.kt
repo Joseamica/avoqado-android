@@ -1039,7 +1039,7 @@ internal fun areaTicketPrintFailureMessage(code: String, error: Throwable, conPd
         return "El vale $code ya quedó creado y sigue pendiente de impresión. ${error.motivo}"
     }
     return "No pudimos imprimir el vale $code, pero ya quedó creado y pendiente de reimpresión. " +
-        "Verifica que la impresora esté encendida y conectada a la misma red, o configúrala en Más → Impresora." +
+        "Verifica que la impresora esté encendida y conectada a la misma red, o configúrala en Más › Impresoras y cajón." +
         if (conPdf) " También puedes guardarlo como PDF." else ""
 }
 

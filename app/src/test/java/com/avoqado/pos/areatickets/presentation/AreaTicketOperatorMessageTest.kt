@@ -17,7 +17,7 @@ class AreaTicketOperatorMessageTest {
         )
 
         assertTrue(message.contains("9069942672"))
-        assertTrue(message.contains("Más → Impresora"))
+        assertTrue(message.contains("Más › Impresoras y cajón"))
         assertTrue(message.contains("misma red"))
         assertTrue(message.contains("PDF"))
         assertFalse(message.contains("192.168"))
