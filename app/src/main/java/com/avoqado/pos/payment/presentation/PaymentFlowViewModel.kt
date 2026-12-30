@@ -6641,9 +6641,10 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * hz:afea9bc6:D5: de «Revisar» no se regresa a esta venta. Si ya nació (el aviso del total nuevo, un error de la terminal) quedaría por
      * cobrar sin que nadie la cancele: ahí el aviso va sin botón, y la cajera la cobra o la cierra con la ✕. En el siguiente «Cobrar» está.
-     * Tampoco mientras nace: la respuesta del otro cobro cerraría éste.
+     * Tampoco mientras nace: la respuesta del otro cobro cerraría éste. Con la venta conservada sí: al salir se borra sola.
      */
-    fun puedeRevisarOtroCobro(): Boolean = !isProcessingPayment && (!ordenCreadaPorEsteFlujo || esCobroDeVales())
+    fun puedeRevisarOtroCobro(): Boolean =
+        !isProcessingPayment && (!ordenCreadaPorEsteFlujo || cobroConservado != null || esCobroDeVales())
 
     /** «Revisar» en el aviso: la pantalla de siempre sobre ESE cobro de otra venta. Confirmarlo nunca paga ésta. */
     fun revisarCobroDeOtraVenta(requestId: String) {
