@@ -40,7 +40,8 @@ data class ChecadaPendienteEntity(
     val instanteMs: Long? = null,
     val firma: String,
     /**
-     * De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno.
+     * De qué turno habla: el que enseñaba la hoja ([timeEntryId]) y, en una SALIDA, también la ENTRADA que esa persona tocó aquí justo antes
+     * ([llaveEntrada]). Quedan desde que se toca: si esa entrada valió o era repetida lo sabe el SERVIDOR, y él elige. Sin ninguno, la busca.
      * En una ENTRADA, [timeEntryId] sólo dice que su turno ya terminó ([ChecadasPendientesSql.YA_ACABO]).
      */
     val timeEntryId: String? = null,
@@ -80,32 +81,19 @@ object ChecadasPendientesSql {
     const val PERSONAS = "SELECT DISTINCT staffId FROM checadas_pendientes WHERE estado = 'PENDIENTE'"
     const val FOTO = "SELECT foto FROM checadas_pendientes WHERE llave = :llave"
     const val BORRAR = "DELETE FROM checadas_pendientes WHERE llave = :llave"
+    /** Sin `primerChoqueEn` no se sabe qué pasó con ella, y la que ya había chocado sigue así. */
     const val APLAZAR =
-        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximoIntentoEn = :proximoIntentoEn, primerChoqueEn = :primerChoqueEn, " +
-            "ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
+        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximoIntentoEn = :proximoIntentoEn, " +
+            "primerChoqueEn = COALESCE(:primerChoqueEn, primerChoqueEn), ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
     const val MARCAR_EN_REVISION =
         "UPDATE checadas_pendientes SET estado = 'REVISION', ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
 
     /** Las que hablaban de esa Entrada suben sin nombrarla: el SERVIDOR busca la del turno. */
     const val SOLTAR_ENTRADA = "UPDATE checadas_pendientes SET llaveEntrada = NULL WHERE llaveEntrada = :llave"
 
-    /** La Entrada o Salida que esa persona tocó aquí justo antes, aunque ya esté en revisión. */
-    private const val LA_DE_ANTES =
-        "(SELECT e.llave FROM checadas_pendientes e WHERE e.tipo <> 'FIN_DESCANSO' AND e.staffId = checadas_pendientes.staffId AND " +
-            "e.venueId = checadas_pendientes.venueId AND e.orden < checadas_pendientes.orden ORDER BY e.orden DESC LIMIT 1)"
-
-    /**
-     * El SERVIDOR por fin aceptó esa Entrada, que chocaba: la Salida que su persona tocó enseguida aquí es de ella, aunque la hoja le enseñara el
-     * turno anterior, y sale ya. La de más adelante no: es de otro turno.
-     */
-    const val ES_DE_ELLA =
-        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, llaveEntrada = NULL, proximoIntentoEn = 0, primerChoqueEn = NULL " +
-            "WHERE tipo = 'SALIDA' AND estado = 'PENDIENTE' AND :entrada = " + LA_DE_ANTES
-
-    /** ¿Esa Salida va justo detrás de una Entrada que sigue por subir? */
-    const val SIGUE_A_UNA_ENTRADA =
-        "SELECT EXISTS(SELECT 1 FROM checadas_pendientes WHERE llave = :salida AND " + LA_DE_ANTES +
-            " IN (SELECT k.llave FROM checadas_pendientes k WHERE k.tipo = 'ENTRADA' AND k.estado = 'PENDIENTE'))"
+    /** El SERVIDOR ya tiene esa Entrada: la que la nombra ya puede subir, y sale ya. */
+    const val YA_ESTA_SU_ENTRADA =
+        "UPDATE checadas_pendientes SET proximoIntentoEn = 0, primerChoqueEn = NULL WHERE llaveEntrada = :llave AND estado = 'PENDIENTE'"
 
     /** El SERVIDOR ya tiene esa Entrada y su turno terminó. Se queda para subir su foto, pero ya no pone a trabajar a nadie. */
     const val YA_ACABO = "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE llave = :llave AND tipo = 'ENTRADA'"
@@ -148,14 +136,11 @@ interface ChecadasPendientesDao {
     @Query(ChecadasPendientesSql.SOLTAR_ENTRADA)
     suspend fun soltarEntrada(llave: String): Int
 
-    @Query(ChecadasPendientesSql.ES_DE_ELLA)
-    suspend fun esDeElla(entrada: String, timeEntryId: String): Int
+    @Query(ChecadasPendientesSql.YA_ESTA_SU_ENTRADA)
+    suspend fun yaEstaSuEntrada(llave: String): Int
 
     @Query(ChecadasPendientesSql.YA_ACABO)
     suspend fun yaAcabo(llave: String, timeEntryId: String): Int
-
-    @Query(ChecadasPendientesSql.SIGUE_A_UNA_ENTRADA)
-    suspend fun sigueAUnaEntrada(salida: String): Boolean
 
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int

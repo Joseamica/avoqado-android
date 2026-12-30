@@ -323,42 +323,62 @@ class ColaDeChecadasTest {
         return cola(arrancada = true).also { it.checar(checada("e1").copy(ocurrioAt = NUEVE)) }
     }
 
-    @Test fun `al aceptarse la entrada, la salida que toco despues es de ella aunque nombrara el turno anterior (Codex r10 #2 de la terminal)`() = runTest {
+    private fun losDatos() = servidor.mandadas.map { Triple(it.llave, it.timeEntryId, it.llaveEntrada) }
+
+    private fun yaTieneSalida() =
+        RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""")
+    private fun noEsta() = rechazo(404, "ENTRADA_NO_ENCONTRADA", "No encontramos esa entrada.")
+    private fun yaTieneEntrada() = rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada.")
+
+    /** El SERVIDOR cuando el turno de la mañana ya terminó en la otra caja: acepta la entrada, y la salida es de ella en cuanto la conoce. */
+    private val aceptadas = mutableSetOf<String>()
+    private fun comoElServidor(f: ChecadaPendienteEntity): RespuestaHttp = when {
+        f.tipo == ENTRADA.name -> subio("te-1").also { aceptadas += f.llave }
+        f.llaveEntrada == null -> subio(f.timeEntryId!!)
+        f.llaveEntrada in aceptadas -> subio("te-1")
+        else -> noEsta()
+    }
+
+    /** Lleva los dos datos desde que se toca, y el SERVIDOR elige (dirección r4 de la terminal). */
+    @Test fun `la salida lleva el turno que enseñaba la hoja y la entrada que toco aqui justo antes (Codex r10 #2 de la terminal)`() = runTest {
         val cola = conLaEntradaChocada()
         servidor.contesta = { RespuestaHttp(0, "") }
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
-        servidor.contesta = { subio(it.timeEntryId ?: "te-1") }   // la otra tablet por fin mandó la salida de la mañana
+        servidor.contesta = { comoElServidor(it) }   // la otra caja por fin mandó la salida de la mañana
         advanceTimeBy(5 * 60_000)
 
-        assertEquals(listOf("e1" to null, "s1" to "te-1"), servidor.mandadas.takeLast(2).map { it.llave to it.timeEntryId })
+        assertEquals(listOf(Triple("e1", null, null), Triple("s1", "te-manana", "e1")), losDatos().takeLast(2))
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
         assertNull(turnoRecordado())
     }
 
-    @Test fun `una salida que se adelanto a su entrada espera por ella, no se da por rechazada (Codex r11 #3 de la terminal)`() = runTest {
+    /** La entrada que choca no la detiene, así que la salida llega antes que ella. Y un 503 de la entrada no borra su choque (Codex r13 #1 de la terminal). */
+    @Test fun `una salida que se adelanto a su entrada se reintenta igual, no se da por rechazada (Codex r11 #3 de la terminal)`() = runTest {
         val cola = conLaEntradaChocada()
-        servidor.contesta = {
-            if (it.llave == "e1") RespuestaHttp(503, "")
-            else RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""")
-        }
+        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else comoElServidor(it) }
+        advanceTimeBy(5 * 60_000)
         assertEquals(true, cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1)).getOrThrow().guardadaAqui)
+        assertEquals("Salió, no se quedó detrás de la entrada", "s1", servidor.llaves().last())
         assertNull(cola.turnoAhora(VENUE, "ana", turnoRecordado()))
 
-        servidor.contesta = { subio("te-1") }
+        servidor.contesta = { comoElServidor(it) }
         advanceTimeBy(20 * 60_000)
-        assertEquals(listOf("e1" to null, "s1" to "te-1"), servidor.mandadas.takeLast(2).map { it.llave to it.timeEntryId })
+        assertEquals(setOf(Triple("s1", "te-manana", "e1")), losDatos().filter { it.first == "s1" }.toSet())
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
     }
 
-    @Test fun `la entrada de un turno que ya termino no se queda con la salida del siguiente`() = runTest {
+    /** La Entrada se quedó sin respuesta, terminó ese turno y abrió otro en otra caja, y aquí marcó la salida de ése: el que nombra empezó después. */
+    @Test fun `la salida de un turno que abrio despues en otra caja tambien lo nombra (Codex r2 #1)`() = runTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         val cola = cola(arrancada = true)
         cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
-        cola.checar(checada("s2", SALIDA, turno = "te-segundo").copy(ocurrioAt = NUEVE + 1))   // el que abrió en otra tablet
+        recordar(TurnoRecordado("2026-12-25T19:00:00Z", timeEntryId = "te-segundo"))
+        cola.checar(checada("s2", SALIDA, turno = "te-segundo").copy(ocurrioAt = NUEVE + 5 * 3_600_000))
         servidor.contesta = { if (it.llave == "e1") RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""") else subio(it.timeEntryId!!) }
         advanceTimeBy(5 * 60_000)
 
-        assertEquals("s2" to "te-segundo", servidor.mandadas.last().let { it.llave to it.timeEntryId })
+        assertEquals(Triple("s2", "te-segundo", "e1"), losDatos().last())
+        assertNull(turnoRecordado())
     }
 
     /** Después de esa salida entró en otra tablet, y aquí marcó también la salida de ese turno. */
@@ -367,43 +387,80 @@ class ColaDeChecadasTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
         cola.checar(checada("s2", SALIDA, turno = "te-tercero").copy(ocurrioAt = NUEVE + 2))
-        servidor.contesta = { subio(it.timeEntryId ?: "te-1") }
+        servidor.contesta = { comoElServidor(it) }
         advanceTimeBy(5 * 60_000)
 
-        assertEquals(listOf("e1" to null, "s1" to "te-1", "s2" to "te-tercero"), servidor.mandadas.takeLast(3).map { it.llave to it.timeEntryId })
+        assertEquals(listOf(Triple("e1", null, null), Triple("s1", "te-manana", "e1"), Triple("s2", "te-tercero", null)), losDatos().takeLast(3))
     }
 
-    /** La Entrada se quedó sin respuesta, terminó ese turno y abrió otro en otra caja, y aquí marcó la salida de ése. */
-    @Test fun `la confirmacion tardia de una entrada no se queda con la salida de un turno mas nuevo (Codex r2 #1)`() = runTest {
-        servidor.contesta = { RespuestaHttp(0, "") }
-        val cola = cola(arrancada = true)
-        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
-        cola.checar(checada("s2", SALIDA, turno = "te-segundo").copy(ocurrioAt = NUEVE + 1))
-        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""") else subio(it.timeEntryId!!) }
-        advanceTimeBy(5 * 60_000)
-
-        assertEquals("s2" to "te-segundo", servidor.mandadas.last().let { it.llave to it.timeEntryId })
-    }
-
-    private fun yaTieneSalida() =
-        RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""")
-
-    @Test fun `si su entrada al final no se acepta, la salida conserva el turno que nombraba (Codex r12 #2 de la terminal)`() = runTest {
+    @Test fun `si su entrada al final no se acepta, la salida se queda con el turno que nombraba (Codex r12 #2 de la terminal)`() = runTest {
         val cola = conLaEntradaChocada()
-        servidor.contesta = { if (it.llave == "e1") rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada.") else yaTieneSalida() }
+        servidor.contesta = { if (it.llave == "e1") yaTieneEntrada() else if (it.llaveEntrada != null) noEsta() else yaTieneSalida() }
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
         advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 24 * 3_600_000L)
 
-        assertEquals("Nunca sube sin decir de cuál es: cerraría otro", setOf("te-manana"), servidor.mandadas.filter { it.llave == "s1" }.map { it.timeEntryId }.toSet())
+        assertEquals("Nunca sube sin decir de cuál es: cerraría otro", Triple("s1", "te-manana", null), losDatos().last { it.first == "s1" })
         assertEquals(listOf("e1", "s1"), dao.todas().filter { it.estado == EstadoDeChecada.REVISION }.map { it.llave })
     }
 
-    @Test fun `una salida no espera a una entrada si en medio hay otra en revision (Codex r2 #6 y r12 #3 de la terminal)`() = runTest {
+    @Test fun `a la salida no se le acaba el plazo mientras su entrada siga por subir (Codex r13 #4 de la terminal)`() = runTest {
         val cola = conLaEntradaChocada()
-        servidor.contesta = { if (it.llave == "s1") rechazo(409, "SALIDA_SE_ENCIMA", "Se encima.") else RespuestaHttp(503, "") }
-        cola.checar(checada("s1", SALIDA, turno = "te-otro").copy(ocurrioAt = NUEVE + 1))
-        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else yaTieneSalida() }
-        assertEquals("YA_TIENE_SALIDA", (cola.checar(checada("s2", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2)).exceptionOrNull() as ErrorDelServidor).code)
+        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else noEsta() }
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 3 * 3_600_000L)
+        assertEquals(listOf(EstadoDeChecada.PENDIENTE), dao.todas().map { it.estado }.distinct())
+
+        servidor.contesta = { comoElServidor(it) }
+        advanceTimeBy(20 * 60_000)
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+    }
+
+    /** Con la hoja abierta sobre el turno de la mañana, el SERVIDOR aceptó la entrada que chocaba. */
+    @Test fun `la salida nombra su entrada aunque esa ya haya subido con la hoja abierta (Codex r13 #3 de la terminal)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { comoElServidor(it) }
+        advanceTimeBy(5 * 60_000)
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+
+        assertEquals(false, cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1)).getOrThrow().guardadaAqui)
+        assertEquals(Triple("s1", "te-manana", "e1"), losDatos().last())
+        assertNull(turnoRecordado())
+    }
+
+    @Test fun `tambien la nombra si la caja se reinicio entre las dos, y aunque en medio regresara de su descanso`() = runTest {
+        conLaEntradaChocada().checar(checada("f1", FIN_DESCANSO, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        servidor.contesta = { RespuestaHttp(0, "") }
+        cola().checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2))
+        assertEquals("te-manana" to "e1", dao.todas().last().let { it.timeEntryId to it.llaveEntrada })
+    }
+
+    @Test fun `la salida que se adelanto ya cuenta aunque el SERVIDOR enseñe abierta su entrada (Codex r3 #3)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else noEsta() }
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        assertNull(cola.turnoAhora(VENUE, "ana", TurnoRecordado("2026-12-25T15:00:00Z", timeEntryId = "te-1", llaveEntrada = "e1")))
+    }
+
+    @Test fun `la salida que un gerente saca de revision tambien espera a su entrada, y no dice que sube sola si no es cierto (Codex r3 #8)`() = runTest {
+        val cola = conLaEntradaChocada()
+        dao.guardar(checada("s1", SALIDA, turno = "te-manana", llaveEntrada = "e1").copy(ocurrioAt = NUEVE + 1, estado = EstadoDeChecada.REVISION))
+        servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else noEsta() }
+        assertNull(cola.reintentar("s1"))
+        assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().last().estado)
+
+        servidor.contesta = { comoElServidor(it) }
+        advanceTimeBy(20 * 60_000)
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+    }
+
+    /** Tocó «Entrada» otra vez, se la rechazaron enfrente (la hoja la quita), y luego marcó su salida. */
+    @Test fun `una salida no nombra una entrada que ya le rechazaron, ni la que toco antes que esa (Codex r2 #6 y r12 #3 de la terminal)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.tipo == ENTRADA.name) yaTieneEntrada() else yaTieneSalida() }
+        assertEquals("YA_TIENE_ENTRADA", (cola.checar(checada("e2").copy(ocurrioAt = NUEVE + 1)).exceptionOrNull() as ErrorDelServidor).code)
+        cola.quitar("e2")
+        assertEquals("YA_TIENE_SALIDA", (cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2)).exceptionOrNull() as ErrorDelServidor).code)
+        assertEquals(Triple("s1", "te-manana", null), losDatos().last())
         assertEquals(EstadoDeChecada.REVISION to "te-manana", dao.todas().last().let { it.estado to it.timeEntryId })
     }
 
@@ -639,7 +696,8 @@ class ColaDeChecadasTest {
         assertEquals("e1", siguienteEnSubir(listOf(e1, s1, e2), 0)?.llave)
         assertNull("La que espera respuesta detiene a las suyas", siguienteEnSubir(listOf(e1.copy(proximoIntentoEn = 50), s1, e2), 10))
         val chocada = e1.copy(proximoIntentoEn = 50, primerChoqueEn = 5)
-        assertEquals("La que ya chocó sólo detiene a las que la nombran", "e2", siguienteEnSubir(listOf(chocada, s1, e2), 10)?.llave)
+        assertEquals("La que ya chocó sólo detiene a las que no saben de otro turno", "e2", siguienteEnSubir(listOf(chocada, s1, e2), 10)?.llave)
+        assertEquals("Ni a la salida que además nombra otro turno", "s1", siguienteEnSubir(listOf(chocada, s1.copy(timeEntryId = "te-0"), e2), 10)?.llave)
         assertEquals("Y a su hora se reintenta", "e1", siguienteEnSubir(listOf(chocada, s1, e2), 50)?.llave)
         assertNull(siguienteEnSubir(emptyList(), 0))
     }
