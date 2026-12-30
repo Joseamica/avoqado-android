@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.TileSize
 import org.junit.Assert.assertEquals
@@ -23,13 +24,13 @@ class SoloPaquetesEnLaCuadriculaTest {
 
     private val tocados = mutableListOf<String>()
 
-    private fun montar(packs: List<CreditPack>) {
+    private fun montar(packs: List<CreditPack>, sinCargar: FalloDeLectura? = null) {
         rule.setContent {
             AvoqadoTheme {
                 CuadriculaDeProductos(
                     allProductsUnfiltered = emptyList(), categoriesUnfiltered = emptyList(), isLoading = false, familias = emptyMap(),
                     packs = packs, onPackTap = { tocados += it.id }, menuCategoryIds = null, onVerTodo = null, tileSize = TileSize.MEDIANO,
-                    onProductTap = {}, onFamiliaTap = {},
+                    onProductTap = {}, onFamiliaTap = {}, sinCargar = sinCargar, onReintentar = { tocados += "reintentar" },
                 )
             }
         }
@@ -46,5 +47,14 @@ class SoloPaquetesEnLaCuadriculaTest {
     @Test fun `sin nada que vender sigue diciendo No hay productos`() {
         montar(emptyList())
         rule.onNodeWithText("No hay productos").assertExists()
+    }
+
+    // Visto en la D3: con la app recién abierta sin internet decía «No hay productos» en el negocio que sólo vende paquetes.
+    @Test fun `si no se pudieron leer lo dice y se puede reintentar`() {
+        montar(emptyList(), sinCargar = FalloDeLectura.SIN_RED)
+        rule.onNodeWithText("No hay productos").assertDoesNotExist()
+        rule.onNodeWithText("Sin conexión").assertExists()
+        rule.onNodeWithText("Reintentar").performClick()
+        assertEquals(listOf("reintentar"), tocados)
     }
 }
