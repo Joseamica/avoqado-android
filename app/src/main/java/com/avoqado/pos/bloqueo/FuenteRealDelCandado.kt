@@ -19,6 +19,7 @@ import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.settings.alEntrarConPin
+import com.avoqado.pos.settings.antesDeSoltarSuSesion
 import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.settings.paraElRelevo
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
@@ -49,6 +50,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val conexion: ConnectivityMonitor,
     private val memoria: MemoriaDelChecador? = null,
     private val paquetes: com.avoqado.pos.customers.data.PendingGrantQueue? = null,
+    private val pagarDespues: com.avoqado.pos.payment.data.PayLaterQueue? = null,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -88,9 +90,9 @@ class FuenteRealDelCandado @Inject constructor(
     private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
     override suspend fun paraElRelevo(): ParaElRelevo =
-        paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, paquetes)
+        paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, paquetes, pagarDespues)
 
-    override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
+    override suspend fun prepararRelevo() = antesDeSoltarSuSesion(secureStorage.userId, wasteSyncCoordinator, pagarDespues)
 
     override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?, conservar: Boolean, laCajitaSigue: (() -> Boolean)?) =
         authRepository.destaparPantalla(pin, puedeRelevo, huella, conservar, laCajitaSigue)

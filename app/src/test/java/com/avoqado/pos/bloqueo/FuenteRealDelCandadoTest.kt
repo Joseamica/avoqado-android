@@ -22,14 +22,18 @@ class FuenteRealDelCandadoTest {
         conflicto = conflicto, respuestaServidor = respuestaServidor,
     )
 
-    private fun fuente(vararg folios: CobroEnMaquinaEntity) = FuenteRealDelCandado(
-        secureStorage = mockk(relaxed = true),
+    private fun fuente(
+        vararg folios: CobroEnMaquinaEntity,
+        merma: com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator = mockk(relaxed = true),
+        cuentas: com.avoqado.pos.payment.data.PayLaterQueue? = null,
+    ) = FuenteRealDelCandado(
+        secureStorage = mockk(relaxed = true) { every { userId } returns "staff-ana" },
         authRepository = mockk(relaxed = true),
         tpvSettingsRepository = mockk(relaxed = true),
         paymentSyncService = mockk(relaxed = true),
         syncOutbox = mockk(relaxed = true),
         cashDrawerRepository = mockk(relaxed = true),
-        wasteSyncCoordinator = mockk(relaxed = true),
+        wasteSyncCoordinator = merma,
         posModeManager = mockk(relaxed = true),
         addonsManager = mockk(relaxed = true),
         avisosDeCambioDeMesa = mockk(relaxed = true),
@@ -37,7 +41,16 @@ class FuenteRealDelCandadoTest {
         maquina = mockk { every { cobrandoAhora() } returns false },
         cobrosEnMaquinaDao = mockk { coEvery { puedenFrenar() } returns folios.toList() },
         conexion = mockk(relaxed = true),
+        pagarDespues = cuentas,
     )
+
+    @Test fun `P1 el candado, antes de soltar una sesion, intenta subir su merma y sus cuentas de Pagar despues`() = runTest {
+        val merma = mockk<com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator>(relaxed = true)
+        val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true)
+        fuente(merma = merma, cuentas = cuentas).prepararRelevo()
+        io.mockk.coVerify(exactly = 1) { merma.vaciarAntesDeCerrarSesion("staff-ana", any()) }
+        io.mockk.coVerify(exactly = 1) { cuentas.vaciarAntesDeSoltar("staff-ana", any()) }
+    }
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {
         assertTrue("ESPERANDO: la recuperación lo dejó sin desenlace", fuente(folio(EstadoDelIntento.ESPERANDO)).maquinaCobrando())

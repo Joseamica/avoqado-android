@@ -869,10 +869,10 @@ class AppState @Inject constructor(
             // hz:45c542ef:D4: sólo se espera la de quien sale. A quien salió antes y todavía le falte la suya no se le cierra su sesión
             // guardada: su merma sale sola en cuanto alguien vuelva a entrar en esta caja. Lo demás ya no puede faltarles: frena arriba.
             var sinNadaPorSubir = secureStorage.sesionesGuardadas.map { it.staffId }
-            if (::wasteSyncCoordinator.isInitialized) {
-                wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
-                sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
-            }
+            // hz:5e806e4b:D10: y «Pagar después», igual que la merma.
+            val merma = if (::wasteSyncCoordinator.isInitialized) wasteSyncCoordinator else null
+            com.avoqado.pos.settings.antesDeSoltarSuSesion(secureStorage.userId, merma, payLaterQueue)
+            sinNadaPorSubir = sinNadaPorSubir.filterNot { merma?.faltaSubirDe(it) == true || payLaterQueue?.faltaSubirDe(it) == true }
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
                 return@launch

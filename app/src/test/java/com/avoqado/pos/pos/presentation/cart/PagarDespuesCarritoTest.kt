@@ -151,6 +151,32 @@ class PagarDespuesCarritoTest {
         vm.setSelectedCustomer("cli-1", "Ana")
     }
 
+    /** hz:5e806e4b:D10: la cuenta es de quien tocó, aunque entre otra persona mientras se arma. Con premio no hay fila: sale con su sello. */
+    @Test
+    fun `P1 D10 la cuenta guarda a quien toco y sale con su sesion aunque entre otra persona a la mitad`() = runTest {
+        var quien = "ana"
+        every { secureStorage.userId } answers { "staff-$quien" }
+        every { secureStorage.userFirstName } answers { quien }
+        every { secureStorage.generacion } answers { if (quien == "ana") 7L else 8L }
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true) {
+            every { hayDudaDe(any()) } answers { quien = "beto"; false } // entra Beto en la espera de antes de armarla
+            every { ventaYaCobrada(any()) } returns false
+        }
+        val sellos = mutableListOf<Long?>()
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers {
+            sellos += com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso()
+            throw java.io.IOException("sin red")
+        }
+        val vm = createViewModel(terminal = terminal)
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Lupita")
+        vm.createPayLaterOrder("cli-1")
+        assertEquals("beto", quien)
+        val guardada = fila.filas.value.single()
+        assertEquals(listOf("staff-ana", "ana"), listOf(guardada.operadorId, guardada.operadorNombre))
+        assertEquals(listOf<Long?>(7L), sellos)
+    }
+
     @Test
     fun `D5 r6-1 una aprobacion que llega mientras se arma la cuenta la frena antes de mandarla`() = runTest {
         val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)

@@ -1477,6 +1477,29 @@ class AppStateVenueRecoveryTest {
         assertEquals(listOf("sube la de carla", "cierra la de la pantalla", "suelta beto"), orden)
     }
 
+    @Test
+    fun `P1 cerrar sesion intenta subir la cuenta de Pagar despues de quien sale y nunca se queda por ella`() = runTest {
+        val orden = mutableListOf<String>()
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, configurarSesion = {
+            every { userId } returns "carla"
+            every { sesionesGuardadas } returns listOf("ana", "beto").map { com.avoqado.pos.core.data.local.SesionGuardada(it, "access-$it", "refresh-$it") }
+            every { clearSessionSiSigueLaGeneracion(any()) } answers { orden += "cierra la de la pantalla"; true }
+            every { soltarGuardada(any()) } answers { orden += "suelta ${firstArg<String>()}"; "refresh-${firstArg<String>()}" }
+        }, payLaterQueue = mockk(relaxed = true) {
+            every { porSubir } returns kotlinx.coroutines.flow.flowOf(1)
+            every { porRevisar } returns kotlinx.coroutines.flow.flowOf(0)
+            coEvery { vaciarAntesDeSoltar(any(), any()) } answers { orden += "intenta la de ${firstArg<String>()}" }
+            every { faltaSubirDe(any()) } answers { firstArg<String>() != "beto" } // la de carla tampoco alcanzó: igual que la merma, se sale
+        })
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(listOf("intenta la de carla", "cierra la de la pantalla", "suelta beto"), orden)
+        assertEquals(null, appState.sessionGuardMessage.value)
+    }
+
     private fun createAppState(
         repairResult: Boolean,
         onRepair: () -> Unit,
@@ -1519,6 +1542,7 @@ class AppStateVenueRecoveryTest {
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
+        payLaterQueue: com.avoqado.pos.payment.data.PayLaterQueue? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1609,6 +1633,7 @@ class AppStateVenueRecoveryTest {
             },
             avisosDeCambioDeMesa = avisosDeCambio,
             colaDeChecadas = colaDeChecadas,
+            payLaterQueue = payLaterQueue,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.
