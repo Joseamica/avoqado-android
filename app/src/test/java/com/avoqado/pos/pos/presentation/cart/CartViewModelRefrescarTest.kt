@@ -152,14 +152,14 @@ class CartViewModelRefrescarTest {
 
     /**
      * hz:afea9bc6:D11 · el ⟳ tampoco volvía a pedir las promociones: un «3 por $100» retirado en el panel se seguía vendiendo a $100
-     * (y uno nuevo no salía) hasta reabrir la app.
+     * (y uno nuevo no salía) hasta reabrir la app. Desde D12, tampoco las sugerencias «¿Algo más?».
      */
     @Test
-    fun `P3 el boton de refrescar tambien vuelve a pedir las promociones`() {
+    fun `P3 el boton de refrescar tambien vuelve a pedir las promociones y las sugerencias`() {
         val cobrar = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
         org.junit.Assert.assertTrue(
-            "«Cobrar» ya no vuelve a pedir las promociones al recargar el catálogo.",
-            cobrar.contains("LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh() }"),
+            "«Cobrar» ya no vuelve a pedir las promociones y las sugerencias al recargar el catálogo.",
+            cobrar.contains("LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh(); upsellViewModel.refresh() }"),
         )
     }
 }

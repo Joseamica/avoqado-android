@@ -67,6 +67,12 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
     private fun TestScope.leer(mesa: TableOrderViewModel): List<String> =
         generateSequence { mesa.actionMessage.value?.also { mesa.consumeActionMessage(); runCurrent() } }.take(9).toList()
 
+    /** Relee el plano sin mover el reloj: con el plano a la vista, esperar aquí al disco cumplía sus 10 s y volvía a consultar a media prueba. */
+    private fun TestScope.releerElPlano() {
+        val leido = launch { tablet.repo.refresh(SUCURSAL).getOrThrow() }
+        esperarHasta("releer el plano") { leido.isCompleted }
+    }
+
     /** Ya lo dice y el toque que lo dejó ya acabó: mientras corre (relee la cuenta en otro hilo) sólo él lo dice, y el plano espera. */
     private fun TestScope.dicho(mesa: TableOrderViewModel, que: String) = esperarHasta("leer «$que»") {
         mesa.actionMessage.value == que && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true }
@@ -491,7 +497,7 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             if (cosa == "cortesia que no") { plano.startPolling(); runCurrent() } // su «no» es un aviso de la cuenta: lo dice el plano a la vista
             if (enLaMisma) {
                 tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", total = 80.0))
-                tablet.repo.refresh(SUCURSAL).getOrThrow()
+                releerElPlano()
                 assertEquals("o9", plano.selectedTable()!!.primaryCheck!!.id)
             } else plano.selectTable("m5")
             plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
