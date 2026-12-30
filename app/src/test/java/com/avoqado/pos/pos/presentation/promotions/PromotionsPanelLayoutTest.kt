@@ -178,6 +178,27 @@ class PromotionsPanelLayoutTest {
         assertEquals(60, minutosFaltantes("00:30", ahora = LocalTime.of(23, 30)))
     }
 
+    // hz:afea9bc6:D13: a las 6:01 pm la tarjeta de las 6:00 pm decía «Faltan 23 h 59 min».
+    @Test
+    fun `pasada su hora dice que ya empezo, no que falta un dia`() {
+        assertEquals("Empieza a las 6:00 pm · Falta 1 minuto", etiquetaProxima("18:00", ahora = LocalTime.of(17, 59, 40)))
+        listOf(LocalTime.of(18, 0), LocalTime.of(18, 0, 30), LocalTime.of(18, 1), LocalTime.of(21, 30)).forEach {
+            assertEquals("a las $it", "Empezó a las 6:00 pm · Se activa al actualizar", etiquetaProxima("18:00", ahora = it))
+        }
+        assertEquals(
+            "abrió antes de la medianoche y ya es otro día",
+            "Empezó a las 11:50 pm · Se activa al actualizar",
+            etiquetaProxima("23:50", ahora = LocalTime.of(0, 5)),
+        )
+    }
+
+    @Test
+    fun `lo que el servidor manda a 4 horas todavia no empieza, ni con el reloj un poco atrasado`() {
+        assertEquals("Empieza a las 6:00 pm · Faltan 4 h", etiquetaProxima("18:00", ahora = LocalTime.of(14, 0, 30)))
+        assertEquals("Empieza a las 6:00 pm · Faltan 4 h 10 min", etiquetaProxima("18:00", ahora = LocalTime.of(13, 50)))
+        assertEquals("Empieza a las 1:00 am · Faltan 3 h 30 min", etiquetaProxima("01:00", ahora = LocalTime.of(21, 30)))
+    }
+
     @Test
     fun `sin startsAt la tarjeta no escribe hora`() {
         assertNull(etiquetaProxima(null, ahora = LocalTime.of(17, 20)))
