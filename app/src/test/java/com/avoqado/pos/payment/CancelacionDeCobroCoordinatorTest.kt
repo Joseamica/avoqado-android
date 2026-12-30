@@ -235,6 +235,23 @@ class CancelacionDeCobroCoordinatorTest {
         assertEquals(transporte.llamadas.toString(), 1, transporte.llamadasBorrar.size)
     }
 
+    // hz:7f6c365e:D1: a quien lo mandó le faltaba el permiso. El alto sigue pendiente y, cuando sale, su «Falta el permiso…» se va.
+    @Test
+    fun `P1 un 403 al pedir el alto lo deja pendiente y al mandarse su motivo ya no se queda`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            programarCancels(RespuestaDeCancelacion(http = 403, mensaje = "sin permiso"), RespuestaDeCancelacion(http = 200, success = true))
+        }
+        val c = coordinador(transporte)
+        c.registrar(intencion())
+
+        c.procesar("req-1")
+        assertEquals(FaseDeCancelacion.PEDIR_CANCEL to "sin permiso", store.leer("req-1")!!.let { it.faseActual to it.motivo })
+        assertEquals("todavía no hay nada que preguntar", emptyList<String>(), transporte.llamadasEstado)
+
+        c.procesar("req-1")
+        assertEquals(FaseDeCancelacion.ESPERAR_DESENLACE to null, store.leer("req-1")!!.let { it.faseActual to it.motivo })
+    }
+
     @Test
     fun `P1 un 404 sostenido queda pendiente y no borra`() = runTest {
         val transporte = CancelacionTransportFalso().apply { programarEstados(ChargeStatusProbe.NotFound) }

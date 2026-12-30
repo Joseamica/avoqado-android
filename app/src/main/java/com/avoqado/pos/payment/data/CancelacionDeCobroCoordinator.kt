@@ -495,8 +495,9 @@ class CancelacionDeCobroCoordinator internal constructor(
         }
     }
 
+    /** El motivo era por qué no pasaba el paso anterior: al avanzar ya no aplica. */
     private fun avanzar(intencion: IntencionDeCancelarCobro, fase: FaseDeCancelacion): IntencionDeCancelarCobro =
-        guardar(intencion.copy(fase = fase.name))
+        guardar(intencion.copy(fase = fase.name, motivo = null))
 
     /** La consulta puede traer datos que la intención no tenía (la orden, la terminal). */
     private fun completarDesde(intencion: IntencionDeCancelarCobro, probe: ChargeStatusProbe): IntencionDeCancelarCobro {
