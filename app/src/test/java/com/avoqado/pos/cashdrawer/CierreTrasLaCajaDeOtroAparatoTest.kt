@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_YA_ABIERTA
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
@@ -34,7 +35,15 @@ class CierreTrasLaCajaDeOtroAparatoTest {
     private val entradaBien = "/cash-drawer/pay-in" to (200 to """{"success":true}""")
     private val cierreBien = "/cash-drawer/close" to (200 to """{"success":true}""")
     private var rutas = mapOf(ligadaAB, retiroBien, entradaBien, cierreBien)
-    private val repo = cashDrawerRepo(dao = dao, client = clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+    private var ventasPorSubir = listOf<String>()
+    private val repo = elRepo()
+
+    private fun elRepo() = cashDrawerRepo(
+        dao = dao,
+        client = clienteDelCierre(llamadas) { rutas },
+        pendingCashSales = sinCobrosEnCola().also { coEvery { it.cajasDeCobrosPorSubir(any()) } answers { ventasPorSubir } },
+        secureStorage = almacen.st,
+    )
 
     private val abrirA = PendingDrawerOp("OPEN", a, 50_000, null, "ev-open", abrioA)
     private fun retiro(llave: String = "ev-retiro", at: Long = haceMinutos(10)) = PendingDrawerOp("PAY_OUT", a, 5_000, "hielo", llave, at)
@@ -85,6 +94,10 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         repo.reproducirPendientes()
 
         assertEquals(listOf("open", "pay-out", "pay-in", "pay-out", "close"), recibio())
+        assertEquals(
+            listOf("ev-retiro", "ev-entrada", "ev-retiro-2"),
+            llamadas.filter { "/pay-" in it.path }.map { it.body.substringAfter("\"localId\":\"").substringBefore('"') },
+        )
         assertEquals("la apertura se manda una sola vez", 1, cuerpos("open").size)
     }
 
@@ -132,6 +145,12 @@ class CierreTrasLaCajaDeOtroAparatoTest {
 
         assertEquals("con el retiro sin confirmar no sale nada posterior", listOf("open", "pay-out"), recibio())
         assertTrue(cuerpos("open").single().contains("\"ev-open\""))
+        assertTrue("la siguiente sigue por subir", almacen.laCola().any { it.localId == "ev-open-c" && it.rechazadaEn == null })
+
+        llamadas.clear()
+        rutas = rutas + retiroBien + ("/cash-drawer/open" to (201 to sesionJson("cmsrvcajasiguiente0000001", localId = "ev-open-c", startingAmount = 400.0)))
+        repo.reproducirPendientes()
+        assertEquals(listOf("pay-out", "close", "open"), recibio())
     }
 
     /** El disco lleno no deja sacar la apertura de la cola: la corrida se detiene. Ni da vueltas ni manda el cierre sin el retiro. */
@@ -142,5 +161,45 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         repo.reproducirPendientes()
 
         assertEquals(listOf("open"), recibio())
+    }
+
+    /** Codex r1 #2: el disco no guardó que el retiro ya es de B. La apertura no sale de la cola: si saliera, el retiro daría 404 para siempre. */
+    @Test fun `P1 si el disco no guarda el cambio de caja del retiro no se pierde su destino`() = runBlocking {
+        enElAparato(abrirA, retiro(), cerrarB)
+        var falla = true
+        every { almacen.st.setPendingDrawerOpsJson(any(), any()) } answers {
+            val nueva = secondArg<String?>()
+            val yaEsDeB = nueva != null && Json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), nueva).any { it.kind == "PAY_OUT" && it.sessionId == b }
+            if (falla && yaEsDeB) throw IllegalStateException("disco lleno")
+            almacen.cola = nueva
+        }
+
+        repo.reproducirPendientes()
+        assertEquals(listOf("open"), recibio())
+        assertTrue("la apertura sigue por subir: ${almacen.laCola()}", almacen.laCola().any { it.kind == "OPEN" && it.rechazadaEn == null })
+
+        // El disco vuelve y la app se abre otra vez, pasada la espera de 30 s de la apertura.
+        falla = false
+        llamadas.clear()
+        almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
+        elRepo().reproducirPendientes()
+        assertEquals(listOf("open", "pay-out", "close"), recibio())
+        assertTrue("el retiro va a la caja que se cierra", cuerpos("pay-out").single().contains("\"$b\""))
+    }
+
+    /** Codex r1 #4: con un cierre anterior en la misma cola, su «espera a que suba 1 venta» se quita aunque la corrida vuelva a empezar. */
+    @Test fun `P1 la banda deja de esperar la venta del cierre anterior`() = runBlocking {
+        val x = "cmsrvcajaanterior00000001"
+        enElAparato(PendingDrawerOp("CLOSE", x, 10_000, null, "ev-close-x", haceMinutos(30)), abrirA, retiro(), cerrarB)
+        ventasPorSubir = listOf(x)
+        repo.reproducirPendientes()
+        assertEquals(1, repo.cierreEsperaVentas.value)
+
+        ventasPorSubir = emptyList()
+        rutas = rutas + ("/cash-drawer/pay-out" to (500 to "{}"))
+        repo.reproducirPendientes()
+
+        assertEquals(listOf("close", "open", "pay-out"), recibio())
+        assertEquals("esa venta ya subió: lo que falta es el retiro", 0, repo.cierreEsperaVentas.value)
     }
 }

@@ -3842,7 +3842,9 @@ class CashDrawerRepository @Inject constructor(
             horaDeLaFila = horaDeLaFila,
         )
         if (nueva == lista) return@synchronized
-        guardarPendientes(nueva)
+        // hz:29f1cd57:D2 (Codex r1 #2): sin guardarse, su apertura saldría de la cola y el retiro viajaría para siempre con una caja que el
+        // SERVIDOR no conoce. La adopción no sigue: se deshace y se reintenta, como cuando no se guarda el alias.
+        if (!guardarPendientes(nueva)) error("La cola de la caja $deSesion no se guardó en el disco: no se adopta")
         Log.d(TAG, "🔀 Cola del cajón reapuntada: $deSesion → $aSesion (ventana=$ventana)")
     }
 
@@ -4653,6 +4655,8 @@ class CashDrawerRepository @Inject constructor(
                                 Log.e(TAG, "❌ La apertura de ${original.sessionId} no salió del disco: la corrida se detiene aquí")
                                 break
                             }
+                            // Codex r1 #4: lo que esta corrida ya supo de un cierre anterior (sus ventas subieron) no se pierde al empezar otra vez.
+                            cierreRetenido?.let { _cierreEsperaVentas.value = it }
                             if (quedan.isNotEmpty()) return ResultadoDelReplay(adoptadas + reproducirPendientesYaConElCandado(null).adoptadas)
                         }
                     }
