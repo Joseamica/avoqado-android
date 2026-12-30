@@ -18,7 +18,11 @@ private val SOLO_CONSULTA = setOf("waitlist", "my-class-now", "activate-reservat
  * Cierra la pantalla de la mesa y nada más: si el MESERO ya está en otra pestaña cuando el SERVIDOR contesta, no le quita la que está viendo
  * (hz:dcc82294:D6). Al volver a «Mesas», la mesa que ya no está abierta se cierra sola.
  */
-internal fun NavController.cerrarLaMesa() { popBackStack("table-order", inclusive = true) }
+internal fun NavController.cerrarLaMesa() { popBackStack(RUTA_DE_LA_MESA, inclusive = true) }
+internal const val RUTA_DE_LA_MESA = "table-order"
+
+/** El plano o la cuenta de una mesa: ahí se atiende a la mesa, no a la venta de «Cobrar» (hz:2eb4740a:D8). */
+internal fun esDeMesas(ruta: String): Boolean = ruta == MainTab.TABLES.route || ruta == RUTA_DE_LA_MESA
 
 /**
  * Abrir o cerrar, sólo si [desde] sigue siendo la pantalla de encima: mientras una sale o se cierra, sus botones siguen tomando toques. En la CPAD,

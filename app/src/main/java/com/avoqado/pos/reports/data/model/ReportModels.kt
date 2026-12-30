@@ -37,13 +37,16 @@ data class SalesSummaryReport(
     val staffCommissions: Double = 0.0,
     val totalCollected: Double = 0.0,
     val netProfit: Double = 0.0,
+    /** Cobros: una venta pagada en dos partes cuenta 2. */
     val transactionCount: Int = 0,
+    /** Ventas de `netSales`; null con un SERVIDOR que todavía no las cuenta (hz:57ef22f9:D5). */
+    val orderCount: Int? = null,
     val giftCardLoads: Double? = null,
     val giftCardLoadsCount: Int? = null,
     val paidWithGiftCardBalance: Double? = null,
 ) {
     val averageTicket: Double
-        get() = if (transactionCount > 0) netSales / transactionCount else 0.0
+        get() = (orderCount ?: transactionCount).let { if (it > 0) netSales / it else 0.0 }
 
     val grossSalesFormatted: String
         get() = String.format(Locale.US, "$%,.2f", grossSales)

@@ -26,7 +26,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -112,6 +115,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
+import com.avoqado.pos.designsystem.components.PANEL_DE_BOTONES_APILADOS
+import com.avoqado.pos.designsystem.components.PANEL_DE_DOS_MITADES
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -127,6 +132,7 @@ import com.avoqado.pos.pos.presentation.cart.LineaDeRebaja
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -1137,7 +1143,8 @@ fun TableOrderScreen(
     }
 
     // Product detail (modifiers/notes) — adds land on the SELECTED course.
-    selectedProduct?.let { product ->
+    selectedProduct?.let { elegido ->
+        val product = productoDeLaFicha(elegido)
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
         val automatico = remember(product.id) { viewModel.automaticoDe(product) }
         ProductDetailPanel(
@@ -1922,6 +1929,7 @@ internal fun TableContextBar(
 
 // MARK: - Check panel (the two Square cards)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TableCheckPanel(
     check: OrderDetail?,
@@ -2132,93 +2140,98 @@ internal fun TableCheckPanel(
                 BlockedNoticeCard(blockedNotice, onDismissNotice, onReviewPayment)
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-        ) {
-            if (hasPending) {
-                BlockedTapOverlay(
-                    reason = if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
-                    onBlocked = onBlocked,
-                    modifier = Modifier.weight(0.35f),
-                ) {
-                    OutlinedButton(
-                        onClick = onPagar,
-                        enabled = false,
-                        modifier = Modifier.fillMaxWidth().height(AvoqadoTheme.dimensions.buttonLarge),
-                        shape = RoundedCornerShape(50),
-                    ) { Text("Pagar") }
-                }
-                PrimaryButton(
-                    text = if (isSending) "Enviando..." else "Enviar",
-                    onClick = { if (!isSending) onEnviar() },
-                    enabled = !isSending,
-                    modifier = Modifier.weight(0.65f),
-                )
-            } else {
-                val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
-                // Square: ícono de impresora a la izquierda de los CTAs.
-                // Se ve deshabilitado, pero sigue siendo tappable para poder
-                // decir POR QUÉ. Sin impresora configurada el botón lucía
-                // activo y el toque no hacía nada visible.
-                val printBlocked = printBlockedReason
-                    ?: "Aún no hay nada que imprimir: esta cuenta no tiene cargos."
-                        .takeIf { subtotalCents <= 0 }
-                BlockedTapOverlay(
-                    reason = printBlocked,
-                    onBlocked = onBlocked,
-                ) {
-                    OutlinedIconButton(
-                        onClick = onPrintCuenta,
-                        enabled = printBlocked == null,
-                        modifier = Modifier.size(AvoqadoTheme.dimensions.buttonLarge),
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Icon(Icons.Outlined.Print, contentDescription = "Imprimir cuenta")
-                    }
-                }
-                // 🔴 Una cuenta en \$0 POR DESCUENTO sí se puede cobrar.
-                //
-                // Antes se bloqueaba con "todavía no tiene cargos" — que además
-                // era falso: la cuenta tenía artículos, el total era 0 porque el
-                // descuento se los comía. La única salida era anularla, y una
-                // anulación NO es lo mismo que una venta con 100% de descuento:
-                // el producto salió del almacén y la promoción no queda
-                // registrada en ningún lado.
-                //
-                // Se distingue por los artículos, no por el importe.
-                val sinCargos = itemCount <= 0
-                // Sin leer la cuenta al día, «sin artículos» no es «sin cargos» (D3, 11-nov): sigue bloqueado, con la verdad.
-                // 9b: ya cobrada aquí sin internet, no se ofrece cobrarla otra vez.
-                val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
-                    ?: motivoCobradaAqui
-                    ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
-                // `key`: tras cambiar de cuenta es otro botón. Apagarlo y prenderlo no cancelaba el toque que ya había empezado, y cobraba la otra.
-                key(cambiandoDeCuenta) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val apilados = maxWidth < PANEL_DE_BOTONES_APILADOS // «Guardar» baja a su fila: quien lo toca de memoria no abre el cobro
+            val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact || maxWidth < PANEL_DE_DOS_MITADES
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                maxItemsInEachRow = if (apilados) 2 else 3,
+            ) {
+                if (hasPending) {
                     BlockedTapOverlay(
-                        reason = motivoParaNoPagar,
+                        reason = if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
                         onBlocked = onBlocked,
-                        // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
-                        modifier = Modifier.weight(if (angosta) 1f else 0.5f),
+                        modifier = Modifier.weight(0.35f),
                     ) {
-                        PrimaryButton(
-                            text = textoDePagar(motivoCobradaAqui,
-                                conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
+                        OutlinedButton(
                             onClick = onPagar,
-                            enabled = motivoParaNoPagar == null,
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
-                        )
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth().height(AvoqadoTheme.dimensions.buttonLarge),
+                            shape = RoundedCornerShape(50),
+                        ) { Text("Pagar") }
                     }
+                    PrimaryButton(
+                        text = if (isSending) "Enviando..." else "Enviar",
+                        onClick = { if (!isSending) onEnviar() },
+                        enabled = !isSending,
+                        modifier = Modifier.weight(0.65f),
+                    )
+                } else {
+                    // Square: ícono de impresora a la izquierda de los CTAs.
+                    // Se ve deshabilitado, pero sigue siendo tappable para poder
+                    // decir POR QUÉ. Sin impresora configurada el botón lucía
+                    // activo y el toque no hacía nada visible.
+                    val printBlocked = printBlockedReason
+                        ?: "Aún no hay nada que imprimir: esta cuenta no tiene cargos."
+                            .takeIf { subtotalCents <= 0 }
+                    BlockedTapOverlay(
+                        reason = printBlocked,
+                        onBlocked = onBlocked,
+                    ) {
+                        OutlinedIconButton(
+                            onClick = onPrintCuenta,
+                            enabled = printBlocked == null,
+                            modifier = Modifier.size(AvoqadoTheme.dimensions.buttonLarge),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = "Imprimir cuenta")
+                        }
+                    }
+                    // 🔴 Una cuenta en \$0 POR DESCUENTO sí se puede cobrar.
+                    //
+                    // Antes se bloqueaba con "todavía no tiene cargos" — que además
+                    // era falso: la cuenta tenía artículos, el total era 0 porque el
+                    // descuento se los comía. La única salida era anularla, y una
+                    // anulación NO es lo mismo que una venta con 100% de descuento:
+                    // el producto salió del almacén y la promoción no queda
+                    // registrada en ningún lado.
+                    //
+                    // Se distingue por los artículos, no por el importe.
+                    val sinCargos = itemCount <= 0
+                    // Sin leer la cuenta al día, «sin artículos» no es «sin cargos» (D3, 11-nov): sigue bloqueado, con la verdad.
+                    // 9b: ya cobrada aquí sin internet, no se ofrece cobrarla otra vez.
+                    val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
+                        ?: motivoCobradaAqui
+                        ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
+                    // `key`: tras cambiar de cuenta es otro botón. Apagarlo y prenderlo no cancelaba el toque que ya había empezado, y cobraba la otra.
+                    key(cambiandoDeCuenta) {
+                        BlockedTapOverlay(
+                            reason = motivoParaNoPagar,
+                            onBlocked = onBlocked,
+                            // En un panel angosto, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
+                            modifier = Modifier.weight(if (angosta) 1f else 0.5f),
+                        ) {
+                            PrimaryButton(
+                                text = textoDePagar(motivoCobradaAqui,
+                                    conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
+                                onClick = onPagar,
+                                enabled = motivoParaNoPagar == null,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onGuardar,
+                        modifier = (if (angosta && !apilados) Modifier else Modifier.weight(0.5f)).height(AvoqadoTheme.dimensions.buttonLarge),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.lg) else ButtonDefaults.ContentPadding,
+                    ) { Text("Guardar") }
                 }
-                OutlinedButton(
-                    onClick = onGuardar,
-                    modifier = (if (angosta) Modifier else Modifier.weight(0.5f)).height(AvoqadoTheme.dimensions.buttonLarge),
-                    shape = RoundedCornerShape(50),
-                    contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.lg) else ButtonDefaults.ContentPadding,
-                ) { Text("Guardar") }
             }
         }
     }
