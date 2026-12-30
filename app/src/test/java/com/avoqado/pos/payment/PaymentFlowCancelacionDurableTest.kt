@@ -2239,10 +2239,30 @@ class PaymentFlowCancelacionDurableTest {
         advanceUntilIdle()
 
         regresoASuVenta()
-        assertNull("no se supo cómo quedó: no se dice nada", viewModel.avisoDeLoRevisado.value)
+        val aviso = viewModel.avisoDeLoRevisado.value
+        assertEquals("Quedó un cobro sin confirmar en otra venta. Si es esta misma venta, no la cobres otra vez.", aviso?.texto)
+        viewModel.descartarAvisoDeOtroCobro("req-otra")
+        assertNull("«Entendido» quita la línea", viewModel.avisoDeLoRevisado.value)
+        verify(exactly = 0) { terminalPaymentService.reconocerCobro("req-otra") } // y no lo da por confirmado
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
         assertEquals(listOf<Pair<Int, String?>>(1500 to "order-1"), cobradoEnLaTerminal)
+    }
+
+    /** Codex r1 #2: la respuesta (o el primer toque) ya regresó a la venta y el botón de la pantalla anterior todavía alcanza a tocarse. */
+    @Test
+    fun `P1 D10 - Volver a esta venta tocado justo cuando contesta, o dos veces - la venta sigue ahi`() = runTest {
+        elOtroCobro(TerminalPaymentResult.Error("No se cobró"))
+        cobrarConLaTerminalOcupada()
+        advanceUntilIdle()
+        viewModel.revisarCobroQueOcupa()
+        advanceUntilIdle()
+        val dicho = viewModel.avisoDeLoRevisado.value
+        repeat(2) { viewModel.salirDejandoPendiente() }
+        advanceUntilIdle()
+
+        regresoASuVenta()
+        assertEquals("y sigue diciendo cómo quedó el otro", dicho, viewModel.avisoDeLoRevisado.value)
     }
 
     @Test
