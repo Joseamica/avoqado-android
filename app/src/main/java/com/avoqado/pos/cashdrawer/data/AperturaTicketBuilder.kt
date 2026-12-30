@@ -4,8 +4,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.printing.data.ESCPOSPrinter
-import com.avoqado.pos.printing.data.model.PaperWidth
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -24,12 +23,10 @@ object AperturaTicketBuilder {
         /** Lo que contó al abrir. Sale sólo si suma el monto: si cambió el total a mano, el desglose diría otra cosa. */
         conteo: ConteoDeEfectivo?,
         reimpresion: Boolean,
-        paperWidth: PaperWidth,
-        switchToSingleByteFirst: Boolean = false,
-        tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
+        impresora: SavedPrinter,
     ): ByteArray {
-        val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, tablaDeAcentos = tablaDeAcentos)
-        val ancho = paperWidth.charsPerLine
+        val p = ESCPOSPrinter.para(impresora) // con su margen: en un rollo angosto, sin él sale mocho de la izquierda
+        val ancho = impresora.paperWidth.charsPerLine
         fun renglones(texto: String) = texto.chunked(ancho).forEach { p.printLine(it) }
         val abierta = VenueTimeZone.at(Instant.ofEpochMilli(caja.openedAt))
 

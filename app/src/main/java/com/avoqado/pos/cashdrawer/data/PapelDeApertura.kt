@@ -14,7 +14,6 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -113,14 +112,14 @@ class PapelDeApertura internal constructor(
             )
             enSuTurno(ocupado = pedido.imprimir) {
                 entendido() // otra vez: el papel de la caja anterior pudo fallar mientras éste esperaba su turno
-                val anotada = runCatching {
+                runCatching {
                     disco.edit {
                         it[llaveDelInterruptor(caja.venueId)] = pedido.imprimir
                         it[llaveDeLaNota(caja.venueId)] = json.encodeToString(Nota.serializer(), nota)
                     }
-                }.onFailure { Log.e(TAG, "No se anotó el papel de la apertura: ${it.message}") }.isSuccess
-                // Sin nota en disco no se imprime a ciegas: el siguiente saldría otra vez como original.
-                if (pedido.imprimir) avisar(caja, if (anotada) sacar(caja, negocio, nota) else Falla.NO_SALIO)
+                }.onFailure { Log.e(TAG, "No se anotó el papel de la apertura: ${it.message}") }
+                // Con el disco malo no sale a ciegas: [sacar] la anota otra vez antes del primer byte, y si no puede lo dice.
+                if (pedido.imprimir) avisar(caja, sacar(caja, negocio, nota))
             }
         }
     }
@@ -169,9 +168,7 @@ class PapelDeApertura internal constructor(
                 aparato = nota?.aparato,
                 conteo = nota?.conteo?.let { runCatching { ConteoDeEfectivo.recuperar(it) }.getOrNull() },
                 reimpresion = nota == null || nota.intentado, // sin nota no se sabe: pudo imprimirlo otro aparato
-                paperWidth = impresora.paperWidth,
-                switchToSingleByteFirst = impresora.empiezaEnUnByte,
-                tablaDeAcentos = TablaDeAcentos.deGuardada(impresora.tablaDeAcentos),
+                impresora = impresora,
             )
             if (nota?.intentado == false) {
                 disco.edit { it[llaveDeLaNota(caja.venueId)] = json.encodeToString(Nota.serializer(), nota.copy(intentado = true)) }
