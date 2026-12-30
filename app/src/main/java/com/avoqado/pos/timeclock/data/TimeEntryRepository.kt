@@ -113,7 +113,7 @@ class TimeEntryRepository @Inject constructor(
         if (memoria == null || cola == null || firma == null) return staff
         val turno = if (!staff.clockedIn) null else TurnoRecordado(
             staff.clockInTime.orEmpty(), staff.entryId, staff.llaveEntrada, enDescanso = staff.onBreak, descanso = staff.descanso,
-        )
+        ).let { if (r.leidoEn == null) it else it.enElRelojDe(cola.instante(), r.leidoEn) }
         val conFirma = staff.copy(firma = firma)
         val persona = PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj())
         suspend fun hoja() = cola.deUnaVez {
@@ -125,9 +125,12 @@ class TimeEntryRepository @Inject constructor(
         }
         return try {
             withContext(Dispatchers.IO) {
-                // Antes de esperar a que suba: si cierra la hoja, la caja ya la conoce.
-                val hoja = hoja()
-                if (cola.alDia(venueId, staff.id)) hoja() else hoja
+                // Se pregunta antes de leer la hoja: lo que tenía puede acabar de subir en cualquier momento, y entonces hay que leerla otra vez.
+                val tenia = cola.tieneAlgo(venueId, staff.id)
+                val hoja = hoja()   // antes de esperar a que suba: si cierra la hoja, la caja ya la conoce
+                if (!tenia) return@withContext hoja
+                cola.alDia(staff.id)
+                hoja()
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

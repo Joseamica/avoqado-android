@@ -236,19 +236,32 @@ internal fun lasQueSuben(filas: List<ChecadaPendienteEntity>, ahora: Long): List
     return juntas
 }
 
-private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity): Boolean =
-    runCatching { Instant.parse(clockInTime).toEpochMilli() > f.ocurrioAt }.getOrDefault(false)
+/** El turno con su comienzo en el reloj de esta caja que nadie mueve ([ahora]): hace lo que llevaba cuando lo leyó el SERVIDOR ([leidoEn]). */
+internal fun TurnoRecordado.enElRelojDe(ahora: InstanteMonotonico, leidoEn: Long): TurnoRecordado {
+    val empezo = runCatching { Instant.parse(clockInTime).toEpochMilli() }.getOrNull() ?: return this
+    return copy(arranque = ahora.arranque, instanteMs = ahora.ms - (leidoEn / 1_000 - empezo))
+}
 
-/** El descanso [f] es del turno que enseñaba la hoja o, como lo acomoda el SERVIDOR, del que ya había empezado a esa hora. */
+/**
+ * Empezó después de que se tocó [f]. Como el SERVIDOR: con el reloj que nadie mueve, y si no se puede (otro arranque, WINDOWS), con la hora del
+ * aparato. Comparar la hora de la caja con la del SERVIDOR falla en cuanto alguien le mueve el reloj (Codex r7 de hz:47a60776:D7).
+ */
+private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity): Boolean {
+    if (instanteMs != null && f.instanteMs != null && arranque == f.arranque && arranque?.startsWith("p:") == false) return instanteMs > f.instanteMs
+    return runCatching { Instant.parse(clockInTime).toEpochMilli() > f.ocurrioAt }.getOrDefault(false)
+}
+
+/** El descanso [f] es del turno que enseñaba la hoja, o termina el que está abierto, o, como lo acomoda el SERVIDOR, es del que ya había empezado. */
 private fun TurnoRecordado.esDe(f: ChecadaPendienteEntity) =
-    (f.timeEntryId != null && f.timeEntryId == timeEntryId) || (f.llaveEntrada != null && f.llaveEntrada == llaveEntrada) || !empezoDespuesDe(f)
+    (f.descanso != null && f.descanso == descanso) || (f.timeEntryId != null && f.timeEntryId == timeEntryId) ||
+        (f.llaveEntrada != null && f.llaveEntrada == llaveEntrada) || !empezoDespuesDe(f)
 
 /** [this] después de lo que se tocó en [f]. */
 internal fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String? = f.timeEntryId): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
     // La confirmación de una que ya se conoce no termina el descanso que empezó mientras tanto.
     TipoDeChecada.ENTRADA ->
         this?.takeIf { (timeEntryId != null && it.timeEntryId == timeEntryId) || it.llaveEntrada == f.llave || it.empezoDespuesDe(f) }
-            ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave)
+            ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave, arranque = f.arranque, instanteMs = f.instanteMs)
     // Sale de los que nombra y del que el SERVIDOR dice que cerró ([timeEntryId]); si no hay ninguno, del que ya había empezado.
     TipoDeChecada.SALIDA -> this?.takeUnless {
         val suyos = setOfNotNull(timeEntryId, f.timeEntryId)
@@ -375,14 +388,14 @@ class ColaDeChecadas @Inject constructor(
         return ultima?.llave?.takeIf { vale } ?: salida.llaveEntrada?.takeIf { dao.porLlave(it)?.estado != EstadoDeChecada.REVISION }
     }
 
-    /** Sube ya lo que esa persona tocó aquí, también lo que chocó. `false`: no tenía nada por subir. */
-    suspend fun alDia(venueId: String, staffId: String): Boolean {
-        if (suyas(venueId, staffId).isEmpty()) return false
+    /** Sube ya lo que esa persona tocó aquí, también lo que chocó, y la espera a lo más [PLAZO_ENFRENTE_MS]. */
+    suspend fun alDia(staffId: String) {
         dao.soltarEsperasDe(staffId)
         val subida = alcance.launch { seguro { subirLoDe(staffId, conPrisa = true) } }
         withTimeoutOrNull(PLAZO_ENFRENTE_MS) { subida.join() }
-        return true
     }
+
+    suspend fun tieneAlgo(venueId: String, staffId: String): Boolean = suyas(venueId, staffId).isNotEmpty()
 
     /** Tocó algo aquí y el SERVIDOR no le ha contestado: lo que él diga de ella puede no contarlo. */
     suspend fun leFalta(venueId: String, staffId: String): Boolean {
@@ -452,12 +465,14 @@ class ColaDeChecadas @Inject constructor(
         while (true) {
             val juntas = conSuFoto(lasQueSuben(dao.pendientesDe(staffId), reloj())).ifEmpty { return@withLock }
             val filas = juntas.map { it.fila }
-            val dichas = filas.zip(leerRespuestas(transporte.enviar(juntas, conPrisa), filas))
+            val respuesta = transporte.enviar(juntas, conPrisa)
+            val llego = instante()
+            val dichas = filas.zip(leerRespuestas(respuesta, filas))
             deUnaVez {
                 // Primero cómo quedó y hasta qué toque lo cuenta, en una sola escritura; luego las filas. Si la app muere en medio, ninguno se cuenta dos veces.
                 val contestadas = dichas.takeWhile { it.second !is RespuestaDeChecada.SinSaber }
                 contestadas.lastOrNull { it.second.ahora != null }?.second?.ahora
-                    ?.let { memoria.quedo(filas[0].venueId, staffId, it.copy(hasta = contestadas.last().first.orden)) }
+                    ?.let { memoria.quedo(filas[0].venueId, staffId, it.copy(turno = it.turno?.enElRelojDe(llego, it.leidoEn), hasta = contestadas.last().first.orden)) }
                 for ((f, r) in dichas) anotar(f, r)?.let { esperando[f.llave]?.complete(it) }   // siempre, aunque ya nadie espere
             }
         }

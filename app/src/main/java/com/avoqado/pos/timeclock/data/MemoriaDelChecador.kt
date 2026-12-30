@@ -26,6 +26,9 @@ data class TurnoRecordado(
     val enDescanso: Boolean = false,
     /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
+    /** Cuándo empezó en el reloj de esta caja que nadie mueve, como en [ChecadaPendienteEntity]; null si no se sabe ([enElRelojDe]). */
+    val arranque: String? = null,
+    val instanteMs: Long? = null,
 )
 
 /**

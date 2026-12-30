@@ -48,27 +48,29 @@ import org.junit.Test
 
 /**
  * Días al azar de una persona en dos cajas (hz:47a60776:D7): se va el internet, se pierden peticiones y respuestas, la app se cierra, alguien
- * mueve el reloj de una caja y el gerente quita un descanso o cierra el turno. Tras poner el PIN, la hoja dice una de dos cosas:
+ * mueve el reloj de una caja, la caja se reinicia y el gerente quita un descanso o cierra el turno. Tras poner el PIN, la hoja dice una de dos cosas:
  *
  * 1. El SERVIDOR contestó con todo lo que esa caja tenía de ella: lo que él dice, tal cual.
  * 2. No contestó: lo último que le dijo a esa caja, más lo que se tocó en ella después, en ese orden.
  */
 class ChecadorAlAzarTest {
-    private data class Estado(val id: String?, val llave: String?, val entrada: Long, val descanso: String? = null) {
+    /** [entrada], la de verdad; [dicha], la que dice su hora. Con el reloj que nadie mueve se comparan las de verdad; de otro [arranque], las dichas. */
+    private data class Estado(val id: String?, val llave: String?, val entrada: Long, val descanso: String? = null, val dicha: Long = entrada, val arranque: Int = 0) {
         fun esEl(e: Estado) = (id != null && id == e.id) || (llave != null && llave == e.llave)
     }
 
-    /** Un toque que el SERVIDOR todavía no le contesta a esa caja. [veia]: el turno que enseñaba la hoja; [hora], la de verdad. */
-    private class Toque(val llave: String, val tipo: TipoDeChecada, val hora: Long, val veia: Estado?, var choco: Boolean = false)
+    /** Un toque que el SERVIDOR todavía no le contesta a esa caja. [veia]: el turno que enseñaba la hoja; [hora], la de verdad; [dicha], la de la caja. */
+    private class Toque(val llave: String, val tipo: TipoDeChecada, val hora: Long, val veia: Estado?, val dicha: Long, val arranque: Int, var choco: Boolean = false)
 
     private fun Estado?.tras(t: Toque): Estado? = when (t.tipo) {
-        TipoDeChecada.ENTRADA -> if (t.choco) this else Estado(null, t.llave, t.hora)
+        // La que él ya conoce (la respuesta se perdió, y al repetirlas contestó cómo está ahora) sigue siendo la misma.
+        TipoDeChecada.ENTRADA -> if (t.choco || this?.llave == t.llave) this else Estado(null, t.llave, t.hora, dicha = t.dicha, arranque = t.arranque)
         // Si salió de una Entrada que resultó repetida, salió del turno que ya estaba abierto (hz:5930cb52:D2).
         TipoDeChecada.SALIDA -> takeUnless { this != null && (t.veia!!.id == null || esEl(t.veia)) && esSuyo(t) }
         TipoDeChecada.INICIO_DESCANSO -> if (esSuyo(t)) this!!.copy(descanso = t.llave) else this
-        TipoDeChecada.FIN_DESCANSO -> if (esSuyo(t)) this!!.copy(descanso = null) else this
+        TipoDeChecada.FIN_DESCANSO -> if (esSuyo(t) || (this?.descanso != null && descanso == t.veia?.descanso)) this!!.copy(descanso = null) else this
     }
-    private fun Estado?.esSuyo(t: Toque) = this != null && ((t.veia != null && esEl(t.veia)) || entrada <= t.hora)
+    private fun Estado?.esSuyo(t: Toque) = this != null && ((t.veia != null && esEl(t.veia)) || if (arranque == t.arranque) entrada <= t.hora else dicha <= t.dicha)
 
     /** El SERVIDOR, con su regla de verdad en chico: `checadaDeCampo.service.ts` y `toquesDeDescanso.ts`. */
     private class Servidor(var ahora: Long) {
@@ -106,7 +108,7 @@ class ChecadorAlAzarTest {
         fun registrar(c: JsonObject): Pair<Int, JsonObject> {
             fun texto(k: String) = c[k]?.jsonPrimitive?.contentOrNull
             val llave = texto("llave")!!
-            val hora = ahora - c["edadMs"]!!.jsonPrimitive.longOrNull!!
+            val hora = c["edadMs"]?.jsonPrimitive?.longOrNull?.let { ahora - it } ?: Instant.parse(texto("ocurrioAt")!!).toEpochMilli()
             fun rechaza(status: Int, codigo: String) = status to buildJsonObject {
                 put("message", "No se pudo."); put("code", codigo); putJsonObject("details") { comoQuedo() }
             }
@@ -118,7 +120,7 @@ class ChecadorAlAzarTest {
                 "ENTRADA" -> {
                     turnos.find { it.llave == llave }?.let { return queda(200, it) }
                     if (llave in repetidas) return rechaza(409, "ENTRADA_REPETIDA")
-                    abierto()?.let { return rechaza(409, if (hora >= it.entrada) "YA_TIENE_ENTRADA" else "ENTRADA_SE_ENCIMA") }
+                    if (abierto() != null) return rechaza(409, "YA_TIENE_ENTRADA")
                     if (turnos.any { it.salida!! > hora }) return rechaza(409, "ENTRADA_SE_ENCIMA")
                     return queda(201, Turno("te-${turnos.size + 1}", llave, hora).also { turnos += it })
                 }
@@ -179,6 +181,7 @@ class ChecadorAlAzarTest {
     private inner class Caja(val nombre: String, val servidor: Servidor, val azar: Random) {
         var red = Red.BIEN
         var desfase = 0L
+        private var arranque = 1
         private val almacen = AlmacenEnMemoria()
         private val dao = ChecadasSobreSqlite()
         private lateinit var cola: ColaDeChecadas
@@ -211,7 +214,7 @@ class ChecadorAlAzarTest {
             // Lo que contesta el PIN sólo vale si ya cuenta todo lo de esta caja; lo que contesta a sus checadas cuenta hasta la última.
             if (esPin || contestadas.isNotEmpty()) {
                 contesto = sinContestar.values.none { !it.choco }
-                if (!esPin || contesto) base = quedo
+                if (!esPin || contesto) base = quedo?.copy(arranque = arranque)
             }
             respuesta(chain, 200, dicho.toString())
         }).build()
@@ -236,14 +239,19 @@ class ChecadorAlAzarTest {
                     every { isConnected } returns MutableStateFlow(true)
                     every { isServerReachable } returns MutableStateFlow(true)
                 },
-            ).apply { this.reloj = reloj; instante = { InstanteMonotonico("un-arranque", servidor.ahora) } }
+            ).apply { this.reloj = reloj; instante = { InstanteMonotonico("$nombre-$arranque", servidor.ahora) } }
             repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, cliente, memoria, cola).apply { this.reloj = reloj }
         }
 
         /** Lo que quedó subiendo acaba antes de que pase el tiempo: si no, una app ya cerrada seguiría subiendo junto a la que se abrió. */
         private suspend fun acabaLoQueSube() { cola.alcance.coroutineContext[Job]!!.children.forEach { it.join() } }
 
-        suspend fun subeSola() { cola.alDia("venue-1", "ana"); acabaLoQueSube() }
+        fun reinicia() { arranque++; abrirLaApp() }
+
+        /** Lo que contestó el SERVIDOR ya se guardó, y la app muere antes de borrar lo que subió. */
+        suspend fun muereSubiendo() { dao.borra = false; subeSola(); dao.borra = true; abrirLaApp() }
+
+        suspend fun subeSola() { cola.alDia("ana"); acabaLoQueSube() }
 
         /** Pone su PIN y mira la hoja. null: esta caja no la conoce y no hay internet. */
         suspend fun ponSuPin(): StaffData? {
@@ -256,17 +264,15 @@ class ChecadorAlAzarTest {
                 "${if (contesto) "CON RESPUESTA" else "SIN RESPUESTA"}\n$historia",
                 enPalabras(debe != null, debe?.descanso != null), enPalabras(hoja.clockedIn, hoja.onBreak),
             )
-            if (contesto) {
-                assertEquals("El turno\n$historia", debe?.id, hoja.entryId)
-                assertEquals("El descanso\n$historia", debe?.descanso, hoja.descanso)
-            }
+            assertEquals("El turno\n$historia", debe?.run { id ?: llave }, hoja.entryId ?: hoja.llaveEntrada)
+            assertEquals("El descanso\n$historia", debe?.descanso, hoja.descanso)
             return hoja
         }
 
         suspend fun toca(hoja: StaffData, tipo: TipoDeChecada) {
             val llave = java.util.UUID.nameUUIDFromBytes("$nombre-${azar.nextLong()}".toByteArray()).toString()
             val veia = if (hoja.clockedIn) Estado(hoja.entryId, hoja.llaveEntrada, 0, hoja.descanso) else null
-            sinContestar[llave] = Toque(llave, tipo, servidor.ahora, veia)
+            sinContestar[llave] = Toque(llave, tipo, servidor.ahora, veia, servidor.ahora + desfase, arranque)
             anota("$nombre toca $tipo ${llave.take(4)}")
             val rechazo = repo.checar(hoja, tipo, PIN, llave = llave).exceptionOrNull() as? ErrorDelServidor
             acabaLoQueSube()
@@ -290,8 +296,10 @@ class ChecadorAlAzarTest {
             val caja = cajas[if (azar.nextInt(5) < 3) 0 else 1]
             if (azar.nextInt(15) == 0) { caja.desfase = listOf(0L, 40_000, -40_000, 600_000, -600_000, 3_600_000, -3_600_000).random(azar); caja.anota("${caja.nombre} con el reloj corrido ${caja.desfase / 1000} s") }
             if (azar.nextInt(10) == 0) { caja.abrirLaApp(); caja.anota("${caja.nombre} se cierra y se abre la app") }
+            if (azar.nextInt(20) == 0) { caja.reinicia(); caja.anota("${caja.nombre} se reinicia") }
             caja.red = Red.entries[azar.nextInt(3)]
             caja.anota("${caja.nombre} con la red ${caja.red}")
+            if (azar.nextInt(12) == 0) { caja.muereSubiendo(); caja.anota("${caja.nombre} se cierra a media subida") }
             if (azar.nextInt(4) == 0) { caja.subeSola(); caja.anota("${caja.nombre} sube sola lo guardado") }
             val hoja = caja.ponSuPin() ?: return@repeat
             if (azar.nextInt(4) == 0) return@repeat   // sólo miró
