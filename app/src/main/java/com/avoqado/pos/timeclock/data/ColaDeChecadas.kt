@@ -270,7 +270,7 @@ class ColaDeChecadas @Inject constructor(
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<RespuestaDeChecada?>>()
     private val juntos = Mutex()
 
-    /** La Entrada que cada quien tocó aquí, si después no tocó Salida ni se la rechazaron: la Salida que siga la nombra. Sin su lugar, lo dice el disco. */
+    /** [suUltimaEntrada] de cada quien; sin su lugar, lo dice el disco. */
     private val ultimaEntrada = HashMap<Pair<String, String>, String?>()
 
     /** Lo que recuerda la caja y lo que sigue por subir: [anotar] los cambia juntos y la hoja los lee juntos. */
@@ -323,12 +323,21 @@ class ColaDeChecadas @Inject constructor(
         }
     }
 
-    /** La Entrada que tocó aquí justo antes de esa Salida, y que nadie le ha rechazado. */
+    /** La Entrada que tocó aquí la persona de [f], si después no tocó su Salida ni se la rechazaron. Se sabe aunque ya haya subido. */
+    private suspend fun suUltimaEntrada(f: ChecadaPendienteEntity): String? {
+        val quien = f.venueId to f.staffId
+        if (quien !in ultimaEntrada) {
+            ultimaEntrada[quien] = dao.ultimaDe(f.venueId, f.staffId)
+                ?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name && it.estado == EstadoDeChecada.PENDIENTE }?.llave
+        }
+        return ultimaEntrada[quien]
+    }
+
+    /** La Entrada que tocó aquí justo antes de esa Salida. Si ya subió y la hoja no enseñaba ningún turno, el suyo ya terminó. */
     private suspend fun entradaDeAntes(salida: ChecadaPendienteEntity): String? {
-        val quien = salida.venueId to salida.staffId
-        if (quien in ultimaEntrada) return ultimaEntrada[quien]
-        return salida.llaveEntrada ?: dao.pendientesDe(salida.staffId)
-            .lastOrNull { it.venueId == salida.venueId && !it.deDescanso }?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }?.llave
+        val suya = suUltimaEntrada(salida) ?: salida.llaveEntrada ?: return null
+        val fila = dao.porLlave(suya) ?: return suya.takeIf { salida.timeEntryId != null || salida.llaveEntrada != null }
+        return suya.takeIf { fila.estado == EstadoDeChecada.PENDIENTE }
     }
 
     private fun noValio(f: ChecadaPendienteEntity) {
@@ -400,7 +409,7 @@ class ColaDeChecadas @Inject constructor(
     /** Fuera de la caja: la descartó quien revisa, o la hoja ya le dijo a la persona por qué no se registró. */
     suspend fun quitar(llave: String) {
         val fila = dao.porLlave(llave) ?: return
-        candado(fila.staffId).withLock { deUnaVez { dao.quitar(llave); noValio(fila) } }
+        candado(fila.staffId).withLock { deUnaVez { suUltimaEntrada(fila); dao.quitar(llave); noValio(fila) } }
     }
 
     // -- Subir --
@@ -461,7 +470,10 @@ class ColaDeChecadas @Inject constructor(
                     if (f.tipo == TipoDeChecada.INICIO_DESCANSO.name && (r.yaTerminada || deOtro)) it.sinElDescanso(f.llave)
                     else it.tras(quedo, r.timeEntryId)?.takeUnless { t -> acabo && t.timeEntryId == r.timeEntryId }
                 }
-                if (f.tipo == TipoDeChecada.ENTRADA.name) dao.yaEstaSuEntrada(f.llave)
+                if (f.tipo == TipoDeChecada.ENTRADA.name) {
+                    suUltimaEntrada(f)   // antes de que se borre: con la app recién abierta sólo lo sabe el disco
+                    dao.yaEstaSuEntrada(f.llave)
+                }
                 dao.borrar(f.llave)
             }
             is RespuestaDeChecada.Rechazada -> {

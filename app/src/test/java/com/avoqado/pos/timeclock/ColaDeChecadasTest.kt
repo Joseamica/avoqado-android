@@ -454,6 +454,45 @@ class ColaDeChecadasTest {
         assertEquals("te-manana" to "e1", dao.todas().last().let { it.timeEntryId to it.llaveEntrada })
     }
 
+    @Test fun `tambien si se reinicio y esa entrada subio con la hoja abierta (Codex r4 #7)`() = runTest {
+        recordar(TurnoRecordado("2026-12-25T14:00:00Z", timeEntryId = "te-manana"))
+        dao.guardar(checada("e1").copy(ocurrioAt = NUEVE, primerChoqueEn = NUEVE))   // lo que dejó la app antes de cerrarse
+        servidor.contesta = { comoElServidor(it) }
+        val cola = cola()
+        cola.alDia("ana")
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        assertEquals(Triple("s1", "te-manana", "e1"), losDatos().last())
+    }
+
+    /** Salió y volvió a entrar en otra tablet. La caja sólo supo lo primero, y sin internet toca «¿No es así?» y marca su salida. */
+    @Test fun `una salida sin turno en la hoja no nombra una entrada que ya termino, y si la que sigue por subir (Codex r4 #6)`() = runTest {
+        val cola = cola()
+        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
+        cola.checar(checada("s1", SALIDA).copy(ocurrioAt = NUEVE + 1))
+        assertEquals(Triple("s1", null, null), losDatos().last())
+
+        servidor.contesta = { RespuestaHttp(0, "") }
+        cola.checar(checada("e2").copy(ocurrioAt = NUEVE + 2))
+        cola.checar(checada("s2", SALIDA).copy(ocurrioAt = NUEVE + 3))
+        assertEquals("e2", dao.todas().last().llaveEntrada)
+    }
+
+    @Test fun `la entrada rechazada tampoco se nombra tras reiniciar, ni la de antes al quitarla de la fila (Codex r4 #8)`() = runTest {
+        conLaEntradaChocada()
+        dao.guardar(checada("e2").copy(ocurrioAt = NUEVE + 1, estado = EstadoDeChecada.REVISION))
+        servidor.contesta = { RespuestaHttp(0, "") }
+        cola().checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2))
+        assertNull(dao.todas().last().llaveEntrada)
+
+        dao.borrar("s1")
+        val cola = cola()
+        cola.quitar("e2")
+        cola.checar(checada("s2", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 3))
+        assertNull(dao.todas().last().llaveEntrada)
+    }
+
     @Test fun `la salida que se adelanto ya cuenta aunque el SERVIDOR enseñe abierta su entrada (Codex r3 #3)`() = runTest {
         val cola = conLaEntradaChocada()
         servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else noEsta() }

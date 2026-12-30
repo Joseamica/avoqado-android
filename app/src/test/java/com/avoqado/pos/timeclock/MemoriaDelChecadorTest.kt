@@ -86,6 +86,29 @@ class MemoriaDelChecadorTest {
         assertNull(buscar(VENUE, "1357")?.turno)
     }
 
+    /** hz:5930cb52:D2. Codex r4 #2: la confirmación llegó antes de que la caja la conociera. */
+    @Test fun `a lo que contesta el SERVIDOR se le encima lo que se confirmo mientras viajaba`() {
+        val turno = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
+        val pregunta = memoria.momento()
+        memoria.cambiarTurno(VENUE, "beto") { it }
+        memoria.cambiarTurno(VENUE, "ana") { null }
+
+        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca(), pregunta))
+        assertNull(buscar(VENUE, "2468")!!.turno)
+        assertEquals("Beto no salió", turno, memoria.recordar(VENUE, "1357", persona("beto", turno = turno), memoria.epoca(), pregunta))
+        assertEquals("Ya preguntó después de esa salida", turno, memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca()))
+    }
+
+    @Test fun `la respuesta atrasada de quien tenia ese PIN no se lo quita a quien lo tiene ahora (Codex r4 #3)`() {
+        val pregunta = memoria.momento()
+        recordar("2468", persona("beto"))
+
+        memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), pregunta)
+
+        assertEquals("beto", buscar(VENUE, "2468")?.staffId)
+        assertNull(memoria.de(VENUE, "ana"))
+    }
+
     @Test fun `cerrar la sesion del aparato la borra, y lo que venia en camino ya no escribe`() {
         recordar("2468", persona("ana"))
         val antes = memoria.epoca()

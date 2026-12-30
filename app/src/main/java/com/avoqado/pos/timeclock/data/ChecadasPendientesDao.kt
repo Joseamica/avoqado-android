@@ -82,6 +82,9 @@ object ChecadasPendientesSql {
     const val PENDIENTES_DE = SIN_FOTO + "WHERE staffId = :staffId AND estado = 'PENDIENTE' ORDER BY orden"
     const val EN_REVISION = SIN_FOTO + "WHERE venueId = :venueId AND estado = 'REVISION' ORDER BY orden"
     const val POR_LLAVE = SIN_FOTO + "WHERE llave = :llave"
+    /** Lo último que tocó ahí (sin sus descansos) y sigue aquí, aunque lo hayan rechazado. */
+    const val ULTIMA_DE =
+        SIN_FOTO + "WHERE venueId = :venueId AND staffId = :staffId AND tipo NOT IN ('INICIO_DESCANSO', 'FIN_DESCANSO') ORDER BY orden DESC LIMIT 1"
     const val PERSONAS = "SELECT DISTINCT staffId FROM checadas_pendientes WHERE estado = 'PENDIENTE'"
     const val FOTO = "SELECT foto FROM checadas_pendientes WHERE llave = :llave"
     const val BORRAR = "DELETE FROM checadas_pendientes WHERE llave = :llave"
@@ -118,6 +121,9 @@ interface ChecadasPendientesDao {
 
     @Query(ChecadasPendientesSql.PENDIENTES_DE)
     suspend fun pendientesDe(staffId: String): List<ChecadaPendienteEntity>
+
+    @Query(ChecadasPendientesSql.ULTIMA_DE)
+    suspend fun ultimaDe(venueId: String, staffId: String): ChecadaPendienteEntity?
 
     @Query(ChecadasPendientesSql.PERSONAS)
     suspend fun personasConPendientes(): List<String>
