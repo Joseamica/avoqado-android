@@ -53,7 +53,6 @@ class PapelDelAparatoGateViewModelTest {
         every { venueId } returns "v1"
         every { areaTicketCheckoutId } returns null
         every { areaTicketCheckoutVenueId } returns null
-        every { pendingAreaTicketPrintCode } returns null
         every { valeSinConfirmar(any()) } returns null
     }
     private val repo = AreaTicketRepository(api = api, secureStorage = storage, session = AreaTicketSession(storage), payloadCache = cache)
@@ -355,7 +354,6 @@ class PapelDelAparatoGateViewModelTest {
         )
         respondeAjustes(emisor(inactiva))
         every { storage.pendingAreaTicketPrintRecords } returns null
-        every { storage.pendingAreaTicketPrintVenueId } returns null
         val cobrar = AreaTicketOperationsViewModel(
             repository = repo,
             printerService = mockk(relaxed = true),
@@ -580,7 +578,6 @@ class PapelDelAparatoGateViewModelTest {
         val tarda = CompletableDeferred<Unit>()
         coEvery { api.getAreaTicketSettings("v1") } coAnswers { tarda.await(); AreaTicketEnvelope(true, emisor) }
         every { storage.pendingAreaTicketPrintRecords } returns null
-        every { storage.pendingAreaTicketPrintVenueId } returns null
 
         val cobrar = AreaTicketOperationsViewModel(
             repository = repo,
@@ -675,7 +672,6 @@ class PapelDelAparatoGateViewModelTest {
         val tarda = CompletableDeferred<Unit>()
         coEvery { api.getAreaTicketSettings("v1") } coAnswers { tarda.await(); AreaTicketEnvelope(true, caja) }
         every { storage.pendingAreaTicketPrintRecords } returns null
-        every { storage.pendingAreaTicketPrintVenueId } returns null
 
         val cobrar = AreaTicketOperationsViewModel(
             repository = repo,

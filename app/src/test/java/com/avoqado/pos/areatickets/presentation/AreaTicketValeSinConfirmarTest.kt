@@ -5,6 +5,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicket
 import com.avoqado.pos.areatickets.data.AreaTicketArea
 import com.avoqado.pos.areatickets.data.AreaTicketException
+import com.avoqado.pos.areatickets.data.AreaTicketExternalSettlement
 import com.avoqado.pos.areatickets.data.AreaTicketModuleSettings
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
@@ -14,6 +15,7 @@ import com.avoqado.pos.areatickets.data.IssueAreaTicketLineRequest
 import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
 import com.avoqado.pos.core.data.local.LlaveDeEmisionDeVales
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.ValesSinPapel
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -22,6 +24,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.RoutableItem
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -86,9 +89,10 @@ class AreaTicketValeSinConfirmarTest {
     private var estadoDelVale = "ISSUED"
     private var papelDelVale = "NOT_PRINTED"
     private var venceEn: String? = null
+    private var cobroAfuera: String? = null
     /** El disco no deja escribir (WINDOWS con el archivo bloqueado). */
     private var fallaElDisco = false
-    private val papelPendiente: String? get() = memoria["papel"] as String?
+    private val papelPendiente: String? get() = ValesSinPapel.leer(prefs, "venue-1").firstOrNull()
     private var pedidos = 0
 
     @Before
@@ -96,18 +100,17 @@ class AreaTicketValeSinConfirmarTest {
         ValesRevisadosEnEsteProceso.olvidar()
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.venueTimezone } returns "America/Mexico_City"
-        every { secureStorage.pendingAreaTicketPrintCode } answers { papelPendiente }
-        every { secureStorage.pendingAreaTicketPrintCode = any() } answers {
-            firstArg<String?>()?.let { memoria["papel"] = it; disco["papel"] = it } ?: run { memoria.remove("papel"); disco.remove("papel") }
-        }
+        every { secureStorage.valesSinPapel(any()) } answers { ValesSinPapel.leer(prefs, firstArg()) }
+        every { secureStorage.valeEmitido(any(), any(), any()) } answers { LlaveDeEmisionDeVales.confirmado(prefs, firstArg(), secondArg(), thirdArg()) }
+        every { secureStorage.olvidarValeSinPapel(any(), any()) } answers { ValesSinPapel.quitar(prefs.edit(), prefs, firstArg(), secondArg()).commit() }
         // El registro del papel (D12) sí queda en disco: si no, el mensaje sería el aviso de disco.
         every { secureStorage.pendingAreaTicketPrintRecords } returns null
-        every { secureStorage.commitAreaTicketPrintRecords(any(), any()) } answers {
-            if (secondArg<Boolean>()) { memoria.remove("papel"); disco.remove("papel") }
+        every { secureStorage.commitAreaTicketPrintRecords(any(), any(), any()) } answers {
+            thirdArg<String?>()?.let { ValesSinPapel.quitar(prefs.edit(), prefs, "venue-1", it).commit() }
             true
         }
         every { secureStorage.valeRecuperado(any(), any(), any()) } answers {
-            LlaveDeEmisionDeVales.recuperado(prefs, firstArg(), secondArg(), thirdArg(), "papel", "papelNegocio")
+            LlaveDeEmisionDeVales.recuperado(prefs, firstArg(), secondArg(), thirdArg())
         }
         every { secureStorage.llaveDeEmisionDeVales(any()) } answers { LlaveDeEmisionDeVales.leer(prefs, firstArg()) }
         every { secureStorage.guardarIntentoDeVale(any(), any(), any()) } answers {
@@ -137,7 +140,7 @@ class AreaTicketValeSinConfirmarTest {
                 else -> throw AreaTicketException("AREA_TICKET_IDEMPOTENCY_CONFLICT", "La llave ya se usó con otro contenido.", false)
             }
             if (pierdeLaRespuesta) throw sinConexion() // el vale SÍ quedó creado
-            vale.copy(status = estadoDelVale, expiresAt = venceEn, printStatus = papelDelVale)
+            vale.copy(status = estadoDelVale, expiresAt = venceEn, printStatus = papelDelVale, externalSettlement = cobroAfuera?.let { AreaTicketExternalSettlement(it) })
         }
     }
 
@@ -262,6 +265,59 @@ class AreaTicketValeSinConfirmarTest {
     }
 
     @Test
+    fun `r3 recuperar uno ya cobrado termina su venta, y si no pudo no lo olvida`() = runTest {
+        pierdeLaRespuesta = true
+        abrirLaApp().issue(carrito()) {}
+        pierdeLaRespuesta = false
+        estadoDelVale = "PAID"
+
+        val vm = abrirLaApp()
+        vm.recuperarValeSinConfirmar { false }
+        assertNotNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
+
+        var terminada = false
+        vm.dismissFeedback()
+        vm.recuperarValeSinConfirmar { terminada = true; true }
+        assertTrue(terminada)
+        assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+        assertNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
+    }
+
+    /** Su comanda sale al emitir, y con la respuesta perdida nunca salió: cobrado afuera, la cocina todavía tiene que prepararlo. */
+    @Test
+    fun `r4 un vale que la otra caja cobro antes de volver manda su comanda una vez y no imprime el vale`() = runTest {
+        for (recuperando in listOf(false, true)) {
+            valesPorLlave.clear(); disco.clear(); cobroAfuera = null; pierdeLaRespuesta = true
+            var vm = abrirLaApp()
+            vm.issue(carrito()) {}
+            pierdeLaRespuesta = false
+            cobroAfuera = "DISCREPANCY"
+            clearMocks(comandaDispatcher, answers = false)
+
+            if (recuperando) { vm = abrirLaApp(); vm.recuperarValeSinConfirmar() } else { vm.dismissFeedback(); vm.issue(carrito()) {} }
+
+            assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+            coVerify(exactly = 1) { comandaDispatcher.dispatchAreaComanda(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { printerService.printAreaTicket(any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `r5 si el disco no olvida el cobrado afuera, al recuperarlo otra vez la cocina recibe una sola comanda`() = runTest {
+        pierdeLaRespuesta = true
+        abrirLaApp().issue(carrito()) {}
+        pierdeLaRespuesta = false
+        cobroAfuera = "CONFIRMED"
+        fallaElDisco = true
+        abrirLaApp().recuperarValeSinConfirmar()
+        fallaElDisco = false
+
+        abrirLaApp().recuperarValeSinConfirmar()
+
+        coVerify(exactly = 1) { comandaDispatcher.dispatchAreaComanda(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `D5 Descartar lo olvida y lo siguiente sale como vale nuevo`() = runTest {
         pierdeLaRespuesta = true
         abrirLaApp().issue(carrito()) {}
@@ -342,7 +398,8 @@ class AreaTicketValeSinConfirmarTest {
 
         coVerify(exactly = 0) { printerService.printAreaTicket(any(), any(), any()) }
         coVerify(exactly = 0) { comandaDispatcher.dispatchAreaComanda(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        assertEquals("Queda su reimpresión", "V1", vm.state.value.pendingReprintCode)
+        assertEquals("Se ofrece su reimpresión", "V1", vm.state.value.pendingReprintCode)
+        assertNull("Pero no queda pendiente: ya salió", papelPendiente)
         assertNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
     }
 

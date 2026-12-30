@@ -8855,14 +8855,7 @@ class PaymentFlowViewModel @Inject constructor(
                 recipientCustomerId = recipientCustomerId,
             ).fold(
                 onSuccess = { "Ticket enviado por WhatsApp" },
-                onFailure = { e ->
-                    when (e) {
-                        is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
-                        is java.net.UnknownHostException -> "Sin conexión a internet"
-                        is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar el ticket"
-                    }
-                },
+                onFailure = { com.avoqado.pos.payment.domain.textoDeTicketSinEnviar(it) },
             )
             if (otraVenta(venta)) return@launch
             _whatsAppResult.value = resultado
@@ -8889,14 +8882,7 @@ class PaymentFlowViewModel @Inject constructor(
                 recipientCustomerId = recipientCustomerId,
             ).fold(
                 onSuccess = { "Ticket enviado por correo" },
-                onFailure = { e ->
-                    when (e) {
-                        is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
-                        is java.net.UnknownHostException -> "Sin conexión a internet"
-                        is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar el ticket"
-                    }
-                },
+                onFailure = { com.avoqado.pos.payment.domain.textoDeTicketSinEnviar(it) },
             )
             if (otraVenta(venta)) return@launch
             _emailResult.value = resultado
