@@ -74,6 +74,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.onlineorders.presentation.sinToqueRepetido
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onEach
@@ -86,17 +87,23 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.kds.data.nombreDeProveedor
 import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.EstadoDeCasilla
 import com.avoqado.pos.kds.domain.KDSOrder
+import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.kds.domain.enEsperaDeLiberar
+import com.avoqado.pos.kds.domain.esperandoRetiro
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
 import com.avoqado.pos.kds.domain.seTerminaAqui
+import com.avoqado.pos.kds.domain.sePuedeCancelar
+import com.avoqado.pos.kds.domain.sigueIgual
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
@@ -147,7 +154,7 @@ fun KDSScreen(
     val recientesLeyendo by viewModel.recientesLeyendo.collectAsState()
     val deshaciendo by viewModel.deshaciendo.collectAsState()
     val sinConexion by viewModel.sinConexion.collectAsState()
-    val aviso by viewModel.aviso.collectAsState()
+    val avisos by viewModel.avisos.collectAsState()
     val exito by viewModel.exito.collectAsState()
     val cambiandoPantalla by viewModel.cambiandoPantalla.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -158,6 +165,12 @@ fun KDSScreen(
     val terminando by viewModel.terminando.collectAsState()
     // hz:6ee38407:D2: la comanda cuyo «Terminar» se está confirmando. `null` = sin diálogo.
     var terminarDe by remember { mutableStateOf<KDSOrder?>(null) }
+    // Pedido de reparto: quién recoge, qué renglón se está por quitar y qué comanda se marca lista sin saber si se quitó.
+    val repartidor by viewModel.repartidor.collectAsState()
+    var listaSinConfirmar by remember { mutableStateOf<KDSOrder?>(null) }
+    var porQuitar by remember { mutableStateOf<PorQuitar?>(null) }
+    var porCancelar by remember { mutableStateOf<KDSOrder?>(null) }
+    val avisando by viewModel.avisando.collectAsState()
     // El permiso cambia después de cargar capacidades, aunque los productos sean iguales.
     val allowedPreparationActions = remember(preparationCapabilities, viewModel) {
         com.avoqado.pos.kds.domain.PreparationAction.entries.filter(viewModel::canPreparation).toSet()
@@ -249,13 +262,21 @@ fun KDSScreen(
                 onAbrirRecientes = viewModel::abrirRecientes,
                 onMarcarTodas = { confirmacion = Confirmacion.MARCAR_TODAS },
                 onSettings = { showSettings = true },
-                onListo = viewModel::listo,
+                onListo = { id ->
+                    // Al salir la comanda se pierde el reintento: primero se dice.
+                    val enDuda = comandas.firstOrNull { it.id == id }?.takeIf { esperandoRetiro(it, avisando).isNotEmpty() }
+                    if (enDuda == null) viewModel.listo(id) else listaSinConfirmar = enDuda
+                },
                 canPreparation = { it in allowedPreparationActions },
                 onPreparation = viewModel::progress,
                 terminar = { com.avoqado.pos.kds.domain.botonTerminar(it, preparationCapabilities,
                     puedeMarcarListo = com.avoqado.pos.kds.domain.PreparationAction.READY in allowedPreparationActions, sinConexion = sinConexion) },
                 terminando = terminando,
                 onTerminar = { terminarDe = it },
+                avisando = avisando,
+                onRepartidor = viewModel::verRepartidor,
+                onCancelar = { porCancelar = it },
+                onNoTengo = { comanda, item, intento -> porQuitar = PorQuitar(comanda, item, intento) },
                 onAcceptDelivery = viewModel::acceptDeliveryOrder,
                 onDenyDelivery = viewModel::denyDeliveryOrder,
                 onPausar = { pausando = it },
@@ -263,7 +284,9 @@ fun KDSScreen(
             )
         }
     }
-        aviso?.let { BarraDeAviso(it, onCerrar = viewModel::cerrarAviso, modifier = Modifier.align(Alignment.BottomCenter)) }
+        avisos.firstOrNull()?.let {
+            BarraDeAviso(it, detras = avisos.size - 1, onCerrar = { viewModel.cerrarAviso(it) }, modifier = Modifier.align(Alignment.BottomCenter))
+        }
     }
 
     // MARK: - Confirmaciones
@@ -307,8 +330,8 @@ fun KDSScreen(
             }
 
             Confirmacion.MARCAR_TODAS -> estacionActual?.let { estacion ->
-                val n = idsParaMarcarTodas(comandas).size
-                val (titulo, detalle) = TextosDeCocina.preguntaMarcarTodas(comandas, estacion.name)
+                val n = idsParaMarcarTodas(comandas, avisando).size
+                val (titulo, detalle) = TextosDeCocina.preguntaMarcarTodas(comandas, estacion.name, avisando)
                 AvoqadoDialog(
                     title = titulo,
                     onDismiss = cerrar,
@@ -356,16 +379,54 @@ fun KDSScreen(
         )
     }
 
+    repartidor?.let { (c, estado) ->
+        DialogoRepartidor(comanda = c, estado = estado, onPreguntar = { viewModel.verRepartidor(c) }, onDismiss = viewModel::cerrarRepartidor)
+    }
+    // Si mientras tanto confirmó (o la comanda se fue), ya no hay nada que advertir.
+    listaSinConfirmar?.let { c ->
+        val enDuda = comandas.firstOrNull { it.id == c.id }?.let { esperandoRetiro(it, avisando) }.orEmpty()
+        if (enDuda.isEmpty()) LaunchedEffect(c.id) { listaSinConfirmar = null }
+        else DialogoListaSinConfirmar(comanda = c, enDuda = enDuda, onConfirmar = { listaSinConfirmar = null; viewModel.listo(c.id, advertidos = enDuda.map { it.id }.toSet()) },
+            onDismiss = { listaSinConfirmar = null })
+    }
+
+    porCancelar?.let { c ->
+        // Con el diálogo abierto el cliente pudo cancelar, u otra pantalla marcarla lista: ya no hay qué cancelar.
+        val sigue = comandas.any { it.id == c.id && sePuedeCancelar(it, avisando) }
+        if (!sigue) LaunchedEffect(c.id) { porCancelar = null; viewModel.comandaDelDialogoSeFue() }
+        else DialogoCancelarPedido(comanda = c, sinConexion = sinConexion, onConfirmar = { motivo -> porCancelar = null; viewModel.cancelarPedido(c.id, motivo) },
+            onDismiss = { porCancelar = null })
+    }
+
+    // Lo que se está por confirmar cambió con el diálogo abierto: la comanda se fue (se dice), u otra pantalla ya lo pidió (lo dice el renglón).
+    LaunchedEffect(porQuitar, comandas) {
+        val p = porQuitar ?: return@LaunchedEffect
+        val comanda = comandas.firstOrNull { it.id == p.comanda.id }
+        if (comanda == null) viewModel.comandaDelDialogoSeFue()
+        if (comanda == null || !sigueIgual(comanda, p.item, p.intento, System.currentTimeMillis())) porQuitar = null
+    }
+    porQuitar?.let { p ->
+        DialogoNoTengo(
+            comanda = p.comanda,
+            item = p.item,
+            esReintento = p.intento != null,
+            sinConexion = sinConexion,
+            onConfirmar = { porQuitar = null; viewModel.noTengo(p.comanda.id, p.item.id, p.intento) },
+            onDismiss = { porQuitar = null },
+        )
+    }
+
     // MARK: - ¿Cuánto frenar?
     pausando?.let { canal ->
         val cerrar = { pausando = null }
+        val app = nombreDeProveedor(canal.proveedor)
         AvoqadoAlertDialog(
             onDismissRequest = cerrar,
-            title = { Text("Frenar el reparto") },
+            title = { Text(TextosDeReparto.frenarTitulo(app)) },
             text = {
                 Column {
                     Text(
-                        text = "Dejarás de recibir pedidos de reparto. Se reanuda solo cuando pase el tiempo.",
+                        text = TextosDeReparto.frenarDetalle(app),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
@@ -374,7 +435,7 @@ fun KDSScreen(
                         // muchas veces con guantes. Un menú desplegable aquí no se acierta.
                         OutlinedButton(
                             onClick = {
-                                viewModel.pausarReparto(canal.id, minutos)
+                                viewModel.pausarReparto(canal, minutos)
                                 cerrar()
                             },
                             modifier = Modifier
@@ -459,8 +520,11 @@ private fun BannerSinConexion(texto: String) {
 
 // MARK: - Barra de aviso (fija hasta "Entendido")
 
+/** Uno a la vez; [detras] = cuántos faltan por leer. */
 @Composable
-private fun BarraDeAviso(aviso: AvisoDeCocina, onCerrar: () -> Unit, modifier: Modifier = Modifier) {
+internal fun BarraDeAviso(aviso: AvisoDeCocina, detras: Int, onCerrar: () -> Unit, modifier: Modifier = Modifier) {
+    val color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val tocar = sinToqueRepetido(aviso) // el segundo toque de un doble toque quitaría el siguiente sin que lo lean
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -471,18 +535,11 @@ private fun BarraDeAviso(aviso: AvisoDeCocina, onCerrar: () -> Unit, modifier: M
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = aviso.texto,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onCerrar) {
-            Text(
-                TextosDeCocina.ENTENDIDO,
-                color = if (aviso.esError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(aviso.texto, style = MaterialTheme.typography.bodyLarge, color = color)
+            if (detras > 0) Text(TextosDeCocina.avisosPorLeer(detras), style = MaterialTheme.typography.labelLarge, color = color)
         }
+        TextButton(onClick = { tocar(onCerrar) }) { Text(TextosDeCocina.ENTENDIDO, color = color) }
     }
 }
 
@@ -689,6 +746,9 @@ private fun PanelSinPantalla(
 
 // MARK: - Tablero
 
+/** El renglón de «No tengo este producto» que se está confirmando. [intento] = el que se vio si es un reintento. */
+private data class PorQuitar(val comanda: KDSOrder, val item: KDSOrderItem, val intento: Int?)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TableroDeCocina(
@@ -710,17 +770,21 @@ private fun TableroDeCocina(
     terminar: (KDSOrder) -> com.avoqado.pos.kds.domain.BotonTerminar,
     terminando: Set<String>,
     onTerminar: (KDSOrder) -> Unit,
+    avisando: Set<String>,
+    onRepartidor: (KDSOrder) -> Unit,
+    onCancelar: (KDSOrder) -> Unit,
+    onNoTengo: (KDSOrder, KDSOrderItem, Int?) -> Unit,
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
     onPausar: (CanalReparto) -> Unit,
-    onReanudar: (String) -> Unit,
+    onReanudar: (CanalReparto) -> Unit,
 ) {
     Column(modifier = Modifier.testTag("kds-tablero")) {
         val actions: @Composable () -> Unit = {
             OutlinedButton(onClick = onAbrirRecientes, modifier = Modifier.testTag("kds-recientes")) {
                 Text(TextosDeCocina.RECIENTES, maxLines = 1)
             }
-            if (idsParaMarcarTodas(comandas).isNotEmpty()) {
+            if (idsParaMarcarTodas(comandas, avisando).isNotEmpty()) {
                 OutlinedButton(onClick = onMarcarTodas, modifier = Modifier.testTag("kds-marcar-todas")) {
                     Text(TextosDeCocina.MARCAR_TODAS, maxLines = 1)
                 }
@@ -768,7 +832,7 @@ private fun TableroDeCocina(
                 canal = canal,
                 ahora = tick,
                 onPausar = { onPausar(canal) },
-                onReanudar = { onReanudar(canal.id) },
+                onReanudar = { onReanudar(canal) },
             )
         }
 
@@ -819,6 +883,10 @@ private fun TableroDeCocina(
                         terminar = terminar(order),
                         terminando = order.id in terminando,
                         onTerminar = { onTerminar(order) },
+                        avisando = avisando,
+                        onRepartidor = { onRepartidor(order) },
+                        onCancelar = { onCancelar(order) },
+                        onNoTengo = { item, intento -> onNoTengo(order, item, intento) },
                         onAcceptDelivery = { onAcceptDelivery(order.id) },
                         onDenyDelivery = { onDenyDelivery(order.id) },
                     )
@@ -990,15 +1058,10 @@ private fun BarraReparto(
         runCatching { java.time.Instant.parse(hasta).toEpochMilli() - ahora }.getOrNull()
     }
 
-    val (fondo, texto) = when {
-        !canal.pausado -> MaterialTheme.colorScheme.surface to "Reparto recibiendo pedidos"
-        restante != null && restante > 0 -> {
-            val minutos = (restante / 60_000).toInt()
-            val segundos = ((restante / 1000) % 60).toInt()
-            MaterialTheme.colorScheme.tertiaryContainer to
-                "Reparto en pausa · se reanuda en %d:%02d".format(minutos, segundos)
-        }
-        else -> MaterialTheme.colorScheme.errorContainer to "Reparto pausado por el administrador"
+    val fondo = when {
+        !canal.pausado -> MaterialTheme.colorScheme.surface
+        restante != null -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.errorContainer
     }
 
     Row(
@@ -1009,7 +1072,7 @@ private fun BarraReparto(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = texto, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(TextosDeReparto.canal(canal, restante), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
 
         when {
             !canal.pausado -> OutlinedButton(onClick = onPausar) { Text("Me saturé") }
