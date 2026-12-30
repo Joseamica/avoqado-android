@@ -146,7 +146,11 @@ class AreaTicketQuitarRenglonTest {
     fun `escanear sobre una sesion que ya quedo vacia y vencio abre otra una sola vez`() = runTest {
         session.update(VENUE, venta("A", 3))
         session.anotarVentaDuena("venta-1")
+        var preguntas = 0
         coEvery { api.addAreaTicketToCheckout(VENUE, "A", any()) } throws rechazo(409, "CHECKOUT_SESSION_STALE")
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "A", any()) } coAnswers {
+            if (preguntas++ == 0) throw rechazo(409, "CHECKOUT_SESSION_STALE") else ok(venta("A", 4).copy(status = "EXPIRED"))
+        }
         coEvery { api.createAreaTicketCheckout(VENUE, any()) } returns ok(venta("B", 1))
         coEvery { api.addAreaTicketToCheckout(VENUE, "B", any()) } returns ok(venta("B", 2, "10"))
 

@@ -442,6 +442,80 @@ class ValesVencidosTest {
         assertEquals(AVISO, vm.aviso)
     }
 
+    // MARK: - Codex r4
+
+    /** #1: el vale entró, pero un latido trajo algo más nuevo antes que su respuesta: se rechazaba por vieja y el vale quedaba apartado sin verse. */
+    @Test
+    fun `el vale que entro se ve aunque un latido haya traido la cuenta antes que su respuesta`() = runTest {
+        caja()
+        val respuesta = CompletableDeferred<Unit>()
+        val conElNuevo = cuenta(VIVA).copy(tickets = listOf(vale("a"), vale("b"), vale("c")))
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(conElNuevo.copy(version = 3)) }
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } returns ok(conElNuevo.copy(version = 4))
+        val escaneo = async { vales.addTicket("V-c") }
+        runCurrent()
+        vales.preguntarComoQuedo()
+        respuesta.complete(Unit)
+
+        assertEquals(listOf("a", "b", "c"), escaneo.await().tickets.map { it.id })
+    }
+
+    /** #1: «Quitar» contesta que A venció cuando la caja ya abrió B: no le pregunta nada a B. */
+    @Test
+    fun `quitar que contesta con la cuenta vencida no toca la que se abrio despues`() = runTest {
+        caja()
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { api.removeAreaTicketFromCheckout(VENUE, "S", "a", any()) } coAnswers {
+            respuesta.await(); ok(cuenta(VENCIDA).copy(status = "EXPIRED", version = 3, tickets = emptyList()))
+        }
+        val quitar = async { runCatching { vales.removeTicket("a") } }
+        runCurrent()
+        session.clear()
+        session.update(VENUE, cuenta(VIVA).copy(id = "B", tickets = listOf(vale("y"))))
+        respuesta.complete(Unit)
+
+        assertTrue(quitar.await().isFailure)
+        assertEquals("B", session.current()?.id)
+        coVerify(exactly = 0) { api.heartbeatAreaTicketCheckout(VENUE, "B", any()) }
+    }
+
+    /** #2: la copia dice «sin vales», pero uno acaba de entrar y su respuesta viene en camino: la cuenta no se olvida, se le pregunta. */
+    @Test
+    fun `el rechazo atrasado no olvida una cuenta que parece vacia`() = runTest {
+        caja()
+        session.update(VENUE, cuenta(VIVA).copy(version = 2, tickets = emptyList()))
+        var veces = 0
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } returns ok(cuenta(VIVA).copy(version = 3, tickets = listOf(vale("x"))))
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers {
+            if (veces++ == 0) throw rechazo("CHECKOUT_SESSION_STALE")
+            ok(cuenta(VIVA).copy(version = 4, tickets = listOf(vale("x"), vale("y"))))
+        }
+
+        assertEquals(listOf("x", "y"), vales.addTicket("V-y").tickets.map { it.id })
+        assertEquals("S", session.current()?.id)
+        coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
+    }
+
+    /** La vacía que murió se cambia por otra sola, salvo que mientras tanto ya empezó la venta siguiente. */
+    @Test
+    fun `la cuenta vacia que vencio no se cambia por otra si ya hay otra venta`() = runTest {
+        caja()
+        session.anotarVentaDuena("venta-1")
+        session.update(VENUE, cuenta(VENCIDA).copy(version = 2, tickets = emptyList()))
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(cuenta(VENCIDA).copy(status = "EXPIRED", version = 3)) }
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
+        val escaneo = async { runCatching { vales.addTicket("V-c") } }
+        runCurrent()
+        session.clear()
+        session.prepararCreacionPara("venta-2")
+        respuesta.complete(Unit)
+
+        assertTrue(escaneo.await().isFailure)
+        coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
+        assertEquals("venta-2", session.ventaDuena)
+    }
+
     /** #8: nadie tocó «Entendido» y venció otra: se leen las dos. */
     @Test
     fun `el segundo vencimiento no borra el primero que nadie leyo`() = runTest {

@@ -568,23 +568,21 @@ class AreaTicketRepository @Inject constructor(
         request { api.resolveAreaTicketScan(venueId(), ScanRequest(code.trim(), "CHECKOUT")) }
 
     /**
-     * hz:310453f8:D2: quitar el último vale deja la sesión abierta y sin latido, y a los 2 min vence. El siguiente escaneo la olvida y
-     * abre otra, una sola vez. Con vales adentro no: esos están en la cuenta y la cajera tiene que saber que vencieron. hz:4683c57c:D1: se
-     * pregunta ahí mismo cómo quedó, para que el siguiente disparo entre (el latido todavía la revive) o salga el aviso (ya murió).
-     * 🔴 No se reintenta solo: después de esperar, la cuenta de ahora puede ser la del siguiente cliente (Codex r2 y r3).
+     * hz:4683c57c:D1: si contesta que la cuenta venció, se pregunta ahí mismo cómo quedó. Con vales adentro no se reintenta: el siguiente disparo
+     * entra (el latido todavía la revive) o sale el aviso (ya murió). Sin vales no hay nada que avisar (hz:310453f8:D2: quitar el último la
+     * deja abierta y sin latido) y se manda otra vez, una sola, en ésa o en una nueva.
+     * 🔴 Después de esperar, la cuenta de ahora puede ser la de la venta siguiente, y la que parece vacía puede no estarlo (Codex r2 a r4).
      */
     suspend fun addTicket(code: String): AreaTicketCheckout {
         val cuenta = session.current()
+        val duena = session.ventaDuena
         return try {
             agregarVale(code)
         } catch (error: AreaTicketException) {
             val pasada = session.current()?.takeIf { error.code == SESION_VENCIDA && it.id == cuenta?.id } ?: throw error
-            if (pasada.tickets.isNotEmpty()) {
-                runCatching { preguntarComoQuedo(pasada) }
-                throw error
-            }
-            val duena = session.ventaDuena
-            session.clearIf(pasada.id)
+            runCatching { preguntarComoQuedo(pasada) }
+            val sigueSiendoLaSuya = session.current()?.id in listOf(null, pasada.id) && session.ventaDuena in listOf(null, duena)
+            if (pasada.tickets.isNotEmpty() || !sigueSiendoLaSuya) throw error
             duena?.let(session::anotarVentaDuena)
             agregarVale(code)
         }
@@ -618,9 +616,13 @@ class AreaTicketRepository @Inject constructor(
         val updated = cambiando(checkout.id) {
             request { api.addAreaTicketToCheckout(venueId, checkout.id, AddTicketRequest(code.trim(), UUID.randomUUID().toString())) }.checkout
         }
-        if (!session.updateIf(checkout.id, venueId, updated)) throw sesionReemplazada()
-        return updated
+        return laMasNueva(checkout.id, venueId, updated)
     }
+
+    /** El cambio se hizo. Si un latido ya trajo algo más nuevo de ESTA cuenta, vale esa copia (también lo trae); si ya es otra, no. */
+    private fun laMasNueva(checkoutId: String, venueId: String, updated: AreaTicketCheckout): AreaTicketCheckout =
+        if (session.updateIf(checkoutId, venueId, updated)) updated
+        else session.current()?.takeIf { it.id == checkoutId } ?: throw sesionReemplazada()
 
     /** hz:afea9bc6:D7: anota el cambio que falló sin que el SERVIDOR dijera que no (sin red, respuesta perdida, un 5xx, la pantalla que se fue). */
     private suspend fun cambiando(checkoutId: String, pedir: suspend () -> AreaTicketCheckout): AreaTicketCheckout = try {
@@ -683,7 +685,7 @@ class AreaTicketRepository @Inject constructor(
                     // Tras un corte de más de 2 min la sesión venció, pero el latido la revive mientras sea joven. Si ya murió, el
                     // latido la olvida y se dice que venció.
                     SESION_VENCIDA -> {
-                        runCatching { heartbeat() }
+                        runCatching { heartbeat(checkout) }
                         if (session.current()?.id == checkout.id) null else throw error
                     }
                     else -> throw error
@@ -691,9 +693,7 @@ class AreaTicketRepository @Inject constructor(
             }
         }
         val updated = intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
-        if (session.updateIf(checkout.id, venueId, updated)) return updated
-        // Un latido ya trajo algo más nuevo de ESTA sesión: vale esa copia. Si es otra sesión, no.
-        return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()
+        return laMasNueva(checkout.id, venueId, updated)
     }
 
     /**
