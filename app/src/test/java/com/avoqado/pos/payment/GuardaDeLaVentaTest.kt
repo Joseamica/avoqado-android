@@ -40,8 +40,11 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -855,6 +858,408 @@ class GuardaDeLaVentaTest {
         coVerify(exactly = 1) { api.materializeAreaTicketCheckout(VENUE, "sesion-A", any()) }
         coVerify(exactly = 0) { api.materializeAreaTicketCheckout(VENUE, "sesion-B", any()) }
         assertEquals("sesion-B", sesionDeVales.current()?.id)
+    }
+
+    // MARK: - hz:afea9bc6:D7: un cambio de vales que se quedó sin respuesta se comprueba ANTES de ofrecer cómo pagar
+
+    /** Un SERVIDOR con memoria: hace el cambio aunque su respuesta se pierda, y no arma la cuenta si la caja trae otros vales. */
+    private inner class ServidorDeVales(vararg vales: String) {
+        private val vales = vales.toMutableList()
+        private var version = 1
+        /** Hace el cambio y la respuesta no llega. */
+        var pierdeLaRespuesta = false
+        /** Ni siquiera le llega la petición. */
+        var sinRed = false
+        var mudo = false
+        /** El cambio va en camino cuando la caja ya perdió la conexión: se guarda con [guardaElCambio]. */
+        var tardaEnGuardar = false
+        private var cambioEnCamino: (() -> Unit)? = null
+        /** Soltado el vale, otra caja lo escanea antes de que llegue el segundo intento de quitarlo. */
+        var otraCajaSeLoLleva = false
+        /** Se le pasó la vida a la cuenta y nadie la ha soltado: leerla (y quitarle un vale) todavía contesta «OPEN»; sólo el latido lo dice. */
+        var vencida = false
+        /** El primer latido a una vencida la termina: el siguiente ya contesta bien, con «EXPIRED». */
+        private var expirada = false
+        /** Lo que dice la cuenta que dura, que la tablet compara con SU reloj. */
+        var vence = "2999-01-01T00:00:00Z"
+        /** El latido automático entra justo antes que el siguiente: al segundo le contesta lo mismo que a una vencida. */
+        var latidoCruzado = false
+        /** Lo que tarda cada respuesta. */
+        var tardaMs = 0L
+        /** Cuántas veces preguntó o cambió algo la caja. */
+        var peticiones = 0
+
+        fun guardaElCambio() {
+            checkNotNull(cambioEnCamino) { "no hay cambio en camino" }.invoke()
+            cambioEnCamino = null
+        }
+
+        private fun rechazo(codigo: String) = retrofit2.HttpException(retrofit2.Response.error<Any>(
+            409, """{"success":false,"error":{"code":"$codigo","message":"No"}}""".toResponseBody(),
+        ))
+        private fun cuenta() = sesionConVale("s", "x").copy(version = version, tickets = vales.flatMap { sesionConVale("s", it).tickets },
+            expiresAt = vence)
+        private fun contesta(c: AreaTicketCheckout = cuenta()) =
+            com.avoqado.pos.areatickets.data.AreaTicketEnvelope(success = true, data = com.avoqado.pos.areatickets.data.CheckoutData(c))
+        private suspend fun atiende(cambio: () -> Unit = {}): com.avoqado.pos.areatickets.data.AreaTicketEnvelope<com.avoqado.pos.areatickets.data.CheckoutData> {
+            peticiones++
+            if (sinRed) throw IOException("sin red")
+            if (mudo) kotlinx.coroutines.awaitCancellation()
+            if (tardaEnGuardar) { cambioEnCamino = cambio; throw IOException("se cayó a media petición") }
+            cambio()
+            if (pierdeLaRespuesta) throw IOException("se perdió la respuesta")
+            kotlinx.coroutines.delay(tardaMs)
+            return contesta()
+        }
+
+        init {
+            coEvery { api.addAreaTicketToCheckout(VENUE, "s", any()) } coAnswers {
+                val vale = thirdArg<com.avoqado.pos.areatickets.data.AddTicketRequest>().code
+                if (otraCajaSeLoLleva) throw rechazo("AREA_TICKET_ALREADY_CLAIMED")
+                if (vencida) throw rechazo("CHECKOUT_SESSION_STALE")
+                atiende { if (vale !in this@ServidorDeVales.vales) { this@ServidorDeVales.vales += vale; version++ } }
+            }
+            coEvery { api.removeAreaTicketFromCheckout(VENUE, "s", any(), any()) } coAnswers {
+                val vale = thirdArg<String>()
+                if (otraCajaSeLoLleva && vale !in this@ServidorDeVales.vales) throw rechazo("AREA_TICKET_ALREADY_CLAIMED")
+                atiende { if (this@ServidorDeVales.vales.remove(vale)) version++ }
+            }
+            coEvery { api.heartbeatAreaTicketCheckout(VENUE, "s", any()) } coAnswers {
+                if (expirada) return@coAnswers contesta(cuenta().copy(status = "EXPIRED"))
+                if (vencida || latidoCruzado) { expirada = vencida; latidoCruzado = false; throw rechazo("CHECKOUT_SESSION_STALE") }
+                atiende { version++ }
+            }
+            coEvery { api.getAreaTicketCheckout(VENUE, "s") } coAnswers { atiende() }
+            coEvery { api.cancelAreaTicketCheckout(VENUE, "s", any()) } coAnswers { contesta(cuenta().copy(status = "CANCELLED")) }
+            coEvery { api.materializeAreaTicketCheckout(VENUE, "s", any()) } coAnswers {
+                if (vencida) throw rechazo("CHECKOUT_SESSION_STALE")
+                val enPantalla = thirdArg<com.avoqado.pos.areatickets.data.MaterializeCheckoutRequest>().expectedAreaTicketLines.orEmpty().map { it.lineId }.sorted()
+                if (enPantalla != this@ServidorDeVales.vales.map { "l-$it" }.sorted()) throw rechazo("CHECKOUT_TICKETS_CHANGED")
+                val total = "${this@ServidorDeVales.vales.size * 100}.00"
+                contesta(cuenta().copy(status = "MATERIALIZED", order = AreaTicketCheckoutOrder(
+                    id = "orden", orderNumber = "1", paymentStatus = "PENDING", status = "PENDING", total = total, remainingBalance = total,
+                )))
+            }
+            coEvery {
+                orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any())
+            } returns pagado()
+            vm = nuevoVm(vales = valesReales)
+            sesionDeVales.update(VENUE, cuenta())
+        }
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.tocarCobrar(vararg vales: String) {
+        vm.startPaymentFlow(CartState(items = vales.flatMap { carritoDeVales(it).items }), apertura = "ap-${java.util.UUID.randomUUID()}")
+        advanceUntilIdle()
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.pagaPorTransferencia() {
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+    }
+
+    private fun ofrece(cents: Int) = assertEquals(PaymentFlowState.SelectingPaymentMethod(cents), vm.state.value)
+
+    private fun regresaAlCarritoConLosDelServidor(vararg vales: String) {
+        assertTrue("sale del cobro sin ofrecer cómo pagar: ${vm.state.value}", vm.debeSalir.value)
+        assertTrue("«Los vales cambiaron»", vm.valesNoCoincidian.value)
+        assertEquals(vales.toList(), sesionDeVales.current()?.tickets?.map { it.id })
+    }
+
+    @Test
+    fun `P1 D7 el vale escaneado que se quedo sin respuesta se ve antes de cobrar, y luego la transferencia queda registrada`() = runTest {
+        val servidor = ServidorDeVales("a").apply { pierdeLaRespuesta = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+
+        tocarCobrar("a") // la pantalla todavía dice $100; el SERVIDOR ya trae $200
+        regresaAlCarritoConLosDelServidor("a", "b")
+        coVerify(exactly = 0) { api.materializeAreaTicketCheckout(any(), any(), any()) }
+
+        tocarCobrar("a", "b")
+        ofrece(20_000)
+        pagaPorTransferencia()
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden", 20_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+    }
+
+    @Test
+    fun `P1 D7 el vale que se quito y se quedo sin respuesta tampoco se cobra de mas`() = runTest {
+        val servidor = ServidorDeVales("a", "b").apply { pierdeLaRespuesta = true }
+        assertTrue(runCatching { valesReales.removeTicket("b") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+
+        tocarCobrar("a", "b")
+        regresaAlCarritoConLosDelServidor("a")
+    }
+
+    /** El latido sale solo y puede traer la cuenta de antes del cambio con una versión nueva: no prueba nada. */
+    @Test
+    fun `P1 D7 un latido despues del cambio sin respuesta no da por buena la pantalla`() = runTest {
+        val servidor = ServidorDeVales("a").apply { pierdeLaRespuesta = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+        valesReales.heartbeat()
+
+        tocarCobrar("a") // el carrito que se fotografió antes de que el latido lo pintara
+        regresaAlCarritoConLosDelServidor("a", "b")
+    }
+
+    @Test
+    fun `P1 D7 sin red para comprobarlo no se ofrece como pagar, y al volver la red se cobra normal`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+
+        tocarCobrar("a")
+        val error = vm.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR, error.message)
+        assertTrue("sólo «Volver al carrito»", error.soloVolverAlCarrito)
+
+        servidor.sinRed = false // el escaneo nunca llegó: la cuenta es la de la pantalla, y nadie lo repite solo (Codex r4 #5)
+        tocarCobrar("a")
+        ofrece(10_000)
+        pagaPorTransferencia()
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+        coVerify(exactly = 1) { api.addAreaTicketToCheckout(any(), any(), any()) }
+    }
+
+    /** Codex r4 #6: con la red lenta, comprobar cambio por cambio nunca acababa en 5 s. Es una sola lectura, sean los que sean. */
+    @Test
+    fun `P1 D7 dos cambios perdidos y la red lenta se comprueban de una vez`() = runTest {
+        val servidor = ServidorDeVales("a", "b", "c").apply { pierdeLaRespuesta = true }
+        assertTrue(runCatching { valesReales.removeTicket("b") }.isFailure)
+        assertTrue(runCatching { valesReales.removeTicket("c") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+        servidor.tardaMs = 3_000
+
+        tocarCobrar("a", "b", "c")
+        regresaAlCarritoConLosDelServidor("a")
+        val antes = servidor.peticiones
+        tocarCobrar("a")
+        ofrece(10_000)
+        assertEquals("ya quedó comprobado", antes, servidor.peticiones)
+    }
+
+    @Test
+    fun `D7 con el servidor mudo la cajera espera cinco segundos, no treinta`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.mudo = true
+
+        val antes = testScheduler.currentTime
+        tocarCobrar("a")
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.Error)
+        assertEquals(5_000L, testScheduler.currentTime - antes)
+    }
+
+    @Test
+    fun `D7 si la cajera sale con la X mientras se comprueba, ese cobro ya no abre nada`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.mudo = true
+        vm.startPaymentFlow(carritoDeVales("a"), apertura = "ap-1")
+        runCurrent()
+        vm.alSalirSinCobrar()
+        val alSalir = vm.state.value
+        advanceUntilIdle()
+
+        assertEquals(PaymentFlowState.Loading, alSalir)
+        assertEquals(alSalir, vm.state.value)
+    }
+
+    @Test
+    fun `D7 un cobro normal de vales no pregunta nada, tampoco tras un escaneo que el servidor rechazo`() = runTest {
+        val servidor = ServidorDeVales("a").apply { otraCajaSeLoLleva = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        val antes = servidor.peticiones
+
+        tocarCobrar("a")
+        ofrece(10_000)
+        assertEquals(antes, servidor.peticiones)
+        coVerify(exactly = 0) { api.materializeAreaTicketCheckout(any(), any(), any()) }
+    }
+
+    @Test
+    fun `D7 si lo volvio a escanear y ahora si contesto, el cobro abre normal y no arma la cuenta antes`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        valesReales.addTicket("b")
+
+        tocarCobrar("a", "b")
+        ofrece(20_000)
+        // Codex r3 #1: armarla antes de pagar la dejaba cobrable desde otra caja.
+        coVerify(exactly = 0) { api.materializeAreaTicketCheckout(any(), any(), any()) }
+    }
+
+    /** Codex r4 #3 y #4: lo que la cajera corrigió después se queda como lo dejó; nadie repite el cambio viejo. */
+    @Test
+    fun `P1 D7 quitar un vale se perdio y lo volvio a escanear, se cobra con el`() = runTest {
+        val servidor = ServidorDeVales("a", "b").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.removeTicket("b") }.isFailure)
+        servidor.sinRed = false
+        valesReales.addTicket("b")
+
+        tocarCobrar("a", "b")
+        ofrece(20_000)
+    }
+
+    /** El «quitar» perdido llega después de que lo volvió a escanear, y antes de «Cobrar»: se ve. */
+    @Test
+    fun `P1 D7 lo perdido que llega tarde pero antes de cobrar se ve`() = runTest {
+        val servidor = ServidorDeVales("a", "b").apply { tardaEnGuardar = true }
+        assertTrue(runCatching { valesReales.removeTicket("b") }.isFailure)
+        servidor.tardaEnGuardar = false
+        valesReales.addTicket("b")
+        servidor.guardaElCambio()
+
+        tocarCobrar("a", "b")
+        regresaAlCarritoConLosDelServidor("a")
+    }
+
+    /**
+     * El límite aceptado (direccion.md): llega cuando el SERVIDOR ya había contestado cómo quedó la cuenta. No se registra otro importe y la cajera
+     * regresa a la cuenta buena; la siguiente vez se cobra completa.
+     */
+    @Test
+    fun `D7 lo perdido que llega con las formas de pago en pantalla no registra otro importe, y se puede volver a cobrar`() = runTest {
+        val servidor = ServidorDeVales("a").apply { tardaEnGuardar = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.tardaEnGuardar = false
+
+        tocarCobrar("a")
+        ofrece(10_000)
+        servidor.guardaElCambio()
+        pagaPorTransferencia()
+        coVerify(exactly = 0) { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+        regresaAlCarritoConLosDelServidor("a", "b")
+
+        tocarCobrar("a", "b")
+        ofrece(20_000)
+        pagaPorTransferencia()
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden", 20_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+    }
+
+    /** Codex r1 #4, r4 #2 y r5 #2: leerla no basta, la trae todavía «OPEN»; ni la fecha, si el reloj de la tablet va atrasado. */
+    @Test
+    fun `P1 D7 si la cuenta de vales ya vencio, no se abre un cobro con vales que nadie aparto`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.vencida = true
+
+        tocarCobrar("a")
+        diceQueVencio()
+    }
+
+    /** Codex r6 #2: con un producto normal en la venta, «Los vales cambiaron, vuelve a cobrar» la llevaba a cobrar sin los vales. */
+    @Test
+    fun `P1 D7 si el latido automatico ya la habia terminado, tambien se dice que hay que volver a escanear`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.vencida = true
+        assertTrue(runCatching { valesReales.heartbeat() }.isFailure)
+
+        tocarCobrar("a")
+        diceQueVencio()
+    }
+
+    private fun diceQueVencio() {
+        val error = vm.state.value as? PaymentFlowState.Error
+        assertTrue("no se cobra y sólo se vuelve al carrito: ${vm.state.value}", error?.soloVolverAlCarrito == true)
+        assertTrue(error?.message.orEmpty(), "Vuelve a escanear" in error?.message.orEmpty())
+        assertFalse(vm.valesNoCoincidian.value)
+    }
+
+    @Test
+    fun `P1 D7 con el reloj de la tablet adelantado, la cuenta que el servidor da por buena se cobra`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.vence = "2020-01-01T00:00:00Z"
+
+        tocarCobrar("a")
+        ofrece(10_000)
+        pagaPorTransferencia()
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+    }
+
+    /** Codex r5 #4. */
+    @Test
+    fun `P1 D7 un latido que se cruza con el automatico no dice que la cuenta vencio`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.latidoCruzado = true
+
+        tocarCobrar("a")
+        ofrece(10_000)
+    }
+
+    /** Codex r5 #1: vació el carrito con un escaneo en camino y empezó otra venta; el error del viejo llega al final. */
+    @Test
+    fun `P1 D7 el error tardio de la venta anterior no borra lo que hay que comprobar en esta`() = runTest {
+        val servidor = ServidorDeVales("a")
+        val falla = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { api.addAreaTicketToCheckout(VENUE, "vieja", any()) } coAnswers { falla.await(); throw IOException("se cortó") }
+        sesionDeVales.update(VENUE, sesionConVale("vieja", "x"))
+        backgroundScope.launch { runCatching { valesReales.addTicket("y") } }
+        runCurrent()
+        sesionDeVales.clear()
+        sesionDeVales.update(VENUE, sesionConVale("s", "a"))
+        servidor.pierdeLaRespuesta = true
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+        falla.complete(Unit)
+        advanceUntilIdle()
+
+        tocarCobrar("a")
+        regresaAlCarritoConLosDelServidor("a", "b")
+    }
+
+    /** Codex r5 #5: la franja de un pedido en línea la lleva a «Más» sin pasar por la X; la pantalla del cliente no pide propina de esta venta. */
+    @Test
+    fun `P1 D7 si la pantalla del cobro se va mientras se comprueba, no abre nada y al volver esta en el carrito`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.tardaMs = 1_000
+        vm.startPaymentFlow(carritoDeVales("a"), apertura = "ap-1")
+        runCurrent()
+        vm.alSalirDeLaPantalla()
+        advanceUntilIdle()
+
+        assertEquals(PaymentFlowState.Loading, vm.state.value)
+        assertTrue(vm.debeSalir.value)
+        assertEquals("sigue por comprobar", "s", sesionDeVales.cambioSinRespuesta)
+    }
+
+    /** Codex r1 #3: el segundo intento de quitarlo contesta «ya es de otra caja»; eso no dice qué pasó con el primero. */
+    @Test
+    fun `P1 D7 quitar un vale que otra caja se llevo entre los dos intentos tambien se comprueba`() = runTest {
+        val servidor = ServidorDeVales("a", "b").apply { pierdeLaRespuesta = true; otraCajaSeLoLleva = true }
+        assertTrue(runCatching { valesReales.removeTicket("b") }.isFailure)
+        servidor.pierdeLaRespuesta = false
+
+        tocarCobrar("a", "b")
+        regresaAlCarritoConLosDelServidor("a")
+    }
+
+    /** Codex r1 #1: el aviso de la cita llega mientras se comprueban los vales. */
+    @Test
+    fun `P1 D7 la cita que ya se cobro en otra caja se avisa aunque conteste mientras se comprueban los vales`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        assertTrue(runCatching { valesReales.addTicket("b") }.isFailure)
+        servidor.sinRed = false
+        servidor.tardaMs = 1_000
+        coEvery { orderRepository.motivoParaNoCobrarLaCita("res-1", any(), any()) } returns
+            com.avoqado.pos.payment.data.OrderRepository.RechazoDeLaCita("Esta cita ya se cobró.", null)
+
+        vm.startPaymentFlow(carritoDeVales("a").let { it.copy(items = it.items + cafe("servicio"), reservationId = "res-1") }, apertura = "ap-cita")
+        advanceUntilIdle()
+        assertEquals("Esta cita ya se cobró.", (vm.state.value as? PaymentFlowState.Error)?.message)
     }
 
     private companion object { const val VENUE = "venue-guarda" }

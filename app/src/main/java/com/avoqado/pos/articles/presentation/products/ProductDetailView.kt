@@ -134,6 +134,7 @@ fun ProductDetailView(
     var unit by remember { mutableStateOf(unidadGuardada ?: MeasurementUnit.UNIT.name) }
     var durationMinutes by remember { mutableStateOf(product?.durationMinutes?.toString() ?: "") }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    val enDuda = remember { mutableSetOf<String>() }
 
     // MARK: - Save action
     fun onSave() {
@@ -146,7 +147,9 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
+        // Vaciar el SKU no se puede guardar (la base lo pide siempre): se dice, en vez de cerrar como si se hubiera borrado.
+        val sinSku = "Escribe el SKU del producto.".takeIf { sku.isBlank() && !product?.sku.isNullOrBlank() }
+        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
@@ -181,10 +184,11 @@ fun ProductDetailView(
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit else null,
+                unit = if (trackInventory && inventoryMethod == InventoryMethod.QUANTITY) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
                 abiertaCon = product,
+                enDuda = enDuda,
                 onResult = handle,
             )
         }
@@ -371,7 +375,7 @@ fun ProductDetailView(
                     OutlinedTextField(
                         value = price,
                         onValueChange = { price = it },
-                        label = { Text("Precio") },
+                        label = { Text(if (product?.soldByWeight == true) "Precio por kilo" else "Precio") },
                         prefix = { Text("$") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -381,7 +385,7 @@ fun ProductDetailView(
                     OutlinedTextField(
                         value = cost,
                         onValueChange = { cost = it },
-                        label = { Text("Costo") },
+                        label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
                         prefix = { Text("$") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,

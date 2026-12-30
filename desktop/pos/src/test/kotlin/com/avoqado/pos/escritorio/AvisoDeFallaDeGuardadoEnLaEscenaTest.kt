@@ -8,8 +8,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import com.avoqado.escritorio.ActividadDeEscritorio
+import com.avoqado.escritorio.Bitacora
+import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.FallasDeGuardado
 import com.avoqado.escritorio.configuracionDeAndroid
+import java.nio.file.Files
 import java.time.LocalTime
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -22,6 +26,15 @@ class AvisoDeFallaDeGuardadoEnLaEscenaTest {
     private val aviso = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (salir, un cobro, un retiro, " +
         "una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. Si estabas entrando o cambiando de usuario, " +
         "vuelve a iniciar sesión. Si cambiabas de sucursal, revisa en cuál estás. No cierres Avoqado POS y avisa a soporte."
+
+    /** La ventana del aviso pide el contexto de escritorio, como en Main: sin esto sólo pasaba si otra prueba lo había instalado antes. */
+    @BeforeTest fun contextoDeEscritorio() {
+        if (runCatching { Escritorio.contexto }.isSuccess) return
+        val carpeta = Files.createTempDirectory("aviso-de-falla")
+        Bitacora.iniciar(carpeta)
+        val actividad = ActividadDeEscritorio(carpeta)
+        Escritorio.instalar(actividad, Inyector.crear(actividad))
+    }
 
     @BeforeTest @AfterTest fun limpiar() = FallasDeGuardado.entendido()
 
