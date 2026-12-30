@@ -211,9 +211,6 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
     }
 
     @Test fun `la respuesta se perdio y entro Beto - se reenvia con la misma llave y la sesion de Ana`() = runBlocking {
-        // Una petición buena antes: si la PRIMERA de una conexión se corta, OkHttp prueba la otra dirección de «localhost» (::1), donde nadie escucha.
-        pedir("/ana-antes")
-        servidor.atendidas.clear()
         val llaves = mutableListOf<String>()
         var pierde = true
         servidor.respuesta = { _, _, cuerpo ->
