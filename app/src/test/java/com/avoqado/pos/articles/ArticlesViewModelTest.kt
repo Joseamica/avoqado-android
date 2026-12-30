@@ -566,6 +566,29 @@ class ArticlesViewModelTest {
         coVerify(atLeast = 2) { repository.fetchModifierGroups() }
     }
 
+    /** hz:212e7ce1:D2: «Búscalo en la lista antes de crearlo otra vez» no sirve si la lista se queda como estaba antes del corte. */
+    @Test
+    fun `si la creacion quedo en duda, la lista se relee hasta que la conexion regresa`() = runTest {
+        coEvery { repository.createCategory(any()) } returns false
+        coEvery { repository.fetchCategories() } returnsMany
+            listOf(Result.failure(Exception("sin red")), Result.failure(Exception("sin red")), Result.success(Unit))
+
+        createViewModel().createCategory(name = "Bebidas")
+        advanceUntilIdle()
+
+        coVerify(exactly = 3) { repository.fetchCategories() }
+    }
+
+    @Test
+    fun `lo que si se guardo no relee nada de mas`() = runTest {
+        coEvery { repository.createCategory(any()) } returns true
+
+        createViewModel().createCategory(name = "Bebidas")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.fetchCategories() }
+    }
+
     // MARK: - Plan gating (PROMOTIONS, Pro)
 
     @Test

@@ -28,6 +28,7 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.customers.domain.sinAcentos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -439,7 +440,7 @@ class ArticlesViewModel @Inject constructor(
     private fun guardar(
         datos: Map<String, JsonElement>,
         onResult: (Boolean) -> Unit,
-        releer: suspend () -> Unit,
+        releer: suspend () -> Result<Unit>,
         enDuda: MutableSet<String> = mutableSetOf(),
         enviar: suspend (String) -> Boolean,
     ) {
@@ -454,7 +455,16 @@ class ArticlesViewModel @Inject constructor(
             } finally {
                 _isSaving.value = false
             }
-            if (!entro) releer()
+            if (!entro) releerTrasUnFallo(releer)
+        }
+    }
+
+    /** El corte que tiró el guardado suele seguir un rato: se insiste, o la lista se queda vieja y lo que sí se creó no sale en ella. */
+    private suspend fun releerTrasUnFallo(releer: suspend () -> Result<Unit>) {
+        // ponytail: cinco intentos cada 5 s, más lo que tarde cada uno; si el corte dura más, la lista se jala a mano.
+        repeat(5) {
+            if (releer().isSuccess) return
+            delay(5_000)
         }
     }
 
@@ -559,7 +569,7 @@ class ArticlesViewModel @Inject constructor(
         if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
-            var antesDeQuitar = false
+            var guardado = false
             val respaldo = "No se pudo guardar el grupo de modificadores. Intenta de nuevo."
             try {
                 repository.clearError()
@@ -574,13 +584,12 @@ class ArticlesViewModel @Inject constructor(
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
                 // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
                 // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
-                antesDeQuitar = guardarOpciones(groupId, originalModifiers, currentModifiers, enDuda, onModificadorCreado) && (
+                guardado = guardarOpciones(groupId, originalModifiers, currentModifiers, enDuda, onModificadorCreado) && (
                     datos.isEmpty() || run {
                         enDuda += datos.keys
                         repository.updateModifierGroup(groupId, JsonObject(datos).toString())
                     }
-                )
-                val guardado = antesDeQuitar && archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
+                ) && archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
                 if (!guardado && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError(respaldo)
                 }
@@ -595,8 +604,7 @@ class ArticlesViewModel @Inject constructor(
             } finally {
                 _isSaving.value = false
             }
-            // Como en [guardar]; si lo que falló fue quitar una opción, [avisarQueSiguen] ya releyó.
-            if (!antesDeQuitar) repository.fetchModifierGroups()
+            if (!guardado) releerTrasUnFallo(repository::fetchModifierGroups)
         }
     }
 
