@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.data.conLlavesLegadas
 import com.avoqado.pos.cashdrawer.data.estadoDeAperturaVisible
 import com.avoqado.pos.cashdrawer.data.localIdLegado
 import com.avoqado.pos.cashdrawer.data.necesitaLlaveLegada
+import com.avoqado.pos.cashdrawer.presentation.faltaParaDecirPorSincronizar
 import com.avoqado.pos.cashdrawer.presentation.lineaDeApertura
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
@@ -30,7 +31,7 @@ class CashDrawerLoteP2P3Test {
     private fun op(kind: String, sessionId: String, cents: Int = 5_000, localId: String? = null, at: Long = 1, rechazadaEn: Long? = null) =
         PendingDrawerOp(kind, sessionId, cents, null, localId, at, rechazadaEn, if (rechazadaEn == null) null else "Monto invalido")
 
-    // MARK: - #4 · «Caja abierta sin conexion»
+    // MARK: - #4 · la apertura «Por sincronizar»
 
     /**
      * 🔴 Una caja cuyo `OPEN` sigue en la cola se veia IDENTICA a una sana: ni un indicador, ni un
@@ -42,7 +43,7 @@ class CashDrawerLoteP2P3Test {
         assertEquals(EstadoDeLaApertura.PENDIENTE, estadoDeAperturaVisible(cola, "prov-1"))
     }
 
-    /** En cuanto la apertura confirma, sale de la cola y la banda desaparece. */
+    /** En cuanto la apertura confirma, sale de la cola y «Por sincronizar» desaparece. */
     @Test
     fun `sin apertura en la cola la caja esta confirmada`() {
         val cola = listOf(op("PAY_OUT", "srv-1", localId = "loc-a", at = 2))
@@ -51,8 +52,8 @@ class CashDrawerLoteP2P3Test {
     }
 
     /**
-     * 🔴 Y una apertura RECHAZADA no es «sin conexion»: de eso habla el aviso ROJO, que ademas
-     * ofrece «Reintentar». Pintar la banda ambar encima diria que se va a arreglar sola.
+     * 🔴 Y una apertura RECHAZADA no esta «Por sincronizar»: de eso habla el aviso ROJO, que ademas
+     * ofrece «Reintentar». Decirlo ahi seria prometer que se va a arreglar sola.
      */
     @Test
     fun `una apertura rechazada no se reporta como pendiente`() {
@@ -161,21 +162,40 @@ class CashDrawerLoteP2P3Test {
     fun `la linea de apertura completa dice quien y desde que aparato`() {
         assertEquals(
             "Abierta 04 sep, 19:24 por Ana Pérez · SM-X133",
-            lineaDeApertura("04 sep, 19:24", "Ana Pérez", "SM-X133"),
+            lineaDeApertura("04 sep, 19:24", "Ana Pérez", "SM-X133", porSincronizar = false),
         )
     }
 
     /** Sin nombre, el aparato NO se hace pasar por persona: se une con punto medio, sin «por». */
     @Test
     fun `sin nombre la linea no dice por`() {
-        assertEquals("Abierta 04 sep, 19:24 · SM-X133", lineaDeApertura("04 sep, 19:24", "", "SM-X133"))
-        assertEquals("Abierta 04 sep, 19:24 · SM-X133", lineaDeApertura("04 sep, 19:24", "   ", "SM-X133"))
+        assertEquals("Abierta 04 sep, 19:24 · SM-X133", lineaDeApertura("04 sep, 19:24", "", "SM-X133", porSincronizar = false))
+        assertEquals("Abierta 04 sep, 19:24 · SM-X133", lineaDeApertura("04 sep, 19:24", "   ", "SM-X133", porSincronizar = false))
     }
 
     /** Y sin nada, la linea se queda en la fecha: nunca «por » colgando. */
     @Test
     fun `sin nombre ni aparato la linea es solo la fecha`() {
-        assertEquals("Abierta 04 sep, 19:24", lineaDeApertura("04 sep, 19:24", "", null))
-        assertEquals("Abierta 04 sep, 19:24", lineaDeApertura("04 sep, 19:24", "  ", "  "))
+        assertEquals("Abierta 04 sep, 19:24", lineaDeApertura("04 sep, 19:24", "", null, porSincronizar = false))
+        assertEquals("Abierta 04 sep, 19:24", lineaDeApertura("04 sep, 19:24", "  ", "  ", porSincronizar = false))
+    }
+
+    /** hz:8095744c:D10: a los 3 s de abierta, tambien si la cajera sale de Caja y regresa (Codex r4 #1). */
+    @Test
+    fun `Por sincronizar espera 3 segundos desde que se abrio y no desde que se entra`() {
+        assertEquals(3_000L, faltaParaDecirPorSincronizar(abiertaEn = 10_000, ahora = 10_000))
+        assertEquals(1_000L, faltaParaDecirPorSincronizar(abiertaEn = 10_000, ahora = 12_000))
+        assertEquals("regresar despues no vuelve a esperar", 0L, faltaParaDecirPorSincronizar(abiertaEn = 10_000, ahora = 60_000))
+        assertEquals("con el reloj atrasado sale de inmediato (Codex r5 #1)", 0L, faltaParaDecirPorSincronizar(abiertaEn = 900_000, ahora = 10_000))
+    }
+
+    /** hz:8095744c:D10: dice que falta confirmar, nunca que no hay conexion: eso la cola no lo sabe. */
+    @Test
+    fun `mientras el servidor no la confirma la linea dice Por sincronizar`() {
+        assertEquals(
+            "Abierta 04 sep, 19:24 por Ana Pérez · SM-X133 · Por sincronizar",
+            lineaDeApertura("04 sep, 19:24", "Ana Pérez", "SM-X133", porSincronizar = true),
+        )
+        assertEquals("Abierta 04 sep, 19:24 · Por sincronizar", lineaDeApertura("04 sep, 19:24", "", null, porSincronizar = true))
     }
 }
