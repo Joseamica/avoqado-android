@@ -228,7 +228,7 @@ private fun UpsellRule.toCard(product: Product, automatico: AutomaticoDelRenglon
         displayPriceCents = asiEntra.totalPrice,
         imageUrl = product.imageUrl,
         headline = headline,
-        badge = linkedDiscount?.badge ?: asiEntra.automaticoALaVista?.let { "-${it.porcentajeLeido}%" },
+        badge = linkedDiscount?.badge ?: asiEntra.automaticoALaVista?.let { "-${it.montoLeido ?: "${it.porcentajeLeido}%"}" },
         linkedDiscount = linkedDiscount,
         modifiers = opciones,
         automatico = automatico,

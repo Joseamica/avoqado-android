@@ -70,8 +70,8 @@ class PonAutomaticos @Inject constructor(
 /**
  * Si otra pieza igual ([nueva]) se suma a este renglón. El descuento es del RENGLÓN: «+», «−» y la cantidad tecleada nunca lo cambian ni lo
  * parten; sólo agregar otra vez (tocar, escanear, la ficha) mira la hora de ese momento. Una línea de combo, por peso, de cortesía o rebajada a mano nunca se junta, de
- * ninguno de los dos lados; otro precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % y el mismo
- * nombre; si a este renglón se le quitó, la otra pieza sigue sin él, y «Volver a poner» se lo regresa a las dos.
+ * ninguno de los dos lados; otro precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % o monto y el
+ * mismo nombre; si a este renglón se le quitó, la otra pieza sigue sin él, y «Volver a poner» se lo regresa a las dos.
  */
 internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
     type is CartItemType.ProductItem && type == nueva.type &&
@@ -84,7 +84,8 @@ internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
         automatico.esElMismoQue(nueva.automatico) && (automaticoQuitado || !nueva.automaticoQuitado)
 
 private fun AutomaticoDelRenglon?.esElMismoQue(otro: AutomaticoDelRenglon?): Boolean =
-    this?.id == otro?.id && this?.porcentaje == otro?.porcentaje && this?.nombre == otro?.nombre
+    this?.id == otro?.id && this?.porcentaje == otro?.porcentaje && this?.montoCents == otro?.montoCents &&
+        this?.nombre == otro?.nombre
 
 /** Suma [nuevo] al primer renglón igual, que conserva su descuento y su hora, o lo agrega al final. */
 fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> {

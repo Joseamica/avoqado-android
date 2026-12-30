@@ -130,6 +130,22 @@ class RenglonAutomaticoPantallaTest {
         leer("$50.00").assertExists() // el precio del renglón sigue bruto, como hoy
     }
 
+    /** hz:2eb4740a:D14: un monto dice pesos por pieza o por kilo, nunca «0 %», también en el detalle ya quitado. */
+    @Test fun `un monto se lee en pesos en el renglon y en el detalle`() {
+        val menos = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        suelto = corte.copy(quantity = 3, automatico = menos)
+        detalleSuelto()
+        cabe("Hora feliz ($10 c/u)")
+        cabe("−$30.00")
+        suelto = suelto.copy(automaticoQuitado = true)
+        cabe("Hora feliz ($10 c/u)")
+
+        suelto = corte.copy(unitPrice = 18_000, weightKg = 0.5, automatico = menos)
+        cabe("Hora feliz ($10/kg)")
+        cabe("−$5.00")
+        noSeLee("0 %")
+    }
+
     @Test fun `sin rebaja automatica el renglon se ve como hoy`() {
         carrito()
         (sinRebajaAutomatica + corte.copy(automaticoQuitado = true)).forEach {
@@ -145,7 +161,7 @@ class RenglonAutomaticoPantallaTest {
         venta = CartState(items = listOf(corte.copy(unitPrice = 1_285_000, automatico = largo)))
         carrito()
         completo("−$2,570.00")
-        leer(largo.etiqueta).assertIsDisplayed()
+        leer(largo.etiqueta(porKilo = false)).assertIsDisplayed()
 
         venta = CartState(items = listOf(corte.copy(automatico = largo)))
         cabe("−$10.00")
@@ -290,7 +306,7 @@ class RenglonAutomaticoPantallaTest {
             suelto = corte.copy(automatico = largo, automaticoQuitado = quitado)
             if (i == 0) detalleSuelto()
             compose.waitForIdle()
-            assertEquals("renglones del nombre", 3, leer(largo.etiqueta).medida().lineCount)
+            assertEquals("renglones del nombre", 3, leer(largo.etiqueta(porKilo = false)).medida().lineCount)
             listOf(boton, "Cortesía", "Quitar producto").forEach(::completo)
         }
     }

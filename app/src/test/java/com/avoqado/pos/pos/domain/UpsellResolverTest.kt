@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.domain
 
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.LinkedDiscount
 import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
@@ -130,6 +131,19 @@ class UpsellResolverTest {
         val cards = resolve(listOf(rule()), listOf(product("galleta", "Galleta de nuez")))
         assertEquals(1, cards.size)
         assertEquals("Galleta de nuez", cards[0].name)
+    }
+
+    /** hz:2eb4740a:D14: un monto dice pesos, nunca «-0%»; un porcentaje se lee como siempre. */
+    @Test
+    fun `la insignia dice los pesos o el porcentaje que baja la caja`() {
+        fun tarjeta(porcentaje: Double = 0.0, montoCents: Int? = null) = resolveUpsellSuggestions(
+            listOf(rule()), emptySet(), emptySet(), mapOf("galleta" to product("galleta")), lunesMediodia,
+            automaticoDe = { AutomaticoDelRenglon("regla-1", "Tardeada", porcentaje, "firma", "2026-12-29T00:30:00Z", montoCents) },
+        ).single().let { it.badge to it.displayPriceCents }
+
+        assertEquals("-$10" to 1_000, tarjeta(montoCents = 1_000))
+        assertEquals("-$10.50" to 950, tarjeta(montoCents = 1_050))
+        assertEquals("-12.5%" to 1_750, tarjeta(porcentaje = 12.5))
     }
 
     // ── las exclusiones ───────────────────────────────────────────────────────

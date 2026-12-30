@@ -437,6 +437,65 @@ class CartViewModelAutomaticoTest {
         assertEquals(listOf(8_500, 10_000), vm.items.map { it.totalPrice })
     }
 
+    // MARK: - Un monto por pieza o por kilo (hz:2eb4740a:D14)
+
+    private val corte = Product(id = "corte", name = "Corte", priceValue = 50.0)
+    private fun diezMenos() = regla(nombre = "Martes de corte").copy(value = null, montoCents = 1_000)
+
+    @Test
+    fun `P1 diez pesos menos en tres cortes de 50 son 120, y mas, menos y Quitar van por pieza`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertEquals(12_000, vm.cartState.value.totalCents)
+
+        terminaLaHora()
+        listOf(4 to 16_000, 1 to 4_000).forEach { (piezas, total) ->
+            vm.updateQuantity(vm.unico.id, piezas)
+            assertEquals(piezas to total, vm.unico.quantity to vm.cartState.value.totalCents)
+        }
+        vm.quitarAutomatico(vm.unico.id)
+        assertEquals(5_000, vm.cartState.value.totalCents)
+        vm.volverAPonerAutomatico(vm.unico.id)
+        assertEquals(4_000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `P1 por kilo rebaja segun los gramos, y una venta que queda en cero no pide nada a nadie`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProductByWeight(jamon, 0.5)
+        assertEquals(21_000 - 500, vm.cartState.value.totalCents)
+
+        vm.clearCart()
+        vm.addProduct(corte.copy(priceValue = 8.0))
+        with(vm.cartState.value) {
+            assertEquals(0, totalCents)
+            assertFalse(regalaUnProducto || descuentoDeCuentaRegala || pideAprobacionDeGerente)
+        }
+    }
+
+    /** La app murió: el carrito se vuelve a leer del disco, y la regla ya no existe. */
+    @Test
+    fun `P1 un carrito guardado con un monto vuelve con los mismos centavos tras reiniciar`() {
+        bajan(diezMenos())
+        val guardado = slot<SavedCart>()
+        every { savedCartsRepository.saveCart(capture(guardado)) } returns true
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        vm.addProductByWeight(jamon, 0.5)
+        val antes = vm.items // guardar vacía el carrito
+        assertTrue(vm.saveCurrentCart("Afuera"))
+        val enElDisco = Json.encodeToString(SavedCart.serializer(), guardado.captured)
+
+        bajan()
+        val otra = createViewModel()
+        assertEquals(Restauracion.Hecha, otra.restoreSavedCart(Json.decodeFromString(SavedCart.serializer(), enElDisco)))
+        assertEquals(listOf(1_000, 1_000), otra.items.map { it.automatico?.montoCents })
+        assertEquals(antes.map { it.automatico }, otra.items.map { it.automatico })
+        assertEquals(listOf(12_000, 20_500), otra.items.map { it.totalPrice })
+    }
+
     @Test
     fun `con una parte ya cobrada no se quita`() {
         val vm = createViewModel()

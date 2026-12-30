@@ -33,12 +33,17 @@ import com.avoqado.pos.pos.data.model.CartItem
  * producto», «Cancelar productos», y la ficha y el peso antes de agregar.
  */
 
-/** «Hora feliz (20 %)». Si el nombre ya dice su porcentaje («20% café»), no se repite. */
-internal val AutomaticoDelRenglon.etiqueta: String
-    get() {
-        val yaLoDice = Regex("(?<![\\d.,])${porcentajeLeido.replace(".", "[.,]")}\\s*%").containsMatchIn(nombre)
-        return if (yaLoDice) nombre else "$nombre ($porcentajeLeido %)"
+/** «Hora feliz (20 %)», «Cafés ($10 c/u)» o «Cremas ($10/kg)». Si el nombre ya dice su porcentaje o su monto («20% café»), no se repite. */
+internal fun AutomaticoDelRenglon.etiqueta(porKilo: Boolean): String {
+    montoLeido?.let { monto ->
+        // «$1500» y «$10.00» también son el suyo; «$100» y «$10,000» no son «$10».
+        val escrito = monto.drop(1).replace(",", ",?").replace(".", "[.,]")
+        val yaLoDice = Regex("\\$\\s*$escrito(?:[.,]00)?(?![\\d]|[.,]\\d)").containsMatchIn(nombre)
+        return if (yaLoDice) nombre else "$nombre ($monto${if (porKilo) "/kg" else " c/u"})"
     }
+    val yaLoDice = Regex("(?<![\\d.,])${porcentajeLeido.replace(".", "[.,]")}\\s*%").containsMatchIn(nombre)
+    return if (yaLoDice) nombre else "$nombre ($porcentajeLeido %)"
+}
 
 /** El precio que va arriba de [LineaDelAutomatico]: el completo, porque la rebaja ya se lee abajo. Sin esa línea, lo que se cobra. */
 internal val CartItem.precioSobreSuRebaja: Int
@@ -59,7 +64,7 @@ internal fun LineaDelAutomatico(
     maxLineas: Int = 2,
 ) {
     val automatico = item.automaticoALaVista ?: return
-    LineaDeRebaja(automatico.etiqueta, item.itemDiscountCents, modifier, estilo, color, colorDelImporte, maxLineas)
+    LineaDeRebaja(automatico.etiqueta(porKilo = item.weightKg != null), item.itemDiscountCents, modifier, estilo, color, colorDelImporte, maxLineas)
 }
 
 /** Una rebaja bajo su producto: «Hora feliz −$20.00». Si no caben juntos, el importe baja al siguiente renglón: nunca se sale ni se corta. */
@@ -110,7 +115,7 @@ internal fun AutomaticoEnElDetalle(item: CartItem, onCambiar: ((quitar: Boolean)
             )
         } else {
             Text(
-                text = automatico.etiqueta,
+                text = automatico.etiqueta(porKilo = item.weightKg != null),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = LINEAS_DEL_NOMBRE,

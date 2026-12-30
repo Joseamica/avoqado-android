@@ -56,6 +56,17 @@ class AutomaticosDelRenglonTest {
         assertEquals(listOf(8_500, 10_000), venta.map { it.copy(automaticoQuitado = false).totalPrice })
     }
 
+    /** hz:2eb4740a:D14: si el dueño cambia el monto, cada pieza se queda con el que tenía al agregarla. */
+    @Test
+    fun `otro monto o un porcentaje no se juntan, y dos montos iguales rebajan por las dos piezas`() {
+        val diez = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        fun juntar(otro: AutomaticoDelRenglon) = listOf(renglon("a", diez)).agregarOJuntar(renglon("b", otro)).map { it.quantity to it.totalPrice }
+
+        assertEquals("$10 y $15", listOf(1 to 9_000, 1 to 8_500), juntar(diez.copy(montoCents = 1_500)))
+        assertEquals("$10 y 15 %", listOf(1 to 9_000, 1 to 8_500), juntar(horaFeliz))
+        assertEquals("$10 y $10", listOf(2 to 18_000), juntar(diez))
+    }
+
     /** Casi ningún negocio tiene reglas: un toque no debe costar nada de más. */
     @Test
     fun `sin reglas guardadas no se pregunta ni la sucursal`() {
