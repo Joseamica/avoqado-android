@@ -260,6 +260,8 @@ data class OrderDetail(
     val aceptaProductos: Boolean? = null,
     /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */
     val version: Int? = null,
+    /** hz:2eb4740a:D15: los descuentos puestos, para enseñar bajo su producto el que entró solo y poder quitarlo. null = la copia sin red. */
+    val discounts: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",

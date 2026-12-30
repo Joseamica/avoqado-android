@@ -602,6 +602,7 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Path("orderDiscountId") orderDiscountId: String,
+        @retrofit2.http.Tag sello: SelloDePeticion? = null,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Cortesía en la cuenta" (TABLE_SERVICE) — comps EVERY line with one reason.
