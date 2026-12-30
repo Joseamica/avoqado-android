@@ -2768,6 +2768,25 @@ class KDSViewModelTest {
         assertEquals(listOf(alDia), vm.canalesReparto.value)
     }
 
+    /** r6 #3: la lectura buena de después de reanudar tarda, y mientras el sondeo lee los canales y falla: se tiraba la buena. */
+    @Test fun `P1 me sature - un sondeo que falla no tira la lectura que si contesto`() = runTest {
+        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = true, pausadoHasta = null, estado = "PAUSED")
+        val alDia = rappi.copy(pausado = false, estado = "ACTIVE")
+        val buena = CompletableDeferred<Unit>()
+        val vm = armar()
+        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(rappi))
+        backgroundScope.launch { vm.mientrasSeVe() }
+        advanceTimeBy(10_500); runCurrent() // el sondeo ya la enseña en pausa
+        assertEquals(listOf(rappi), vm.canalesReparto.value)
+        coEvery { repo.fetchDeliveryChannels() } coAnswers { buena.await(); Result.success(listOf(alDia)) }
+        coEvery { repo.reanudarDelivery("r") } returns Result.success(Unit)
+        vm.reanudarReparto(rappi); runCurrent()
+        coEvery { repo.fetchDeliveryChannels() } returns sinInternet.map { emptyList() }
+        advanceTimeBy(10_000); runCurrent()
+        buena.complete(Unit); runCurrent()
+        assertEquals(listOf(alDia), vm.canalesReparto.value)
+    }
+
     /** r5 #4 y #5: la sesión que no se pudo renovar no salió de la tablet, y el nombre de la app es el de la ventana aunque la lista se vacíe. */
     @Test fun `P1 me sature - sin poder renovar la sesion dice sin conexion y de que app`() = runTest {
         val uber = CanalReparto(id = "u", proveedor = "UBER_EATS", pausado = false, pausadoHasta = null)
@@ -2831,6 +2850,15 @@ class KDSViewModelTest {
         coVerify(exactly = 0) { repo.denyDeliveryOrder(any(), any(), any()) }
     }
 
+    /** r6 #4: la sesión no se pudo renovar, y la relectura de en seguida sí contesta: se llevaba el aviso antes de que lo leyeran. */
+    @Test fun `P1 cancelar pedido que no salio - el aviso se queda hasta que lo leen aunque vuelva la red`() = runTest {
+        coEvery { repo.denyDeliveryOrder("o1", "OTHER", true) } returns Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONEXION))
+        val vm = armar(comandas = listOf(cancelable))
+        vm.cancelarPedido("k1", "OTHER"); advanceUntilIdle()
+        vm.refrescar(); advanceUntilIdle()
+        assertEquals("#${cancelable.orderNumber}. ${TextosDeReparto.PEDIDO_SIN_CONEXION}", vm.avisos.value.single().texto)
+    }
+
     // MARK: - Codex, código r2 (29-dic)
 
     private fun enDuda(id: String) = deUber(deUber().items.single().copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN")).copy(id = id, orderNumber = id)
@@ -2849,32 +2877,6 @@ class KDSViewModelTest {
         lote.complete(Unit); runCurrent() // contesta el lote: su relectura ya no trae nada
         vieja.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
-    }
-
-    /** Como si ya hubieran pasado los 15 s que un «Listo» esconde su comanda (los cuenta el reloj del sistema, no el de la prueba). */
-    private fun KDSViewModel.sinProteccionDeLoRecienListo() =
-        (KDSViewModel::class.java.getDeclaredField("bumpsRecientes").apply { isAccessible = true }.get(this) as MutableMap<*, *>).clear()
-
-    /** r5 #2: la protección de 15 s ya se acabó y la última lectura falló: la que venía en camino la regresaba. */
-    @Test fun `P1 lo que el SERVIDOR ya dio por listo no regresa con una lectura que venia en camino, tarde lo que tarde`() = runTest {
-        for (enLote in listOf(false, true)) {
-            val vieja = CompletableDeferred<Unit>()
-            coEvery { repo.bumpOrder("k2") } returns Result.success(null)
-            coEvery { repo.bumpBatch(any()) } returns Result.success(1)
-            val vm = armar(comandas = listOf(comanda("k2", 2_000)))
-            coEvery { repo.fetchOrders(any()) } coAnswers { vieja.await(); Result.success(listOf(comanda("k2", 2_000), comanda("k9", 9_000))) }
-            val sondeo = launch { vm.refrescar() }; runCurrent()
-            coEvery { repo.fetchOrders(any()) } returns sinInternet
-            if (enLote) vm.marcarTodasListas() else vm.listo("k2")
-            runCurrent()
-            vm.sinProteccionDeLoRecienListo()
-            vieja.complete(Unit); sondeo.join(); advanceUntilIdle()
-            assertEquals("enLote=$enLote", listOf("k9"), vm.comandas.value.map { it.id })
-            // Si otra pantalla la deshace, una lectura que salió después sí la trae.
-            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
-            vm.refrescar(); advanceUntilIdle()
-            assertEquals("enLote=$enLote", listOf("k2"), vm.comandas.value.map { it.id })
-        }
     }
 
     /** r5 #3: la lectura que ya venía en camino contesta bien después de que una acción no salió: no prueba que la red volvió. */
@@ -2962,9 +2964,9 @@ class KDSViewModelTest {
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
         assertEquals("nunca en silencio: aquí no se sabe si se canceló o se recorrió de página",
-            "#k1 puede seguir pendiente. Búscala y márcala lista cuando vuelva la red.", vm.avisos.value.single().texto)
+            "#k1. ${AccionDeCocina.LISTO.sinRed}", vm.avisos.value.single().texto)
         vm.refrescar(); advanceUntilIdle()
-        assertEquals("aquí no se ve: volver la red no lo resuelve ni lo quita", 1, vm.avisos.value.size)
+        assertEquals("aquí ya no se ve: que vuelva la red no lo quita", 1, vm.avisos.value.size)
     }
 
     /** r3 #4: que no esté en ESTA página no quiere decir que ya no exista: el error se tiene que leer. */

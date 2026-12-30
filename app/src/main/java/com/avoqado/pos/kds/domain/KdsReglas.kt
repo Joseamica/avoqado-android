@@ -298,8 +298,6 @@ fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTi
 // MARK: - Textos (los MISMOS en `KDSReglas.swift`; los de la casilla, los del dashboard 3.2)
 
 object TextosDeCocina {
-    /** «Listo» sin respuesta de una que ya no está en lo que se ve (otra página): al volver la red sigue haciendo falta. */
-    fun listoFueraDeVista(comanda: KDSOrder) = "#${comanda.orderNumber} puede seguir pendiente. Búscala y márcala lista cuando vuelva la red."
     const val SIN_CONEXION = "Sin conexión: la pantalla se pone al día cuando vuelva la red"
     /** 3.5, D11: sin internet pero con el receptor del WiFi vivo — la pantalla sigue recibiendo. */
     const val SIN_INTERNET_CON_WIFI = "Sin internet: recibiendo por el WiFi del local"

@@ -446,7 +446,7 @@ class KDSViewModel @Inject constructor(
                 confirmados = confirmados.filter { it.trasLectura >= numero }
                 val nuevas = confirmados.fold(page.items) { lista, c -> c.ponerEn(lista) }
                 cuentaDesde = numero
-                _boardPaging.value = BoardPaging(requestedOffset, page.total, page.nextOffset, count = nuevas.size)
+                _boardPaging.value = BoardPaging(requestedOffset, page.total, page.nextOffset, count = page.items.size)
                 if (numero > ultimaSinRed) { // si no, la última pregunta falló: ésta sólo contestó tarde
                     _sinConexion.value = false
                     quitarAvisosDeSinConexion(venueId)
@@ -595,8 +595,8 @@ class KDSViewModel @Inject constructor(
         if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
     }
 
-    /** También con su folio adelante («#12. Sin conexión: …»). */
-    private fun String.esSinConexion() = "Sin conexión" in this
+    /** Con su folio adelante («#12. Sin conexión: …») es de algo que se pidió y no salió: se queda hasta «Entendido». */
+    private fun String.esSinConexion() = startsWith("Sin conexión")
     private fun KDSOrder.conTardias() = items.any { it.tardia }
 
     /**
@@ -961,7 +961,6 @@ class KDSViewModel @Inject constructor(
             // D1 «B»: tras el 200 se relee el tablero en seguida; esa lectura deja la foto al día (los botones no la tocan).
             kdsRepository.bumpOrder(id).onSuccess { cerrada ->
                 comanda.sourceKey?.let(terminadasEnLinea::add)
-                enElTablero({ it.id == id }) { null } // una lectura que ya venía en camino no la regresa, tarde lo que tarde
                 // Otra pantalla pidió quitar un producto y ésta no lo sabía: nadie advirtió antes de marcarla lista. Se dice ahora.
                 val enDuda = cerrada?.let { esperandoRetiro(it, emptySet()) }.orEmpty().filterNot { it.id in advertidos }
                 if (enDuda.isNotEmpty()) sumarAviso(AvisoDeCocina(TextosDeReparto.yaListaSinConfirmar(comanda, enDuda), esError = false))
@@ -980,8 +979,7 @@ class KDSViewModel @Inject constructor(
                 val alDia = if (esDeUber(comanda)) delServidor.firstOrNull { it.id == id } else comanda
                 val aviso = avisoDeFallo(e, AccionDeCocina.LISTO)
                 // Aquí ya no está, y no se sabe si la cancelaron o quedó en otra página: no se cuela en ésta, pero se dice cuál falló.
-                if (alDia == null) return@onFailure sumarAviso(aviso.copy(texto = if (esSinRed(e)) TextosDeCocina.listoFueraDeVista(comanda) else
-                    "#${comanda.orderNumber}. ${aviso.texto}"))
+                if (alDia == null) return@onFailure sumarAviso(aviso.copy(texto = "#${comanda.orderNumber}. ${aviso.texto}"))
                 if (_comandas.value.none { it.id == id }) _comandas.value = (_comandas.value + alDia).sortedBy { it.createdAt }
                 sumarAviso(aviso)
             }
@@ -1048,7 +1046,6 @@ class KDSViewModel @Inject constructor(
             kdsRepository.bumpBatch(delServidorIds)
                 .onSuccess {
                     quitadas.filter { it.id in delServidorIds }.mapNotNullTo(terminadasEnLinea) { it.sourceKey }
-                    enElTablero({ it.id in delServidorIds }) { null } // como en listo()
                     refrescarTablero() // D1 «B»: la relectura deja la foto al día
                 }
                 .onFailure { e ->
@@ -1344,12 +1341,13 @@ class KDSViewModel @Inject constructor(
         }
     }
 
+    /** Cuántas lecturas de canales han salido, y desde cuál cuentan: con la red lenta, una vieja volvía a pintar en pausa la app recién reanudada. */
     private var lecturasDeCanales = 0
+    private var canalesDesde = 1
     private suspend fun fetchCanalesReparto() {
         val numero = ++lecturasDeCanales
         kdsRepository.fetchDeliveryChannels()
-            // Sólo la última que salió: con la red lenta, una de antes volvía a pintar en pausa la app que se acaba de reanudar.
-            .onSuccess { if (numero == lecturasDeCanales) _canalesReparto.value = it.filter { canal -> canal.conectado } }
+            .onSuccess { if (numero >= canalesDesde) { canalesDesde = numero; _canalesReparto.value = it.filter { canal -> canal.conectado } } }
             // Un fallo aquí NO se le grita a la cocina: se queda lo que ya se veía y el tablero
             // sigue funcionando. Perder el botón de pausa no puede tapar los pedidos.
             .onFailure { Log.d(TAG, "No se pudieron leer los canales de reparto: ${it.message}") }
@@ -1371,6 +1369,7 @@ class KDSViewModel @Inject constructor(
         val app = nombreDeProveedor(canal.proveedor)
         viewModelScope.launch {
             accion().onFailure { e -> sumarAviso(AvisoDeCocina(TextosDeReparto.frenoFallido(app, e), esError = true)) }
+            canalesDesde = lecturasDeCanales + 1 // las que salieron antes de la respuesta no la traen
             // También si falló: sin respuesta, sólo esta lectura dice cómo quedó.
             fetchCanalesReparto()
         }
