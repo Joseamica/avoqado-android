@@ -180,7 +180,7 @@ class CashDrawerRetiroFlujoTest {
             assertEquals(1, papeles.size)
             assertTrue("el puesto como lo llama el negocio (hz:2d212ea6:D3)", papeles[0].contains("Daniel Ruiz (Encargado)"))
             assertEquals(
-                if (conRed) null else "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.",
+                if (conRed) null else "Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas.",
                 vm.avisoDelRetiro.value,
             )
         }
@@ -374,7 +374,7 @@ class CashDrawerRetiroFlujoTest {
         runBlocking { vm.teclearPinDelRetiro("1234") }
 
         assertEquals(RetiroUi.Cerrado, vm.retiro.value)
-        assertEquals("Retiro registrado. Se subirá al servidor cuando vuelva la conexión.", vm.avisoDelRetiro.value)
+        assertEquals("Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas.", vm.avisoDelRetiro.value)
         assertEquals(1, papeles.size)
         assertTrue("el nombre del teclado, aunque el servidor no contestó", papeles[0].contains("Daniel"))
         coVerify { store.marcarImpreso(match { it.localId == h.localId }, any()) }
@@ -396,16 +396,16 @@ class CashDrawerRetiroFlujoTest {
         impresoraFalla = true
         papel.complete(Unit)
 
-        assertEquals("Retiro registrado. Se subirá al servidor cuando vuelva la conexión.", conElPapelSaliendo)
+        assertEquals("Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas.", conElPapelSaliendo)
         esperar("no dijo que el papel falló") {
-            vm.avisoDelRetiro.value == "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.\n\n" +
+            vm.avisoDelRetiro.value == "Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas.\n\n" +
                 "El retiro quedó registrado, pero no se imprimió el comprobante."
         }
     }
 
     /**
      * hz:ae1ef5f1:D1 (auditoría r1 #1): sin WiFi se callan a la vez Avoqado y la impresora. El papel de un retiro VIEJO que vuelve a fallar
-     * no puede tapar «Se subirá…» del que se acaba de hacer: va debajo, y una sola vez aunque al entrar a Caja se intente dos.
+     * no puede tapar «Falta sincronizarlo…» del que se acaba de hacer: va debajo, y una sola vez aunque al entrar a Caja se intente dos.
      */
     @Test
     fun `el papel viejo que falla no tapa el aviso del retiro nuevo`() {
@@ -425,7 +425,7 @@ class CashDrawerRetiroFlujoTest {
         vm.esperarSuTrabajo()
 
         assertEquals(
-            "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.\n\n" +
+            "Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas.\n\n" +
                 "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada vieja). Revisa la impresora: se vuelve a intentar al entrar a Caja.\n\n" +
                 "El retiro quedó registrado, pero no se imprimió el comprobante.",
             vm.avisoDelRetiro.value,

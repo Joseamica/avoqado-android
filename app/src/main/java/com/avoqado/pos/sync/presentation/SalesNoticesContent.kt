@@ -184,7 +184,8 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "El pago ya está registrado. Revisa las diferencias; sus datos se conservan."
         else "El pago ya está registrado. Puedes marcar el aviso como entendido; sus datos se conservan."
-    salesNoticeStatus(row)=="Por sincronizar" -> "El efectivo está guardado en este aparato. Se registrará al recuperar la conexión."
+    // hz:29f1cd57:D4: también sale con internet (SERVIDOR lento o con error), así que no se culpa a la conexión.
+    salesNoticeStatus(row)=="Por sincronizar" -> "El efectivo está guardado en este aparato. Falta sincronizarlo: se envía solo, no lo cobres otra vez."
     salesNoticeCourtesy(row) -> "El servidor no confirmó la cortesía original. El intento se conserva para revisión; no vuelvas a cobrar."
     row.reason==ConciliacionDelCobro.DIFERENCIA -> "El registro del pago cambió al sincronizar."
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."

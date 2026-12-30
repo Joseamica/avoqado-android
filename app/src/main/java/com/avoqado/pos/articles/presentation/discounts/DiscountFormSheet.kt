@@ -86,8 +86,10 @@ fun DiscountFormSheet(
     val isEditing = discount != null
 
     val formScopes = listOf(DiscountScope.ORDER, DiscountScope.ITEM, DiscountScope.CATEGORY)
+    val eraDeTodos = discount?.esDeTodosLosProductos == true
     val hasValidTargets = when (scope) {
-        DiscountScope.ITEM -> selectedTargetItemIds.isNotEmpty()
+        // Vacía sólo vale si así se guardó: quitarle el último a uno con productos no lo vuelve de todos.
+        DiscountScope.ITEM -> selectedTargetItemIds.isNotEmpty() || eraDeTodos
         DiscountScope.CATEGORY -> selectedTargetCategoryIds.isNotEmpty()
         else -> true
     }
@@ -274,6 +276,17 @@ fun DiscountFormSheet(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (eraDeTodos) {
+                        Text(
+                            text = if (selectedTargetItemIds.isEmpty()) {
+                                "Es para todos los productos. Elige alguno sólo si quieres limitarlo."
+                            } else {
+                                "Al guardar, dejará de ser para todos: sólo aplicará a lo que elegiste."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (products.isEmpty()) {
                         Text(
                             text = avisoDeSelectorVacio(

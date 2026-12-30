@@ -7,9 +7,12 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.tables.domain.soloDescuentosDeRenglon
 
-/** 9b (`hz:e5ee98bc:D13`): la mesa se cobró sin internet en esta tablet y su efectivo espera en la cola. */
+/**
+ * 9b (`hz:e5ee98bc:D13`): la mesa se cobró sin internet en esta tablet y su efectivo espera en la cola. También sale ya con internet y
+ * el SERVIDOR lento o con error: ni éste ni [COBRO_AQUI_SIN_SUBIR] culpan a la conexión (hz:29f1cd57:D5).
+ */
 internal const val CUENTA_COBRADA_AQUI =
-    "Esta cuenta ya está pagada: falta subirla. Se sube sola cuando vuelva la conexión; no la cobres otra vez."
+    "Esta cuenta ya está pagada: falta sincronizarla. Se envía sola, no la cobres otra vez."
 internal const val SALDO_NO_RECUPERADO =
     "No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de cobrar; tus productos siguen guardados."
 internal const val CUENTA_SE_ACTUALIZA = "La cuenta se está actualizando. Intenta en un momento."
@@ -179,7 +182,7 @@ internal const val SIN_CUENTA_COMPLETA =
     "Este aparato no alcanzó a ver la cuenta completa antes de quedarse sin internet: cóbrala cuando vuelva la conexión."
 /** Sin foto, con efectivo de esta tablet en la cola: no se sabe si cubrió todo, así que no se ofrece cobrar otra vez. */
 internal const val COBRO_AQUI_SIN_SUBIR =
-    "Ya se cobró aquí y falta subirlo. Se sube solo cuando vuelva la conexión; si falta algo, cóbralo entonces."
+    "Ya se cobró aquí y falta sincronizarlo: se envía solo. Si falta algo, cóbralo cuando se sincronice."
 
 /** B3 (visto 1): la cuenta de la pantalla ya se cerró (su cobro y su liberación subieron). */
 internal const val CUENTA_CERRADA = "Esta cuenta ya se cerró. Regresa al plano."
