@@ -3188,7 +3188,7 @@ class CashDrawerRepository @Inject constructor(
      * turno. Al vencer, el retiro ya está en la cola y la pantalla lo dice; lo sube el replay con la misma llave y la misma autorización.
      *
      * 8 s: un envío con 3 s ± 1 de demora tarda 3–4 s y cabe dos veces. Sólo se pasa con la sesión vencida Y esa red (401, renovar,
-     * repetir: 9–12 s), y ahí lo único que cambia es el aviso: «se subirá» en vez de confirmado.
+     * repetir: 9–12 s), y ahí lo único que cambia es el aviso: «falta sincronizarlo» en vez de confirmado.
      */
     internal var topeDelRetiroMs = 8_000L
 
