@@ -173,9 +173,10 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         val c = coordinador()
         c.registrar(intencion("ana"))
         entraSinRed("beto")
-        almacen.soltarGuardada("staff-ana")
+        assertEquals("Beto ya abrió la suya: la de Ana se puede soltar", 200, pedir("/beto-1"))
+        assertTrue(almacen.soltarGuardada("staff-ana") != null)
         c.procesar("req-1")
-        assertEquals(los3De("beto"), servidor.atendidas.toList())
+        assertEquals(listOf("/beto-1 beto") + los3De("beto"), servidor.atendidas.toList())
         assertTrue(store.todas().isEmpty())
     }
 
