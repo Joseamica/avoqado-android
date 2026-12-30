@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.PasadaConSello
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.SavedCartsRepository
@@ -144,7 +145,7 @@ fun detalleDePagarDespues(fila: PayLaterRow): String? = when (fila.estado) {
     PayLaterRow.Estado.REVISAR -> fila.motivo ?: fila.totalRegistradoCents
         ?.let { "Se registró por ${formatMoneyFromCents(it)}, no por ${formatMoneyFromCents(fila.totalEsperadoCents)}" }
         ?: PAGAR_DESPUES_IMPORTE_DESCONOCIDO
-    else -> fila.motivo
+    else -> fila.motivo?.let { m -> fila.operadorNombre?.takeIf { it.isNotBlank() }?.let { ServerErrorText.paraQuienRevisa(m, it) } ?: m }
 }
 
 /**
@@ -353,7 +354,8 @@ class PayLaterQueue @Inject constructor(
         // D8 (Codex r1 #2): con la sucursal de SU fila. Las filas de versiones anteriores traen la venta sin sucursal y, en
         // pleno cambio de sucursal, se habría anotado con la que se deja.
         // hz:0fd37c8c:D1 (Codex r1 #2): con el motivo del rechazo, para que la cajera sepa por qué volvió y dónde se cobra.
-        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = fila.motivo)) &&
+        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, 
+            motivoPagarDespues = if (esDeOtraPersona(fila)) detalleDePagarDespues(fila) else fila.motivo)) &&
             borrar(fila.id)
     }
 

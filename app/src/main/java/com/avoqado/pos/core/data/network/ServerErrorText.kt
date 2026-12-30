@@ -34,6 +34,15 @@ object ServerErrorText {
     const val SIN_ACCESO_A_LA_SUCURSAL = "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta."
     private const val SIN_ACCESO_EN_INGLES = "No access to this venue"
 
+    private const val SIN_PERMISO = "No tienes permiso para hacer esto. Pídele a un administrador que "
+
+    /** hz:5e806e4b:D10: el mismo «no», para quien revisa lo que hizo [nombre]: «No tienes permiso» le hablaría a quien sí lo tiene. */
+    fun paraQuienRevisa(mensaje: String, nombre: String): String {
+        if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
+        val accion = mensaje.substringAfter('«', "").substringBefore('»')
+        return if (accion.isEmpty()) "A $nombre le falta permiso para esta acción." else "A $nombre le falta el permiso «$accion»."
+    }
+
     /** [SIN_ACCESO_A_LA_SUCURSAL] si el rechazo dice exactamente eso; si no, `null`. Para la pantalla que enseña su propio error. */
     fun sinAcceso(cuerpo: String?): String? = SIN_ACCESO_A_LA_SUCURSAL.takeIf { mensajeYCodigo(cuerpo).first == SIN_ACCESO_EN_INGLES }
 
@@ -239,12 +248,12 @@ object ServerErrorText {
             // donde sirve, no en la cara de quien está atendiendo.
             val accion = PermissionLabels.labelOrNull(permiso)
             return if (accion != null) {
-                "No tienes permiso para hacer esto. Pídele a un administrador que te active «$accion»."
+                "${SIN_PERMISO}te active «$accion»."
             } else {
                 // Sin etiqueta NO se cae al código ni al respaldo metido a
                 // fuerzas ("que te active «esta acción»", que suena a app rota):
                 // la frase tiene que sostenerse sola.
-                "No tienes permiso para hacer esto. Pídele a un administrador que te dé permiso para esta acción."
+                "${SIN_PERMISO}te dé permiso para esta acción."
             }
         }
 

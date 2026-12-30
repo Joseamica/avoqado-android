@@ -2,6 +2,7 @@ package com.avoqado.pos.auth.data
 
 import com.avoqado.pos.bloqueo.ParaElRelevo
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
@@ -11,6 +12,7 @@ import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.payment.data.PayLaterRow
 import com.avoqado.pos.payment.data.PayLaterRow.Estado
 import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.data.detalleDePagarDespues
 import com.avoqado.pos.payment.data.quienHizoPagarDespues
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.SavedCart
@@ -104,12 +106,17 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertTrue(q.filas.value.isEmpty())
     }
 
-    @Test fun `el gerente la pasa a carritos guardados sin esperar a Ana`() = runBlocking {
+    @Test fun `el gerente la pasa a carritos guardados sin esperar a Ana, y el no dice a quien le falta el permiso`() = runBlocking {
         val q = cola()
-        q.guardar(fila("ana", "ana", conVenta = true).copy(estado = Estado.RECUPERAR, motivo = "El producto ya no existe"))
+        val suya = fila("ana", "ana", conVenta = true).copy(estado = Estado.RECUPERAR, motivo = ServerErrorText.humanize("Permission 'orders:create' required"))
+        q.guardar(suya)
         entraSinRed("beto")
+        val leFalta = "A ana le falta el permiso «abrir una cuenta»."
+        assertEquals(leFalta, detalleDePagarDespues(suya))
+        assertEquals("Lo demás se dice igual", "El producto ya no existe", detalleDePagarDespues(suya.copy(motivo = "El producto ya no existe")))
+        assertEquals("Una fila vieja no sabe de quién es", suya.motivo, detalleDePagarDespues(suya.copy(operadorNombre = null)))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
-        assertEquals(1, carritos.savedCarts.value.size)
+        assertEquals(leFalta, carritos.savedCarts.value.single().motivoPagarDespues)
         assertTrue(q.filas.value.isEmpty())
     }
 
@@ -184,6 +191,9 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
     }
 
     @Test fun `la respuesta se perdio y entro Beto - se reenvia con la misma llave y la sesion de Ana`() = runBlocking {
+        // Una petición buena antes: si la PRIMERA de una conexión se corta, OkHttp prueba la otra dirección de «localhost» (::1), donde nadie escucha.
+        pedir("/ana-antes")
+        servidor.atendidas.clear()
         val llaves = mutableListOf<String>()
         var pierde = true
         servidor.respuesta = { _, _, cuerpo ->
