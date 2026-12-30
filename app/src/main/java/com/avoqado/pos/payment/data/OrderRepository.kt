@@ -747,6 +747,8 @@ class OrderRepository @Inject constructor(
             rating: Int? = null,
             /** hz:f0195707:D2: quien recomendó a la clienta. El SERVIDOR lo registra con el cobro y nunca lo rechaza por él. null = no viaja. */
             referralCode: String? = null,
+            /** hz:15ec4b14:D11: la tarjeta de esta venta que nadie sabe si pasó ([campoDeLaTarjetaPorConfirmar]). null = no viaja. */
+            tarjetaPorConfirmar: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -772,8 +774,13 @@ class OrderRepository @Inject constructor(
             append(campoDeLaCaja(cajaDelCobro))
             append(campoDeLaCalificacion(rating))
             referralCode?.takeIf { it.isNotBlank() }?.let { append(",\"referralCode\":${JsonPrimitive(it)}") }
+            append(campoDeLaTarjetaPorConfirmar(tarjetaPorConfirmar))
             append("}")
         }
+
+        /** `,"tarjetaPorConfirmar":"…"` si esta venta traía una tarjeta que nadie sabe si pasó; vacío si no. El SERVIDOR nunca rechaza por él. */
+        internal fun campoDeLaTarjetaPorConfirmar(requestId: String?): String =
+            requestId?.takeIf { it.isNotBlank() }?.let { ",\"tarjetaPorConfirmar\":${JsonPrimitive(it)}" }.orEmpty()
 
         /** Las estrellas del cliente como las lee el SERVIDOR: TEXTO de «1» a «5» (`/fast` rechaza un número). null = no viaja. */
         internal fun calificacionParaElServidor(rating: Int?): String? = rating?.takeIf { it in 1..5 }?.toString()
@@ -1559,6 +1566,8 @@ class OrderRepository @Inject constructor(
         rating: Int? = null,
         /** hz:f0195707:D2: el código de quien recomendó ([CreateOrderRequest.referralCode]). null = no viaja. */
         referralCode: String? = null,
+        /** hz:15ec4b14:D11: ver [campoDeLaTarjetaPorConfirmar]. */
+        tarjetaPorConfirmar: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1581,6 +1590,7 @@ class OrderRepository @Inject constructor(
                 cashDrawerSessionId = cashDrawerSessionId,
                 rating = rating,
                 referralCode = referralCode,
+                tarjetaPorConfirmar = tarjetaPorConfirmar,
             )
 
             val request = Request.Builder()
@@ -1778,6 +1788,8 @@ class OrderRepository @Inject constructor(
         cajaDelCobro: String? = null,
         /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja. */
         rating: Int? = null,
+        /** hz:15ec4b14:D11: ver [campoDeLaTarjetaPorConfirmar]. */
+        tarjetaPorConfirmar: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1815,6 +1827,7 @@ class OrderRepository @Inject constructor(
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
                 append(campoDeLaCaja(cajaDelCobro))
                 append(campoDeLaCalificacion(rating))
+                append(campoDeLaTarjetaPorConfirmar(tarjetaPorConfirmar))
                 append("}")
             }
 

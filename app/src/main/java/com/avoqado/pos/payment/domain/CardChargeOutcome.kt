@@ -78,6 +78,11 @@ sealed class CardChargeOutcome {
         val cuentaInexistente: Boolean = false,
         /** Fase 2 (hz:ca384958:D3): la lápida `REJECTED_ORDER_CANCELLED` (la venta ya estaba cancelada). */
         val cuentaCancelada: Boolean = false,
+        /**
+         * hz:15ec4b14:D11: el SERVIDOR la dio por no cobrada sólo porque nadie contestó en su ventana. La terminal sin conexión pudo aprobarla:
+         * se puede volver a cobrar (founder, 2-nov: «se deja cobrar y sólo se avisa»), pero antes se dice que revise la terminal.
+         */
+        val nadieContesto: Boolean = false,
     ) : CardChargeOutcome()
 
     /** No se pudo determinar. Ni éxito ni fracaso: jamás ofrecer un reintento a ciegas. */
@@ -289,6 +294,12 @@ object CardChargeDecision {
     /** H8: la evidencia con la que la terminal dice que NO inició el cobro (nada llegó al procesador). */
     const val EVIDENCIA_SIN_AUTORIZACION = "PRE_AUTHORIZATION"
 
+    /** hz:15ec4b14:D11: el SERVIDOR la dio por no cobrada sólo porque la terminal no contestó en su ventana. Nadie comprobó que no pasó. */
+    const val EVIDENCIA_NADIE_CONTESTO = "NO_EVIDENCE_AFTER_WINDOW"
+    /** El título de los dos avisos de ese caso: qué hacer, no «no sabemos». */
+    const val NADIE_CONTESTO_TITULO = "Revisa la terminal"
+    const val NADIE_CONTESTO_MENSAJE = "Este cobro quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez."
+
     /** H8: el respaldo cuando la terminal no dijo su motivo. «No inició» no es «rechazado». */
     const val NO_INICIADO_RESPALDO = "La terminal no inició el cobro. No se cobró la tarjeta."
 
@@ -342,8 +353,8 @@ object CardChargeDecision {
         when {
             probe.cancelDisposition == "ACTIVE" -> CardChargeOutcome.Undetermined("El cobro sigue activo. Confirma en la terminal. No vuelvas a pasar la tarjeta.")
             probe.status == "COMPLETED" -> CardChargeOutcome.Undetermined(UNDETERMINED_MESSAGE)
-            probe.status == "FAILED" && probe.outcomeEvidence == "NO_EVIDENCE_AFTER_WINDOW" ->
-                CardChargeOutcome.NotCharged("No se confirmó el cobro en 30 s. Puedes volver a cobrar. Si el banco lo aprueba tarde, se registra solo y te avisamos.", sinCobroNiRechazo = true)
+            probe.status == "FAILED" && probe.outcomeEvidence == EVIDENCIA_NADIE_CONTESTO ->
+                CardChargeOutcome.NotCharged(NADIE_CONTESTO_MENSAJE, sinCobroNiRechazo = true, nadieContesto = true)
             probe.status == "FAILED" && probe.outcomeEvidence == "OPERATOR_RECONCILED" ->
                 CardChargeOutcome.NotCharged("Un cajero confirmó que no se cobró. Puedes volver a cobrar.", sinCobroNiRechazo = true)
             // 🔴 El banco lo rechazó y el SERVIDOR lo supo por el webhook del procesador (AngelPay o Blumon),

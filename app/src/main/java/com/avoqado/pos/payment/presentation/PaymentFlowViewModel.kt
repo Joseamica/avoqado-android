@@ -962,6 +962,7 @@ class PaymentFlowViewModel @Inject constructor(
                 cashRoundingMode = modoDeRedondeo,
                 cambioEnsenadoCents = cambioEnsenadoCents,
                 loQueVio = loQueVio,
+                tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion),
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -991,6 +992,13 @@ class PaymentFlowViewModel @Inject constructor(
         apartadoDelIntento = llave
         return apartado
     }
+
+    /**
+     * hz:15ec4b14:D11: esta venta se cobra de otra forma con una tarjeta suya que nadie sabe si pasó. Viaja con el cobro para que, si las dos
+     * pasaron, el SERVIDOR les avise al dueño y a los gerentes. null = lo de siempre.
+     */
+    private fun tarjetaPorConfirmarDe(generacion: Int): String? = cartState?.takeIf { generacion == paymentGeneration }
+        ?.let { terminalPaymentService.porConfirmarDe(it.llaveParaLaMaquina).lastOrNull()?.requestId }
 
     /** Lo que [reservarEfectivo] dejó en disco para este intento. */
     private enum class Apartado {
@@ -6658,7 +6666,10 @@ class PaymentFlowViewModel @Inject constructor(
             AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it)), yaCobrado = true)
         }
         val duda = vigentes.firstOrNull { !it.cobrado }?.let {
-            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora), yaCobrado = false)
+            // hz:15ec4b14:D11: si es de este mismo carrito, no se le dice «otra venta».
+            val deEstaVenta = cartState?.let { cart -> terminalPaymentService.porConfirmarDe(cart.llaveParaLaMaquina) }.orEmpty()
+                .any { suya -> suya.requestId == it.requestId }
+            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora, deEstaVenta), yaCobrado = false)
         }
         return if (siPaso != null) siPaso to duda else duda to null
     }
@@ -7388,6 +7399,7 @@ class PaymentFlowViewModel @Inject constructor(
                         _state.value = PaymentFlowState.Error(
                             message = terminalResult.message,
                             source = if (terminalResult.sinCobroNiRechazo) PaymentErrorSource.NO_SE_COBRO else PaymentErrorSource.TERMINAL,
+                            titulo = CardChargeDecision.NADIE_CONTESTO_TITULO.takeIf { terminalResult.nadieContesto },
                             // C1: «Terminal ocupada» con salida — «Revisar ese cobro» sólo si el servidor nombró un cobro
                             // real (con `"unknown"` no hay a quién preguntar).
                             revisarCobroId = terminalResult.bloqueador?.revisable,
@@ -7441,6 +7453,7 @@ class PaymentFlowViewModel @Inject constructor(
                         cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
                         cajaDelCobro = cajaDelAparato,
                         rating = ratingCapturado,
+                        tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion),
                     )
                     payResult.fold(
                         onSuccess = { result ->
@@ -8384,6 +8397,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
                             referralCode = pedidoCapturado?.referralCode,
+                            tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion),
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -8689,6 +8703,7 @@ class PaymentFlowViewModel @Inject constructor(
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
             cajaDelCobro = cajaDelAparato,
             rating = ratingCapturado,
+            tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion),
         )
         // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
         // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
@@ -9352,6 +9367,11 @@ class PaymentFlowViewModel @Inject constructor(
                     } else if (outcome.cuentaCambio) {
                         // hz:1df30f99:D1: se perdió la respuesta del rechazo: se dice igual que si hubiera llegado.
                         _state.value = PaymentFlowState.Error(outcome.message, PaymentErrorSource.TERMINAL, sinReintentar = true)
+                    } else if (outcome.nadieContesto) {
+                        // hz:15ec4b14:D11: nadie comprobó que no pasó. Se dice ANTES de ofrecer otra terminal; «Reintentar» ya las ofrece.
+                        _state.value = PaymentFlowState.Error(
+                            outcome.message, PaymentErrorSource.NO_SE_COBRO, titulo = CardChargeDecision.NADIE_CONTESTO_TITULO,
+                        )
                     } else {
                         ofrecerTerminales(total)
                     }
@@ -11965,10 +11985,12 @@ class PaymentFlowViewModel @Inject constructor(
         /**
          * «Quedó un cobro de $X sin confirmar hace N min en otra venta. Si es esta misma venta, no la cobres otra vez.»
          * iOS usa el MISMO texto. Sin importe o sin antigüedad conocidos no se inventa ninguno: nunca «$0.00».
+         * [deEstaVenta] (hz:15ec4b14:D11): el carrito es el mismo; se dice qué revisar.
          */
-        fun textoCobroSinConfirmar(totalCentavos: Long?, desdeMillis: Long?, ahoraMillis: Long): String {
+        fun textoCobroSinConfirmar(totalCentavos: Long?, desdeMillis: Long?, ahoraMillis: Long, deEstaVenta: Boolean = false): String {
             val cobro = importe(totalCentavos)?.let { "un cobro de $it" } ?: "un cobro"
             val hace = desdeMillis?.let { " ${antiguedad(ahoraMillis - it)}" }.orEmpty()
+            if (deEstaVenta) return "Quedó $cobro de esta venta sin confirmar$hace. Si la terminal dice que se aprobó, no la cobres otra vez."
             return "Quedó $cobro sin confirmar$hace en otra venta. $SI_ES_ESTA_VENTA"
         }
 

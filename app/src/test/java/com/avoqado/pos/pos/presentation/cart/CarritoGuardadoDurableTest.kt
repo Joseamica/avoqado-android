@@ -656,6 +656,32 @@ class CarritoGuardadoDurableTest {
         val guarda = cuerpo.indexOf("avisoDeYaCobrado()")
         assertTrue("falta la guarda en proceedToPayment", guarda >= 0)
         assertTrue(guarda < cuerpo.indexOf("prepararCobroDelCarritoGuardado()"))
-        assertTrue("primero se pregunta por la duda", cuerpo.indexOf("tieneCobroEnDuda()") in 0 until guarda)
+        val pregunta = cuerpo.indexOf("tieneCobroEnDuda()")
+        assertTrue("primero se pregunta por la duda", pregunta in 0 until guarda)
+        // D11: lo que consta se dice antes que «no sabemos», y las dos antes de armar el cobro.
+        val avisa = cuerpo.indexOf("tarjetaSinConfirmar = it")
+        assertTrue("falta avisar que nadie sabe si pasó", avisa in guarda until cuerpo.indexOf("prepararCobroDelCarritoGuardado()"))
+    }
+
+    @Test
+    fun `D11 una tarjeta que nadie sabe si paso se le dice a la cajera con su importe, y sin ella no hay aviso`() {
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 3000)
+        assertNull(vm.avisoDeTarjetaSinConfirmar())
+        io.mockk.every { terminal.porConfirmarDe(vm.venta()) } returns listOf(
+            com.avoqado.pos.payment.data.ContextoDeCobro("r1", venueId = "v1", terminalId = "t1", orderId = null, amountCents = 3000, tipCents = 600),
+        )
+        assertEquals(
+            "La tarjeta de $36.00 de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez.",
+            vm.avisoDeTarjetaSinConfirmar(),
+        )
+        // «Cobrar de todas formas»: el saldo de esta venta ya no pregunta por ésa, pero otra tarjeta que quede igual sí.
+        vm.cobrarAunSinConfirmar()
+        assertNull(vm.avisoDeTarjetaSinConfirmar())
+        io.mockk.every { terminal.porConfirmarDe(vm.venta()) } returns listOf("r1", "r2").map {
+            com.avoqado.pos.payment.data.ContextoDeCobro(it, venueId = "v1", terminalId = "t1", orderId = null, amountCents = 1000, tipCents = 0)
+        }
+        assertTrue(vm.avisoDeTarjetaSinConfirmar()!!.startsWith("La tarjeta de $10.00"))
     }
 }

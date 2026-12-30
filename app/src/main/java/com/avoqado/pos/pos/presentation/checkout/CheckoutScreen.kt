@@ -612,6 +612,8 @@ fun CheckoutScreen(
     val checkoutScope = rememberCoroutineScope()
     // hz:83064746:D5: la consulta de «¿la tarjeta ya pagó esta venta?» antes de volver a cobrarla; null = no hay.
     var revisionDelCobroAnterior by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    /** hz:15ec4b14:D11: la tarjeta de esta venta que nadie sabe si pasó. */
+    var tarjetaSinConfirmar by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
@@ -760,6 +762,8 @@ fun CheckoutScreen(
             savedCartError = it
             return
         }
+        // hz:15ec4b14:D11: nadie supo decir si pasó. Se dice y decide la cajera; al decidir se vuelve a preguntar al SERVIDOR (pudo ir a ver la terminal).
+        cartViewModel.avisoDeTarjetaSinConfirmar()?.let { tarjetaSinConfirmar = it; return }
         // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
         // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
         cartViewModel.bloqueoPorMembresia()?.let {
@@ -3004,6 +3008,18 @@ fun CheckoutScreen(
         val cerrar = { savedCartError = null; tituloDelAviso = null }
         AvoqadoDialog(title = tituloDelAviso ?: "Carrito guardado", description = message, onDismiss = cerrar,
             actionButton = { PrimaryButton(text = "Entendido", onClick = cerrar, fullWidth = true) }) {}
+    }
+
+    tarjetaSinConfirmar?.let { aviso ->
+        AvoqadoDialog(
+            title = com.avoqado.pos.payment.domain.CardChargeDecision.NADIE_CONTESTO_TITULO,
+            description = aviso,
+            dismissOnClickOutside = false,
+            onDismiss = { tarjetaSinConfirmar = null },
+            actionButton = {
+                PrimaryButton(text = "Cobrar de todas formas", onClick = { tarjetaSinConfirmar = null; cartViewModel.cobrarAunSinConfirmar(); proceedToPayment() }, fullWidth = true)
+            },
+        ) {}
     }
 
     revisionDelCobroAnterior?.let { consulta ->
