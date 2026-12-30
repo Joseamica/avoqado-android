@@ -4644,6 +4644,17 @@ class CashDrawerRepository @Inject constructor(
                         quitar(op)
                         confirmados++
                         if (resultado.pedirLaFoto) cajasQuePidenFoto += op.cajaId ?: CAJA_PRINCIPAL
+                        // 🔴 hz:29f1cd57:D2: ligada a la caja de OTRO aparato, el disco acaba de pasarle a ésa lo que se hizo con ella ya
+                        // abierta ([colaTrasAdoptarLaCaja]), y `lista` lo sigue viendo de la mía: se lo saltaba y el cierre de la otra, que
+                        // va después, salía antes que el retiro (faltante falso en su corte). Se vuelve a empezar con lo que dice el disco.
+                        if (!resultado.esLaPropia) {
+                            val quedan = pendientes().filter { it.rechazadaEn == null }
+                            if (quedan.any { mismaOperacion(it, op) }) {
+                                Log.e(TAG, "❌ La apertura de ${original.sessionId} no salió del disco: la corrida se detiene aquí")
+                                break
+                            }
+                            if (quedan.isNotEmpty()) return ResultadoDelReplay(adoptadas + reproducirPendientesYaConElCandado(null).adoptadas)
+                        }
                     }
                     // 🔴 Una apertura RECHAZADA detiene lo posterior EN EL TIEMPO, no sólo lo
                     // suyo: el negocio se quedó sin la caja que el cajero abrió y mandar lo que
