@@ -1,5 +1,6 @@
 package com.avoqado.pos.designsystem.components
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
@@ -17,8 +18,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -163,6 +170,13 @@ fun AvoqadoFullScreenModal(
                         ),
                 ) {
                     content()
+                    // Lo que se toque o se escriba con el guardado en camino no va en él, y al terminar bien la hoja se cierra (hz:212e7ce1:D2): algo
+                    // encima recibe los toques y las teclas. Sólo en un formulario: el reembolso usa `enviando` para no dejar salir, y ahí se lee.
+                    if (enviando && primaryActionText != null) {
+                        val foco = remember { FocusRequester() }
+                        Box(Modifier.matchParentSize().pointerInput(Unit) {}.onKeyEvent { true }.focusRequester(foco).focusable())
+                        LaunchedEffect(Unit) { foco.requestFocus() }
+                    }
                 }
             }
         }

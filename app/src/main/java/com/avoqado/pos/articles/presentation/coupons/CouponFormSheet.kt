@@ -2,8 +2,6 @@ package com.avoqado.pos.articles.presentation.coupons
 
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +37,7 @@ import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -86,6 +85,7 @@ fun CouponFormSheet(
 
     var code by remember { mutableStateOf(coupon?.code ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var selectedDiscountId by remember { mutableStateOf(coupon?.discountId ?: "") }
     var maxUses by remember { mutableStateOf(coupon?.maxUses?.toString() ?: "") }
     var maxUsesPerCustomer by remember { mutableStateOf(coupon?.maxUsesPerCustomer?.toString() ?: "") }
@@ -111,17 +111,7 @@ fun CouponFormSheet(
         }
     }
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar cupón" else "Nuevo cupón",
@@ -136,10 +126,11 @@ fun CouponFormSheet(
                 viewModel.updateCoupon(
                     couponId = coupon!!.id,
                     code = code,
-                    discountId = selectedDiscountId,
                     maxUses = maxUses.toIntOrNull(),
                     maxUsesPerCustomer = maxUsesPerCustomer.toIntOrNull(),
                     active = active,
+                    abiertoCon = coupon,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {

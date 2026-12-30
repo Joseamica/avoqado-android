@@ -84,7 +84,7 @@ class ImporteIlegibleTest {
     private fun extraGuardado(veces: Int, precio: Double? = null, cantidad: Double? = null) = verify(exactly = veces) {
         vm.updateModifier(
             any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(),
-            if (cantidad == null) any() else cantidad, any(), any(), any(), any(),
+            if (cantidad == null) any() else cantidad, any(), any(), any(), any(), any(), any(),
         )
     }
 
@@ -142,7 +142,7 @@ class ImporteIlegibleTest {
         vm.updateModifierGroup(
             any(), any(), any(), any(), any(), any(), any(),
             match { filas -> precios.isEmpty() || filas.filterNot { it.isDeleted }.map { it.price } == precios.toList() },
-            any(), any(), any(), any(),
+            any(), any(), any(), any(), any(),
         )
     }
 
@@ -194,7 +194,7 @@ class ImporteIlegibleTest {
     // MARK: - Descuento
 
     private fun descuentoGuardado(veces: Int, valor: Double? = null) = verify(exactly = veces) {
-        vm.updateDiscount(any(), any(), any(), if (valor == null) any() else valor, any(), any(), any(), any(), any(), any(), any())
+        vm.updateDiscount(any(), any(), any(), if (valor == null) any() else valor, any(), any(), any(), any(), any(), any(), any(), any(), any())
     }
 
     private fun descuentoCreado(veces: Int, valor: Double? = null) = verify(exactly = veces) {
@@ -256,7 +256,7 @@ class ImporteIlegibleTest {
     @Test fun `paquete con coma dice la causa real, y corregido se manda`() {
         val pack = CreditPack(id = "c1", name = "Paquete", price = 900.0)
         fun guardado(veces: Int, precio: Double? = null) = verify(exactly = veces) {
-            vm.updateCreditPack(any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(), any(), any(), any())
+            vm.updateCreditPack(any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(), any(), any(), any(), any())
         }
         abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
         campo("Precio").performTextReplacement("1,250")
@@ -274,7 +274,7 @@ class ImporteIlegibleTest {
             CreditPackItem(id = "i1", productId = "p1", quantity = 8, product = CreditPackItemProduct(id = "p1", name = "Clase")),
         ))
         val renglones = mutableListOf<List<ArticlesViewModel.CreditPackItemInput>?>()
-        every { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), captureNullable(renglones), any(), any()) } returns Unit
+        every { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), captureNullable(renglones), any(), any(), any()) } returns Unit
         abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
 
         // Como «Máx» y los límites del cupón: con algo que no es dígito, el campo se queda como estaba.
@@ -297,7 +297,7 @@ class ImporteIlegibleTest {
     /** hz:00e03653:D13: el renglón agregado sin producto se tiraba y el paquete se guardaba sin él. */
     @Test fun `un renglon del paquete sin producto avisa, y al quitarlo se guarda`() {
         val pack = CreditPack(id = "c1", name = "Paquete", price = 900.0)
-        fun guardado(veces: Int) = verify(exactly = veces) { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        fun guardado(veces: Int) = verify(exactly = veces) { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
         toca("Agregar")
         toca("Guardar")
@@ -326,16 +326,16 @@ class ImporteIlegibleTest {
         campo("Descripción (opcional)").performTextClearance()
         rule.onNodeWithContentDescription("Seleccionado").performClick() // el color puesto se quita al tocarlo
         toca("Guardar")
-        verify(exactly = 1) { vm.updateCategory("k1", "Bebidas", null, null, bebidas, any()) }
+        verify(exactly = 1) { vm.updateCategory("k1", "Bebidas", null, null, bebidas, any(), any()) }
 
         hoja = 1
         campo("Descripción (opcional)").performTextClearance()
         toca("Guardar")
-        verify(exactly = 1) { vm.updateCreditPack("c1", any(), null, any(), any(), any(), any(), any(), pack, any()) }
+        verify(exactly = 1) { vm.updateCreditPack("c1", any(), null, any(), any(), any(), any(), any(), pack, any(), any()) }
 
         hoja = 2
         toca("Guardar")
-        verify(exactly = 1) { vm.updateModifierGroup("g1", any(), any(), any(), any(), any(), any(), any(), any(), any(), grupo, any()) }
+        verify(exactly = 1) { vm.updateModifierGroup("g1", any(), any(), any(), any(), any(), any(), any(), any(), any(), grupo, any(), any()) }
     }
 
     // MARK: - Producto con el precio vacío
