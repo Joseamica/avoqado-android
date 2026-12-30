@@ -16,6 +16,10 @@ import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -277,6 +281,7 @@ class TerminalPaymentService @Inject constructor(
             if (entrada.cobrado) return
             synchronized(soltados) { soltados[requestId] = entrada }
             secureStorage.removePendingCardCharge(requestId)
+            _revisionDeTarjetas.update { it + 1 }
         }
     }
 
@@ -423,7 +428,7 @@ class TerminalPaymentService @Inject constructor(
                 cobrado = true,
                 cobradoEn = System.currentTimeMillis(),
             ),
-        )
+        ).also { _revisionDeTarjetas.update { it + 1 } }
     }
 
     private fun guardarMarca(marca: CobroPendiente): Boolean =
@@ -461,7 +466,7 @@ class TerminalPaymentService @Inject constructor(
             requestId,
             previo?.orderId,
             previo?.contexto ?: JSONObject().put("requestId", requestId).toString(),
-        ).also { if (!it) Log.e("💳", "❌ No se pudo guardar el cobro pendiente $requestId en disco") }
+        ).also { _revisionDeTarjetas.update { n -> n + 1 } }.also { if (!it) Log.e("💳", "❌ No se pudo guardar el cobro pendiente $requestId en disco") }
     }
 
     /**
@@ -525,6 +530,15 @@ class TerminalPaymentService @Inject constructor(
      */
     private val nadieContesto = LinkedHashMap<String, CobroPendiente>()
 
+    private val _revisionDeTarjetas = MutableStateFlow(0)
+
+    /**
+     * Sube cada vez que esta caja sabe algo nuevo de un cobro con tarjeta (pasó, no pasó, nadie contestó, quedó en duda), lo haya preguntado
+     * quien lo haya preguntado: el cobro, el carrito o la cancelación en segundo plano. Quien enseña un aviso vuelve a leerlo.
+     * 🔴 Nunca desde una lectura ([pendientes], [vigentes]): con el disco lleno se quedaría repintando sin fin.
+     */
+    val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
+
     /** Lo escriben los dos caminos por los que llega el estado de un cobro: la consulta y la respuesta de «cancelar». */
     private fun anotarSiNadieContesto(requestId: String, desenlace: CardChargeOutcome?) {
         synchronized(attemptLock) {
@@ -533,6 +547,7 @@ class TerminalPaymentService @Inject constructor(
             } else if (desenlace != null && desenlace !is CardChargeOutcome.Undetermined) {
                 nadieContesto.remove(requestId) // ya consta: se cobró o no
             }
+            if (desenlace != null) _revisionDeTarjetas.update { it + 1 }
         }
     }
 

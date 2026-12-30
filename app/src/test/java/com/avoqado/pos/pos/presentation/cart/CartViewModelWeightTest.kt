@@ -115,7 +115,7 @@ class CartViewModelWeightTest {
 
     private val mesas = com.avoqado.pos.tables.data.TableSession()
 
-    private fun createViewModel(): CartViewModel = CartViewModel(
+    private fun createViewModel(terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = savedCartsRepository,
@@ -131,6 +131,7 @@ class CartViewModelWeightTest {
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
+        terminalPaymentService = terminal,
     )
 
     private val jamon = Product(
@@ -404,6 +405,53 @@ class CartViewModelWeightTest {
         apartadoDeVales.value = null
 
         assertEquals(listOf("Agua"), vm.cartState.value.items.map { it.name })
+    }
+
+    /** Codex caja r3 #1: «Cancelar» el cobro suelta el apartado, el carrito quedaba vacío y el siguiente cliente heredaba la tarjeta. */
+    @Test
+    fun `D11 una venta de puros vales con la tarjeta sin confirmar se suelta completa al soltarse su apartado`() {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val dudas = mutableSetOf<String>()
+        every { terminal.hayDudaDe(any()) } answers { firstArg<String>() in dudas }
+        every { terminal.ventaYaCobrada(any()) } returns false
+        fun conUnVale(): CartViewModel {
+            val apartado = checkoutConVales("linea-a" to "10.00")
+            every { areaTicketRepository.session.current() } returns apartado
+            apartadoDeVales.value = apartado
+            return createViewModel(terminal).apply { traerValesDeLaSesion(); setSelectedCustomer("ana", "Ana") }
+        }
+        fun seSuelta() { every { areaTicketRepository.session.current() } returns null; apartadoDeVales.value = null }
+
+        conUnVale().let { vm ->
+            val venta = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
+            seSuelta()
+            assertTrue(vm.cartState.value.isEmpty)
+            assertTrue("la siguiente venta no es la de esa tarjeta", venta != vm.cartState.value.llaveParaLaMaquina)
+            assertNull("ni de esa clienta", vm.selectedCustomer.value)
+        }
+        // Con el cobro todavía abierto la venta no se toca ni se avisa nada: se suelta al cerrarlo.
+        conUnVale().let { vm ->
+            val venta = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
+            vm.abrirCobro()
+            seSuelta()
+            assertEquals(venta, vm.cartState.value.llaveParaLaMaquina)
+            assertNull(vm.avisoDelCobroAbierto.value)
+            vm.cerrarCobro(null, null)
+            assertTrue(venta != vm.cartState.value.llaveParaLaMaquina)
+            assertNull(vm.selectedCustomer.value)
+        }
+        // Queda algo más en la venta, o la tarjeta no está en duda: sigue siendo la misma.
+        conUnVale().let { vm ->
+            vm.addCustomAmount(name = "Agua", amountCents = 2500)
+            val venta = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
+            seSuelta()
+            assertEquals(venta, vm.cartState.value.llaveParaLaMaquina)
+        }
+        conUnVale().let { vm ->
+            val venta = vm.cartState.value.llaveParaLaMaquina
+            seSuelta()
+            assertEquals(venta, vm.cartState.value.llaveParaLaMaquina)
+        }
     }
 
     // Al abrir no hay apartado todavía (se restaura después): eso no es «se soltó» y no toca el carrito.

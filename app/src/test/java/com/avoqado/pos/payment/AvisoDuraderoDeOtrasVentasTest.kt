@@ -1000,6 +1000,22 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
     }
 
+    /** Codex caja r3 #2: la cancelación que sigue en segundo plano se enteraba, y el aviso abierto seguía diciendo que nadie sabe. */
+    @Test
+    fun `D11 lo que se sabe de una tarjeta avisa a las pantallas, lo pregunte quien lo pregunte, y leer no avisa`() = runTest {
+        suspend fun seEntera(que: String, paso: suspend (String) -> Unit) {
+            servicio.mandar()
+            val antes = servicio.revisionDeTarjetas.value
+            servicio.hayDudaDe("venta-1"); servicio.porConfirmarDe("venta-1"); servicio.ventaYaCobrada("venta-1")
+            assertEquals("leer no avisa", antes, servicio.revisionDeTarjetas.value)
+            paso(postsEnviados.last())
+            assertTrue(que, servicio.revisionDeTarjetas.value > antes)
+        }
+        seEntera("nadie contestó") { estados[it] = sinEvidencia; servicio.consultarEstado(it, "venue-1", enSegundoPlano = true) }
+        seEntera("la terminal aceptó cancelarla") { servicio.soltarLlaveSiEs(it) }
+        seEntera("sí pasó") { servicio.aplicarDesenlaceTardio(it, com.avoqado.pos.payment.domain.CardChargeOutcome.Charged("pay-1"), aunSiFueDeclarado = true) }
+    }
+
     @Test
     fun `D11 despues de muchos otros cobros sigue sabiendo de cual venta era, y su aprobacion tardia la frena`() = runTest {
         servicio.mandar()

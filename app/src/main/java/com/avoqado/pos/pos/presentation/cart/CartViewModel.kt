@@ -1335,6 +1335,7 @@ class CartViewModel @Inject constructor(
             }
         }
         cobroAbierto = false
+        soltarVentaYaCobrada()   // sus vales se soltaron con el cobro abierto (hz:15ec4b14:D11)
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {
@@ -2067,6 +2068,7 @@ class CartViewModel @Inject constructor(
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
                     _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
+                    soltarVentaYaCobrada()
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2942,11 +2944,13 @@ class CartViewModel @Inject constructor(
     }
 
     /**
-     * hz:15ec4b14:D11 y D12: quitar uno por uno todo lo de una venta que la tarjeta cobró, o que nadie sabe si cobró, es «Vaciar»: ni esa
-     * tarjeta, ni su copia guardada, ni su cliente se le pegan a la venta siguiente.
+     * hz:15ec4b14:D11 y D12: quedarse sin nada en una venta que la tarjeta cobró, o que nadie sabe si cobró, es «Vaciar» (se quitó uno por
+     * uno, o se soltó el apartado de sus vales): ni esa tarjeta, ni su copia guardada, ni su cliente se le pegan a la venta siguiente.
+     * Con el cobro abierto espera a [cerrarCobro]; con una parte cobrada la venta sigue viva.
      */
     private fun soltarVentaYaCobrada() {
-        if (_cartState.value.isEmpty && (yaCobradoConTarjeta() != null || tieneCobroEnDuda())) vaciar()
+        if (cobroAbierto || hayVentaAMedias() || !_cartState.value.isEmpty) return
+        if (yaCobradoConTarjeta() != null || tieneCobroEnDuda()) vaciar()
     }
 
     /**
@@ -4708,9 +4712,8 @@ class CartViewModel @Inject constructor(
         kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
     }
 
-    private val _revisionDeTarjetas = MutableStateFlow(0)
-    /** Sube cada vez que termina una revisión de cobros en duda: «Carritos guardados» vuelve a leer cuáles ya se cobraron. */
-    val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
+    /** Sube cuando la caja sabe algo nuevo de un cobro con tarjeta: los avisos y «Carritos guardados» vuelven a leer. */
+    val revisionDeTarjetas: StateFlow<Int> = terminalPaymentService?.revisionDeTarjetas ?: MutableStateFlow(0)
 
     /** Al abrir «Carritos guardados»: el que la tarjeta ya pagó lo dice en su tarjeta sin que nadie toque nada. */
     fun revisarCarritosEnDuda() {
@@ -4719,7 +4722,6 @@ class CartViewModel @Inject constructor(
 
     private fun preguntarPor(ventas: Set<String>) = viewModelScope.launch {
         terminalPaymentService?.revisarDudasDe(ventas)
-        _revisionDeTarjetas.update { it + 1 }
     }
 
     /** La venta de una copia guardada: la misma en cada restauración (la máquina de efectivo y la tarjeta la usan igual). */
