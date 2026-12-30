@@ -44,4 +44,13 @@ class SucursalConPinTest {
         entrar(centro, conPin = true)
         assertFalse(s.pinDejoUnaSucursal)
     }
+
+    @Test fun `tampoco si la caja viene de otro negocio que si tenia varias`() {
+        entrar(centro, norte)
+        s.clearSession()
+        val sola = StoredVenue(id = "sola", name = "Sola")
+        entrar(sola)
+        entrar(sola, conPin = true)
+        assertFalse(s.pinDejoUnaSucursal)
+    }
 }

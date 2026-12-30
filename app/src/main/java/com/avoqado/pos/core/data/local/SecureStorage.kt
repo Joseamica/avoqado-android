@@ -1023,18 +1023,18 @@ class SecureStorage @Inject constructor(
 
     /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
     fun guardarSucursales(value: List<StoredVenue>, conPin: Boolean): Boolean {
-        val hayVarias = value.size > 1 || venuesList.size > 1
+        val varias = listOf(value, venuesList).maxBy { it.size }.takeIf { it.size > 1 }
         return prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).putBoolean(KEY_ENTRO_CON_PIN, conPin)
-            .apply { if (hayVarias) putBoolean(KEY_EL_NEGOCIO_TIENE_VARIAS, true) }.commit()
+            .apply { varias?.let { putStringSet(KEY_SUCURSALES_CON_OTRAS, it.map(StoredVenue::id).toSet()) } }.commit()
     }
 
     /**
      * hz:15ec4b14:D12: quien está entró con su PIN, que sólo abre esta sucursal, y el negocio tiene más. «Más» lo explica en vez de apagar
      * «Sucursal» sin razón. El SERVIDOR no dice en qué otras trabaja quien entra con PIN (a propósito): que hay más se sabe porque alguien
-     * entró aquí con correo y las traía. Eso es del aparato y no se borra al cerrar sesión; en un negocio de una sucursal no se dice nada.
+     * entró aquí con correo y ésta venía entre ellas. No se borra al cerrar sesión; en un negocio de una sola sucursal no se dice nada.
      */
     val pinDejoUnaSucursal: Boolean
-        get() = prefs.getBoolean(KEY_ENTRO_CON_PIN, false) && prefs.getBoolean(KEY_EL_NEGOCIO_TIENE_VARIAS, false)
+        get() = prefs.getBoolean(KEY_ENTRO_CON_PIN, false) && venueId in prefs.getStringSet(KEY_SUCURSALES_CON_OTRAS, emptySet()).orEmpty()
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -1852,7 +1852,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_USER_PIN = "userPin"
         private const val KEY_VENUES_LIST = "venuesList"
         private const val KEY_ENTRO_CON_PIN = "entroConPin"
-        private const val KEY_EL_NEGOCIO_TIENE_VARIAS = "elNegocioTieneVariasSucursales"
+        private const val KEY_SUCURSALES_CON_OTRAS = "sucursalesConOtras"
         private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"
