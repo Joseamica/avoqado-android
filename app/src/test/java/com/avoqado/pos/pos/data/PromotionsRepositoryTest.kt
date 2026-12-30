@@ -2,6 +2,7 @@ package com.avoqado.pos.pos.data
 
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.PromotionGroup
 import com.avoqado.pos.pos.data.model.PromotionOption
@@ -12,6 +13,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -416,4 +419,72 @@ class PromotionsRepositoryTest {
         assertEquals(false, result.data.componentModifiers)
     }
 
+    // ── hz:afea9bc6:D12 · la vuelta automática de cada 5 min no se nota si no trae nada nuevo ────────────
+
+    /** Los estados que vio la pantalla mientras corre [bloque]. */
+    private suspend fun estadosVistos(repo: PromotionsRepository, bloque: suspend () -> Unit): List<EstadoCatalogo> {
+        val vistos = mutableListOf<EstadoCatalogo>()
+        val alcance = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        alcance.launch { repo.estado.collect { vistos += it } }
+        bloque()
+        alcance.cancel()
+        return vistos
+    }
+
+    @Test
+    fun `de fondo, un local sin promociones no parpadea Cargando ni pasa a No pudimos cargar`() = runTest {
+        val repo = PromotionsRepository(secureStorage(), sequencedClient(200 to successBody(emptyList()), 200 to successBody(emptyList()), 500 to "{}"), fakePayloadCache())
+        repo.refresh("venue-1")
+
+        val vistos = estadosVistos(repo) {
+            repo.refresh("venue-1", enFondo = true)
+            repo.refresh("venue-1", enFondo = true)
+        }
+
+        assertEquals(listOf(EstadoCatalogo.CARGADO), vistos)
+    }
+
+    @Test
+    fun `de fondo, la promocion retirada se va y la nueva sale sin pasar por Cargando`() = runTest {
+        val repo = PromotionsRepository(secureStorage(), sequencedClient(200 to successBody(listOf(promotion("vieja"))), 200 to successBody(listOf(promotion("nueva")))), fakePayloadCache())
+        repo.refresh("venue-1")
+
+        val vistos = estadosVistos(repo) { repo.refresh("venue-1", enFondo = true) }
+
+        assertEquals(listOf("nueva"), repo.promotions.value.active.map { it.id })
+        assertEquals(listOf(EstadoCatalogo.CARGADO), vistos)
+    }
+
+    @Test
+    fun `de fondo, el No pudimos cargar se quita solo cuando el servidor por fin contesta`() = runTest {
+        val repo = PromotionsRepository(secureStorage(), sequencedClient(500 to "{}", 500 to "{}", 200 to successBody(listOf(promotion()))), fakePayloadCache())
+        repo.refresh("venue-1")
+        assertEquals(EstadoCatalogo.NO_SE_PUDO, repo.estado.value)
+
+        repo.refresh("venue-1", enFondo = true)
+        assertEquals(EstadoCatalogo.NO_SE_PUDO, repo.estado.value)
+        repo.refresh("venue-1", enFondo = true)
+        assertEquals(EstadoCatalogo.CARGADO, repo.estado.value)
+    }
+
+    @Test
+    fun `de fondo, si es la primera carga se ve como cualquier carga`() = runTest {
+        val repo = PromotionsRepository(secureStorage(), clientReturning(500, "{}"), fakePayloadCache())
+
+        val vistos = estadosVistos(repo) { repo.refresh("venue-1", enFondo = true) }
+
+        assertEquals(listOf(EstadoCatalogo.SIN_CARGAR, EstadoCatalogo.CARGANDO, EstadoCatalogo.NO_SE_PUDO), vistos)
+    }
+
+    @Test
+    fun `solo la de fondo va marcada para que un no del servidor no abra el aviso de permisos ni el PIN`() = runTest {
+        val pedidas = mutableListOf<Request>()
+        val client = mockk<OkHttpClient> { every { newCall(capture(pedidas)) } answers { callReturning(200, successBody(emptyList())) } }
+        val repo = PromotionsRepository(secureStorage(), client, fakePayloadCache())
+
+        repo.refresh("venue-1")
+        repo.refresh("venue-1", enFondo = true)
+
+        assertEquals(listOf(null, "1"), pedidas.map { it.header(ForbiddenInterceptor.BACKGROUND_HEADER) })
+    }
 }
