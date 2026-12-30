@@ -89,20 +89,27 @@ object ChecadasPendientesSql {
     /** Las que hablaban de esa Entrada suben sin nombrarla: el SERVIDOR busca la del turno. */
     const val SOLTAR_ENTRADA = "UPDATE checadas_pendientes SET llaveEntrada = NULL WHERE llaveEntrada = :llave"
 
+    /** La Entrada o Salida que esa persona tocó aquí justo antes, aunque ya esté en revisión. */
+    private const val LA_DE_ANTES =
+        "(SELECT e.llave FROM checadas_pendientes e WHERE e.tipo <> 'FIN_DESCANSO' AND e.staffId = checadas_pendientes.staffId AND " +
+            "e.venueId = checadas_pendientes.venueId AND e.orden < checadas_pendientes.orden ORDER BY e.orden DESC LIMIT 1)"
+
     /**
-     * El SERVIDOR tiene abierto el turno de esa Entrada: la Salida que su persona tocó enseguida aquí es de él, aunque mientras chocaba la hoja le
-     * enseñara el anterior. La de más adelante no: ya es de otro turno.
+     * El SERVIDOR por fin aceptó esa Entrada, que chocaba: la Salida que su persona tocó enseguida aquí es de ella, aunque la hoja le enseñara el
+     * turno anterior, y sale ya. La de más adelante no: es de otro turno.
      */
     const val ES_DE_ELLA =
-        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, llaveEntrada = NULL WHERE tipo = 'SALIDA' AND estado = 'PENDIENTE' AND :entrada = " +
-            "(SELECT e.llave FROM checadas_pendientes e WHERE e.tipo <> 'FIN_DESCANSO' AND e.staffId = checadas_pendientes.staffId AND " +
-            "e.venueId = checadas_pendientes.venueId AND e.orden < checadas_pendientes.orden ORDER BY e.orden DESC LIMIT 1)"
+        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, llaveEntrada = NULL, proximoIntentoEn = 0, primerChoqueEn = NULL " +
+            "WHERE tipo = 'SALIDA' AND estado = 'PENDIENTE' AND :entrada = " + LA_DE_ANTES
+
+    /** ¿Esa Salida va justo detrás de una Entrada que sigue por subir? */
+    const val SIGUE_A_UNA_ENTRADA =
+        "SELECT EXISTS(SELECT 1 FROM checadas_pendientes WHERE llave = :salida AND " + LA_DE_ANTES +
+            " IN (SELECT k.llave FROM checadas_pendientes k WHERE k.tipo = 'ENTRADA' AND k.estado = 'PENDIENTE'))"
 
     /** El SERVIDOR ya tiene esa Entrada y su turno terminó. Se queda para subir su foto, pero ya no pone a trabajar a nadie. */
     const val YA_ACABO = "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE llave = :llave AND tipo = 'ENTRADA'"
 
-    /** Esa Salida sube detrás de esa Entrada. */
-    const val ESPERAR_A = "UPDATE checadas_pendientes SET timeEntryId = NULL, llaveEntrada = :entrada WHERE llave = :llave"
     const val SOLTAR_ESPERAS = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE'"
     const val SOLTAR_ESPERAS_DE = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE' AND staffId = :staffId"
 
@@ -147,8 +154,8 @@ interface ChecadasPendientesDao {
     @Query(ChecadasPendientesSql.YA_ACABO)
     suspend fun yaAcabo(llave: String, timeEntryId: String): Int
 
-    @Query(ChecadasPendientesSql.ESPERAR_A)
-    suspend fun esperarA(llave: String, entrada: String): Int
+    @Query(ChecadasPendientesSql.SIGUE_A_UNA_ENTRADA)
+    suspend fun sigueAUnaEntrada(salida: String): Boolean
 
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int
