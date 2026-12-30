@@ -266,7 +266,8 @@ fun CheckoutScreen(
     // en el repositorio SIN un solo llamador: la sesión moría a los 30 minutos
     // aunque el cajero estuviera trabajando en ella, y el error salía al cobrar.
     val hasAreaTicketLines = cartState.items.any { it.locked }
-    LaunchedEffect(hasAreaTicketLines) {
+    val latidoPedido by cartViewModel.latidoPedido.collectAsState()
+    LaunchedEffect(hasAreaTicketLines, latidoPedido) {
         if (!hasAreaTicketLines) return@LaunchedEffect
         val ttl = areaOperationsState.settings?.areaTickets?.claimTtlSeconds ?: 120
         val intervalMs = (ttl / 2).coerceIn(15, 60) * 1_000L

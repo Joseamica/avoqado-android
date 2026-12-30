@@ -276,6 +276,9 @@ class ValesVencidosTest {
 
         assertTrue(vm.resolveScannedBarcode(CODIGO) is ScannedBarcodeResult.Error)
         coVerify(exactly = 1) { api.addAreaTicketToCheckout(any(), any(), any()) }
+        coVerify(exactly = 0) { api.heartbeatAreaTicketCheckout(any(), any(), any()) }
+        assertEquals("se lo pide a la pantalla", 1, vm.latidoPedido.value)
+        vm.heartbeatAreaTicketSession() // el de la pantalla
         assertEquals("los de antes siguen", 3, vm.renglones().size)
         assertTrue(vm.resolveScannedBarcode(CODIGO) is ScannedBarcodeResult.AreaTicketsAdded)
         assertEquals(4, vm.renglones().size)
@@ -289,6 +292,8 @@ class ValesVencidosTest {
         coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
 
         val leido = vm.resolveScannedBarcode(CODIGO)
+        assertEquals(1, vm.latidoPedido.value)
+        vm.heartbeatAreaTicketSession() // el de la pantalla
         advanceUntilIdle()
 
         assertTrue("$leido", (leido as ScannedBarcodeResult.Error).message.contains("Vuelve a escanear el vale"))
@@ -409,6 +414,9 @@ class ValesVencidosTest {
         reconoceElVale()
         coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
         vm.cambiarVales(listOf(CambioDeVale.TraerVale(CODIGO)), regresando = "Quitaste Jamón")
+        advanceUntilIdle()
+        assertEquals(1, vm.latidoPedido.value)
+        vm.heartbeatAreaTicketSession() // el de la pantalla
         advanceUntilIdle()
 
         assertEquals(AVISO, vm.aviso)

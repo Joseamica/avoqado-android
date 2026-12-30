@@ -3654,6 +3654,14 @@ class CartViewModel @Inject constructor(
         replaceAreaTicketLines(checkout, venta)
     }
 
+    private val _latidoPedido = MutableStateFlow(0)
+    /**
+     * hz:4683c57c:D1: a un escaneo le contestaron «ya venció». La pantalla manda su latido ya, sin esperar al del minuto: o la revive y el siguiente
+     * disparo entra, o los de antes salen con su aviso. 🔴 Lo manda ella, que lo cancela en cuanto no quedan vales: el escaneo no pregunta ni
+     * reintenta por su cuenta (Codex r2 a r6: su respuesta atrasada caía en otra cuenta o en una ya vacía).
+     */
+    val latidoPedido: StateFlow<Int> = _latidoPedido.asStateFlow()
+
     /**
      * Renueva la sesión de cobro de vales para que no venza mientras el cajero
      * trabaja. Espejo de `maintainAreaTicketCheckout` en iOS.
@@ -3850,11 +3858,9 @@ class CartViewModel @Inject constructor(
         }.getOrElse { error ->
             // Una cancelación (la pantalla se fue) no es un «Error» del vale: se deja pasar para que nada siga después.
             if (error is kotlinx.coroutines.CancellationException) throw error
-            // hz:4683c57c:D1: con vales en la cuenta, «ya venció» adelanta el latido que de todos modos venía en camino: o la revive y el siguiente
-            // disparo entra, o los de antes salen con su aviso. No se reintenta solo (Codex r2 a r5: el rechazo atrasado caía en otra cuenta).
-            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == com.avoqado.pos.areatickets.data.SESION_VENCIDA &&
-                _cartState.value.items.any { it.locked }
-            ) runCatching { heartbeatAreaTicketSession() }
+            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == com.avoqado.pos.areatickets.data.SESION_VENCIDA) {
+                _latidoPedido.update { it + 1 }
+            }
             ScannedBarcodeResult.Error(error.message ?: "No se pudo consultar el vale. Revisa la conexión.")
         }
     }
