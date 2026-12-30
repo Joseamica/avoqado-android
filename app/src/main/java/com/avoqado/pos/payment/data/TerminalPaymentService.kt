@@ -513,8 +513,37 @@ class TerminalPaymentService @Inject constructor(
     private fun dudasDe(ventas: Set<String>): List<String> = vigentes()
         .filter { !it.cobrado && PendientesDeTarjeta.ventaDe(it.contexto) in ventas }.map { it.requestId }
 
-    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? */
-    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty()
+    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? También los de [nadieContesto]. */
+    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty() || nadieContestoDe(venta).isNotEmpty()
+
+    /**
+     * hz:15ec4b14:D11: los cobros que el SERVIDOR dio por no cobrados sólo porque nadie contestó en su ventana: la terminal sin conexión pudo
+     * aprobarlos, y el registro llega cuando la recupera. Se sueltan como siempre (ni frenan la terminal ni salen como duda de otras ventas);
+     * sólo su MISMA venta vuelve a preguntar por ellos antes de cobrarse otra vez. Se guarda la entrada entera porque [soltados] tiene tope.
+     * ponytail: en memoria. Si la app se reinicia y se retoma el carrito guardado, no pregunta; la terminal lo sigue diciendo y, si pasó, el
+     * SERVIDOR les avisa al dueño y a los gerentes («El banco aprobó tarde un cobro»). Guardarlo en disco si algún día pasa.
+     */
+    private val nadieContesto = LinkedHashMap<String, CobroPendiente>()
+
+    /** Lo escriben los dos caminos por los que llega el estado de un cobro: la consulta y la respuesta de «cancelar». */
+    private fun anotarSiNadieContesto(requestId: String, desenlace: CardChargeOutcome?) {
+        synchronized(attemptLock) {
+            if (desenlace is CardChargeOutcome.NotCharged && desenlace.nadieContesto) {
+                (pendientes().firstOrNull { it.requestId == requestId } ?: soltado(requestId))?.takeIf { !it.cobrado }?.let { nadieContesto[requestId] = it }
+            } else if (desenlace != null && desenlace !is CardChargeOutcome.Undetermined) {
+                nadieContesto.remove(requestId) // ya consta: se cobró o no
+            }
+        }
+    }
+
+    private fun nadieContestoDe(venta: String): List<String> = synchronized(attemptLock) {
+        nadieContesto.values.filter { PendientesDeTarjeta.ventaDe(it.contexto) == venta }.map { it.requestId }
+    }
+
+    /** Las tarjetas de esa [venta] de las que nadie sabe si pasaron: las que siguen en duda y las de [nadieContesto]. La última, la más nueva. */
+    fun porConfirmarDe(venta: String): List<ContextoDeCobro> = synchronized(attemptLock) {
+        (dudasDe(setOf(venta)) + nadieContestoDe(venta)).distinct().mapNotNull(::contextoDe).sortedBy { it.desdeMillis ?: 0 }
+    }
 
     /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */
     fun ventaCobradaEn(venta: String): Long? = synchronized(attemptLock) {
@@ -533,6 +562,8 @@ class TerminalPaymentService @Inject constructor(
      */
     suspend fun revisarDudasDe(ventas: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
         dudasDe(ventas).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
+        // Las que nadie contestó sólo se consultan: `resolveOutcome` sin red las volvería a poner como duda en el disco.
+        ventas.flatMap(::nadieContestoDe).forEach { launch { consultarEstado(it, venueId = null, enSegundoPlano = true) } }
     }
 
     /**
@@ -592,7 +623,8 @@ class TerminalPaymentService @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CobroPendiente>?) = size > PendientesDeTarjeta.TOPE
     }
 
-    private fun soltado(requestId: String): CobroPendiente? = synchronized(soltados) { soltados[requestId] }
+    private fun soltado(requestId: String): CobroPendiente? =
+        synchronized(soltados) { soltados[requestId] } ?: synchronized(attemptLock) { nadieContesto[requestId] }
 
     /** Compatibilidad con callers antiguos: una advertencia no resuelve el dinero. */
     fun forgetUnresolvedCharge() { /* Financial uncertainty cannot be dismissed. */ }
@@ -1147,9 +1179,11 @@ class TerminalPaymentService @Inject constructor(
         // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que
         // este proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se
         // reconoció o adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
-        if ((CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome is CardChargeOutcome.Charged &&
+        val desenlace = (CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome
+        if (desenlace is CardChargeOutcome.Charged &&
             (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
         ) marcarCobrado(requestId)
+        anotarSiNadieContesto(requestId, desenlace)
         return consulta
     }
 
@@ -1288,7 +1322,7 @@ class TerminalPaymentService @Inject constructor(
             TerminalPaymentResult.Error(
                 message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
                 cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
-                cuentaCancelada = cuentaCancelada,
+                cuentaCancelada = cuentaCancelada, nadieContesto = nadieContesto,
             ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
@@ -1351,13 +1385,16 @@ class TerminalPaymentService @Inject constructor(
             }
             val dto = runCatching { json.decodeFromString(CancelPaymentResponseDto.serializer(), body) }.getOrNull()
             Log.d("💳", "Cancel payment response: $code (intent=${dto?.cancelIntent}, emitido=${dto?.cancelEmitted})")
+            // D11: ANTES de que la cancelación suelte la llave: quien canceló vuelve al carrito, y esa venta también se puede volver a cobrar.
+            val estado = dto?.payment?.aProbe()
+            if (estado != null) anotarSiNadieContesto(requestId, (CardChargeDecision.decide(estado, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome)
             RespuestaDeCancelacion(
                 http = code,
                 success = dto?.success,
                 cancelIntent = dto?.cancelIntent,
                 cancelEmitted = dto?.cancelEmitted,
                 // El servidor nuevo devuelve el estado ya releído: una consulta menos.
-                estado = dto?.payment?.aProbe(),
+                estado = estado,
                 mensaje = dto?.message,
             )
         } catch (e: Exception) {
@@ -1673,6 +1710,8 @@ sealed class TerminalPaymentResult {
         val cuentaInexistente: Boolean = false,
         /** Fase 2 (hz:ca384958:D3): la venta ya estaba cancelada (`ORDER_CANCELLED_NO_NEW_CHARGE` o la lápida `REJECTED_ORDER_CANCELLED`). */
         val cuentaCancelada: Boolean = false,
+        /** hz:15ec4b14:D11: ver [CardChargeOutcome.NotCharged.nadieContesto]. */
+        val nadieContesto: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**

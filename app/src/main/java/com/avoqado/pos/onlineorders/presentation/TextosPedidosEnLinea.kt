@@ -113,7 +113,7 @@ object TextosPedidosEnLinea {
     // Codex r2 #1 (P1 folio-efectivo, 11-nov): una tarjeta en duda de la orden cambió mientras «Cobrar» esperaba. iOS debe copiarlo igual.
     const val TARJETA_CAMBIO = "El cobro con tarjeta de este pedido acaba de cambiar. Intenta de nuevo."
     // Los mismos textos que el aviso de las mesas (`TableOrderScreen`): un cobro con tarjeta de OTRA venta que sí pasó.
-    const val COBRO_ANTERIOR_TITULO = "Cobro anterior resuelto"
+    const val COBRO_ANTERIOR_TITULO = "Cobro anterior"
     fun cobroAnteriorResuelto(mensaje: String) = "$mensaje. Búscala en Ventas si necesitas dar el ticket."
     const val NO_SE_PUDO_LEER = "No se pudo leer la bandeja. Reintentando…"
     const val SIN_PEDIDOS = "No hay pedidos por ahora"

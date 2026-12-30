@@ -165,8 +165,8 @@ class H2H3TenderCaptureTest {
             rows[secondArg<String>()]?.takeIf { it.venueId == firstArg<String>() }
         }
         coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.failure(IOException("sin red"))
-        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns Result.failure(IOException("sin red"))
-        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.failure(IOException("sin red"))
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any(), tarjetaPorConfirmar = any()) } returns Result.failure(IOException("sin red"))
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), tarjetaPorConfirmar = any()) } returns Result.failure(IOException("sin red"))
         val client = mockk<okhttp3.OkHttpClient>()
         every { client.newCall(any()) } answers {
             val request = firstArg<okhttp3.Request>()
@@ -630,6 +630,76 @@ class H2H3TenderCaptureTest {
         viewModel.processCashPayment(4500); finishCash()
         assertEquals("4000" to "3", enCobros())
         assertEquals(2, intents.size)
+    }
+
+    /** hz:15ec4b14:D11: con una tarjeta de esta venta que nadie sabe si pasó, el efectivo dice cuál: en línea y al subir después. */
+    private fun conTarjetaPorConfirmar() {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        every { terminalPaymentService.porConfirmarDe(any()) } returns listOf(
+            com.avoqado.pos.payment.data.ContextoDeCobro("req-tarjeta", venueId = "venue-1", terminalId = "t1", orderId = null, amountCents = 4000, tipCents = 500))
+    }
+    private fun tarjetaEnLaCola(esDeOrden: Boolean) = Json.parseToJsonElement(PaymentSyncService.buildReplayBody(rows.values.last(), "venue-1", esDeOrden))
+        .jsonObject["tarjetaPorConfirmar"]?.jsonPrimitive?.content
+
+    @Test fun `D11 el efectivo de una cuenta con su tarjeta sin confirmar dice cual, en linea y en la cola`() = runTest {
+        conTarjetaPorConfirmar()
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertEquals("req-tarjeta", tarjetaEnLaCola(esDeOrden = true))
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), tarjetaPorConfirmar = "req-tarjeta")
+        }
+    }
+
+    /** Codex caja r1 #6: la tarjeta se aclaró entre guardar el cobro y mandarlo; los dos llevan la misma o nadie avisa del cobro doble. */
+    @Test fun `D11 lo que se manda lleva la tarjeta que se guardo aunque ya se sepa que paso`() = runTest {
+        conTarjetaPorConfirmar()
+        every { terminalPaymentService.porConfirmarDe(any()) } answers {
+            if (rows.isEmpty()) listOf(com.avoqado.pos.payment.data.ContextoDeCobro("req-tarjeta", venueId = "venue-1", terminalId = "t1", orderId = null))
+            else emptyList()
+        }
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertEquals("req-tarjeta", tarjetaEnLaCola(esDeOrden = true))
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), tarjetaPorConfirmar = "req-tarjeta")
+        }
+    }
+
+    /** Codex caja r2 #2: con dos en duda, la que se supo al guardar y mandar es justo la última; no se cambia por la otra. */
+    @Test fun `D11 con dos tarjetas en duda se manda la que se guardo aunque quede la otra`() = runTest {
+        conTarjetaPorConfirmar()
+        fun tarjeta(id: String) = com.avoqado.pos.payment.data.ContextoDeCobro(id, venueId = "venue-1", terminalId = "t1", orderId = null)
+        every { terminalPaymentService.porConfirmarDe(any()) } answers { if (rows.isEmpty()) listOf(tarjeta("req-A"), tarjeta("req-B")) else listOf(tarjeta("req-A")) }
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertEquals("req-B", tarjetaEnLaCola(esDeOrden = true))
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), tarjetaPorConfirmar = "req-B")
+        }
+    }
+
+    @Test fun `D11 la venta rapida en efectivo con su tarjeta sin confirmar dice cual, en linea y en la cola`() = runTest {
+        conTarjetaPorConfirmar()
+        val enLinea = mutableListOf<String?>()
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), cajaDelCobro = any(), cashDrawerSessionId = any(), rating = any(),
+                referralCode = any(), tarjetaPorConfirmar = captureNullable(enLinea))
+        } returns Result.failure(IOException("sin red"))
+        viewModel.startPaymentFlow(otroImporte(4500))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals(listOf<String?>("req-tarjeta"), enLinea.toList())
+        assertEquals("req-tarjeta", tarjetaEnLaCola(esDeOrden = false))
+    }
+
+    @Test fun `D11 sin tarjeta por confirmar el cuerpo del cobro no cambia`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertFalse(Json.parseToJsonElement(PaymentSyncService.buildReplayBody(rows.values.last(), "venue-1", true)).jsonObject.containsKey("tarjetaPorConfirmar"))
+        assertEquals("", OrderRepository.campoDeLaTarjetaPorConfirmar(null))
+        assertEquals(",\"tarjetaPorConfirmar\":\"r-1\"", OrderRepository.campoDeLaTarjetaPorConfirmar("r-1"))
     }
 
     /** B1, lo más importante: sin la bandera, la mesa del servidor cobra EXACTAMENTE como hoy (por `/pay`; sin red, su apartado). */

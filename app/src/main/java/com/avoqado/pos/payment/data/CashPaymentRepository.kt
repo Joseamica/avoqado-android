@@ -274,6 +274,8 @@ class CashPaymentRepository @Inject constructor(
         cajaDelAparato: String? = null,
         /** hz:14c40593:D4 (A10): sólo la captura; el reenvío de `/pay` lo manda. */
         loQueVio: LoQueVio? = null,
+        /** hz:15ec4b14:D11: sólo la captura ([CapturaDelCobro.tarjetaPorConfirmar]). */
+        tarjetaPorConfirmar: String? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -295,6 +297,7 @@ class CashPaymentRepository @Inject constructor(
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
             cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
             cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato, loQueVio = loQueVio,
+            tarjetaPorConfirmar = tarjetaPorConfirmar,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -701,6 +704,7 @@ class CashPaymentRepository @Inject constructor(
         /** Varias cajas: la caja del aparato al empezar el cobro, en su columna (`cajaDelCobro`). */
         cajaDelAparato: String? = null,
         loQueVio: LoQueVio? = null,
+        tarjetaPorConfirmar: String? = null,
     ): PendingPaymentEntity {
         require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -778,7 +782,7 @@ class CashPaymentRepository @Inject constructor(
             primeraCapturaEn = capturadaEn,
             ventasYaEnLaCaja = ventasYaEnLaCaja,
             restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio,
-            operadorId = secureStorage.userId?.takeIf { it.isNotBlank() })
+            operadorId = secureStorage.userId?.takeIf { it.isNotBlank() }, tarjetaPorConfirmar = tarjetaPorConfirmar)
         return entity.copy(q15CaptureJson = ConciliacionDelCobro.guardarCaptura(capture),
             capturedOrderRef = entity.orderId ?: if (hasOrderItems) orderExternalId ?: "offline-order:$localId" else null)
     }
