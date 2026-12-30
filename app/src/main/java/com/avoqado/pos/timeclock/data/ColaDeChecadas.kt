@@ -48,6 +48,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -61,7 +62,9 @@ interface TransporteDeChecadas {
 sealed interface RespuestaDeChecada {
     /**
      * [cerradoA]: la Salida llegó a un turno que ya estaba cerrado a esa hora y no lo cambió; quedó anotada para el gerente.
-     * [yaTerminada]: ya tenía esa Entrada y su turno ya acabó. Sin [timeEntryId]: es de un descanso, y su Entrada no ha llegado.
+     * [yaTerminada]: ya tenía esa Entrada y su turno ya acabó. [hora]: la que quedó en Avoqado; la del toque pudo salir de un reloj corrido.
+     * En un «Iniciar descanso», [yaTerminada] es que ya regresó, en otro aparato que subió primero. Sin [timeEntryId]: es de un descanso, y su
+     * Entrada no ha llegado.
      */
     data class Subio(
         val timeEntryId: String?,
@@ -69,6 +72,7 @@ sealed interface RespuestaDeChecada {
         val fotoGuardada: Boolean = false,
         val cerradoA: String? = null,
         val yaTerminada: Boolean = false,
+        val hora: Instant? = null,
     ) : RespuestaDeChecada
 
     /** La rechazó. [definitivo]: no se arregla sola. Si no, otra checada puede venir en camino y se reintenta [PLAZO_DE_UN_CHOQUE_MS]. */
@@ -135,6 +139,7 @@ internal fun leerRespuestaDeChecada(r: RespuestaHttp, tipo: TipoDeChecada): Resp
             turno, cuerpo.dato("totalHours")?.doubleOrNull, cuerpo.dato("fotoGuardada")?.booleanOrNull == true,
             cerradoA = cuerpo.texto("hora").takeIf { cuerpo.dato("salidaNoUsada")?.booleanOrNull == true },
             yaTerminada = cuerpo.dato("yaTerminada")?.booleanOrNull == true,
+            hora = cuerpo.texto("hora")?.let { runCatching { Instant.parse(it) }.getOrNull() },
         )
     }
     val codigo = cuerpo?.texto("code")
@@ -188,7 +193,10 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
         this?.takeIf { (timeEntryId != null && it.timeEntryId == timeEntryId) || it.llaveEntrada == f.llave || it.empezoDespuesDe(f) }
             ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave)
     TipoDeChecada.SALIDA -> this?.takeUnless { it.esElDe(f, timeEntryId) }
-    TipoDeChecada.INICIO_DESCANSO -> if (this?.esElDe(f, timeEntryId) == true) copy(enDescanso = true, descanso = f.llave) else this
+    // Del turno que enseñaba la hoja (el reloj de la caja puede ir atrasado) o, como lo acomoda el SERVIDOR, del que ya había empezado a esa hora.
+    TipoDeChecada.INICIO_DESCANSO ->
+        if (this != null && ((timeEntryId != null && timeEntryId == this.timeEntryId) || !empezoDespuesDe(f))) copy(enDescanso = true, descanso = f.llave)
+        else this
     // Sólo termina aquí el descanso que nombra: uno anterior que se quedó sin respuesta, o que esta caja no conocía, no tapa el que el SERVIDOR
     // dice que sigue. Volver a tocar «Terminar descanso» no hace daño: vale el primero.
     TipoDeChecada.FIN_DESCANSO -> if (f.descanso == this?.descanso) this?.copy(enDescanso = false, descanso = null) else this
@@ -204,7 +212,7 @@ internal fun turnoConLoGuardado(turno: TurnoRecordado?, filas: List<ChecadaPendi
     val suyas = filas.filter { it.tipo == TipoDeChecada.SALIDA.name || it.llave !in atoradas }
     val (descansos, deTurno) = suyas.partition { it.deDescanso }
     val abierto = deTurno.filter { it.tipo == TipoDeChecada.SALIDA.name }.fold(turno) { t, f -> t.tras(f) }
-    val entrada = deTurno.lastOrNull()?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }
+    val entrada = deTurno.lastOrNull()?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name && it.timeEntryId == null }
     // Lo de arriba dice en qué turno está; sus descansos van después, en el orden en que los tocó.
     return descansos.fold(if (entrada == null) abierto else abierto.tras(entrada)) { t, f -> t.tras(f) }
 }
@@ -295,18 +303,41 @@ class ColaDeChecadas @Inject constructor(
         }
     }
 
-    /** Volvió esa persona: lo suyo que esperaba su reintento sale ya. */
-    suspend fun alIdentificarse(staffId: String) {
-        if (dao.soltarEsperasDe(staffId) > 0 && hayInternet()) alcance.launch { seguro { subirLoDe(staffId, conPrisa = false) } }
+    /** Cuántas han subido. Si cambia mientras se le pregunta algo al SERVIDOR, lo que conteste puede ser de antes de ésa. */
+    val subidas = AtomicLong()
+
+    /** Esa persona está enfrente y el SERVIDOR contesta: sube lo que tenía guardado. `true`: algo salió de la fila, y lo que él dijo antes ya es viejo. */
+    suspend fun subioAlgoDe(staffId: String): Boolean {
+        var algo = false
+        seguro {
+            val antes = dao.pendientesDe(staffId).map { it.llave }
+            if (antes.isEmpty()) return@seguro
+            alDia(staffId)
+            algo = dao.pendientesDe(staffId).map { it.llave } != antes
+        }
+        return algo
+    }
+
+    /** Sube ya lo que esa persona tenía guardado. `false`: algo sigue sin respuesta (lo que el SERVIDOR ya rechazó no cuenta). */
+    suspend fun alDia(staffId: String): Boolean {
+        var falta = false   // si el disco falla no hay qué esperar: que conteste el SERVIDOR
+        seguro {
+            dao.soltarEsperasDe(staffId)
+            val subida = alcance.launch { seguro { subirLoDe(staffId, conPrisa = true) } }
+            withTimeoutOrNull(PLAZO_ENFRENTE_MS) { subida.join() }
+            val suyas = dao.pendientesDe(staffId)
+            falta = !atoradas(suyas).containsAll(suyas.map { it.llave })
+        }
+        return !falta
     }
 
     /** El turno de [staffId]: [turno] es lo último que dijo el SERVIDOR, más lo que ella checó aquí y él todavía no contesta. */
     suspend fun turnoAhora(venueId: String, staffId: String, turno: TurnoRecordado?): TurnoRecordado? =
         turnoConLoGuardado(turno, dao.pendientesDe(staffId).filter { it.venueId == venueId })
 
-    /** El SERVIDOR ya cerró el turno que abrió esa Entrada: subió, aunque aquí se haya perdido la respuesta. */
-    suspend fun yaTermino(llaveEntrada: String) {
-        dao.borrar(llaveEntrada)
+    /** El SERVIDOR dice que el turno de esa Entrada ya terminó, aunque aquí siga por subir. */
+    suspend fun yaAcabo(llaveEntrada: String, timeEntryId: String) {
+        dao.yaAcabo(llaveEntrada, timeEntryId)
     }
 
     // -- «Checadas», en «Operaciones por revisar» --
@@ -360,8 +391,8 @@ class ColaDeChecadas @Inject constructor(
         while (true) {
             val fila = siguienteEnSubir(dao.pendientesDe(staffId), reloj()) ?: break
             val r = leerRespuestaDeChecada(transporte.enviar(fila, dao.foto(fila.llave), edad(fila), conPrisa), TipoDeChecada.valueOf(fila.tipo))
-            anotar(fila, r)
-            esperando[fila.llave]?.complete(r)
+            val quedo = anotar(fila, r)   // siempre, aunque ya nadie espere
+            esperando[fila.llave]?.complete(quedo)
         }
     }
 
@@ -370,19 +401,22 @@ class ColaDeChecadas @Inject constructor(
         return edadDeLaChecada(f.ocurrioAt, tocada, instante(), reloj())
     }
 
-    private suspend fun anotar(f: ChecadaPendienteEntity, r: RespuestaDeChecada) {
+    /** Lo que se le dice a quien espera. `null`: sigue por subir. */
+    private suspend fun anotar(f: ChecadaPendienteEntity, r: RespuestaDeChecada): RespuestaDeChecada? {
         val ahora = reloj()
         val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
         when (r) {
             is RespuestaDeChecada.Subio -> {
-                // Mientras se mandaba, el SERVIDOR ya dijo que ese turno acabó ([yaTermino]): esta respuesta es más vieja.
-                if (dao.porLlave(f.llave) == null) return
+                val quedo = r.hora?.let { f.copy(ocurrioAt = it.toEpochMilli()) } ?: f
+                // Mientras se mandaba, el SERVIDOR pudo decir que ese turno terminó ([yaAcabo]): esta respuesta es más vieja.
+                val acabo = r.yaTerminada || (f.tipo == TipoDeChecada.ENTRADA.name && dao.porLlave(f.llave)?.timeEntryId != null)
                 memoria.cambiarTurno(f.venueId, f.staffId) {
-                    // Una Salida que nombró un turno ya cerrado en otro aparato cierra el que tenía abierto: tampoco sigue el que nombró.
-                    val antes = if (f.tipo == TipoDeChecada.SALIDA.name) it.tras(f) else it
-                    antes.tras(f, r.timeEntryId)?.takeUnless { t -> r.yaTerminada && t.timeEntryId == r.timeEntryId }
+                    if (f.deDescanso && r.yaTerminada) it
+                    else it.tras(quedo, r.timeEntryId)?.takeUnless { t -> acabo && t.timeEntryId == r.timeEntryId }
                 }
+                if (f.tipo == TipoDeChecada.ENTRADA.name && !acabo) r.timeEntryId?.let { dao.esDeElla(f.llave, it) }
                 dao.borrar(f.llave)
+                subidas.incrementAndGet()
             }
             is RespuestaDeChecada.Rechazada -> {
                 // Ese turno ya acabó: no se sigue recordando abierto. Sin saber cuál es, no se quita ninguno.
@@ -390,12 +424,20 @@ class ColaDeChecadas @Inject constructor(
                 if (r.codigo == "YA_TIENE_SALIDA" && acabo != null) {
                     memoria.cambiarTurno(f.venueId, f.staffId) { it?.takeUnless { t -> t.timeEntryId == acabo } }
                 }
+                // Se adelantó a la Entrada que tocó justo antes, que chocaba: es de ésa.
+                val suEntrada = if (r.codigo != "YA_TIENE_SALIDA") null else dao.pendientesDe(f.staffId).takeWhile { it.llave != f.llave }
+                    .lastOrNull { !it.deDescanso && it.venueId == f.venueId }?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }
+                if (suEntrada != null) {
+                    dao.esperarA(f.llave, suEntrada.llave)
+                    return null
+                }
                 val desde = f.primerChoqueEn?.takeIf { it <= ahora } ?: ahora   // en el futuro: la anotó un reloj adelantado
                 if (r.definitivo || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) dao.aRevision(f.llave, r.codigo, r.mensaje)
                 else dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje)
             }
             is RespuestaDeChecada.SinSaber -> dao.aplazar(f.llave, reintento, f.primerChoqueEn, r.codigo, null)
         }
+        return r
     }
 
     /** Un disco que falla a media subida no tira la app: la fila sigue ahí y se intenta en el siguiente pulso. */
@@ -428,7 +470,7 @@ class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : Trans
             put("ocurrioAt", Instant.ofEpochMilli(fila.ocurrioAt).toString())
             edadMs?.let { put("edadMs", it) }
             // Sólo uno: el SERVIDOR rechaza los dos juntos.
-            if (fila.timeEntryId != null) put("timeEntryId", fila.timeEntryId) else fila.llaveEntrada?.let { put("llaveEntrada", it) }
+            if (fila.tipo != TipoDeChecada.ENTRADA.name && fila.timeEntryId != null) put("timeEntryId", fila.timeEntryId) else fila.llaveEntrada?.let { put("llaveEntrada", it) }
             fila.descanso?.let { put("descanso", it) }
             // Esta app sabe que un descanso puede quedar guardado sin su Entrada: el SERVIDOR no le pide reintentarlo.
             if (TipoDeChecada.valueOf(fila.tipo).esDeDescanso) put("sinEsperar", true)

@@ -6,7 +6,7 @@
 - **El reloj checador ya no dice «Trabajando» a quien ya marcó su salida (ANDROID y WINDOWS, hz:5930cb52:D2).** Pasaba al checar sin internet, si su
   entrada ya estaba en otro aparato, si el turno se había cerrado en otro o si se perdía una respuesta: la hoja le ofrecía «Salida» otra vez. Y quien
   estaba en descanso podía salir como «Trabajando» mientras su entrada seguía por subir. Ahora una salida ya marcada cuenta siempre, y sólo para el turno
-  al que pertenece. Dos de esos casos necesitan el servidor nuevo; con el de antes se quedan como estaban. iOS: en la ficha «Reloj checador sin
+  al que pertenece, y con internet, al poner el PIN, primero sube lo guardado (a lo más 12 s) y luego pregunta el turno. Dos de esos casos necesitan el servidor nuevo; con el de antes se quedan como estaban. iOS: en la ficha «Reloj checador sin
   internet» de `docs/proyectos/ios-por-hacer.md`.
 - **Los 2×1, 3×2 y paquetes se cobran al centavo (ANDROID y WINDOWS, hz:2790c379:D4).** Dos «3 por $100» en la misma venta salían en $199.98 y, si se
   cobraba ese importe exacto, la venta quedaba debiendo $0.02. Ahora son $200.00 en Cobrar y en Mesas, con y sin internet, también al restaurar

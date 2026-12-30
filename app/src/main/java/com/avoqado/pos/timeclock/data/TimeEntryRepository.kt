@@ -49,8 +49,19 @@ class TimeEntryRepository @Inject constructor(
      *
      * hz:45c542ef:D4: si nadie contesta (o el SERVIDOR truena), la reconoce la memoria de esta caja ([StaffData.sinInternet]), con el turno
      * como lo dejó la última vez. Quien nunca se ha identificado aquí con internet no puede: sale [SinRespuesta] y lo dice.
+     *
+     * hz:5930cb52:D2: si tenía algo por subir, sube ahora y se vuelve a preguntar. Sin eso, lo que contesta el SERVIDOR y lo que sigue en la fila
+     * hablan de momentos distintos, y la hoja decía «Trabajando» a quien ya había salido en otra tablet.
      */
     suspend fun identifyStaff(pin: String, huella: HuellaDelPin? = null): Result<StaffData> {
+        val subidas = cola?.subidas?.get()
+        val antes = preguntar(pin, huella)
+        val quien = antes.getOrNull()?.takeUnless { it.sinInternet } ?: return antes
+        if (cola?.subioAlgoDe(quien.id) != true && cola?.subidas?.get() == subidas) return antes
+        return preguntar(pin, huella).takeIf { it.isSuccess } ?: antes
+    }
+
+    private suspend fun preguntar(pin: String, huella: HuellaDelPin?): Result<StaffData> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
 
@@ -105,14 +116,13 @@ class TimeEntryRepository @Inject constructor(
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
-                staff.lastEntry?.llaveEntrada?.let { cola.yaTermino(it) }
                 memoria.recordar(
                     venueId, pin,
                     PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
                     epoca,
                 )
+                staff.lastEntry?.let { e -> e.llaveEntrada?.let { cola.yaAcabo(it, e.id.orEmpty()) } }
                 val ahora = cola.turnoAhora(venueId, staff.id, turno)
-                cola.alIdentificarse(staff.id)
                 if (ahora == turno) conFirma else conFirma.conTurno(ahora)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -157,7 +167,6 @@ class TimeEntryRepository @Inject constructor(
     ): Result<ChecadaRegistrada> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         if (cola != null && staff.firma != null) {
-            val deSuTurno = tipo == TipoDeChecada.SALIDA   // un descanso no nombra su Entrada: el SERVIDOR lo acomoda por su hora
             val fila = ChecadaPendienteEntity(
                 llave = llave,
                 venueId = venueId,
@@ -166,8 +175,9 @@ class TimeEntryRepository @Inject constructor(
                 tipo = tipo.name,
                 ocurrioAt = reloj(),
                 firma = staff.firma,
-                timeEntryId = staff.entryId.takeIf { deSuTurno },
-                llaveEntrada = staff.llaveEntrada.takeIf { deSuTurno && staff.entryId == null },
+                // El de un descanso es sólo para la hoja: el SERVIDOR lo acomoda por su hora. No espera a su Entrada, así que no la nombra.
+                timeEntryId = staff.entryId.takeIf { tipo != TipoDeChecada.ENTRADA },
+                llaveEntrada = staff.llaveEntrada.takeIf { tipo == TipoDeChecada.SALIDA && staff.entryId == null },
                 descanso = staff.descanso.takeIf { tipo == TipoDeChecada.FIN_DESCANSO },
                 nota = nota?.take(NOTA_MAXIMA),
                 foto = foto,

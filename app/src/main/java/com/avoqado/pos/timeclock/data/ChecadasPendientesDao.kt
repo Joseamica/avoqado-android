@@ -43,7 +43,10 @@ data class ChecadaPendienteEntity(
     val arranque: String? = null,
     val instanteMs: Long? = null,
     val firma: String,
-    /** De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno. */
+    /**
+     * De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno.
+     * En una ENTRADA, [timeEntryId] sólo dice que su turno ya terminó ([ChecadasPendientesSql.YA_ACABO]).
+     */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
     /** En el fin de un descanso, cuál veía la persona: la llave de su inicio, o el id si empezó sin ella. */
@@ -89,6 +92,21 @@ object ChecadasPendientesSql {
 
     /** Las que hablaban de esa Entrada suben sin nombrarla: el SERVIDOR busca la del turno. */
     const val SOLTAR_ENTRADA = "UPDATE checadas_pendientes SET llaveEntrada = NULL WHERE llaveEntrada = :llave"
+
+    /**
+     * El SERVIDOR tiene abierto el turno de esa Entrada: la Salida que su persona tocó enseguida aquí es de él, aunque mientras chocaba la hoja le
+     * enseñara el anterior. La de más adelante no: ya es de otro turno.
+     */
+    const val ES_DE_ELLA =
+        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, llaveEntrada = NULL WHERE tipo = 'SALIDA' AND estado = 'PENDIENTE' AND :entrada = " +
+            "(SELECT e.llave FROM checadas_pendientes e WHERE e.tipo NOT IN ('INICIO_DESCANSO', 'FIN_DESCANSO') AND e.staffId = checadas_pendientes.staffId AND " +
+            "e.venueId = checadas_pendientes.venueId AND e.orden < checadas_pendientes.orden ORDER BY e.orden DESC LIMIT 1)"
+
+    /** El SERVIDOR ya tiene esa Entrada y su turno terminó. Se queda para subir su foto, pero ya no pone a trabajar a nadie. */
+    const val YA_ACABO = "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE llave = :llave AND tipo = 'ENTRADA'"
+
+    /** Esa Salida sube detrás de esa Entrada. */
+    const val ESPERAR_A = "UPDATE checadas_pendientes SET timeEntryId = NULL, llaveEntrada = :entrada WHERE llave = :llave"
     const val SOLTAR_ESPERAS = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE'"
     const val SOLTAR_ESPERAS_DE = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE' AND staffId = :staffId"
 
@@ -126,6 +144,15 @@ interface ChecadasPendientesDao {
 
     @Query(ChecadasPendientesSql.SOLTAR_ENTRADA)
     suspend fun soltarEntrada(llave: String): Int
+
+    @Query(ChecadasPendientesSql.ES_DE_ELLA)
+    suspend fun esDeElla(entrada: String, timeEntryId: String): Int
+
+    @Query(ChecadasPendientesSql.YA_ACABO)
+    suspend fun yaAcabo(llave: String, timeEntryId: String): Int
+
+    @Query(ChecadasPendientesSql.ESPERAR_A)
+    suspend fun esperarA(llave: String, entrada: String): Int
 
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int

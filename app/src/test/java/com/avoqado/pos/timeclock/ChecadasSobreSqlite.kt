@@ -89,6 +89,10 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     override suspend fun marcarEnRevision(llave: String, codigo: String?, mensaje: String?) =
         actualizar(ChecadasPendientesSql.MARCAR_EN_REVISION, "llave" to llave, "codigo" to codigo, "mensaje" to mensaje)
     override suspend fun soltarEntrada(llave: String) = actualizar(ChecadasPendientesSql.SOLTAR_ENTRADA, "llave" to llave)
+    override suspend fun esDeElla(entrada: String, timeEntryId: String) =
+        actualizar(ChecadasPendientesSql.ES_DE_ELLA, "entrada" to entrada, "timeEntryId" to timeEntryId)
+    override suspend fun yaAcabo(llave: String, timeEntryId: String) = actualizar(ChecadasPendientesSql.YA_ACABO, "llave" to llave, "timeEntryId" to timeEntryId)
+    override suspend fun esperarA(llave: String, entrada: String) = actualizar(ChecadasPendientesSql.ESPERAR_A, "llave" to llave, "entrada" to entrada)
     override suspend fun soltarEsperas() = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS)
     override suspend fun soltarEsperasDe(staffId: String) = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS_DE, "staffId" to staffId)
     override suspend fun reintentar(llave: String) = actualizar(ChecadasPendientesSql.REINTENTAR, "llave" to llave)
