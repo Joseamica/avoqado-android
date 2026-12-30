@@ -587,7 +587,7 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
-    fun `D5 al abrir Carritos guardados se pregunta por sus ventas y la lista se vuelve a pintar`() {
+    fun `D5 al abrir Carritos guardados se pregunta por sus ventas`() {
         val repo = SavedCartsRepository(PrefsDeDosCapas().context)
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
         val vm = arnes().createViewModel(repo, terminal = terminal)
@@ -596,7 +596,18 @@ class CarritoGuardadoDurableTest {
         assertTrue(vm.saveCurrentCart())
         vm.revisarCarritosEnDuda()
         io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(setOf(venta)) }
-        assertEquals(1, vm.revisionDeTarjetas.value)
+    }
+
+    /** Codex caja r3 #2: la lista y los avisos se repintan con lo que sabe la caja, no sólo con la consulta que hizo el carrito. */
+    @Test
+    fun `D11 el carrito vuelve a leer cuando la caja se entera por otro lado`() {
+        val (t, vm) = arnes().conTarjetas(SavedCartsRepository(PrefsDeDosCapas().context))
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        t.mandada("r1", vm.venta())
+        val antes = vm.revisionDeTarjetas.value
+        t.aprobadaTarde("r1")
+        assertTrue(vm.revisionDeTarjetas.value > antes)
+        assertNotNull(vm.yaCobradoConTarjeta())
     }
 
     @Test
@@ -710,7 +721,7 @@ class CarritoGuardadoDurableTest {
 
     /** Codex caja r2 #3 y #4, estática: la respuesta que llega con el aviso abierto lo cambia, y «Usar puntos» también avisa. */
     @Test
-    fun `D11 el aviso de la tarjeta se vuelve a leer cuando termina la consulta, en las tres ventanas`() {
+    fun `D11 el aviso de la tarjeta se vuelve a leer cuando se sabe algo nuevo, en las tres ventanas`() {
         val checkout = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout")
         val cobrar = java.io.File(checkout, "CheckoutScreen.kt").readText()
         val alTerminar = cobrar.substringAfter("LaunchedEffect(revisionDeTarjetas) {").substringBefore("var ")
