@@ -78,7 +78,8 @@ internal fun NavGraphBuilder.pestana(
     contenido: @Composable () -> Unit,
 ) = composable(ruta) {
     val inicio = navController.graph.findStartDestination().route
-    BackHandler(enabled = cobrando() || ruta != inicio) {
+    // También en la de inicio si ya la quitaron de la barra: sin esto, «atrás» en la agenda mandaba la app al fondo (Codex código r2 #2).
+    BackHandler(enabled = cobrando() || ruta != inicio || regreso()?.let { it != ruta } == true) {
         // Se vuelve a preguntar al tocar: entre abrir el cobro y repintar, lo de arriba todavía es lo viejo (Codex r1 #1).
         if (!cobrando()) regreso()?.takeIf { it != ruta }?.let(volver)
     }

@@ -126,6 +126,20 @@ class TpvSettingsRepositoryExchangesTest {
         assertFalse(fixture.calendario)
     }
 
+    /** Codex código r2 #4: en WINDOWS, si el disco falla, la memoria vuelve a lo de antes y la huella nueva quedaba por recibida. */
+    @Test fun `si el Calendario no se pudo guardar en el disco vuelve a preguntar`() = runTest {
+        val fixture = Fixture().apply { discoSirve = false }
+        val repo = fixture.repository()
+        fixture.body = """{"data":{"calendarInPos":false,"fingerprints":{"settings":"h2"}}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        fixture.discoSirve = true; fixture.calendario = true
+
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        assertFalse(fixture.calendario); assertEquals(2, fixture.guardadas)
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        assertEquals("ya guardado no se pide otra vez", 2, fixture.guardadas)
+    }
+
     @Test fun `el Calendario de la sucursal anterior no llega a la nueva`() = runTest {
         val fixture = Fixture()
         val repo = fixture.repository()
@@ -193,6 +207,7 @@ class TpvSettingsRepositoryExchangesTest {
         var storedAvailable: Boolean? = null
         var calendario = false
         var guardadas = 0
+        var discoSirve = true
         var body = """{"data":{}}"""
         var failure: IOException? = null
         var beforeResponse: () -> Unit = {}
@@ -200,7 +215,7 @@ class TpvSettingsRepositoryExchangesTest {
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
             every { s.reservationsEnabled } answers { calendario }
-            every { s.guardarCalendario("venue-a", any()) } answers { calendario = secondArg(); guardadas++ }
+            every { s.guardarCalendario("venue-a", any()) } answers { calendario = secondArg(); guardadas++; discoSirve }
             every { s.exchangesEnabled } answers { stored }
             every { s.exchangesEnabled = any() } answers { stored = firstArg() }
             every { s.storeCreditAvailable } answers { storedAvailable }

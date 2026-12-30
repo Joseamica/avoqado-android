@@ -773,7 +773,7 @@ private fun MainScaffold(
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
                             // uno sin destino).
-                            if (tab in allowedTabs) navigateToTab(tab)
+                            if (graphSnapshot.abreDesdeUnAviso(tab)) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
@@ -1132,7 +1132,7 @@ private fun MainScaffold(
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
                             // uno sin destino).
-                            if (tab in allowedTabs) navigateToTab(tab)
+                            if (graphSnapshot.abreDesdeUnAviso(tab)) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },

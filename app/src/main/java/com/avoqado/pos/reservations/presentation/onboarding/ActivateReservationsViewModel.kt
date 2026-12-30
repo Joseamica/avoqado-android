@@ -66,6 +66,9 @@ class ActivateReservationsViewModel @Inject constructor(
     val requiredTier: PlanTier?
         get() = planManager.requiredTier(RESERVATIONS_FEATURE_CODE)
 
+    /** Lo pone la pantalla mientras está a la vista. */
+    var alFrente = false
+
     fun activate() {
         if (_state.value.isActivating || _state.value.didSucceed) return
         if (!hasReservationsFeature) {
@@ -100,7 +103,10 @@ class ActivateReservationsViewModel @Inject constructor(
             // Por el candado del modo (hz:66afeac5, Tanda B): sólo quien puede cambiar el modo lo mueve, y sin abrir el PIN
             // (Codex r3 #5). Sin el permiso las reservas quedan activadas igual y el modo se queda: el Calendario sale por las
             // reservas, no por el modo (`MainTabsPolicy`).
-            if (posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
+            //
+            // Y sólo si sigue aquí: con internet lento la cajera ya se fue a «Cobrar», y cambiar el modo rehace la pantalla y se lleva el
+            // importe que estaba tecleando (hz:d3f49dab:D1, Codex código r2 #1).
+            if (alFrente && posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
                 cambioDeModo.cambiar(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS, pedirPin = false)
             }
             _state.value = ActivateReservationsUiState(didSucceed = true)

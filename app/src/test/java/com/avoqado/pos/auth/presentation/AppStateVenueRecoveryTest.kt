@@ -476,7 +476,7 @@ class AppStateVenueRecoveryTest {
         assertEquals(1, guardadas.size)
     }
 
-    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos, el plan o las reservas, y ahí la venta
+    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos o el plan, y ahí la venta
     //    a medias se borraba sin aviso y sin copia. Se guarda siempre que la pantalla se rehace en la misma sucursal. ──
 
     @Test
@@ -516,7 +516,6 @@ class AppStateVenueRecoveryTest {
     fun `P1 con tu propio PIN y algo cambiado la venta se guarda antes de rehacer y avisa`() = runTest {
         var permisos = listOf("orders:create")
         var conTarjetasDeRegalo = false
-        var reservas = false
         val guardadas = mutableListOf<String>()
         val plan = mockk<PlanManager>(relaxed = true) { every { hasFeature(any()) } answers { conTarjetasDeRegalo && firstArg<String>() == "GIFT_CARDS" } }
         val appState = createAppState(
@@ -524,7 +523,6 @@ class AppStateVenueRecoveryTest {
             configurarSesion = {
                 every { userId } returns "ana"
                 every { venuePermissions } answers { permisos }
-                every { reservationsEnabled } answers { reservas }
             },
         )
         advanceUntilIdle()
@@ -549,7 +547,6 @@ class AppStateVenueRecoveryTest {
 
         conSuPropioPin("permisos") { permisos = listOf("orders:create", "payments:create") }
         conSuPropioPin("plan") { conTarjetasDeRegalo = true }
-        conSuPropioPin("reservas") { reservas = true }
     }
 
     @Test

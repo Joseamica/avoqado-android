@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,10 @@ fun ActivateReservationsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    DisposableEffect(viewModel) {
+        viewModel.alFrente = true
+        onDispose { viewModel.alFrente = false }
+    }
     LaunchedEffect(state.didSucceed) {
         if (state.didSucceed) onActivated()
     }

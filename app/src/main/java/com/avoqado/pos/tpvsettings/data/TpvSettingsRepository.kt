@@ -750,11 +750,11 @@ class TpvSettingsRepository internal constructor(
             }
 
             var resolvedSettings = TpvSettings.DEFAULT
-            var redondeoSinDisco = false
+            var algoSinDisco = false // la huella no se da por recibida: el siguiente sondeo lo vuelve a escribir
             val applied = whileCurrent {
                 // hz:d3f49dab:D1: fuera de `panelFailed`: si el SERVIDOR no lo pudo leer, el campo no viaja.
                 // También se guarda si es igual: el de antes, del aparato, se borra al cerrar sesión.
-                result.data?.calendarInPos?.let { secureStorage.guardarCalendario(venueId, it) }
+                result.data?.calendarInPos?.let { if (!secureStorage.guardarCalendario(venueId, it)) algoSinDisco = true }
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
                 // D5 · B2b: con el piloto apagado en el plan guardado, sus fotos de mesas se borran (mejor esfuerzo; nunca frena nada).
@@ -790,7 +790,7 @@ class TpvSettingsRepository internal constructor(
                     // igual para que pantalla y lectura de la sucursal coincidan en el proceso (cada cobro guarda su modo y el SERVIDOR
                     // valida contra ése). La huella queda sin aplicar (abajo): el siguiente sondeo lo vuelve a escribir.
                     if (!secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
-                        redondeoSinDisco = true
+                        algoSinDisco = true
                         Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); el sondeo reintenta")
                     }
                     _cashRoundingMode.value = modoDeRedondeo
@@ -812,7 +812,7 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || redondeoSinDisco) {
+                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || algoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint

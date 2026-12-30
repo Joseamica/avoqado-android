@@ -213,8 +213,9 @@ class SecureStorage @Inject constructor(
     val reservationsEnabled: Boolean
         get() = venueId?.let { prefs.getBoolean("$KEY_RESERVATIONS_ENABLED.$it", prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)) } ?: false
 
-    /** Con la sucursal que lo dijo, no la activa: en medio pudo cambiar (Codex código r1 #5). */
-    fun guardarCalendario(venueId: String, sale: Boolean) = prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$venueId", sale).apply()
+    /** Con la sucursal que lo dijo, no la activa: en medio pudo cambiar (Codex código r1 #5). `false` = no se pudo escribir en el disco. */
+    fun guardarCalendario(venueId: String, sale: Boolean): Boolean =
+        prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$venueId", sale).commit()
 
     /**
      * Vales por área (AREA_TICKETS) — opt-in POR VENUE, apagado por defecto.

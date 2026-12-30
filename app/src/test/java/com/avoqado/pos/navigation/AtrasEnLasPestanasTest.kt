@@ -52,7 +52,7 @@ class AtrasEnLasPestanasTest {
         rule.setContent {
             nav = rememberNavController()
             NavHostDelPos(navController = nav, startDestination = inicio, modifier = Modifier) {
-                pestana(nav, "mesas") { Text("Plano") }
+                pestana(nav, "mesas", regreso = { primeraALaVista ?: "mesas" }) { Text("Plano") }
                 pestana(nav, "cobrar", cobrando = { cobrando }, regreso = { primeraALaVista ?: "mesas" }, volver = { vueltas += it; nav.irAPestana(it) }) {
                     carrito = viewModel()
                     Text("Piezas: ${carrito.piezas}")
@@ -120,6 +120,21 @@ class AtrasEnLasPestanasTest {
         atras()
         assertEquals("cobrar", ruta())
         rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    /** Codex código r2 #2: quien se quedó en la agenda (la de inicio) cuando la quitaron; «atrás» mandaba la app al fondo. */
+    @Test
+    fun `atras en la de inicio que quitaron de la barra va a la primera a la vista y no cierra la app`() {
+        montar()
+        rule.runOnIdle { primeraALaVista = "cobrar" }
+        rule.waitForIdle()
+        assertEquals("mesas", ruta())
+
+        atras()
+        assertEquals("cobrar", ruta())
+        atras()
+        assertEquals("cobrar", ruta())
+        assertEquals(Lifecycle.State.RESUMED, rule.activity.lifecycle.currentState)
     }
 
     @Test
@@ -270,7 +285,7 @@ class AtrasEnLasPestanasTest {
     @Test
     fun `el grafo anota la pestana de inicio al volver con atras`() {
         val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
-        assertTrue("sin esto la barra se queda en «Cobrar» sobre la mesa", "volver = { navigateToTab(startTab) }" in fuente)
+        assertTrue("sin esto la barra se queda en «Cobrar» sobre la mesa", "volver = { navigateToTab(pestanaDeRegreso) }" in fuente)
     }
 
     @Test
