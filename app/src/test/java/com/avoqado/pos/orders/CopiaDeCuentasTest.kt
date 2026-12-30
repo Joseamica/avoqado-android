@@ -6,7 +6,9 @@ import com.avoqado.pos.orders.data.EvidenciaDelDetalle
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.RazonSinRed
 import com.avoqado.pos.orders.data.razonParaNoCobrar
+import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.data.model.comoEvidencia
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -139,6 +141,15 @@ class CopiaDeCuentasTest {
         assertEquals(RazonSinRed.TARJETAS_DE_REGALO, razonParaNoCobrar(trasReiniciar.cuenta("v1", "A")!!.cuenta))
         assertNull(trasReiniciar.cuenta("v1", "B"))
         assertNotNull(trasReiniciar.cuenta("v1", "N"))
+    }
+
+    /** hz:15ec4b14:D22 (Codex r1 #1): otra caja le agregó $280 a la cita que su paquete había pagado y esta caja abrió su detalle. */
+    @Test fun `la cita pagada con paquete deja de estarlo cuando su detalle dice que ya debe algo`() = runTest {
+        copia.alLeer("v1", listOf(c("A").copy(total = 0.0, saldoPendienteCents = 0, pagadaConPaquete = true)), Lectura.SUELTA)
+        copia.alLeerDetalle("v1", "A", OrderDetail("A", total = 280.0, status = "PENDING", paymentStatus = "PENDING").comoEvidencia())
+        val a = copia.cuenta("v1", "A")!!.cuenta
+        assertNull(a.pagadaConPaquete)
+        assertEquals(280.0, a.total, 0.0)
     }
 
     /** Final fix (F1, I-2): un cobro de ESTE aparato con red. Con saldo ⇒ «ya tiene un abono» (o de regalo); pagada ⇒ sale. */

@@ -247,6 +247,8 @@ fun OrderDetail.comoEvidencia(): com.avoqado.pos.orders.data.EvidenciaDelDetalle
         pagosCompletados = payments.orEmpty().count { it.status == "COMPLETED" },
         cobrosConSaldo = cobrosConSaldo ?: 0,
         esCuentaDeTarjetas = esCuentaDeTarjetas,
+        total = total,
+        pagadaConPaquete = pagadaConPaquete,
     )
 
 /**

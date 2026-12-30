@@ -13,27 +13,35 @@ class SucursalConPinTest {
     private val s = VerificadorDePinTest.AlmacenDePrueba.nuevo().first
 
     /** El orden de la app: primero las sucursales, al final las llaves ([AuthRepository]). */
-    private fun entrar(vararg sucursales: StoredVenue) {
-        assertTrue(s.guardarSucursales(sucursales.toList()))
+    private fun entrar(vararg sucursales: StoredVenue, conPin: Boolean = false) {
+        assertTrue(s.guardarSucursales(sucursales.toList(), conPin))
         assertTrue(s.saveLogin("staff-1", "a@x.com", "Ana", null, sucursales[0].id, sucursales[0].name, null, "OWNER", "t", "r"))
     }
 
-    @Test fun `si la sesion con correo traia varias y alguien entra con PIN, se explica hasta que se cierre sesion`() {
+    @Test fun `si el negocio tiene varias y alguien entra con PIN, se explica hasta que alguien entre con correo`() {
         entrar(centro, norte)
         assertFalse("con correo se cambia tocando", s.pinDejoUnaSucursal)
-        entrar(centro) // «Cambiar usuario»: encima de la sesión viva
+        entrar(centro, conPin = true)
         assertTrue(s.pinDejoUnaSucursal)
-        entrar(centro) // otra persona, también con PIN
+        entrar(centro, conPin = true) // otra persona, también con PIN
         assertTrue(s.pinDejoUnaSucursal)
 
         s.clearSession()
         entrar(centro) // con su correo, quien sólo trabaja aquí
         assertFalse(s.pinDejoUnaSucursal)
+        entrar(centro, conPin = true) // y encima de esa sesión la dueña, con su PIN (Codex r1 #5)
+        assertTrue(s.pinDejoUnaSucursal)
+    }
+
+    @Test fun `una caja que se actualiza con la sesion abierta tambien lo sabe`() {
+        s.venuesList = listOf(centro, norte)
+        entrar(centro, conPin = true)
+        assertTrue(s.pinDejoUnaSucursal)
     }
 
     @Test fun `en un negocio de una sola sucursal no se dice nada`() {
         entrar(centro)
-        entrar(centro)
+        entrar(centro, conPin = true)
         assertFalse(s.pinDejoUnaSucursal)
     }
 }

@@ -208,7 +208,7 @@ class AuthRepository @Inject constructor(
             // hz:66afeac5:D6: son dos archivos. Primero «Vendiendo» y las sucursales, y AL FINAL las llaves: si se va la luz en medio, la
             // caja abre en «Iniciar sesión» y nunca con quien entra «Vendiendo» como quien salió. Si algo no se guarda, ya no se sigue.
             guardada = venderComoQuienEntra(primaryVenue.id, user.id, user.firstName, user.lastName, user.email) &&
-                secureStorage.guardarSucursales(venues.map { it.toStoredVenue() }) &&
+                secureStorage.guardarSucursales(venues.map { it.toStoredVenue() }, conPin = false) &&
                 secureStorage.saveLogin(
                     userId = user.id,
                     email = user.email,
@@ -434,7 +434,7 @@ class AuthRepository @Inject constructor(
             val vendiendo = secureStorage.selectedStaffIdForCurrentVenue
             val vendiendoNombre = secureStorage.selectedStaffNameForCurrentVenue
             entro = venderComoQuienEntra(venue.id, quien.id, quien.firstName, quien.lastName, quien.email) &&
-                secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) && meterSuSesion()
+                secureStorage.guardarSucursales(listOf(venue.toStoredVenue()), conPin = true) && meterSuSesion()
             if (entro) {
                 secureStorage.anotarMarcas(quien.venues.map { it.marca() })
                 notificationsRepository.clearCache()   // hz:4e87da3e:D8: ver [instalarRelevo]
@@ -569,7 +569,7 @@ class AuthRepository @Inject constructor(
                 // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
                 // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
                 // la leen varias pantallas y el dato quedaba viejo igual.
-                secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) &&
+                secureStorage.guardarSucursales(listOf(venue.toStoredVenue()), conPin = true) &&
                 secureStorage.saveLogin(
                     userId = user.id,
                     email = user.email,

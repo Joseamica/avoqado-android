@@ -445,7 +445,8 @@ class OrdersRepository(
 
     /** Final fix (F1, Codex #5): sin red y sin búsqueda ni filtro, la lista es la copia VIGENTE de la sucursal, con su hora. */
     private suspend fun ensenarLaCopia(venueId: String, sigue: () -> Boolean = { true }) {
-        val guardadas = copia?.cuentas(venueId).orEmpty()
+        // hz:15ec4b14:D22: sin red se enseñan las que falta cobrar; la que su paquete ya pagó no es una de ellas, como en «Abiertas» del SERVIDOR.
+        val guardadas = copia?.cuentas(venueId).orEmpty().filter { it.cuenta.pagadaConPaquete != true }
         if (secureStorage.venueId != venueId || !sigue()) return // leer el disco suspende: D9 revisa que la lista siga sin red
         _orders.value = guardadas.map { it.cuenta }
         venueDeLaLista = venueId

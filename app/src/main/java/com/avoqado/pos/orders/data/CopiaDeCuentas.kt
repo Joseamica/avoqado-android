@@ -57,6 +57,9 @@ sealed interface EvidenciaDelDetalle {
         val pagosCompletados: Int,
         val cobrosConSaldo: Int,
         val esCuentaDeTarjetas: Boolean,
+        /** hz:15ec4b14:D22: el total de hoy y si sigue pagada por su paquete: otra caja pudo agregarle algo. Null: no se sabe el total. */
+        val total: Double? = null,
+        val pagadaConPaquete: Boolean? = null,
     ) : EvidenciaDelDetalle
 
     /**
@@ -168,11 +171,14 @@ class CopiaDeCuentas @Inject constructor(
                     pagosCompletados = evidencia.pagosCompletados,
                     cobrosConSaldo = evidencia.cobrosConSaldo,
                     esCuentaDeTarjetas = evidencia.esCuentaDeTarjetas,
+                    total = evidencia.total ?: fila.total,
+                    pagadaConPaquete = evidencia.pagadaConPaquete,
                 ), vista)
                 evidencia is EvidenciaDelDetalle.Abono -> filas[orderId] = CuentaGuardada(fila.copy(
                     saldoPendienteCents = evidencia.saldoCents,
                     pagosCompletados = (fila.pagosCompletados ?: 0) + 1,
                     cobrosConSaldo = if (evidencia.conSaldo) (fila.cobrosConSaldo ?: 0) + 1 else fila.cobrosConSaldo,
+                    pagadaConPaquete = null,
                 ), vista)
             }
         }
