@@ -26,7 +26,7 @@ data class TurnoRecordado(
     val enDescanso: Boolean = false,
     /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
-    /** Cuándo lo dará el SERVIDOR por olvidado, en ms del reloj de la caja ([enElRelojDeLaCaja]); [SIN_LIMITE] si el negocio apagó esa regla. null: no lo dijo. */
+    /** Cuándo lo dará el SERVIDOR por olvidado, en ms del reloj de la caja ([enElRelojDeLaCaja]); [SIN_LIMITE] si el negocio apagó esa regla. null: él todavía no lo conoce. */
     val vigenteHasta: Long? = null,
 )
 
@@ -35,10 +35,6 @@ internal const val SIN_LIMITE = Long.MAX_VALUE
 /** Él dice el corte con SU reloj y la caja lo mira con el de ella, que puede ir corrido: se guarda lo que falta para que llegue (Codex r9 #2). */
 internal fun TurnoRecordado.enElRelojDeLaCaja(leidoEn: Long, ahora: Long) =
     if (vigenteHasta == null || vigenteHasta == SIN_LIMITE) this else copy(vigenteHasta = ahora + vigenteHasta - leidoEn / 1_000)
-
-/** Si esta respuesta no trae el corte (le pudo fallar sólo esa lectura), sigue el que ya había dicho de este mismo turno (Codex r9 #1). */
-private fun TurnoRecordado.conElCorteDe(antes: TurnoRecordado?) =
-    if (vigenteHasta == null && timeEntryId != null && timeEntryId == antes?.timeEntryId) copy(vigenteHasta = antes.vigenteHasta) else this
 
 /**
  * Cómo quedó una persona según el SERVIDOR, que cuenta lo de todos los aparatos. La caja lo copia, no lo deduce de sus toques (hz:47a60776:D7).
@@ -227,9 +223,9 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
 
     private fun elMasNuevo(quien: Pair<String, String>, nuevo: ComoQuedo): ComoQuedo {
         val antes = masNuevo[quien] ?: de(quien.first, quien.second)?.run { ComoQuedo(turno, 0, hasta, salidas) }
-        val (gana, otra) = if (antes != null && antes.leidoEn > nuevo.leidoEn) antes to nuevo else nuevo to antes
+        val gana = if (antes != null && antes.leidoEn > nuevo.leidoEn) antes else nuevo
         // Lo leyó después de guardar lo de la otra respuesta: también lo cuenta.
-        return ComoQuedo(gana.turno?.conElCorteDe(otra?.turno), gana.leidoEn, maxOf(antes?.hasta ?: 0, nuevo.hasta), nuevo.salidas).also { masNuevo[quien] = it }
+        return ComoQuedo(gana.turno, gana.leidoEn, maxOf(antes?.hasta ?: 0, nuevo.hasta), nuevo.salidas).also { masNuevo[quien] = it }
     }
 
     /** El último toque de [staffId] en esta caja al que el SERVIDOR ya contestó, y con el que ya se sabe cómo quedó. */

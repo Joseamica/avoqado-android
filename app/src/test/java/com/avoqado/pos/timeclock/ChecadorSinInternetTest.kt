@@ -543,24 +543,6 @@ class ChecadorSinInternetTest {
     }
 
     /** A él le falló sólo esa lectura: su inicio de descanso quedó confirmado, y el turno es el mismo. */
-    @Test fun `una respuesta que no dice cuando acaba el turno no borra lo que ya habia dicho (Codex r9 #1)`() = runBlocking {
-        val desde = "2026-12-26T00:00:00.000Z"
-        ahora = Instant.parse("2026-12-26T12:03:00Z")
-        masDelTurno = ""","vigenteHasta":"2026-12-26T14:00:00.000Z""""
-        contestaIdentify(turno = "te-1", desde = desde)
-        val ana = identificada()
-        masDelTurno = ""
-        contesta = { subio(quedo("te-1", descanso = it.llave, desde = desde)) }
-        repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
-        assertEquals(0, dao.todas().size)
-
-        hayRed = false
-        ahora = Instant.parse("2026-12-26T12:20:00Z")
-        assertEquals("k-9", identificada().descanso)
-        ahora = Instant.parse("2026-12-26T14:00:00Z")
-        assertFalse(identificada().clockedIn)
-    }
-
     /** Corte a las 2:00. La caja va una hora adelantada todo el tiempo: a la 1:20 de verdad dice 2:20. */
     @Test fun `el turno acaba a la hora del SERVIDOR aunque el reloj de la caja vaya corrido (Codex r9 #2)`() = runBlocking {
         adelanto = 3_600_000
