@@ -454,6 +454,41 @@ class CartViewModelWeightTest {
         }
     }
 
+    /** Codex caja r4 #1: el SERVIDOR sí quitó el último vale, la respuesta se perdió y el latido trae el mismo apartado, abierto y vacío. */
+    @Test
+    fun `D11 si el latido deja la venta sin vales y su tarjeta sigue sin confirmar, la siguiente no la hereda`() = runTest {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val dudas = mutableSetOf<String>()
+        every { terminal.hayDudaDe(any()) } answers { firstArg<String>() in dudas }
+        every { terminal.ventaYaCobrada(any()) } returns false
+        val apartado = checkoutConVales("linea-a" to "10.00")
+        val vacio = apartado.copy(tickets = emptyList(), version = 3)
+        every { areaTicketRepository.session.current() } returns apartado
+        coEvery { areaTicketRepository.heartbeat() } returns vacio
+        val vm = createViewModel(terminal).apply { traerValesDeLaSesion(); setSelectedCustomer("ana", "Ana") }
+
+        val sinDuda = vm.cartState.value.llaveParaLaMaquina
+        vm.heartbeatAreaTicketSession()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertEquals("sin tarjeta en duda es la misma venta, con su clienta", sinDuda, vm.cartState.value.llaveParaLaMaquina)
+        assertNotNull(vm.selectedCustomer.value)
+
+        vm.traerValesDeLaSesion()
+        dudas += sinDuda
+        vm.abrirCobro()
+        vm.heartbeatAreaTicketSession()
+        assertEquals("con el cobro abierto espera a que se cierre", sinDuda, vm.cartState.value.llaveParaLaMaquina)
+        vm.cerrarCobro(null, null)
+        assertTrue("la siguiente venta no es la de esa tarjeta", sinDuda != vm.cartState.value.llaveParaLaMaquina)
+        assertNull("ni de esa clienta", vm.selectedCustomer.value)
+
+        every { areaTicketRepository.session.current() } returns apartado
+        vm.traerValesDeLaSesion()
+        val otra = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
+        vm.heartbeatAreaTicketSession()
+        assertTrue("y sin cobro abierto, en ese momento", otra != vm.cartState.value.llaveParaLaMaquina)
+    }
+
     // Al abrir no hay apartado todavía (se restaura después): eso no es «se soltó» y no toca el carrito.
     @Test
     fun `sin apartado desde el principio el carrito no se toca`() {

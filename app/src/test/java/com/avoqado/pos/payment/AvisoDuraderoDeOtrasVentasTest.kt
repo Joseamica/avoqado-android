@@ -104,6 +104,9 @@ class AvisoDuraderoDeOtrasVentasTest {
     private var respuestaDelPost = """{"status":"unknown"}"""
     private var codigoDelPost = 200
 
+    /** Lo que pasa en la caja mientras una consulta del estado viaja. */
+    private var alConsultar: () -> Unit = {}
+
     /** Fix round 1 de C1 (O1): la tablet se queda SIN RED — ninguna petición llega al servidor. */
     private var sinRed = false
 
@@ -129,6 +132,7 @@ class AvisoDuraderoDeOtrasVentasTest {
             peticion.method == "GET" && ruta.contains("/terminal-payment/") -> {
                 val id = ruta.substringAfterLast('/')
                 consultados += id
+                alConsultar()
                 200 to (estados[id] ?: """{"status":"TIMED_OUT","inProgress":false}""")
             }
             else -> 404 to "{}"
@@ -1096,6 +1100,60 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertTrue(revisando.message, revisando.message.startsWith("Quedó un cobro sin confirmar de esta venta."))
         advanceUntilIdle()
         assertEquals("El cobro anterior quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez", vm.previousChargeResolved.value)
+    }
+
+    /** Codex caja r4 #2: la consulta salió antes de que la terminal aceptara cancelar y contesta (sin saber nada) después. */
+    @Test
+    fun `D11 una consulta atrasada no revive la tarjeta que mientras tanto ya se resolvio`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        assertTrue(id in ids())
+        alConsultar = { servicio.soltarLlaveSiEs(id) } // la cancelación se confirma con la consulta en vuelo
+        assertTrue(servicio.resolveOutcome(id) is TerminalPaymentResult.Undetermined)
+        assertFalse("no vuelve al disco", id in ids())
+        assertFalse(servicio.hayDudaDe("venta-1"))
+        assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
+
+        // Sin nadie que la resolviera, sigue en duda como siempre; y lo cobrado manda aunque ya estuviera soltada.
+        alConsultar = {}
+        servicio.mandar()
+        val otra = postsEnviados.last()
+        servicio.resolveOutcome(otra)
+        assertTrue(otra in ids())
+        servicio.soltarLlaveSiEs(otra)
+        estados[otra] = cobrado("pay-1")
+        servicio.resolveOutcome(otra)
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    /** Codex caja r4 #3: «Seleccionar terminal» se quedaba con el aviso del momento en que se abrió. */
+    @Test
+    fun `D11 el selector vuelve a leer sus avisos y dice de esta venta si la tarjeta es del mismo carrito`() = runTest {
+        val venta = cuenta()
+        servicio.mandar(venta.llaveParaLaMaquina)
+        val mia = postsEnviados.last()
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.releerAvisosDelSelector()
+        assertNull("fuera del selector no pinta nada", vm.avisoDeOtroCobro.value)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingTerminal)
+        assertTrue(vm.avisoDeOtroCobro.value!!.texto, "de esta venta sin confirmar" in vm.avisoDeOtroCobro.value!!.texto)
+
+        val antes = vm.revisionDeTarjetas.value
+        servicio.aplicarDesenlaceTardio(mia, com.avoqado.pos.payment.domain.CardChargeOutcome.Charged("pay-1"), aunSiFueDeclarado = true)
+        assertTrue("la pantalla se entera", vm.revisionDeTarjetas.value > antes)
+        vm.releerAvisosDelSelector()
+        assertEquals("El cobro de $15.00 de esta venta SÍ pasó. No la cobres otra vez.", vm.avisoDeOtroCobro.value?.texto)
+
+        servicio.reconocerCobro(mia)
+        servicio.mandar("otra-venta")
+        vm.releerAvisosDelSelector()
+        assertTrue(vm.avisoDeOtroCobro.value!!.texto, "en otra venta" in vm.avisoDeOtroCobro.value!!.texto)
+        servicio.soltarLlaveSiEs(postsEnviados.last())
+        vm.releerAvisosDelSelector()
+        assertNull("la cancelación ya consta", vm.avisoDeOtroCobro.value)
     }
 
     /** Codex caja r1 #5: la cajera lee el aviso de la segunda tarjeta y el efectivo salía con la primera. */

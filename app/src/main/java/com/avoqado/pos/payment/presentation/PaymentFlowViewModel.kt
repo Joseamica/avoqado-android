@@ -6642,6 +6642,14 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
+    /** Cuando esta caja sabe algo nuevo de una tarjeta, lo haya preguntado quien lo haya preguntado. */
+    val revisionDeTarjetas: StateFlow<Int> get() = terminalPaymentService.revisionDeTarjetas
+
+    /** hz:15ec4b14:D11: los avisos de «Seleccionar terminal» se vuelven a leer con cada [revisionDeTarjetas], sin red. */
+    fun releerAvisosDelSelector() {
+        if (_state.value is PaymentFlowState.SelectingTerminal) publicarAviso(terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()))
+    }
+
     /**
      * Pinta el aviso de [pendientes] (el más nuevo primero). H7: un «SÍ pasó» se calla a los 10 min aunque la pantalla siga
      * abierta — un recálculo LOCAL al vencer, sin red (el servicio lo purga del disco al releerlo). P3: una DUDA no vence
@@ -6672,7 +6680,7 @@ class PaymentFlowViewModel @Inject constructor(
         val ahora = reloj()
         val vigentes = pendientes.filter { !it.cobrado || ahora - (it.desdeMillis ?: ahora) < VENTANA_AVISO_MS }
         val siPaso = vigentes.firstOrNull { it.cobrado }?.let {
-            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it)), yaCobrado = true)
+            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it), esDeEsteCarrito(it.requestId)), yaCobrado = true)
         }
         val duda = vigentes.firstOrNull { !it.cobrado }?.let {
             // hz:15ec4b14:D11: si es de este mismo carrito, no se le dice «otra venta».
@@ -6682,7 +6690,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun esDeEsteCarrito(requestId: String): Boolean =
-        cartState?.let { terminalPaymentService.porConfirmarDe(it.llaveParaLaMaquina) }.orEmpty().any { it.requestId == requestId }
+        cartState?.let { it.llaveParaLaMaquina == terminalPaymentService.contextoDe(requestId)?.venta } == true
 
     /** Importe + propina del cobro pendiente; `null` si su contexto no lo guardó (nunca un cero inventado). */
     private fun totalDe(ctx: ContextoDeCobro): Long? =
@@ -12012,8 +12020,9 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
         /** «El cobro de $X de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.» — mismo texto en iOS. */
-        fun textoCobroQueSiPaso(totalCentavos: Long?): String {
+        fun textoCobroQueSiPaso(totalCentavos: Long?, deEstaVenta: Boolean = false): String {
             val cobro = importe(totalCentavos)?.let { "El cobro de $it" } ?: "El cobro"
+            if (deEstaVenta) return "$cobro de esta venta SÍ pasó. No la cobres otra vez."
             return "$cobro de otra venta SÍ pasó. $SI_ES_ESTA_VENTA"
         }
 

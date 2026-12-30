@@ -3921,6 +3921,9 @@ class CartViewModel @Inject constructor(
                 orderTaxPercent = null,
             )
         }
+        // hz:15ec4b14:D11: el apartado sigue abierto pero ya sin vales (se quitaron y la respuesta se perdió; lo trae el latido).
+        // «Quitar vale» suelta la venta al final de [cambiarVales], después de decir qué pasó.
+        if (!_cambiandoVales.value) soltarVentaYaCobrada()
         // D2: si ya no queda vale, el descuento del cliente vuelve a ponerse solo (con vales no se pone).
         ponerDescuentoDelClienteSiToca()
         return true
