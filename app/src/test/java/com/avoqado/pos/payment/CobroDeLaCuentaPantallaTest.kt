@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,6 +15,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SecondaryButton
 import com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta
@@ -23,6 +29,7 @@ import com.avoqado.pos.payment.presentation.AgregarProductosViewModel
 import com.avoqado.pos.payment.presentation.BotonAgregarProductos
 import com.avoqado.pos.payment.presentation.CobroDeCuentaScreen
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.SIN_SALDO_PENDIENTE
 import com.avoqado.pos.payment.presentation.avisoDeSaldoDistinto
 import com.avoqado.pos.payment.presentation.ultimaQueAceptaProductos
@@ -174,7 +181,18 @@ class CobroDeLaCuentaPantallaTest {
         val conPaquete = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true,
             items = listOf(com.avoqado.pos.tables.data.OrderDetailItem("i1", productName = "Masaje", quantity = 1, unitPrice = 0.0, total = 0.0)))
         detalle.value = conPaquete
-        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm) }
+        // La ordinaria monta «Regresar el saldo», que pide su ViewModel a Hilt: aquí ya está puesto.
+        val dueno = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+        ViewModelProvider(dueno, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = mockk<PaymentFlowViewModel>(relaxed = true) {
+                every { conexionDelSaldo } returns MutableStateFlow(true)
+                every { servidorDelSaldo } returns MutableStateFlow(true)
+                every { pinDeGerentePrendido } returns MutableStateFlow(false)
+                every { ofreceRegresarSaldo(any(), any(), any()) } returns false
+            } as T
+        })["regreso-o1", PaymentFlowViewModel::class.java]
+        rule.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm) } }
         rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
         rule.onNodeWithText("Cerrar cuenta ($0.00)").assertDoesNotExist()
 
