@@ -19,7 +19,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -355,8 +354,7 @@ class PayLaterQueue @Inject constructor(
         // D8 (Codex r1 #2): con la sucursal de SU fila. Las filas de versiones anteriores traen la venta sin sucursal y, en
         // pleno cambio de sucursal, se habría anotado con la que se deja.
         // hz:0fd37c8c:D1 (Codex r1 #2): con el motivo del rechazo, para que la cajera sepa por qué volvió y dónde se cobra.
-        val motivo = if (esDeOtraPersona(fila)) detalleDePagarDespues(fila) else fila.motivo
-        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = motivo)) &&
+        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = fila.motivo)) &&
             borrar(fila.id)
     }
 
@@ -515,21 +513,20 @@ class PayLaterQueue @Inject constructor(
      * con la sesión vencida, en esta pasada se saltan las demás de ESA sesión y lo de otra persona sigue: sin red, `RendirseRapido` la
      * contesta al instante. Una respuesta que no sirve (5xx) deja esa fila pendiente y sigue con la siguiente (un 500 fijo no detiene la cola).
      */
-    suspend fun drenar(esperaSuTurno: Boolean = false) {
-        if (esperaSuTurno) drenando.lock() else if (!drenando.tryLock()) return
+    suspend fun drenar() {
+        if (!drenando.tryLock()) return
         try {
-            // Al cerrar sesión, [stop] cancela a quien llama: la que ya va en camino espera su respuesta y la anota.
-            withContext(NonCancellable) { pasada() }
+            pasada()
         } finally {
             drenando.unlock()
         }
     }
 
-    private suspend fun pasada(soloDe: String? = null) {
+    private suspend fun pasada() {
         mantenimientoLocal()
         val venue = secureStorage.venueId ?: return
         val sinContestar = mutableSetOf<Long>()
-        for (foto in filas.value.filter { it.porSubir && it.venueId == venue && (soloDe == null || it.operadorId == soloDe) }) {
+        for (foto in filas.value.filter { it.porSubir && it.venueId == venue }) {
             if (secureStorage.venueId != venue) return
             if (selloPara(foto) in sinContestar || !marcarEnCurso(foto.id)) continue
             try {
@@ -553,21 +550,6 @@ class PayLaterQueue @Inject constructor(
     /** El «no» a lo que hizo otra persona va de fondo: a quien está trabajando no le sale «No tienes permiso» por algo que no hizo. */
     private suspend fun conSuSesion(fila: PayLaterRow, sello: Long): DesenlacePagarDespues =
         withContext(PasadaConSello(sello) + if (esDeOtraPersona(fila)) CargaDeFondo.enElContexto else EmptyCoroutineContext) { procesar(fila) }
-
-    /**
-     * hz:5e806e4b:D10: antes de que la caja suelte la sesión de [staffId], intenta subir lo suyo. Como la merma
-     * (`WasteSyncCoordinator.vaciarAntesDeCerrarSesion`): el plazo NO retiene la salida, y lo que va en camino no se cancela.
-     */
-    suspend fun vaciarAntesDeSoltar(staffId: String?, plazoMs: Long = PLAZO_AL_SOLTAR_MS) {
-        if (staffId == null || !faltaSubirDe(staffId)) return
-        // No hace fila detrás de la pasada en curso (cada cuenta tiene su marca): la de otra persona puede tardar más que el plazo.
-        val suya = CoroutineScope(SupervisorJob() + io).launch { pasada(soloDe = staffId) }
-        withTimeoutOrNull(plazoMs) {
-            suya.join()
-            // Y la suya que esa pasada ya traía en camino: su respuesta también se espera.
-            while (filas.value.any { it.operadorId == staffId && it.id in enCurso }) delay(50)
-        }
-    }
 
     /**
      * «Reintentar» de la cuarentena: la misma llave. null si ya se está mandando, ya no existe, es de otra sucursal (A-8) o no
@@ -612,8 +594,7 @@ class PayLaterQueue @Inject constructor(
     fun start() {
         if (trabajo != null) return
         trabajo = CoroutineScope(SupervisorJob() + io).launch {
-            // La de la sesión anterior puede seguir esperando su respuesta: si ésta se retirara, lo de quien entra saldría hasta el siguiente tic.
-            launch { drenar(esperaSuTurno = true) }
+            launch { drenar() }
             launch {
                 while (isActive) {
                     delay(CADA_MS)
@@ -636,6 +617,5 @@ class PayLaterQueue @Inject constructor(
     private companion object {
         const val TAG = "🧾 PagarDespues"
         const val CADA_MS = 15L * 60 * 1000
-        const val PLAZO_AL_SOLTAR_MS = 3_000L
     }
 }

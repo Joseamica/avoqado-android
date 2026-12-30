@@ -36,7 +36,7 @@ object ServerErrorText {
 
     private const val SIN_PERMISO = "No tienes permiso para hacer esto. Pídele a un administrador que "
 
-    /** hz:5e806e4b:D10: un «no» que recibió otra persona, para quien lo lee después: «No tienes permiso» le hablaría a quien sí lo tiene. */
+    /** hz:5e806e4b:D10: un «no» guardado, que puede leer cualquiera de la sucursal: «No tienes permiso» le hablaría a quien sí lo tiene. */
     fun paraQuienRevisa(mensaje: String): String {
         if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
         val accion = mensaje.substringAfter('«', "").substringBefore('»')

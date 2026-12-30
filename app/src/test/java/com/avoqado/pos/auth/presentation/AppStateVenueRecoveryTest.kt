@@ -1478,7 +1478,7 @@ class AppStateVenueRecoveryTest {
     }
 
     @Test
-    fun `P1 cerrar sesion intenta subir la cuenta de Pagar despues de quien sale y nunca se queda por ella`() = runTest {
+    fun `P1 cerrar sesion no se queda por una cuenta de Pagar despues y conserva la sesion de otra persona a quien le falte la suya`() = runTest {
         val orden = mutableListOf<String>()
         val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, configurarSesion = {
             every { userId } returns "carla"
@@ -1488,15 +1488,14 @@ class AppStateVenueRecoveryTest {
         }, payLaterQueue = mockk(relaxed = true) {
             every { porSubir } returns kotlinx.coroutines.flow.flowOf(1)
             every { porRevisar } returns kotlinx.coroutines.flow.flowOf(0)
-            coEvery { vaciarAntesDeSoltar(any(), any()) } answers { orden += "intenta la de ${firstArg<String>()}" }
-            every { faltaSubirDe(any()) } answers { firstArg<String>() != "beto" } // la de carla tampoco alcanzó: igual que la merma, se sale
+            every { faltaSubirDe(any()) } answers { firstArg<String>() != "beto" }
         })
         advanceUntilIdle()
 
         appState.onLogout()
         advanceUntilIdle()
 
-        assertEquals(listOf("intenta la de carla", "cierra la de la pantalla", "suelta beto"), orden)
+        assertEquals(listOf("cierra la de la pantalla", "suelta beto"), orden)
         assertEquals(null, appState.sessionGuardMessage.value)
     }
 

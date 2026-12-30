@@ -268,31 +268,25 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
-    /** hz:5e806e4b:D10: una cuenta de «Pagar después» se conserva o se intenta subir antes; nunca impide salir. */
+    /** hz:5e806e4b:D10: por una cuenta de «Pagar después» se conserva la sesión de quien sale; nunca impide salir. */
     @Test
-    fun `P1 una cuenta de Pagar despues sin subir conserva a quien sale, o se intenta subir antes de soltar su sesion`() = runTest {
+    fun `P1 una cuenta de Pagar despues sin subir conserva la sesion de quien sale y nunca impide salir`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             cobrosSinNada(f)
             every { storage.userId } returns "staff-ana"
-            val orden = mutableListOf<String>()
-            coEvery { auth.switchUser(any(), any(), any(), any()) } answers { orden += "entra"; SwitchUserResult.Error("PIN incorrecto") }
-            coEvery { auth.switchVenue(any()) } answers { orden += "cambia"; true }
-            val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true) {
-                every { faltaSubirDe("staff-ana") } returns true
-                coEvery { vaciarAntesDeSoltar(any(), any()) } answers { orden += "intenta la de ${firstArg<String>()}" }
-            }
+            coEvery { auth.switchUser(any(), any(), any(), any()) } returns SwitchUserResult.Error("PIN incorrecto")
+            coEvery { auth.switchVenue(any()) } returns true
+            val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true) { every { faltaSubirDe("staff-ana") } returns true }
             construir(cola(), f.service, memoria = memoriaCon("beto"), pagarDespues = cuentas).switchUser("1234")
             coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = true) }
-            assertEquals(listOf("entra"), orden)
 
-            orden.clear() // nadie ha entrado aquí con PIN: no hay cómo conservarla
+            // Nadie ha entrado aquí con PIN: no hay cómo conservarla
             construir(cola(), f.service, memoria = memoriaCon(), pagarDespues = cuentas).switchUser("1234")
-            assertEquals(listOf("intenta la de staff-ana", "entra"), orden)
+            coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = false) }
 
-            orden.clear()
             val vm = construir(cola(), f.service, pagarDespues = cuentas)
             vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
-            assertEquals(listOf("intenta la de staff-ana", "cambia"), orden)
+            coVerify(exactly = 1) { auth.switchVenue(any()) }
             assertEquals(null, vm.sessionGuardMessage.value)
         }
     }

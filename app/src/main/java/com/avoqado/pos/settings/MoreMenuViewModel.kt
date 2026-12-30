@@ -29,7 +29,6 @@ import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -402,8 +401,6 @@ class MoreMenuViewModel @Inject constructor(
             // Loader GLOBAL (sobrevive al rebuild del NavHost que detona el cambio).
             venueSwitchState.begin("Cambiando a ${venue.name}…")
             try {
-                // hz:5e806e4b:D10: con la sesión en otra sucursal, sus cuentas de ésta ya no salen con ella.
-                payLaterQueue?.vaciarAntesDeSoltar(secureStorage.userId)
                 if (!authRepository.switchVenue(venue)) {
                     // hz:b258abec:D1: la caja sigue completa en la anterior y la pantalla también. Lo dice el aviso de WINDOWS
                     // (`AvisoDeFallaDeGuardado`), que sale con cualquier escritura que el disco no acepta.
@@ -466,7 +463,7 @@ class MoreMenuViewModel @Inject constructor(
         // Spec §5: la merma sube con la sesión de quien la capturó. Si el relevo mata el token de la
         // persona que sale, lo suyo se intenta subir ANTES, con un plazo corto; lo que no
         // alcance se queda con su dueño. No bloquea el cambio (a diferencia de las ventas).
-        if (!relevo.conservar) antesDeSoltarSuSesion(secureStorage.userId, wasteSyncCoordinator, payLaterQueue)
+        if (!relevo.conservar) wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
         val venueId = secureStorage.venueId.orEmpty()   // la de antes del relevo: la del dedo
         val laCajitaSigue: (() -> Boolean)? = (dedo as? DelDedo.MandarPin)?.let { d -> { dedoAPin?.sigueGuardado(venueId, d) == true } }
         val result = authRepository.switchUser(pin, dedo.huellaDelPin(), relevo.conservar, laCajitaSigue)
@@ -515,20 +512,6 @@ internal suspend fun paraElRelevo(
         withContext(Dispatchers.IO) { memoria?.accesos(venueId)?.isNotEmpty() } == true
     if (!puedeConservar) return ParaElRelevo(frenan = vales + porSubir)
     return ParaElRelevo(frenan = vales + pagos.enCaminoParaElRelevo() + cola.enCaminoCount(venueId!!), conservar = true)
-}
-
-/**
- * Lo que sube con la sesión de quien sale y no frena la salida: la merma y «Pagar después» (hz:5e806e4b:D10). A la vez, para que la caja no
- * espere la suma de los dos plazos.
- */
-internal suspend fun antesDeSoltarSuSesion(
-    staffId: String?,
-    merma: com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator?,
-    pagarDespues: com.avoqado.pos.payment.data.PayLaterQueue?,
-) = coroutineScope {
-    launch { merma?.vaciarAntesDeCerrarSesion(staffId) }
-    launch { pagarDespues?.vaciarAntesDeSoltar(staffId) }
-    Unit
 }
 
 /** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */

@@ -2,6 +2,7 @@ package com.avoqado.pos.auth.data
 
 import com.avoqado.pos.bloqueo.ParaElRelevo
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
@@ -22,11 +23,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
@@ -123,7 +122,7 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         val leFalta = "Falta el permiso «abrir una cuenta»."
         assertEquals(leFalta, detalleDePagarDespues(q.filas.value.single()))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
-        assertEquals(leFalta, carritos.savedCarts.value.single().motivoPagarDespues)
+        assertEquals("El carrito lo ve toda la sucursal", leFalta, ServerErrorText.paraQuienRevisa(carritos.savedCarts.value.single().motivoPagarDespues!!))
         assertTrue(q.filas.value.isEmpty())
     }
 
@@ -268,87 +267,6 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         discoLento.remove().run()
         reintento.await()
         assertEquals(listOf("$crear beto"), servidor.atendidas.toList())
-    }
-
-    @Test fun `antes de soltar su sesion intenta subir lo suyo, y el plazo no retiene ni cancela`() = runBlocking {
-        lasCrea()
-        val q = cola().apply { io = Dispatchers.IO }
-        q.guardar(fila("ana", "ana"))
-        val inicio = System.nanoTime()
-        q.vaciarAntesDeSoltar("staff-beto", plazoMs = 5_000)
-        assertTrue("Lo de otra persona no se espera", servidor.atendidas.isEmpty())
-
-        val llega = retener(crear)
-        q.vaciarAntesDeSoltar("staff-ana", plazoMs = 300)
-        assertTrue("Sale aunque el SERVIDOR no conteste", System.nanoTime() - inicio < 4_000_000_000)
-        esperar(llega)
-        soltar(crear)
-        withTimeout(10_000) { q.filas.first { it.isEmpty() } }
-        assertEquals("La que iba en camino terminó, una sola vez", listOf("$crear ana"), servidor.atendidas.toList())
-    }
-
-    @Test fun `P1 la que ya iba en camino al cerrar sesion espera su respuesta aunque la cola se detenga`() = runBlocking {
-        lasCrea()
-        val q = cola().apply { io = Dispatchers.IO }
-        q.guardar(fila("ana", "ana"))
-        val llega = retener(crear)
-        q.start()
-        esperar(llega)
-        q.vaciarAntesDeSoltar("staff-ana", plazoMs = 200)
-        q.stop()
-        val salida = async(Dispatchers.IO) { q.vaciarAntesDeSoltar("staff-ana", plazoMs = 10_000) }
-        delay(100)
-        assertFalse("La que va en camino se espera", salida.isCompleted)
-        soltar(crear)
-        salida.await()
-        assertTrue("La respuesta quedó anotada", q.filas.value.isEmpty())
-        assertEquals(listOf("$crear ana"), servidor.atendidas.toList())
-    }
-
-    @Test fun `P1 lo de quien se va no hace fila detras de lo de otra persona`() = runBlocking {
-        lasCrea()
-        val q = cola().apply { io = Dispatchers.IO }
-        q.guardar(fila("ana-1", "ana"))
-        q.guardar(fila("ana-2", "ana", creada = 2))
-        entraSinRed("beto")
-        q.guardar(fila("beto", "beto", creada = 3))
-        val llega = retener(crear)
-        val pasada = async(Dispatchers.IO) { q.drenar() }
-        esperar(llega)
-        val laDeAna = soloEsaEspera(crear)
-        q.vaciarAntesDeSoltar("staff-beto", plazoMs = 10_000)
-        assertEquals("Subió la de Beto y la de Ana sigue esperando", listOf("pay-later:ana-1", "pay-later:ana-2"), q.filas.value.map { it.id })
-        laDeAna.countDown()
-        pasada.await()
-        assertTrue(q.filas.value.isEmpty())
-        assertEquals("Cada una, una sola vez", listOf("$crear ana", "$crear ana", "$crear beto"), servidor.atendidas.sorted())
-    }
-
-    @Test fun `lo de quien entra despues no espera al siguiente tic aunque la pasada anterior siga en camino`() = runBlocking {
-        lasCrea()
-        val q = cola().apply { io = Dispatchers.IO }
-        q.guardar(fila("ana", "ana"))
-        val llega = retener(crear)
-        q.start()
-        esperar(llega)
-        q.stop()
-        entraSinRed("beto")
-        q.guardar(fila("beto", "beto", creada = 2))
-        q.start()
-        soltar(crear)
-        withTimeout(10_000) { q.filas.first { it.isEmpty() } }
-        q.stop()
-        assertEquals(listOf("$crear ana", "$crear beto"), servidor.atendidas.sorted())
-    }
-
-    @Test fun `sin internet la caja lo intenta y no espera el plazo`() = runBlocking {
-        val q = cola().apply { io = Dispatchers.IO }
-        q.guardar(fila("ana", "ana"))
-        hayRed = false
-        val inicio = System.nanoTime()
-        q.vaciarAntesDeSoltar("staff-ana", plazoMs = 30_000)
-        assertTrue(System.nanoTime() - inicio < 10_000_000_000)
-        assertEquals(listOf(Estado.PENDIENTE, 1), q.filas.value.single().let { listOf(it.estado, it.intentos) })
     }
 
     @Test fun `mientras le falte subir una cuenta, la sesion de Ana se conserva`() = runBlocking {

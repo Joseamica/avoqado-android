@@ -19,7 +19,6 @@ import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.settings.alEntrarConPin
-import com.avoqado.pos.settings.antesDeSoltarSuSesion
 import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.settings.paraElRelevo
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
@@ -92,7 +91,7 @@ class FuenteRealDelCandado @Inject constructor(
     override suspend fun paraElRelevo(): ParaElRelevo =
         paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, paquetes, pagarDespues)
 
-    override suspend fun prepararRelevo() = antesDeSoltarSuSesion(secureStorage.userId, wasteSyncCoordinator, pagarDespues)
+    override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 
     override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?, conservar: Boolean, laCajitaSigue: (() -> Boolean)?) =
         authRepository.destaparPantalla(pin, puedeRelevo, huella, conservar, laCajitaSigue)

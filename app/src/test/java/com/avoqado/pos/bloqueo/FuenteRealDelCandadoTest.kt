@@ -22,18 +22,14 @@ class FuenteRealDelCandadoTest {
         conflicto = conflicto, respuestaServidor = respuestaServidor,
     )
 
-    private fun fuente(
-        vararg folios: CobroEnMaquinaEntity,
-        merma: com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator = mockk(relaxed = true),
-        cuentas: com.avoqado.pos.payment.data.PayLaterQueue? = null,
-    ) = FuenteRealDelCandado(
+    private fun fuente(vararg folios: CobroEnMaquinaEntity, cuentas: com.avoqado.pos.payment.data.PayLaterQueue? = null) = FuenteRealDelCandado(
         secureStorage = mockk(relaxed = true) { every { userId } returns "staff-ana" },
         authRepository = mockk(relaxed = true),
         tpvSettingsRepository = mockk(relaxed = true),
         paymentSyncService = mockk(relaxed = true),
         syncOutbox = mockk(relaxed = true),
         cashDrawerRepository = mockk(relaxed = true),
-        wasteSyncCoordinator = merma,
+        wasteSyncCoordinator = mockk(relaxed = true),
         posModeManager = mockk(relaxed = true),
         addonsManager = mockk(relaxed = true),
         avisosDeCambioDeMesa = mockk(relaxed = true),
@@ -44,12 +40,10 @@ class FuenteRealDelCandadoTest {
         pagarDespues = cuentas,
     )
 
-    @Test fun `P1 el candado, antes de soltar una sesion, intenta subir su merma y sus cuentas de Pagar despues`() = runTest {
-        val merma = mockk<com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator>(relaxed = true)
+    @Test fun `el candado tambien pregunta si a quien sale le falta subir una cuenta de Pagar despues`() = runTest {
         val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true)
-        fuente(merma = merma, cuentas = cuentas).prepararRelevo()
-        io.mockk.coVerify(exactly = 1) { merma.vaciarAntesDeCerrarSesion("staff-ana", any()) }
-        io.mockk.coVerify(exactly = 1) { cuentas.vaciarAntesDeSoltar("staff-ana", any()) }
+        fuente(cuentas = cuentas).paraElRelevo()
+        io.mockk.verify(exactly = 1) { cuentas.faltaSubirDe("staff-ana") }
     }
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {
