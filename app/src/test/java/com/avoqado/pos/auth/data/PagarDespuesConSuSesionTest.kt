@@ -123,6 +123,8 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(leFalta, detalleDePagarDespues(q.filas.value.single()))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
         assertEquals("Quien la mandó ya no tiene acceso a esta sucursal.", ServerErrorText.paraQuienRevisa(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL))
+        assertEquals("Lo guardó una versión anterior, en inglés", leFalta, ServerErrorText.paraQuienRevisa("Permission 'orders:create' required"))
+        assertEquals("Falta un permiso para esta acción.", ServerErrorText.paraQuienRevisa("Forbidden"))
         assertEquals("Lo demás se dice igual", "El producto ya no existe", ServerErrorText.paraQuienRevisa("El producto ya no existe"))
         assertEquals("El carrito lo ve toda la sucursal", leFalta, ServerErrorText.paraQuienRevisa(carritos.savedCarts.value.single().motivoPagarDespues!!))
         assertTrue(q.filas.value.isEmpty())
@@ -187,7 +189,7 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertTrue(q.filas.value.isEmpty())
     }
 
-    @Test fun `sin internet la pasada se corta y nada se pierde`() = runBlocking {
+    @Test fun `sin internet no sale ninguna y nada se pierde`() = runBlocking {
         val q = cola()
         q.guardar(fila("ana", "ana"))
         entraSinRed("beto")

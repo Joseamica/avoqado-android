@@ -34,10 +34,11 @@ object ServerErrorText {
     const val SIN_ACCESO_A_LA_SUCURSAL = "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta."
     private const val SIN_ACCESO_EN_INGLES = "No access to this venue"
 
-    private const val SIN_PERMISO = "No tienes permiso para hacer esto. Pídele a un administrador que "
+    private const val SIN_PERMISO = "No tienes permiso para hacer esto."
 
     /** hz:5e806e4b:D10: un «no» guardado, que puede leer cualquiera de la sucursal: «No tienes permiso» le hablaría a quien sí lo tiene. */
-    fun paraQuienRevisa(mensaje: String): String {
+    fun paraQuienRevisa(guardado: String): String {
+        val mensaje = humanize(guardado, guardado)   // una versión anterior lo guardó como vino del SERVIDOR, en inglés
         if (mensaje == SIN_ACCESO_A_LA_SUCURSAL) return "Quien la mandó ya no tiene acceso a esta sucursal."
         if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
         val accion = mensaje.substringAfter('«', "").substringBefore('»')
@@ -249,12 +250,12 @@ object ServerErrorText {
             // donde sirve, no en la cara de quien está atendiendo.
             val accion = PermissionLabels.labelOrNull(permiso)
             return if (accion != null) {
-                "${SIN_PERMISO}te active «$accion»."
+                "$SIN_PERMISO Pídele a un administrador que te active «$accion»."
             } else {
                 // Sin etiqueta NO se cae al código ni al respaldo metido a
                 // fuerzas ("que te active «esta acción»", que suena a app rota):
                 // la frase tiene que sostenerse sola.
-                "${SIN_PERMISO}te dé permiso para esta acción."
+                "$SIN_PERMISO Pídele a un administrador que te dé permiso para esta acción."
             }
         }
 
@@ -268,7 +269,7 @@ object ServerErrorText {
         if (text.equals("Forbidden", ignoreCase = true) ||
             text.equals("Unauthorized", ignoreCase = true)
         ) {
-            return "No tienes permiso para hacer esto."
+            return SIN_PERMISO
         }
 
         return text

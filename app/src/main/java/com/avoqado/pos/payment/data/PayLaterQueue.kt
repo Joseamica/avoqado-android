@@ -136,7 +136,7 @@ fun quienHizoPagarDespues(fila: PayLaterRow): String? = fila.operadorNombre?.tak
 /** Lo que se dice antes de descartarla. RECHAZADA: su llave no se pudo cerrar, así que la cuenta pudo crearse con la respuesta perdida. */
 fun alDescartarPagarDespues(fila: PayLaterRow): String = when (fila.estado) {
     PayLaterRow.Estado.REVISAR -> "La cuenta ya está en el servidor: descartarla sólo la quita de este aparato."
-    PayLaterRow.Estado.RECHAZADA -> "No se sabe si esta cuenta llegó al servidor. Antes de descartarla, búscala en Ventas: aquí se borra para siempre."
+    PayLaterRow.Estado.RECHAZADA -> "No se sabe si esta cuenta llegó al servidor. Antes de descartarla, búscala en Más › Cuentas: aquí se borra para siempre."
     else -> "Esta cuenta no llegó al servidor: si la descartas, se borra de este aparato."
 }
 
@@ -195,7 +195,7 @@ class PayLaterQueue @Inject constructor(
     fun alCambiarLaSesion() {
         sucursal.value = secureStorage.venueId
         // hz:5e806e4b:D10: volvió quien hizo una venta que el SERVIDOR rechazó: pasa ya a sus «Carritos guardados», no a los 15 min.
-        if (filas.value.any { it.estado == PayLaterRow.Estado.RECUPERAR }) CoroutineScope(SupervisorJob() + io).launch { mantenimientoLocal() }
+        if (filas.value.any { it.estado == PayLaterRow.Estado.RECUPERAR }) CoroutineScope(SupervisorJob() + io).launch { mantenimientoLocal(soloPorRecuperar = true) }
     }
 
     /**
@@ -378,9 +378,10 @@ class PayLaterQueue @Inject constructor(
      * hz:5e806e4b:D10: la que hizo otra persona se queda en «Operaciones por revisar», con su nombre, hasta que ella vuelva o un gerente la
      * pase: en los carritos de quien está nadie se enteraría de que esa clienta ya no debe.
      */
-    suspend fun mantenimientoLocal() {
+    suspend fun mantenimientoLocal(soloPorRecuperar: Boolean = false) {
         for (foto in filas.value) {
-            if (!marcarEnCurso(foto.id)) continue
+            // [soloPorRecuperar]: a la vez puede ir una pasada; con la marca de una por subir, la pasada se la saltaría.
+            if (soloPorRecuperar && foto.estado != PayLaterRow.Estado.RECUPERAR || !marcarEnCurso(foto.id)) continue
             try {
                 val fila = leer(foto.id)
                 when {
