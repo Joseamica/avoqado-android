@@ -2022,6 +2022,55 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals("nada llegó a la terminal", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
     }
 
+    // Codex r3: dos toques casi juntos; el segundo sale de la pantalla anterior, cuando el cobro ya cambió de paso.
+
+    @Test
+    fun `P1 D5 - un toque atrasado en la terminal no manda el total nuevo sin volver a elegir`() = runTest {
+        elServidorRegistra(110.0)
+        cobrarConTarjeta(cartConPaquete())
+        advanceUntilIdle()
+
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("nadie eligió pagar 110", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(11_000), viewModel.state.value)
+    }
+
+    @Test
+    fun `P1 D5 - F4 y Esc juntos - cerrar mientras se abre el selector de terminal tambien cancela la venta`() = runTest {
+        elServidorRegistra(110.0)
+        cobrarConTarjeta(cartConPaquete())
+        advanceUntilIdle()
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingTerminal)
+        assertTrue("la ✕ pasa por la cancelación durable", viewModel.ventaCreadaSinCobrar())
+    }
+
+    @Test
+    fun `P1 D5 - mientras se crea la venta no se entra a Revisar otro cobro - su respuesta cerraria esta`() = runTest {
+        val alta = CompletableDeferred<Result<CreateOrderResponse>>()
+        elServidorRegistra(110.0)
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers { alta.await() }
+        hayOtroCobroEnDuda()
+        coEvery { terminalPaymentService.resolveOutcome("req-vieja", any(), any()) } coAnswers {
+            alta.await()
+            kotlinx.coroutines.delay(1_000)
+            TerminalPaymentResult.Error("No se cobró")
+        }
+        cobrarConTarjeta(cartConPaquete())
+        runCurrent()
+
+        viewModel.revisarCobroDeOtraVenta("req-vieja")
+        alta.complete(Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", orderNumber = "77", total = 110.0))))
+        advanceUntilIdle()
+
+        assertNull("el cobro no se cierra por el otro", viewModel.previousChargeResolved.value)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(11_000), viewModel.state.value)
+        assertTrue(viewModel.ventaCreadaSinCobrar())
+    }
+
     private companion object {
         const val CardChargeDecisionMessage = "Estamos confirmando el cobro. No vuelvas a pasar la tarjeta."
     }
