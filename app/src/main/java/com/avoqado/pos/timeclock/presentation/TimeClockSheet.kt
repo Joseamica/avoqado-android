@@ -656,7 +656,8 @@ internal fun acuseDeLaChecada(que: String, verbo: String, hora: String, r: Checa
 }
 
 /** «Terminar descanso» para quien aquí no aparece en uno. Sin firma no: esa ruta contesta que no está en descanso. */
-internal fun ofreceRegreso(staff: StaffData): Boolean = staff.firma != null && !staff.onBreak && (staff.clockedIn || staff.sinInternet)
+internal fun ofreceRegreso(staff: StaffData): Boolean =
+    staff.firma != null && !staff.onBreak && (staff.clockedIn || staff.sinInternet || staff.entradaEnEspera)
 
 /** [cerradoA]: el turno ya estaba cerrado a esa hora (a las 4:00, o lo corrigió el gerente) y esta salida no lo cambió. No se dice «registrada». */
 internal fun acuseDeLaSalida(hora: String, r: ChecadaRegistrada, cerradoA: String?): String {

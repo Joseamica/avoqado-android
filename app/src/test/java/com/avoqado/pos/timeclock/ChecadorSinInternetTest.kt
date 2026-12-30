@@ -22,6 +22,7 @@ import com.avoqado.pos.timeclock.data.TransporteHttpDeChecadas
 import com.avoqado.pos.timeclock.data.TurnoRecordado
 import com.avoqado.pos.timeclock.data.turnoAcabado
 import com.avoqado.pos.timeclock.data.model.StaffData
+import com.avoqado.pos.timeclock.presentation.ofreceRegreso
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -61,13 +62,30 @@ class ChecadorSinInternetTest {
     private val server = MockWebServer().apply {
         dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val respuesta = if (responseQueue.isEmpty()) ultima else super.dispatch(request)
+                val respuesta = (if (responseQueue.isEmpty()) ultima else super.dispatch(request)).leidaAhora()
                 alPreguntar?.let { alPreguntar = null; it() }
                 return respuesta
             }
         }
         start()
     }
+    /** Cuándo «leyó» el SERVIDOR cada respuesta: se numeran al contestar, en las dos rutas. */
+    private val leidas = java.util.concurrent.atomic.AtomicLong()
+    private fun MockResponse.leidaAhora(): MockResponse {
+        val cuerpo = getBody()?.readUtf8() ?: return this
+        return if (""""firma":""" in cuerpo) clone().setBody(cuerpo.replaceFirst("{", """{"leidoEn":${leidas.incrementAndGet()},""")) else this
+    }
+
+    /** Cómo quedó la persona, como lo manda el SERVIDOR con cada checada (hz:47a60776:D7). Sin [turno]: ya no está adentro. */
+    private fun quedo(turno: String? = null, llave: String? = null, descanso: String? = null, desde: String = "2026-12-25T15:00:00.000Z"): String {
+        fun texto(x: String?) = x?.let { "\"$it\"" }
+        val suyo = turno?.let { """{"timeEntryId":"$it","clockInTime":"$desde","llaveEntrada":${texto(llave)},"descanso":${texto(descanso)}}""" }
+        return """"ahora":{"turno":$suyo,"leidoEn":${leidas.incrementAndGet()}}"""
+    }
+    private fun subio(quedo: String, turno: String? = "te-1") =
+        RespuestaHttp(201, """{${turno?.let { """"timeEntryId":"$it",""" }.orEmpty()}"guardado":true,$quedo}""")
+    private fun rechaza(codigo: String, quedo: String) = RespuestaHttp(409, """{"message":"No se pudo.","code":"$codigo","details":{$quedo}}""")
+
     private fun identify(respuesta: MockResponse) { ultima = respuesta; server.enqueue(respuesta) }
     private var hayRed = true
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -99,11 +117,11 @@ class ChecadorSinInternetTest {
 
     @After fun apagar() = server.shutdown()
 
-    private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana", llave: String? = null, yaAcabo: String? = null, quien: String = "ana") =
+    private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana", llave: String? = null, yaAcabo: String? = null, quien: String = "ana", yaTiene: String? = null) =
         identify(MockResponse().setBody(
             """{"success":true,"staff":{"id":"$quien","firstName":"Ana","lastName":"Ruiz","role":"WAITER","roleDisplayName":"Mesera"},"requireClockInPhoto":true,
                "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null},"llaveEntrada":${llave?.let { "\"$it\"" }}}""" }},
-               "lastEntry":${yaAcabo?.let { """{"id":"te-1","clockInTime":"$desde","clockOutTime":"$desde","llaveEntrada":"$it"}""" }}
+               "yaGuardadas":[${listOfNotNull(yaAcabo?.let { """{"llave":"$it","timeEntryId":"te-1"}""" }, yaTiene?.let { """{"llave":"$it","timeEntryId":null}""" }).joinToString()}]
                ${firma?.let { ""","firma":"$it"""" }.orEmpty()}}""",
         ))
     private fun rechazaIdentify(status: Int, code: String? = null, mensaje: String = "PIN inválido") = identify(
@@ -279,7 +297,7 @@ class ChecadorSinInternetTest {
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
         ahora = ahora.plusSeconds(3_600)
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""") }
+        contesta = { subio(quedo()) }
         repeat(2) { contestaIdentify() }
         assertFalse(identificada().clockedIn)
         assertEquals("Vuelve a preguntar: lo que supo antes de subir ya es viejo", 3, server.requestCount)
@@ -292,7 +310,7 @@ class ChecadorSinInternetTest {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo("te-1")) }
         contestaIdentify()
         contestaIdentify(turno = "te-1", descanso = true)   // y ya salió a descanso en otra tablet
         assertEquals("te-1" to true, identificada().run { entryId to onBreak })
@@ -308,7 +326,7 @@ class ChecadorSinInternetTest {
         rechazaIdentify(503)
         assertEquals("Nada subió: sigue contando la de aquí", suya, identificada().llaveEntrada)
 
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""") }
+        contesta = { subio(quedo()) }
         contestaIdentify()
         rechazaIdentify(503)
         assertFalse("Al subir se supo que ese turno ya terminó", identificada().clockedIn)
@@ -325,7 +343,7 @@ class ChecadorSinInternetTest {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
 
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo()) }
         contestaIdentify(turno = "te-1")
         contestaIdentify()
         alPreguntar = { runBlocking { cola.alDia("ana") } }
@@ -340,7 +358,7 @@ class ChecadorSinInternetTest {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
-        contesta = { RespuestaHttp(409, """{"message":"Ya tienes entrada.","code":"YA_TIENE_ENTRADA"}""") }
+        contesta = { rechaza("YA_TIENE_ENTRADA", quedo("te-1", descanso = "b-1")) }
         contestaIdentify(turno = "te-1", descanso = true)
         assertEquals("te-1" to true, identificada().run { entryId to onBreak })
     }
@@ -362,7 +380,7 @@ class ChecadorSinInternetTest {
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
         val suya = dao.todas().single().llave
 
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""") }
+        contesta = { subio(quedo()) }
         contestaIdentify(yaAcabo = suya)
         rechazaIdentify(503)
         assertFalse(identificada("8642").clockedIn)
@@ -372,7 +390,7 @@ class ChecadorSinInternetTest {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""") }
+        contesta = { subio(quedo("te-1", it.llave, descanso = "b-1")) }
         contestaIdentify(turno = "te-1", descanso = true, llave = dao.todas().single().llave)
         rechazaIdentify(503)
         assertEquals("te-1" to true, identificada().run { entryId to onBreak })
@@ -383,7 +401,7 @@ class ChecadorSinInternetTest {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""") }
+        contesta = { subio(quedo("te-1", it.llave, descanso = "b-1")) }
         contestaIdentify(turno = "te-1", descanso = true, llave = dao.todas().single().llave)
         rechazaIdentify(503)
         alPreguntar = { runBlocking { cola.alDia("ana") } }
@@ -396,7 +414,7 @@ class ChecadorSinInternetTest {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
 
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo()) }
         contestaIdentify(turno = "te-1")
         rechazaIdentify(503)
         alPreguntar = { memoria.olvidar("venue-1", PIN); runBlocking { cola.alDia("ana") } }
@@ -425,7 +443,7 @@ class ChecadorSinInternetTest {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
-        contesta = { RespuestaHttp(409, """{"message":"Fuera de rango.","code":"HORA_FUERA_DE_RANGO"}""") }
+        contesta = { rechaza("HORA_FUERA_DE_RANGO", quedo()) }
         contestaIdentify()
         rechazaIdentify(503)
         alPreguntar = { alPreguntar = { listOf("0001", "0002", "0003").forEach { memoria.buscar("venue-1", it) } } }
@@ -436,7 +454,7 @@ class ChecadorSinInternetTest {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
 
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo()) }
         hayRed = false
         dao.antesDeLeer = { runBlocking { withTimeoutOrNull(500) { cola.alDia("ana") } } }   // la hoja ya leyó el turno, y le faltan las que siguen por subir
         assertFalse(identificada().clockedIn)
@@ -448,7 +466,7 @@ class ChecadorSinInternetTest {
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
         val suya = dao.todas().single().llave
 
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo("te-1", suya)) }
         contestaIdentify()
         contestaIdentify(turno = "te-1", llave = suya)
         val pregunto = CountDownLatch(1)
@@ -484,9 +502,7 @@ class ChecadorSinInternetTest {
         val salio = CountDownLatch(1)
         val vuelve = CountDownLatch(1)
         contesta = {   // el reintento la encontró abierta; mientras vuelve la respuesta, sale en otra tablet y se identifica aquí
-            salio.countDown()
-            vuelve.await()
-            RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""")
+            subio(quedo("te-1", it.llave)).also { salio.countDown(); vuelve.await() }
         }
         launch(Dispatchers.IO) { cola.alDia("ana") }
         withContext(Dispatchers.IO) { salio.await() }
@@ -627,7 +643,7 @@ class ChecadorSinInternetTest {
     @Test fun `si ya habia regresado en otra tablet, al subir el inicio esta no la recuerda en descanso (Codex, codigo r1 #5)`() = runBlocking {
         contestaIdentify(turno = "te-1")
         val ana = identificada()
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1","yaTerminada":true}""") }
+        contesta = { subio(quedo("te-1")) }
         repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN).getOrThrow()
         assertEquals(0, dao.todas().size)
         hayRed = false
@@ -640,7 +656,7 @@ class ChecadorSinInternetTest {
         contestaEnDescanso("k-9")
         assertTrue(identificada().onBreak)
 
-        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","yaTerminada":true}""") }   // regresó en otra tablet
+        contesta = { subio(quedo("te-1")) }   // regresó en otra tablet
         assertTrue(cola.alDia("ana"))
         assertEquals(0, dao.todas().size)
         hayRed = false
@@ -651,7 +667,7 @@ class ChecadorSinInternetTest {
         "currentEntry":{"id":"te-1","status":"ON_BREAK","isOnBreak":true,"clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"$llave"}}}"""))
 
     @Test fun `un regreso que no sabia de cual descanso era suelta el que termino, y no otro (Codex, codigo r3 #2)`() = runBlocking {
-        for ((termino, sigue) in listOf("k-9" to false, "k-1" to true)) {
+        for (sigue in listOf(null, "k-9")) {
             contestaIdentify(turno = "te-1")
             val ana = identificada()
             hayRed = false
@@ -660,10 +676,10 @@ class ChecadorSinInternetTest {
 
             hayRed = true
             contestaEnDescanso("k-9")   // ya subió el inicio
-            contesta = { hayRed = false; RespuestaHttp(200, """{"timeEntryId":"te-1","descanso":"$termino"}""") }   // y se cae otra vez al volver a preguntar
+            contesta = { hayRed = false; subio(quedo("te-1", descanso = sigue)) }   // y se cae otra vez al volver a preguntar
             val despues = identificada()
             assertEquals(0, dao.todas().size)
-            assertEquals("El SERVIDOR dice que terminó $termino", true to sigue, despues.run { clockedIn to onBreak })
+            assertEquals("El SERVIDOR dice que sigue en $sigue", true to sigue, despues.run { clockedIn to descanso })
             hayRed = true
             contesta = { RespuestaHttp(0, "") }
         }
@@ -688,7 +704,7 @@ class ChecadorSinInternetTest {
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
         assertTrue(identificada().onBreak)
 
-        contesta = { if (it.tipo == "ENTRADA") RespuestaHttp(201, """{"timeEntryId":"te-1","hora":"2026-12-25T18:45:00.000Z"}""") else RespuestaHttp(0, "") }
+        contesta = { if (it.tipo == "ENTRADA") subio(quedo("te-1", it.llave, desde = "2026-12-25T18:45:00.000Z")) else RespuestaHttp(0, "") }
         assertFalse("El descanso sigue por subir", cola.alDia("ana"))
         assertEquals(listOf("k-9"), dao.todas().map { it.llave })
         assertEquals("te-1" to true, identificada().run { entryId to onBreak })
@@ -698,7 +714,7 @@ class ChecadorSinInternetTest {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN)   // sin internet: se guardó
         server.takeRequest()
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contesta = { subio(quedo("te-1", descanso = it.llave)) }
 
         server.enqueue(MockResponse().setBodyDelay(1, java.util.concurrent.TimeUnit.SECONDS).setBody("""{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz"},
             "firma":"firma-ana","currentEntry":{"id":"te-1","status":"CLOCKED_IN","isOnBreak":false,"clockInTime":"2026-12-25T15:00:00.000Z"}}"""))
@@ -710,6 +726,88 @@ class ChecadorSinInternetTest {
         assertTrue(ella.await().onBreak)
         hayRed = false
         assertTrue(identificada().onBreak)
+    }
+
+    // MARK: - Con dos tablets, la hoja dice lo que dice el SERVIDOR (hz:47a60776:D7)
+
+    /** Aquí sólo llegó a subir su descanso: la entrada chocó con el turno de la mañana, que cerró en otra tablet sin internet. */
+    private suspend fun conLaEntradaEnEsperaYEnDescanso() {
+        contestaIdentify()
+        val ana = identificada()
+        contesta = { if (it.tipo == "ENTRADA") rechaza("YA_TIENE_ENTRADA", quedo("te-manana")) else subio(quedo("te-manana"), turno = null) }
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN, llave = "e-1")
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9").getOrThrow()
+        assertEquals("El SERVIDOR guardó el descanso; la entrada sigue en espera", listOf("e-1"), dao.todas().map { it.llave })
+    }
+
+    @Test fun `la entrada que se acepta despues de su descanso la deja en descanso (Codex, codigo r4 #2)`() = runBlocking {
+        conLaEntradaEnEsperaYEnDescanso()
+        contesta = { subio(quedo("te-1", "e-1", descanso = "k-9")) }
+        cola.alDia("ana")
+        assertEquals(0, dao.todas().size)
+        hayRed = false
+        assertEquals("te-1" to "k-9", identificada().run { entryId to descanso })
+    }
+
+    /** Codex, dirección #2: su salida de la mañana ya subió, y al reintentar la entrada nadie contesta. */
+    @Test fun `con su entrada en espera, la hoja con internet deja terminar el descanso`() = runBlocking {
+        conLaEntradaEnEsperaYEnDescanso()
+        contesta = { RespuestaHttp(0, "") }
+        contestaIdentify()
+        val ana = identificada()
+        assertEquals(listOf(false, false, true), ana.run { listOf(clockedIn, sinInternet, entradaEnEspera) })
+        assertTrue(ofreceRegreso(ana))
+        repo.checar(ana, TipoDeChecada.FIN_DESCANSO, PIN).getOrThrow()
+        assertEquals("Detrás de su entrada, sin nombrar cuál", "FIN_DESCANSO" to null, dao.todas().last().run { tipo to descanso })
+
+        contestaIdentify(yaAcabo = "e-1")   // su entrada sí estaba, y ese turno ya terminó
+        assertFalse(identificada().entradaEnEspera)
+    }
+
+    @Test fun `la respuesta que leyo antes de su regreso no la vuelve a poner en descanso (Codex, codigo r4 #3)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        ahora = ahora.plusSeconds(1_800)
+        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
+
+        contesta = { subio(quedo("te-1", descanso = if (it.tipo == "INICIO_DESCANSO") it.llave else null)) }
+        contestaEnDescanso("k-9")   // la leyó entre los dos
+        rechazaIdentify(503)
+        alPreguntar = { runBlocking { cola.alDia("ana") } }
+        assertEquals(true to false, identificada().run { clockedIn to onBreak })
+        assertEquals(0, dao.todas().size)
+        hayRed = false
+        assertFalse(identificada().onBreak)
+    }
+
+    /** Codex, dirección #1: el SERVIDOR guardó el inicio y se perdió su respuesta; regresó en otra tablet, y al reintentar aquí nadie contesta. */
+    @Test fun `lo que el SERVIDOR ya tiene no se le suma otra vez a lo que contesta, tampoco despues sin internet`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        assertTrue(identificada().onBreak)
+
+        contestaIdentify(turno = "te-1", yaTiene = "k-9")
+        assertEquals("Ya regresó", true to false, identificada().run { clockedIn to onBreak })
+        assertEquals("Sigue por subir: falta su confirmación", listOf("k-9"), dao.todas().map { it.llave })
+        hayRed = false
+        assertFalse(identificada().onBreak)
+
+        ahora = ahora.plusSeconds(3_600)
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-10")
+        assertEquals("El siguiente sí se puede marcar", "k-10", identificada().descanso)
+    }
+
+    @Test fun `al poner el PIN viajan las llaves que siguen por subir, y sin ninguna la peticion es la de siempre`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        fun pregunto() = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(setOf("pin"), pregunto().keys)
+
+        repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        repo.checar(ana.copy(id = "beto"), TipoDeChecada.SALIDA, PIN, llave = "s-beto")
+        identificada()
+        assertEquals("Todavía no sabe de quién es ese PIN", """["k-9","s-beto"]""", pregunto()["pendientes"].toString())
+        assertEquals("Ya sabe", """["k-9"]""", pregunto()["pendientes"].toString())
     }
 
     @Test fun `el descanso que inicio en otra tablet se termina aqui por su llave`() = runBlocking {

@@ -219,6 +219,7 @@ class EstadoDelChecadorTest {
         assertEquals("Lo pudo iniciar en otra tablet que todavía no lo sube", true, ofreceRegreso(trabajando))
         assertEquals("Ya tiene su botón", false, ofreceRegreso(trabajando.copy(onBreak = true)))
         assertEquals("Con internet, sin entrada no", false, ofreceRegreso(trabajando.copy(clockedIn = false)))
+        assertEquals("Salvo que su entrada siga en espera aquí", true, ofreceRegreso(trabajando.copy(clockedIn = false, entradaEnEspera = true)))
         assertEquals("Sin internet la caja no sabe", true, ofreceRegreso(trabajando.copy(clockedIn = false, sinInternet = true)))
         assertEquals("Sin firma, esa ruta contesta que no está en descanso", false, ofreceRegreso(adentro()))
     }

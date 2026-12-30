@@ -10,6 +10,9 @@ data class StaffIdentifyRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
+    /** Las llaves de lo que esta caja tiene por subir (hz:47a60776:D7). null: no hay nada. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val pendientes: List<String>? = null,
 ) {
     override fun toString() = "StaffIdentifyRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
 }
@@ -30,9 +33,16 @@ data class StaffIdentifyResponse(
     val lastEntry: LastEntryPayload? = null,
     /** Con ella suben las checadas de esta persona aunque se vaya el internet (hz:45c542ef:D4). Un SERVIDOR viejo no la manda. */
     val firma: String? = null,
+    /** Cuándo leyó el SERVIDOR lo de arriba, y cuáles de las [StaffIdentifyRequest.pendientes] ya tiene (hz:47a60776:D7). Uno viejo no los manda. */
+    val leidoEn: Long? = null,
+    val yaGuardadas: List<YaGuardadaPayload> = emptyList(),
 ) {
     override fun toString() = "StaffIdentifyResponse(success=$success)"   // ni la firma ni la persona van a un log
 }
+
+/** [timeEntryId]: su turno, si es una entrada o una salida. */
+@Serializable
+data class YaGuardadaPayload(val llave: String, val timeEntryId: String? = null)
 
 @Serializable
 data class LastEntryPayload(
@@ -40,8 +50,6 @@ data class LastEntryPayload(
     val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
-    /** Ver [CurrentEntryPayload.llaveEntrada]. */
-    val llaveEntrada: String? = null,
 )
 
 @Serializable
@@ -100,6 +108,8 @@ data class StaffData(
     @kotlinx.serialization.Transient val descanso: String? = null,
     /** Lo dijo la memoria de esta caja, no el SERVIDOR: es lo último que supo. */
     @kotlinx.serialization.Transient val sinInternet: Boolean = false,
+    /** Tocó su Entrada aquí y el SERVIDOR todavía no la acepta (hz:47a60776:D7). */
+    @kotlinx.serialization.Transient val entradaEnEspera: Boolean = false,
 )
 
 @Serializable

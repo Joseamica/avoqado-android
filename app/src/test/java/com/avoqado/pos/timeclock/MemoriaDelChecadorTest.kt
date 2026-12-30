@@ -5,6 +5,7 @@ import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.dactilar.LlavesDactilares
 import com.avoqado.pos.timeclock.data.AccesoRecordado
+import com.avoqado.pos.timeclock.data.ComoQuedo
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.PersonaRecordada
 import com.avoqado.pos.timeclock.data.Reconocido
@@ -86,26 +87,34 @@ class MemoriaDelChecadorTest {
         assertNull(buscar(VENUE, "1357")?.turno)
     }
 
-    /** hz:5930cb52:D2. Codex r4 #2: la confirmación llegó antes de que la caja la conociera. */
-    @Test fun `a lo que contesta el SERVIDOR se le encima lo que se confirmo mientras viajaba`() {
+    /** hz:5930cb52:D2, Codex r4 #2: la confirmación llegó antes de que la caja la conociera. Desde hz:47a60776:D7 lo dice el SERVIDOR. */
+    @Test fun `de dos respuestas vale la que el SERVIDOR leyo despues, lleguen como lleguen`() {
         val turno = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
-        val pregunta = memoria.momento()
-        memoria.cambiarTurno(VENUE, "beto") { it }
-        memoria.cambiarTurno(VENUE, "ana") { null }
+        fun contesta(pin: String, de: String, leidoEn: Long?) = memoria.recordar(VENUE, pin, persona(de, turno = turno), memoria.epoca(), leidoEn = leidoEn)
+        memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 20))   // subió su salida; a su PIN le contestan lo que él leyó antes
+        repeat(60) { memoria.quedo(VENUE, "otra-$it", ComoQuedo(turno, leidoEn = 30L + it)) }
 
-        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca(), pregunta))
+        assertNull(contesta("2468", "ana", leidoEn = 10))
         assertNull(buscar(VENUE, "2468")!!.turno)
-        assertEquals("Beto no salió", turno, memoria.recordar(VENUE, "1357", persona("beto", turno = turno), memoria.epoca(), pregunta))
-        assertEquals("Ya preguntó después de esa salida", turno, memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca()))
+        assertEquals("Beto no salió", turno, contesta("1357", "beto", leidoEn = 10))
+        assertEquals("La leyó después de esa salida", turno, contesta("2468", "ana", leidoEn = 21))
+
+        memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 15))   // la confirmación de otra checada, atrasada
+        assertEquals(turno, buscar(VENUE, "2468")!!.turno)
+        memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 22))
+        assertNull(buscar(VENUE, "2468")!!.turno)
+        assertEquals("Un SERVIDOR que no dice cuándo: vale lo que contesta", turno, contesta("2468", "ana", leidoEn = null))
     }
 
-    @Test fun `su salida no se olvida mientras la pregunta siga en camino, aunque suban muchas mas (Codex r5 #1)`() {
-        val pregunta = memoria.momento()
-        memoria.cambiarTurno(VENUE, "ana") { null }
-        repeat(60) { memoria.cambiarTurno(VENUE, "otra-$it") { t -> t } }
+    @Test fun `de una pregunta vieja que él leyo despues se queda su turno, y no su PIN ni su nombre`() {
+        val turno = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
+        val vieja = memoria.momento()
+        memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), leidoEn = 10)
 
-        val abierto = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
-        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = abierto), memoria.epoca(), pregunta))
+        val contada = persona("ana", turno = turno).copy(yaCuenta = setOf("k-9"))
+        assertEquals(turno, memoria.recordar(VENUE, "9753", contada, memoria.epoca(), vieja, leidoEn = 11))
+        assertEquals("Con lo que ese turno ya cuenta", turno to setOf("k-9"), buscar(VENUE, "2468")!!.run { this.turno to yaCuenta })
+        assertNull("Su PIN de antes", buscar(VENUE, "9753"))
     }
 
     @Test fun `la respuesta atrasada de quien tenia ese PIN no se lo quita a quien lo tiene ahora (Codex r4 #3)`() {

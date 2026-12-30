@@ -84,6 +84,8 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         antesDeLeer?.let { antesDeLeer = null; it() }
         return leer(ChecadasPendientesSql.PENDIENTES_DE, "staffId" to staffId, fila = ::aFila)
     }
+    override suspend fun llavesPorSubir(venueId: String, staffId: String?) =
+        leer(ChecadasPendientesSql.LLAVES_POR_SUBIR, "venueId" to venueId, "staffId" to staffId) { it.getString(1) }
     override suspend fun personasConPendientes() = leer(ChecadasPendientesSql.PERSONAS) { it.getString(1) }
     override suspend fun porLlave(llave: String) = leer(ChecadasPendientesSql.POR_LLAVE, "llave" to llave, fila = ::aFila).singleOrNull()
     override suspend fun foto(llave: String) = leer(ChecadasPendientesSql.FOTO, "llave" to llave) { it.getBytes(1) }.singleOrNull()
