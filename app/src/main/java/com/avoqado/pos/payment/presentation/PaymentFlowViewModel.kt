@@ -9824,10 +9824,18 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun salirDejandoPendiente() {
         if (ultimoPagoEnCurso()) return
+        // D10: la revisión contestó (o el primer toque ya regresó) justo antes de este toque: ya se está en la venta, no se cierra.
+        if (_state.value is PaymentFlowState.SelectingTerminal) return
         if (salirRegresaAEstaVenta()) {
+            // No se supo cómo quedó, y se dice. Si ese cobro salió de este aparato, su propia línea ya lo nombra.
+            val enDuda = cobroEnRevision?.requestId
+                ?.takeIf { id -> terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()).none { it.requestId == id } }
             descartarEsperaDelPin()
             paymentGeneration++ // lo que conteste esa revisión ya no gobierna esta pantalla
-            ofrecerTerminales(currentBaseAmount() + currentTipCents)
+            ofrecerTerminales(
+                currentBaseAmount() + currentTipCents,
+                enDuda?.let { AvisoDeOtroCobro(it, textoCobroSinConfirmar(null, null, reloj()), yaCobrado = false) },
+            )
             return
         }
         // D1: nadie se queda para «Reintentar tarjeta»: si la terminal acepta el cancel, se borra como hoy.
