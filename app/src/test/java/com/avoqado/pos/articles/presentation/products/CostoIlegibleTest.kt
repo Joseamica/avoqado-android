@@ -28,6 +28,7 @@ class CostoIlegibleTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun `un costo con coma no se manda y se explica`() {
+        var ve = true
         val vm = mockk<ArticlesViewModel>(relaxed = true) {
             every { categories } returns MutableStateFlow(emptyList())
             every { lecturas } returns MutableStateFlow(emptyMap())
@@ -35,7 +36,7 @@ class CostoIlegibleTest {
             every { isSaving } returns MutableStateFlow(false)
             every { errorMessage } returns MutableStateFlow(null)
             every { puede(any()) } returns true
-            every { veCostos } returns true
+            every { veCostos } answers { ve }
         }
         rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
         rule.onNode(hasSetTextAction() and hasText("Nombre")).performTextInput("Agua")
@@ -47,6 +48,15 @@ class CostoIlegibleTest {
         verify(exactly = 0) {
             vm.createProduct(
                 any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            )
+        }
+
+        // Le quitan «Ver costos» con la ficha abierta: lo que ya no puede ver ni corregir no la detiene, ni viaja (el SERVIDOR lo rechazaría).
+        ve = false
+        rule.onNodeWithText("Crear").performClick()
+        verify(exactly = 1) {
+            vm.createProduct(
+                name = "Agua", any(), any(), any(), any(), any(), price = 20.0, cost = null, any(), any(), any(), any(), any(), any(),
             )
         }
     }

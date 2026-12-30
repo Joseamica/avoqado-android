@@ -56,6 +56,20 @@ class TpvSettingsRepositoryPermisosTest {
         }
     }
 
+    @Test fun `lo que cambia tambien vale al entrar sin internet, y lo de otra sesion no`() = runTest {
+        val fixture = Fixture()
+        fixture.body = """{"data":{"permisosDeLaSesion":["orders:read"],"costosOcultos":true}}"""
+        val repository = fixture.repository()
+        repeat(2) { repository.refreshSettingsForVenue("venue-a") }   // la misma lista no vuelve a tocar el disco
+        verify(exactly = 1) { fixture.memoria.ponerPermisosAlDia("venue-a", "ana", listOf("orders:read", MARCA_COSTOS_OCULTOS)) }
+
+        val otra = Fixture()
+        otra.body = fixture.body
+        otra.beforeResponse = { otra.generacion++ }
+        otra.repository().refreshSettingsForVenue("venue-a")
+        verify(exactly = 0) { otra.memoria.ponerPermisosAlDia(any(), any(), any()) }
+    }
+
     @Test fun `una lista vacia tambien es vigente`() = runTest {
         val fixture = Fixture()
         fixture.body = """{"data":{"permisosDeLaSesion":[]}}"""
@@ -138,6 +152,8 @@ class TpvSettingsRepositoryPermisosTest {
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
             every { s.generacion } answers { generacion }
+            every { s.userId } returns "ana"
+            every { s.venuePermissions } answers { permisos }
             every { s.guardarPermisosDeLaSesionSi(any(), any(), any()) } answers {
                 // Misma regla que SecureStorage: sólo si sigue la sesión y la sucursal que mandaron la petición.
                 val ok = firstArg<Long>() == generacion && secondArg<String>() == venue
@@ -145,6 +161,8 @@ class TpvSettingsRepositoryPermisosTest {
                 ok
             }
         }
+
+        val memoria = mockk<com.avoqado.pos.timeclock.data.MemoriaDelChecador>(relaxed = true)
 
         fun repository(): TpvSettingsRepository {
             val preferences = mockk<PreferencesDataStore>(relaxed = true) {
@@ -180,6 +198,7 @@ class TpvSettingsRepositoryPermisosTest {
                 },
                 deviceIdProvider = CanonicalDeviceIdProvider { "device-test" },
                 displayModeAuthorityGate = DisplayModeAuthorityGate(),
+                memoria = memoria,
             )
         }
     }

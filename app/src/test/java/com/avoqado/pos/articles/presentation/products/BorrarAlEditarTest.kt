@@ -145,6 +145,16 @@ class BorrarAlEditarTest {
         assertEquals(setOf("price"), json.keys)
     }
 
+    @Test fun `un costo mal escrito que ya no se ve no impide guardar`() {
+        val json = guardar(completo) {
+            campo("Costo").performTextReplacement("1,250")
+            sinCostos = true
+            campo("Precio").performTextReplacement("25")
+        }
+
+        assertEquals(setOf("price"), json.keys)
+    }
+
     /** Un producto con todo puesto, y con lo que la ficha enseña distinto de como llegó (tipo que ANDROID no conoce, sin unidad). */
     private val conTodo = completo.copy(
         type = "RETAIL", sku = "AG-1", active = false, trackInventory = true, inventoryMethod = "RECIPE", unit = null,

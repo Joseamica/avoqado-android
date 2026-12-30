@@ -147,9 +147,11 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
+        // Si dejó de ver costos con la ficha abierta, lo tecleado ya no se ve ni se puede corregir: no cuenta (Codex ANDROID r1 #2).
+        val costo = if (viewModel.veCostos) cost else ""
         // Vaciar el SKU no se puede guardar (la base lo pide siempre): se dice, en vez de cerrar como si se hubiera borrado.
         val sinSku = "Escribe el SKU del producto.".takeIf { sku.isBlank() && !product?.sku.isNullOrBlank() }
-        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
+        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", costo))?.let {
             saveError = it
             return
         }
@@ -162,7 +164,7 @@ fun ProductDetailView(
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
                 price = price.toDoubleOrNull(),
-                cost = cost.toDoubleOrNull(),
+                cost = costo.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
@@ -180,7 +182,7 @@ fun ProductDetailView(
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
                 price = price.toDoubleOrNull(),
-                cost = cost.toDoubleOrNull(),
+                cost = costo.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
