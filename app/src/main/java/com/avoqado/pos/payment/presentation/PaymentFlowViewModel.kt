@@ -8148,25 +8148,26 @@ class PaymentFlowViewModel @Inject constructor(
                                     // estimado (como hasta hoy) en vez de dejar
                                     // al cajero pidiendo centavos de vuelta.
                                     // 🔴 Antes, el precio que decidió el servidor: el estimado sale del carrito corregido.
-                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse, cobradoPorFuera(manualCapturado, tenderCapturado))
+                                    val porFuera = cobradoPorFuera(manualCapturado, tenderCapturado)
+                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse, porFuera)
                                     val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                     val hayAvisoDePrecio = cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null
                                     val adoptado = adoptarTotalDelServer(orderRequest, orderResponse, estimado)
                                     // 🔴 Decisión «B» del founder (27-nov): UNA función decide importe, ajuste y cambio cuando el SERVIDOR
                                     // corrige el total, con lo que vio la cajera (`total`) y el efectivo en la mano. Con modo null es la regla
                                     // de hoy: el total del servidor si alcanza; si no, el que vio la cajera.
-                                    val decision = decidirTrasCorreccion(total, adoptado, cashReceivedCents, modoDelIntento)
+                                    // 🔴 hz:afea9bc6:D8: el SERVIDOR ya no respetó un paquete o 2x1 (o sus productos cambiaron) y el cliente ya pagó por fuera: no hay
+                                    // nada que volver a elegir ni cambio que dar. Se registra lo que entró, suba o baje la cuenta, y abajo se dice la diferencia. Como los vales.
+                                    val llevaPaquete = orderRequest.items.any { it.promotionRef != null }
+                                    val yaEntroConOtroTotal = porFuera && llevaPaquete && adoptado != total
+                                    val decision = decidirTrasCorreccion(total, if (yaEntroConOtroTotal) total else adoptado, cashReceivedCents, modoDelIntento)
                                     // 🔴 Con premio no son centavos: el premio no se aplicó (o por menos) y el efectivo recibido no cubre el
                                     // total real NI redondeado (regla 4). NO se registra un cobro corto —dejaría la cuenta debiendo y la caja la
                                     // daría por liquidada—: se vuelve a elegir cómo paga, con el total real y el motivo a la vista. La orden ya
                                     // existe, así que el siguiente intento cobra contra ELLA, sin crear otra. «Faltan» = lo que pedirá el
                                     // siguiente intento (T + r(T) − recibido).
                                     val totalQuePediraCents = cashReceivedCents + decision.faltanCents
-                                    // 🔴 hz:afea9bc6:D8: subió un paquete o 2x1 que el SERVIDOR ya no respetó. Un centavo es redondeo, como en tarjeta. Si
-                                    // el dinero ya entró por fuera no hay nada que volver a elegir: se registra, y abajo se dice cuánto falta.
-                                    val comboSubio = adoptado > total + 1 && orderRequest.items.any { it.promotionRef != null }
-                                    val yaEntroPorFuera = comboSubio && cobradoPorFuera(manualCapturado, tenderCapturado)
-                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0 && !yaEntroPorFuera) {
+                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorPremio(
                                             orderResponse.data?.stampReward,
@@ -8178,14 +8179,15 @@ class PaymentFlowViewModel @Inject constructor(
                                         return@fold
                                     }
                                     // D5: lo mismo con un cupón que cambió de valor entre validarlo y cobrar; la orden ya lo trae.
-                                    if (orderRequest.couponCode != null && decision.faltanCents > 0 && !yaEntroPorFuera) {
+                                    if (orderRequest.couponCode != null && decision.faltanCents > 0) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorCupon(totalRealCents = totalQuePediraCents, recibidoCents = cashReceivedCents)
                                         isProcessingPayment = false
                                         _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
                                         return@fold
                                     }
-                                    if (comboSubio && !yaEntroPorFuera && decision.faltanCents > 0) {
+                                    // hz:afea9bc6:D8: lo mismo con un paquete que subió. Un centavo es redondeo, como en tarjeta.
+                                    if (llevaPaquete && adoptado > total + 1 && decision.faltanCents > 0) {
                                         _avisoDePrecio.value = avisoDeEfectivoCortoPorLaCuenta(totalQuePediraCents, cashReceivedCents)
                                         isProcessingPayment = false
                                         _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
@@ -8205,7 +8207,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             cambioCorrectoCents = decision.cambioCents,
                                         )
                                     }
-                                    if (yaEntroPorFuera) _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal(adoptado, total, esPagoCompleto())
+                                    if (yaEntroConOtroTotal) avisoDePagoPorFueraConOtroTotal(adoptado, total, esPagoCompleto())?.let { _avisoDePrecio.value = it }
                                     // 🔴 Codex r10 #1 + agregado 1: el apartado lleva el importe que de verdad se cobra y su orden ANTES de
                                     // mandarlo. Si la app muere o la venta se suelta, el barrido lo da por cobrado (y la cola lo sube) con
                                     // ESTE importe, y su venta en el cajón lleva su orden. Redondeo: con su ajuste y su cambio definitivos, en
@@ -11450,13 +11452,15 @@ class PaymentFlowViewModel @Inject constructor(
             return if (esPagoCompleto()) estimadoLocal else conTopeDelSaldo(estimadoLocal, serverOrderTotalCents)
         }
         if (carrito?.pendingStampRewardId != null && carrito.premioAplica) {
-            val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)
+            // hz:afea9bc6:D8 (Codex r2 #5): y lo que cambió un paquete que el SERVIDOR ya no respetó. Sale de sus renglones, que el premio no toca.
+            val cambioDelPaquete = cambioDeLosCombos(response.data)
+            val cobro = cobroConPremio(estimadoLocal + cambioDelPaquete, carrito.stampRewardCents, response.data?.stampReward)
             _avisoDelPremio.value = cobro.aviso
             val confirmado = response.data?.stampReward?.discountCents ?: 0
             premioConfirmadoCents = confirmado
             // Lo que vale la venta ENTERA (con propina, como el total del servidor): contra esto se mide el
             // resto de un pago dividido. `estimadoLocal` es sólo la parte que se cobra ahora.
-            serverOrderTotalCents = (carrito.totalCents + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
+            serverOrderTotalCents = (carrito.totalCents + cambioDelPaquete + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
             // En pago dividido la parte la eligió el cajero y se conserva, salvo que pase de lo que la venta entera vale CON EL PREMIO
             // CONFIRMADO por el servidor (`serverOrderTotalCents`, arriba): el primer abono no lo rechaza nadie (la terminal sólo compara
             // contra un abono previo) y la tarjeta cobraría de más. Ronda 3, E1: cobrar de menos una parte es aceptable —el resto sale del
@@ -11464,6 +11468,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (!esPagoCompleto()) return conTopeDelSaldo(estimadoLocal, serverOrderTotalCents)
             if (cobro.totalCents != estimadoLocal) {
                 serverTotalOverrideCents = cobro.totalCents
+                cambioDeLosCombosCents = cambioDelPaquete
                 Log.d("🎁", "Premio confirmado: se cobra ${cobro.totalCents} (el carrito estimaba $estimadoLocal)")
             }
             return cobro.totalCents
