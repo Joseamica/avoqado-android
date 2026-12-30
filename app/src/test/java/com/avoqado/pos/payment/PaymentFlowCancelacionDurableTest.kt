@@ -2283,9 +2283,25 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals(true, viewModel.avisoDeLoRevisado.value?.yaCobrado)
     }
 
+    private val respuestasDelOtro = listOf(
+        TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "req-otra"), TerminalPaymentResult.Error("No se cobró"), otroEnDuda,
+    )
+
+    /** «Revisar ese cobro»: el SERVIDOR contesta [respuesta] a los 2 s; «Ya revisé la terminal», a los 4. */
+    private fun revisarElOtro(respuesta: TerminalPaymentResult) {
+        coEvery { terminalPaymentService.resolveOutcome("req-otra", any(), any()) } coAnswers { kotlinx.coroutines.delay(2_000); respuesta }
+        coEvery { terminalPaymentService.declararNoCobrado("req-otra", any(), any()) } coAnswers {
+            kotlinx.coroutines.delay(4_000)
+            com.avoqado.pos.payment.data.ResultadoDeDeclaracion.Rechazada("Este cobro sí tiene señales de haber pasado.", "POSITIVE_EVIDENCE_EXISTS")
+        }
+        viewModel.revisarCobroQueOcupa()
+    }
+
     /**
-     * La familia completa (r1 #2, r2 #2): «Revisar ese cobro» y, antes de que conteste, CUALQUIER otro botón de esas dos pantallas; con cada
-     * respuesta. Siempre se regresa a esta venta, se cobra una vez, y nada de la revisión que conteste tarde mueve el cobro ya mandado.
+     * La familia completa (r1 #2, r2 #2, r3 #2 y #3): «Revisar ese cobro» y CUALQUIER otro botón de esas pantallas, tocado antes o después de
+     * que conteste, con cada respuesta. Siempre se regresa a esta venta diciendo cómo quedó el otro, se cobra una vez, y nada de la revisión
+     * que conteste tarde mueve el cobro ya mandado (con «Volver a esta venta» tocado antes, la respuesta llega con ese cobro en curso).
+     * «Elegir terminal» es el paso final de todos; «otra forma de pago» no se ofrece ahí. «Cancelar» va en la siguiente.
      */
     @Test
     fun `P1 D10 - Revisar y cualquier otro boton, con cualquier respuesta - la venta sigue viva y se cobra una vez`() = runTest {
@@ -2296,23 +2312,19 @@ class PaymentFlowCancelacionDurableTest {
             "Ya revisé la terminal" to { viewModel.declararNoCobrado() },
             "Volver a esta venta" to { viewModel.salirDejandoPendiente() },
         )
-        val respuestas = listOf(TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "req-otra"), TerminalPaymentResult.Error("No se cobró"), otroEnDuda)
-        for ((boton, tocar) in botones) for (respuesta in respuestas) {
-            val caso = "$boton · ${respuesta::class.simpleName}"
+        for (yaContesto in listOf(false, true)) for ((boton, tocar) in botones) for (respuesta in respuestasDelOtro) {
+            val caso = "$boton · ${respuesta::class.simpleName} · yaContesto=$yaContesto"
             setup()
             cobrarConLaTerminalOcupada(tardaElCobro = 10_000)
             advanceUntilIdle()
-            coEvery { terminalPaymentService.resolveOutcome("req-otra", any(), any()) } coAnswers { kotlinx.coroutines.delay(2_000); respuesta }
-            coEvery { terminalPaymentService.declararNoCobrado("req-otra", any(), any()) } coAnswers {
-                kotlinx.coroutines.delay(4_000)
-                com.avoqado.pos.payment.data.ResultadoDeDeclaracion.Rechazada("Este cobro sí tiene señales de haber pasado.", "POSITIVE_EVIDENCE_EXISTS")
-            }
-            viewModel.revisarCobroQueOcupa()
+            revisarElOtro(respuesta)
+            if (yaContesto) { advanceTimeBy(2_500); runCurrent() }
             tocar()
-            advanceTimeBy(2_500)
             runCurrent()
+            if (viewModel.state.value !is PaymentFlowState.SelectingTerminal) { advanceTimeBy(2_500); runCurrent() }
             if (viewModel.state.value is PaymentFlowState.Undetermined) viewModel.salirDejandoPendiente() // sigue en duda: ella regresa
             assertEquals(caso, PaymentFlowState.SelectingTerminal(1500), viewModel.state.value)
+            assertEquals("$caso: dice cómo quedó", "req-otra", viewModel.avisoDeLoRevisado.value?.requestId)
             assertNull(caso, viewModel.previousChargeResolved.value)
             assertFalse(caso, viewModel.debeSalir.value)
 
@@ -2324,6 +2336,27 @@ class PaymentFlowCancelacionDurableTest {
             assertTrue(caso, viewModel.state.value is PaymentFlowState.Success)
             assertEquals(caso, listOf<Pair<Int, String?>>(1500 to "order-1"), cobradoEnLaTerminal)
             assertTrue(caso, transporte.llamadasBorrar.isEmpty())
+        }
+    }
+
+    /** «Cancelar» de «Terminal ocupada» casi a la vez que «Revisar», o ya de regreso: cancela ESTA venta y no la cobra. */
+    @Test
+    fun `P1 D10 - Revisar y Cancelar, con cualquier respuesta - esta venta se cancela y no se cobra`() = runTest {
+        for (yaContesto in listOf(false, true)) for (respuesta in respuestasDelOtro) {
+            if (yaContesto && respuesta === otroEnDuda) continue // sigue en la revisión, que no ofrece «Cancelar»
+            val caso = "${respuesta::class.simpleName} · yaContesto=$yaContesto"
+            setup()
+            transporte.llamadas.clear()
+            cobrarConLaTerminalOcupada()
+            advanceUntilIdle()
+            revisarElOtro(respuesta)
+            if (yaContesto) { advanceTimeBy(2_500); runCurrent() }
+            viewModel.cancelarVenta()
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(caso, listOf("DELETE:order-1"), transporte.llamadasBorrar)
+            assertTrue(caso, viewModel.debeSalir.value)
+            assertTrue(caso, cobradoEnLaTerminal.isEmpty())
         }
     }
 
@@ -2371,6 +2404,25 @@ class PaymentFlowCancelacionDurableTest {
         assertNull(viewModel.avisoDeOtroCobro.value)
     }
 
+    /** Codex r3 #1: y si averigua que SÍ pasó, la línea conserva el importe con que la cajera lo reconoce. */
+    @Test
+    fun `P1 D10 - salir sin saber y el selector averigua que SI paso - la linea conserva su importe`() = runTest {
+        val suyo = pendienteDeAqui("req-otra", 3_000)
+        elOtroCobro(otroEnDuda)
+        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(suyo)
+        cobrarConLaTerminalOcupada()
+        advanceUntilIdle()
+        viewModel.revisarCobroQueOcupa()
+        advanceUntilIdle()
+        every { terminalPaymentService.loteDeRevision(any()) } returns listOf(suyo)
+        elOtroCobro(TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "req-otra"))
+        viewModel.salirDejandoPendiente()
+        advanceUntilIdle()
+
+        regresoASuVenta()
+        assertEquals("El cobro de \$30.00 de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.", viewModel.avisoDeLoRevisado.value?.texto)
+    }
+
     @Test
     fun `P1 D10 - si lo que ocupaba era un cobro de ESTA venta y SI paso, no se vuelve a ofrecer la terminal`() = runTest {
         elOtroCobro(TerminalPaymentResult.Success(paymentId = "pay-esta", requestId = "req-otra"))
@@ -2411,16 +2463,26 @@ class PaymentFlowCancelacionDurableTest {
     }
 
     @Test
-    fun `D10 - lo que se dijo del otro cobro no sigue en el siguiente selector de terminal`() = runTest {
+    fun `D10 - lo que se dijo del otro cobro sigue al recargar la lista, y se quita al volver de otro intento`() = runTest {
         elOtroCobro(TerminalPaymentResult.Error("No se cobró"))
         cobrarConLaTerminalOcupada()
         advanceUntilIdle()
         viewModel.revisarCobroQueOcupa()
         advanceUntilIdle()
-        assertNotNull(viewModel.avisoDeLoRevisado.value)
+        val dicho = viewModel.avisoDeLoRevisado.value
+        assertNotNull(dicho)
 
         viewModel.retry() // vuelve a pedir la lista de terminales
         advanceUntilIdle()
+        assertEquals(dicho, viewModel.avisoDeLoRevisado.value)
+
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada", requestId = "req-2", noSeCreo = true)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+        assertEquals(PaymentFlowState.SelectingTerminal(1500), viewModel.state.value)
         assertNull(viewModel.avisoDeLoRevisado.value)
     }
 

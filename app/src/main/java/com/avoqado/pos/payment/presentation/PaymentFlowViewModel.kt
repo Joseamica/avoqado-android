@@ -2679,8 +2679,15 @@ class PaymentFlowViewModel @Inject constructor(
     /** D10: «Salir» de la revisión de un cobro de OTRA venta regresa a ésta. Con uno de ésta no: su tarjeta sigue en duda y se queda pendiente. */
     fun salirRegresaAEstaVenta(): Boolean = hayVentaPorTerminar() && revisaCobroDeOtraVenta()
 
-    private fun comoQuedo(requestId: String, siPaso: Boolean) =
-        AvisoDeOtroCobro(requestId, if (siPaso) textoCobroQueSiPaso(null) else OTRO_COBRO_NO_SE_REALIZO, yaCobrado = siPaso)
+    /** El cobro de otra venta, si salió de este aparato: de ahí sale su importe. */
+    private fun cobroDeEsteAparato(requestId: String): ContextoDeCobro? =
+        terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()).firstOrNull { it.requestId == requestId }
+
+    private fun comoQuedo(requestId: String, siPaso: Boolean) = AvisoDeOtroCobro(
+        requestId,
+        if (siPaso) textoCobroQueSiPaso(cobroDeEsteAparato(requestId)?.let(::totalDe)) else OTRO_COBRO_NO_SE_REALIZO,
+        yaCobrado = siPaso,
+    )
 
     /** A elegir terminal de ESTA venta. Lo que la revisión deje en vuelo (otra consulta, la declaración, el PIN) ya no gobierna esta pantalla. */
     private fun regresarAEstaVenta(aviso: AvisoDeOtroCobro?) {
@@ -9095,7 +9102,10 @@ class PaymentFlowViewModel @Inject constructor(
             // (cualquier respuesta suya apaga la bandera) y sin él la lista dice «Sin conexión…».
             // Codex r3 #1: con la mercancía en $0 por el combo, «Reintentar» vuelve a registrar $0 (sin lista de terminales).
             PaymentMethod.CARD -> if (mercanciaEnCeroPorCombo && selectedTerminalId != null) confirmPayment()
-                else if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
+                // D10: pedir otra vez la lista de terminales (o un toque atrasado, con la revisión ya contestada) no borra cómo quedó el otro cobro.
+                else if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(
+                    currentBaseAmount() + currentTipCents, _avisoDeLoRevisado.value.takeIf { _state.value is PaymentFlowState.SelectingTerminal },
+                )
             PaymentMethod.CASH -> {
                 // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
                 reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CASH
@@ -9845,7 +9855,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (salirRegresaAEstaVenta()) {
             // No se supo cómo quedó, y se dice; con su importe si salió de este aparato. La pantalla no repite la línea que ya lo nombre.
             val enDuda = cobroEnRevision?.requestId?.let { id ->
-                val suyo = terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()).firstOrNull { it.requestId == id }
+                val suyo = cobroDeEsteAparato(id)
                 if (suyo?.cobrado == true) comoQuedo(id, siPaso = true)
                 else AvisoDeOtroCobro(id, textoCobroSinConfirmar(suyo?.let(::totalDe), suyo?.desdeMillis, reloj()), yaCobrado = false)
             }
