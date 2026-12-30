@@ -857,8 +857,9 @@ class ArticlesViewModel @Inject constructor(
         scope: DiscountScope,
         active: Boolean,
         requiresApproval: Boolean,
-        targetItemIds: List<String> = emptyList(),
-        targetCategoryIds: List<String> = emptyList(),
+        /** `null`: no se ven, y el SERVIDOR conserva los que tenga (hz:212e7ce1:D2). */
+        targetItemIds: List<String>? = emptyList(),
+        targetCategoryIds: List<String>? = emptyList(),
         /**
          * hz:5fad4f26:D7 (Codex r1): `false` si la persona no tocó el alcance ni su selección. Entonces no se mandan `scope` ni
          * los ids: el servidor escribe lo que llega, y reenviar lo que había al abrir deshacía un cambio que el dueño hizo en
@@ -1185,11 +1186,11 @@ private fun fichaDelDescuento(
     "requiresApproval" to JsonPrimitive(requiresApproval),
 )
 
-/** El alcance con su selección: siempre juntos. */
-private fun alcanceDelDescuento(scope: DiscountScope, itemIds: List<String>, categoryIds: List<String>): Map<String, JsonElement> = buildJsonObject {
+/** El alcance con su selección: juntos, salvo que la selección no se vea (`null`). */
+private fun alcanceDelDescuento(scope: DiscountScope, itemIds: List<String>?, categoryIds: List<String>?): Map<String, JsonElement> = buildJsonObject {
     put("scope", scope.name)
-    if (scope == DiscountScope.ITEM) putJsonArray("targetItemIds") { itemIds.forEach { add(it) } }
-    if (scope == DiscountScope.CATEGORY) putJsonArray("targetCategoryIds") { categoryIds.forEach { add(it) } }
+    if (scope == DiscountScope.ITEM && itemIds != null) putJsonArray("targetItemIds") { itemIds.forEach { add(it) } }
+    if (scope == DiscountScope.CATEGORY && categoryIds != null) putJsonArray("targetCategoryIds") { categoryIds.forEach { add(it) } }
 }
 
 /**

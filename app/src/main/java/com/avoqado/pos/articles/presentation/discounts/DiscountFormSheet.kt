@@ -83,9 +83,6 @@ fun DiscountFormSheet(
         mutableStateOf(discount?.targetCategoryIds?.toSet() ?: emptySet())
     }
 
-    // La hoja regresó sola el alcance o su selección a lo que el descuento ya tiene, y promete conservarlo (hz:212e7ce1:D2).
-    var alcanceRegresado by remember { mutableStateOf(false) }
-
     val isEditing = discount != null
 
     val formScopes = listOf(DiscountScope.ORDER, DiscountScope.ITEM, DiscountScope.CATEGORY)
@@ -102,12 +99,9 @@ fun DiscountFormSheet(
     // cambia solo: se limpia su selección y «Crear» queda apagado ([alcanceValido]) hasta que elija «Orden».
     LaunchedEffect(puedeLeerElMenu) {
         if (!puedeLeerElMenu) {
-            val seVeiaOtro = discount != null && alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds)
             scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
             selectedTargetItemIds = discount?.targetItemIds?.toSet() ?: emptySet()
             selectedTargetCategoryIds = discount?.targetCategoryIds?.toSet() ?: emptySet()
-            // «Cuenta» se ve completa: viaja como se ve.
-            if (seVeiaOtro && scope != DiscountScope.ORDER) alcanceRegresado = true
         }
     }
     val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
@@ -148,12 +142,13 @@ fun DiscountFormSheet(
                     scope = scope,
                     active = active,
                     requiresApproval = requiresApproval,
-                    targetItemIds = selectedTargetItemIds.toList(),
-                    targetCategoryIds = selectedTargetCategoryIds.toList(),
-                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían, salvo que esta hoja ya haya mandado otros.
-                    // Los que la hoja regresó sola tampoco, hasta que la persona vuelva a tocar el alcance (Codex r2 #6, r3 #1, r4 #1 y r5 #1).
+                    // Sin el menú la selección no se ve y la hoja promete conservarla: viaja sólo el alcance (hz:212e7ce1:D2, Codex r2 #6 a r6).
+                    targetItemIds = selectedTargetItemIds.toList().takeIf { puedeLeerElMenu },
+                    targetCategoryIds = selectedTargetCategoryIds.toList().takeIf { puedeLeerElMenu },
+                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían, salvo que esta hoja ya haya mandado otros y el de
+                    // ahora se vea: uno que la hoja no ofrece (Modificador…) no lo eligió nadie aquí.
                     enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) ||
-                        ("scope" in enDuda && (puedeLeerElMenu || !alcanceRegresado)),
+                        ("scope" in enDuda && scope in formScopes),
                     abiertoCon = discount,
                     enDuda = enDuda,
                     onResult = handle,
@@ -255,7 +250,7 @@ fun DiscountFormSheet(
                     formScopes.forEach { ds ->
                         FilterChip(
                             selected = scope == ds,
-                            onClick = { scope = ds; alcanceRegresado = false },
+                            onClick = { scope = ds },
                             enabled = alcanceElegible(ds, puedeLeerElMenu, discount?.discountScope),
                             label = { Text(ds.label) },
                         )
