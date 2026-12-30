@@ -9,13 +9,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.articles.data.model.ArticleModifier
+import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.categories.CategoryFormSheet
 import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
@@ -123,6 +127,32 @@ class FormulariosNoSeCierranMientrasGuardanTest {
 
         rule.onNodeWithText("Sin conexión. Revisa la red e inténtalo de nuevo.").assertIsDisplayed()
         assertTrue("con el fallo la hoja se queda con lo escrito", abierta)
+    }
+
+    /** hz:212e7ce1:D2 (Codex r2 #3): lo que se toca o se escribe con el guardado en camino no va en él, y al terminar bien la hoja se cierra. */
+    @Test fun `mientras guarda la hoja no se puede tocar ni se sigue escribiendo`() {
+        guardando.value = false
+        val grupo = ModifierGroup("g-1", "Leches", allowMultiple = false, modifiers = listOf(ArticleModifier("m-1", "Avena")))
+        rule.setContent { AvoqadoTheme { ModifierGroupFormSheet(grupo, vm) {} } }
+        val nombre = rule.onNodeWithText("Nombre del grupo (ej: Tamaño)")
+        nombre.performClick()
+        nombre.assertIsFocused()
+
+        rule.runOnIdle { guardando.value = true }
+        rule.waitForIdle()
+        nombre.assertIsNotFocused()
+        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onNodeWithContentDescription("Eliminar modificador").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Mín").assertDoesNotExist()
+        rule.onNodeWithText("Eliminar").assertDoesNotExist()
+        nombre.assertIsNotFocused()
+
+        rule.runOnIdle { guardando.value = false }
+        rule.waitForIdle()
+        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Mín").assertIsDisplayed()
     }
 
     @Test fun `sin guardado atras cierra como siempre`() {

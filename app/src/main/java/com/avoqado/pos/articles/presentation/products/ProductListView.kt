@@ -26,8 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
-import com.avoqado.pos.designsystem.components.PrimaryButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
@@ -297,15 +296,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         }
     }
 
-    avisoDelAlta?.let { aviso ->
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = aviso,
-            onDismiss = { avisoDelAlta = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { avisoDelAlta = null }) },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(avisoDelAlta) { avisoDelAlta = null }
 
     // MARK: - Delete confirmation dialog
     deletingProduct?.let { product ->
