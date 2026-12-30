@@ -486,7 +486,7 @@ class ArticlesRepository @Inject constructor(
             } else {
                 Log.e(TAG, "❌ updateProduct error: HTTP $code")
                 // hz:e8fc64b1:D7: «Ábrelo de nuevo para ver cómo quedó» pide la lista al día. Antes del motivo, para no pisarlo.
-                if (code == 409) fetchProducts()
+                if (ServerErrorText.mensajeYCodigo(responseBody).second == "PRODUCT_CHANGED") fetchProducts()
                 _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar producto")
                 false
             }

@@ -2,12 +2,16 @@ package com.avoqado.pos.articles.presentation.products
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -52,6 +56,7 @@ class BorrarAlEditarTest {
 
     private val enviados = mutableListOf<String>()
     private var cierres = 0
+    private var abierta by mutableStateOf(true)
 
     /** Abre la ficha real, con su ViewModel real. El SERVIDOR contesta [respuestas], en orden (la última se repite). */
     private fun abrir(producto: ArticleProduct, vararg respuestas: Boolean = booleanArrayOf(true)) {
@@ -68,7 +73,9 @@ class BorrarAlEditarTest {
             mockk<RefreshGateFactory>(relaxed = true),
             mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true },
         )
-        rule.setContent { AvoqadoTheme { ProductDetailView(product = producto, viewModel = vm, onDismiss = { cierres++ }) } }
+        rule.setContent {
+            AvoqadoTheme { if (abierta) ProductDetailView(product = producto, viewModel = vm, onDismiss = { cierres++; abierta = false }) }
+        }
     }
 
     private fun tocarGuardar() {
@@ -165,6 +172,32 @@ class BorrarAlEditarTest {
 
         assertEquals(json("""{"name":"Agua natural","price":20.0,"expectedSoldByWeight":false}"""), json(enviados.last()))
         assertEquals(1, cierres)
+    }
+
+    /** Codex r1 #1: cerrada con la X y vuelta a abrir (con el mismo producto de la lista), lo que quedó en duda ya no se manda. */
+    @Test fun `cerrar la ficha olvida lo que quedó en duda`() {
+        abrir(conTodo, false, true)
+        campo("Precio").performTextReplacement("28")
+        tocarGuardar()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNodeWithContentDescription("Cerrar").performClick()
+        rule.waitForIdle()
+        abierta = true
+        rule.waitForIdle()
+        tocarGuardar()
+
+        assertEquals(1, enviados.size)
+        assertEquals(2, cierres)
+    }
+
+    /** Codex r1 #2: con «Por receta» la unidad no se ve; mandarla cambiaría algo que nadie eligió. */
+    @Test fun `prender el inventario por receta no manda una unidad que no se ve`() {
+        val json = guardar(conTodo.copy(trackInventory = false, inventoryMethod = null)) {
+            interruptor(0).performClick()
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Por receta"))
+            rule.onNodeWithText("Por receta").performClick()
+        }
+        assertEquals(json("""{"trackInventory":true,"inventoryMethod":"RECIPE"}"""), json)
     }
 
     @Test fun `vaciar el SKU no se puede guardar, y lo dice`() {

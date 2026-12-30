@@ -134,6 +134,7 @@ fun ProductDetailView(
     var unit by remember { mutableStateOf(unidadGuardada ?: MeasurementUnit.UNIT.name) }
     var durationMinutes by remember { mutableStateOf(product?.durationMinutes?.toString() ?: "") }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    val enDuda = remember { mutableSetOf<String>() }
 
     // MARK: - Save action
     fun onSave() {
@@ -183,10 +184,11 @@ fun ProductDetailView(
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit else null,
+                unit = if (trackInventory && inventoryMethod == InventoryMethod.QUANTITY) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
                 abiertaCon = product,
+                enDuda = enDuda,
                 onResult = handle,
             )
         }

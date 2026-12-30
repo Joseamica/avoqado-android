@@ -351,9 +351,6 @@ class ArticlesViewModel @Inject constructor(
         }
     }
 
-    /** La ficha cuyo último guardado falló, y los datos que alcanzó a mandar: pudieron quedar guardados aunque se perdiera la respuesta. */
-    private var enDuda: Pair<ArticleProduct, Set<String>>? = null
-
     /**
      * hz:e8fc64b1:D7: manda sólo lo que se ve distinto de como se abrió la ficha. Mandarla entera regresaba el precio y el costo que
      * otra persona acababa de cambiar, porque la ficha se abre con la lista que la tablet ya tenía.
@@ -378,6 +375,8 @@ class ArticlesViewModel @Inject constructor(
         abiertaSinConexion: Boolean = false,
         /** El producto con el que se abrió la ficha. Vaciar un dato que traía lo borra (hz:8241b8ca:D6). */
         abiertaCon: ArticleProduct? = null,
+        /** Lo que ya mandó esta ficha en guardados que fallaron: pudo quedar guardado aunque se perdiera la respuesta. Es de la ficha: se va con ella. */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_PRODUCTO, onResult)) return
@@ -390,15 +389,14 @@ class ArticlesViewModel @Inject constructor(
                 val enPantalla = (abiertaCon ?: ArticleProduct(id = productId)).copy(
                     name = name, description = description, type = type.name, categoryId = categoryId, sku = sku, gtin = gtin,
                     price = price, cost = cost, active = isActive, trackInventory = trackInventory,
-                    // Lo que no se enseña (inventario apagado, duración de lo que no es servicio) se queda como llegó.
+                    // Lo que no se enseña (inventario apagado, unidad por receta, duración de lo que no es servicio) se queda como llegó.
                     inventoryMethod = inventoryMethod ?: abiertaCon?.inventoryMethod,
                     unit = unit ?: abiertaCon?.unit,
                     durationMinutes = if (type == ProductType.APPOINTMENTS_SERVICE) durationMinutes else abiertaCon?.durationMinutes,
                 ).comoLaEnsenaLaFicha()
                 val alAbrir = abiertaCon?.comoLaEnsenaLaFicha().orEmpty()
                 // ponytail: cualquier fallo cuenta como duda, también un rechazo claro del SERVIDOR; volver a mandar lo que se ve no daña.
-                val dudosos = enDuda?.takeIf { it.first === abiertaCon }?.second.orEmpty()
-                val llaves = enPantalla.keys.filterTo(mutableSetOf()) { it in dudosos || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
+                val llaves = enPantalla.keys.filterTo(mutableSetOf()) { it in enDuda || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
                 // El método sin su interruptor (o al revés) armaría una mezcla que nadie eligió.
                 if (llaves.any { it in INVENTARIO }) llaves += INVENTARIO
                 val datos = enPantalla.filter { (llave, valor) -> llave in llaves && (valor != JsonNull || llave in SE_PUEDEN_BORRAR) }
@@ -409,7 +407,7 @@ class ArticlesViewModel @Inject constructor(
                     if (formaDeVenta == null) datos else datos + ("expectedSoldByWeight" to JsonPrimitive(formaDeVenta)),
                 ).toString()
                 val success = repository.updateProduct(productId, payload)
-                enDuda = if (success || abiertaCon == null) null else abiertaCon to datos.keys
+                if (!success) enDuda += datos.keys
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
                 if (success) _lastSaveSuccess.value = "¡Producto actualizado!"
                 onResult(success)
@@ -1197,7 +1195,7 @@ private fun ArticleProduct.comoLaEnsenaLaFicha(): Map<String, JsonElement> {
         "active" to JsonPrimitive(active ?: true),
         "trackInventory" to JsonPrimitive(rastrea),
         "inventoryMethod" to if (rastrea) JsonPrimitive(metodo.name) else JsonNull,
-        "unit" to JsonPrimitive(unit?.ifBlank { null } ?: MeasurementUnit.UNIT.name.takeIf { rastrea }),
+        "unit" to JsonPrimitive(unit?.ifBlank { null } ?: MeasurementUnit.UNIT.name.takeIf { rastrea && metodo == InventoryMethod.QUANTITY }),
         "durationMinutes" to JsonPrimitive(durationMinutes),
     )
 }
