@@ -99,6 +99,7 @@ import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.orders.data.model.OrderStatus
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.data.model.PaymentStatus
+import com.avoqado.pos.orders.data.model.deQuienEs
 import com.avoqado.pos.payment.presentation.automaticoDe
 import androidx.compose.runtime.remember
 import java.util.Locale
