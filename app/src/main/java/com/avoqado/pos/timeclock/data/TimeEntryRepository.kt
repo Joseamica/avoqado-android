@@ -183,9 +183,9 @@ class TimeEntryRepository @Inject constructor(
                 tipo = tipo.name,
                 ocurrioAt = reloj(),
                 firma = staff.firma,
-                // El de un descanso es sólo para la hoja: el SERVIDOR lo acomoda por su hora. No espera a su Entrada, así que no la nombra.
+                // Los de un descanso son sólo para la hoja: el SERVIDOR lo acomoda por su hora, y no espera a su Entrada.
                 timeEntryId = staff.entryId.takeIf { tipo != TipoDeChecada.ENTRADA },
-                llaveEntrada = staff.llaveEntrada.takeIf { tipo == TipoDeChecada.SALIDA && staff.entryId == null },
+                llaveEntrada = staff.llaveEntrada.takeIf { staff.entryId == null && (tipo == TipoDeChecada.SALIDA || tipo == TipoDeChecada.INICIO_DESCANSO) },
                 descanso = staff.descanso.takeIf { tipo == TipoDeChecada.FIN_DESCANSO },
                 nota = nota?.take(NOTA_MAXIMA),
                 foto = foto,

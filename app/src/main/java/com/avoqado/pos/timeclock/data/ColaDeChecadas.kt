@@ -164,8 +164,8 @@ private fun atoradas(filas: List<ChecadaPendienteEntity>): Set<String> = buildSe
     for (f in filas) if (f.primerChoqueEn != null || f.soloNombraA(this)) add(f.llave)
 }
 
-/** No sabe de otro turno que del de una de esas entradas: sin ella no hay a quién cerrar. */
-private fun ChecadaPendienteEntity.soloNombraA(entradas: Set<String>) = timeEntryId == null && llaveEntrada in entradas
+/** No sabe de otro turno que del de una de esas entradas: sin ella no hay a quién cerrar. Un descanso no la necesita: el SERVIDOR lo guarda. */
+private fun ChecadaPendienteEntity.soloNombraA(entradas: Set<String>) = !deDescanso && timeEntryId == null && llaveEntrada in entradas
 
 /**
  * Qué fila sigue de UNA persona, en el orden en que tocó: null si hay que esperar. Una sin respuesta detiene a las suyas (el orden es la
@@ -184,6 +184,9 @@ internal fun siguienteEnSubir(filas: List<ChecadaPendienteEntity>, ahora: Long):
 private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity): Boolean =
     runCatching { Instant.parse(clockInTime).toEpochMilli() > f.ocurrioAt }.getOrDefault(false)
 
+private fun TurnoRecordado?.sinElDescanso(cual: String?): TurnoRecordado? =
+    if (this?.descanso == cual) this?.copy(enDescanso = false, descanso = null) else this
+
 private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String? = f.timeEntryId): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
     // La confirmación de una que ya se conoce no termina el descanso que empezó mientras tanto.
     TipoDeChecada.ENTRADA ->
@@ -196,12 +199,13 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
             if (suyos.isNotEmpty() && it.timeEntryId != null) it.timeEntryId in suyos else !it.empezoDespuesDe(f)
     }
     // Del turno que enseñaba la hoja (el reloj de la caja puede ir atrasado) o, como lo acomoda el SERVIDOR, del que ya había empezado a esa hora.
-    TipoDeChecada.INICIO_DESCANSO ->
-        if (this != null && ((timeEntryId != null && timeEntryId == this.timeEntryId) || !empezoDespuesDe(f))) copy(enDescanso = true, descanso = f.llave)
-        else this
+    TipoDeChecada.INICIO_DESCANSO -> {
+        val suyo = this != null && ((timeEntryId != null && timeEntryId == this.timeEntryId) || (f.llaveEntrada != null && f.llaveEntrada == llaveEntrada))
+        if (this != null && (suyo || !empezoDespuesDe(f))) copy(enDescanso = true, descanso = f.llave) else this
+    }
     // Sólo termina aquí el descanso que nombra: uno anterior que se quedó sin respuesta, o que esta caja no conocía, no tapa el que el SERVIDOR
     // dice que sigue. Volver a tocar «Terminar descanso» no hace daño: vale el primero.
-    TipoDeChecada.FIN_DESCANSO -> if (f.descanso == this?.descanso) this?.copy(enDescanso = false, descanso = null) else this
+    TipoDeChecada.FIN_DESCANSO -> sinElDescanso(f.descanso)
 }
 
 /**
@@ -454,7 +458,7 @@ class ColaDeChecadas @Inject constructor(
                 memoria.cambiarTurno(f.venueId, f.staffId) {
                     // Un descanso que ya terminó en otro aparato, o que el SERVIDOR puso en otro turno, no es de quien la caja recuerda trabajando.
                     val deOtro = r.timeEntryId != null && it?.timeEntryId != null && r.timeEntryId != it.timeEntryId
-                    if (f.tipo == TipoDeChecada.INICIO_DESCANSO.name && (r.yaTerminada || deOtro)) it
+                    if (f.tipo == TipoDeChecada.INICIO_DESCANSO.name && (r.yaTerminada || deOtro)) it.sinElDescanso(f.llave)
                     else it.tras(quedo, r.timeEntryId)?.takeUnless { t -> acabo && t.timeEntryId == r.timeEntryId }
                 }
                 if (f.tipo == TipoDeChecada.ENTRADA.name) dao.yaEstaSuEntrada(f.llave)

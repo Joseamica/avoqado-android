@@ -46,7 +46,7 @@ data class ChecadaPendienteEntity(
     /**
      * De qué turno habla: el que enseñaba la hoja ([timeEntryId]) y, en una SALIDA, también la ENTRADA que esa persona tocó aquí justo antes
      * ([llaveEntrada]). Quedan desde que se toca: si esa entrada valió o era repetida lo sabe el SERVIDOR, y él elige. Sin ninguno, la busca.
-     * En una ENTRADA, [timeEntryId] sólo dice que su turno ya terminó ([ChecadasPendientesSql.YA_ACABO]).
+     * En un INICIO_DESCANSO los dos son sólo para la hoja. En una ENTRADA, [timeEntryId] sólo dice que su turno ya terminó ([ChecadasPendientesSql.YA_ACABO]).
      */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,

@@ -527,6 +527,35 @@ class ChecadorSinInternetTest {
         assertEquals("Sigue trabajando", true to false, identificada().run { clockedIn to onBreak })
     }
 
+    @Test fun `tampoco si ya la recordaba en ese descanso (Codex, codigo r2 #4)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")   // el SERVIDOR lo guardó y su respuesta se perdió
+        identify(MockResponse().setBody("""{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz"},"firma":"firma-ana","currentEntry":{"id":"te-1",
+            "status":"ON_BREAK","isOnBreak":true,"clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"k-9"}}}"""))
+        assertTrue(identificada().onBreak)
+
+        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","yaTerminada":true}""") }   // regresó en otra tablet
+        assertTrue(cola.alDia("ana"))
+        assertEquals(0, dao.todas().size)
+        hayRed = false
+        assertEquals("Sigue trabajando", true to false, identificada().run { clockedIn to onBreak })
+    }
+
+    @Test fun `al confirmarse su entrada con otra hora, el descanso que sigue por subir no se pierde de la hoja (Codex, codigo r2 #5)`() = runBlocking {
+        contestaIdentify()
+        val ana = identificada()
+        hayRed = false
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN, llave = "e-1")   // el reloj de esta caja va 45 minutos atrás
+        ahora = ahora.plusSeconds(1_800)
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        assertTrue(identificada().onBreak)
+
+        contesta = { if (it.tipo == "ENTRADA") RespuestaHttp(201, """{"timeEntryId":"te-1","hora":"2026-12-25T18:45:00.000Z"}""") else RespuestaHttp(0, "") }
+        assertFalse("El descanso sigue por subir", cola.alDia("ana"))
+        assertEquals(listOf("k-9"), dao.todas().map { it.llave })
+        assertEquals("te-1" to true, identificada().run { entryId to onBreak })
+    }
+
     @Test fun `si el inicio sube mientras se espera la respuesta del PIN, se vuelve a preguntar (Codex, codigo r1 #6)`() = runBlocking {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN)   // sin internet: se guardó

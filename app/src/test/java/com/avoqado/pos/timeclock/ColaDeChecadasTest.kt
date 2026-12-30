@@ -773,6 +773,13 @@ class ColaDeChecadasTest {
         val e1 = checada("e1").copy(ocurrioAt = NUEVE)
         assertEquals("Entró y salió a descanso sin internet", true to "i1",
             turnoConLoGuardado(null, listOf(e1, inicio("i1", NUEVE + 1)))?.run { enDescanso to descanso })
+        val suyo = inicio("i1", NUEVE + 1).copy(llaveEntrada = "e1")
+        val yaConfirmada = TurnoRecordado("2026-12-25T15:45:00Z", timeEntryId = "te-9", llaveEntrada = "e1")
+        assertEquals("El que nombra su entrada es de ella, diga lo que diga el reloj (Codex, codigo r2 #5)", true to "i1",
+            turnoConLoGuardado(yaConfirmada, listOf(suyo))?.run { enDescanso to descanso })
+        val repetida = e1.copy(primerChoqueEn = 5, proximoIntentoEn = 1_000)
+        assertEquals("Pero no la espera: sube aunque ésa haya chocado", "i1", siguienteEnSubir(listOf(repetida, suyo), 10)?.llave)
+        assertEquals("y cuenta en el turno que ya tenía", enDescanso("i1"), turnoConLoGuardado(trabajando, listOf(repetida, suyo)))
         assertNull("Y con su salida ya no está en ninguno",
             turnoConLoGuardado(null, listOf(e1, inicio("i1", NUEVE + 1), checada("s1", SALIDA, llaveEntrada = "e1").copy(ocurrioAt = NUEVE + 2))))
         assertEquals("Uno que el SERVIDOR rechazó no cuenta", trabajando,
