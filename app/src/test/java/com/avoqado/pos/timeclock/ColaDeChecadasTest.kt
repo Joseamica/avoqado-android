@@ -365,25 +365,16 @@ class ColaDeChecadasTest {
     @Test fun `la salida que se adelanto espera a su entrada aunque haya un descanso en medio`() = runTest {
         val cola = conLaEntradaChocada()
         servidor.contesta = {
-            when (it.llave) {
-                "e1" -> RespuestaHttp(503, "")
-                "i1" -> RespuestaHttp(0, "")
-                else -> RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""")
-            }
+            if (it.llave == "e1") RespuestaHttp(503, "")
+            else RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""")
         }
         cola.checar(checada("i1", INICIO_DESCANSO).copy(ocurrioAt = NUEVE + 1))
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2))
-        servidor.contesta = {
-            when (it.llave) {
-                "i1" -> RespuestaHttp(201, """{"guardado":true}""")
-                "s1" -> if (it.timeEntryId == "te-manana") RespuestaHttp(409, """{"message":"Ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-manana"}}""") else subio("te-1")
-                else -> RespuestaHttp(503, "")
-            }
-        }
-        advanceTimeBy(5 * 60_000)
-        assertEquals("Espera a su entrada, no pasa a revisión", listOf("e1", "s1"), dao.todas().map { it.llave })
+        assertEquals("Ninguna pasa a revisión", listOf("e1", "i1", "s1"), dao.pendientesDe("ana").map { it.llave })
+
         servidor.contesta = { subio("te-1") }
         advanceTimeBy(20 * 60_000)
+        assertEquals(listOf("e1", "i1", "s1"), servidor.llaves().takeLast(3))
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
     }
 
