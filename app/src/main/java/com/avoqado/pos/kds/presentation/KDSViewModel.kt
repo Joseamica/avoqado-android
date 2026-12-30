@@ -1342,9 +1342,13 @@ class KDSViewModel @Inject constructor(
         }
     }
 
+    /** Una lectura de canales que salió antes que la última pintada ya no se pinta: volvía a enseñar lo de antes de «Me saturé». */
+    private var lecturasDeCanales = 0
+    private var canalesPintados = 0
     private suspend fun fetchCanalesReparto() {
+        val numero = ++lecturasDeCanales
         kdsRepository.fetchDeliveryChannels()
-            .onSuccess { _canalesReparto.value = it.filter { canal -> canal.conectado } }
+            .onSuccess { if (numero > canalesPintados) { canalesPintados = numero; _canalesReparto.value = it.filter { canal -> canal.conectado } } }
             // Un fallo aquí NO se le grita a la cocina: se queda lo que ya se veía y el tablero
             // sigue funcionando. Perder el botón de pausa no puede tapar los pedidos.
             .onFailure { Log.d(TAG, "No se pudieron leer los canales de reparto: ${it.message}") }

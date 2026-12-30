@@ -2750,6 +2750,36 @@ class KDSViewModelTest {
         assertEquals(listOf(false, true), vm.canalesReparto.value.map { it.pausado })
     }
 
+    /** r8 #1: la pausa falla, su lectura se queda en camino, y al reintentar sí se pausa: la vieja volvía a decir «recibiendo pedidos». */
+    @Test fun `P1 me sature - la lectura de un intento que fallo no tapa la pausa que si funciono`() = runTest {
+        val uber = CanalReparto(id = "u", proveedor = "UBER_EATS", pausado = false, pausadoHasta = null, estado = "ACTIVE")
+        val enPausa = uber.copy(pausado = true, estado = "PAUSED")
+        val vieja = CompletableDeferred<Unit>()
+        val vm = armar()
+        coEvery { repo.snoozeDelivery("u", 20) } returnsMany listOf(Result.failure(IOException("502")), Result.success(Unit))
+        coEvery { repo.fetchDeliveryChannels() } coAnswers { vieja.await(); Result.success(listOf(uber)) }
+        vm.pausarReparto(uber, 20); runCurrent()
+        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(enPausa))
+        vm.pausarReparto(uber, 20); runCurrent()
+        vieja.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(enPausa), vm.canalesReparto.value)
+    }
+
+    /** r6 #3 y r7 #1: la lectura buena tarda y otra más nueva falla: la buena se tiraba. */
+    @Test fun `P1 me sature - una lectura que falla no tira la que si contesto`() = runTest {
+        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = false, pausadoHasta = null, estado = "ACTIVE")
+        val buena = CompletableDeferred<Unit>()
+        val vm = armar()
+        coEvery { repo.reanudarDelivery("r") } returns Result.success(Unit)
+        coEvery { repo.snoozeDelivery("u", 20) } returns Result.success(Unit)
+        coEvery { repo.fetchDeliveryChannels() } coAnswers { buena.await(); Result.success(listOf(rappi)) }
+        vm.reanudarReparto(rappi); runCurrent()
+        coEvery { repo.fetchDeliveryChannels() } returns sinInternet.map { emptyList() }
+        vm.pausarReparto(rappi.copy(id = "u", proveedor = "UBER_EATS"), 20); runCurrent()
+        buena.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(rappi), vm.canalesReparto.value)
+    }
+
     /** r5 #6: uno que se dio de baja o que nunca terminó de conectarse no recibe pedidos. */
     @Test fun `P1 me sature - lo que no esta conectado no sale`() = runTest {
         val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = false, pausadoHasta = null, estado = "ACTIVE")
