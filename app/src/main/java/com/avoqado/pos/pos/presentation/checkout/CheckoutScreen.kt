@@ -2292,7 +2292,7 @@ fun CheckoutScreen(
 
     // Vales (D5 y rediseño r7): por qué no se dejó algo, o qué hacer para cobrar el saldo.
     val avisoDeVales by cartViewModel.avisoDeVales.collectAsState()
-    avisoDeVales?.let { aviso ->
+    avisoDeVales?.takeIf { cartState.valesVencidos == null }?.let { aviso -> // de uno en uno: el que se quita solo espera a «Entendido»
         AvoqadoWarningToast(
             message = com.avoqado.pos.pos.presentation.cart.tituloDelAviso(aviso),
             subtitle = aviso,

@@ -246,6 +246,9 @@ const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
 
+/** «Cobrar» no pudo preguntar cómo quedó la cuenta de vales: pudo cambiar (hz:afea9bc6:D7) o sólo pasársele el tiempo (hz:4683c57c:D1). */
+const val VALES_SIN_CONFIRMAR = "No hay conexión con Avoqado y no pudimos confirmar los vales de la cuenta. Inténtalo otra vez."
+
 /** hz:afea9bc6:D2: por qué «Dividir importe» va en gris con la cuenta de los vales ya armada ([PaymentFlowViewModel.motivoSinDividir]). */
 const val VALES_YA_ARMADOS = "Para dividir, cierra el cobro y vuelve a escanear el vale"
 
@@ -5778,7 +5781,7 @@ class PaymentFlowViewModel @Inject constructor(
      * «Cobrar» antes de abrir. Lo que armar la cuenta va a rechazar de todos modos ([motivoParaNoCobrarLosVales]) se dice aquí, y no
      * después de recibir la transferencia (visto en la D3). true = todavía no se ofrece cómo pagar.
      */
-    private fun detenerCobroDeLosVales(): Boolean {
+    private fun detenerCobroDeLosVales(yaPregunto: Boolean = false): Boolean {
         val sesion = areaTicketRepository.session
         val apartado = sesion.current()?.takeIf { esCobroDeVales() } ?: return false
         fun noSeCobra(motivo: String) {
@@ -5790,7 +5793,10 @@ class PaymentFlowViewModel @Inject constructor(
         if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) {
             // hz:afea9bc6:D7: un vale escaneado o quitado sin respuesta. Antes se ofrecía cobrar lo que decía la pantalla y el SERVIDOR lo
             // rechazaba al armar la cuenta, con la transferencia ya recibida. Se lee cómo quedó; si es lo de la pantalla, se cobra normal.
-            if (sesion.cambioSinRespuesta != apartado.id) return false
+            // hz:4683c57c:D1: tampoco la que se le pasó el tiempo y el latido todavía no revive: se pregunta una vez (el reloj de la tablet puede ir mal).
+            val pasada = !yaPregunto && apartado.status == "OPEN" &&
+                !com.avoqado.pos.areatickets.data.isAreaTicketCheckoutUsable(apartado.status, apartado.expiresAt)
+            if (sesion.cambioSinRespuesta != apartado.id && !pasada) return false
             cerradoPorElTotal = true
             _state.value = PaymentFlowState.Loading
             lecturaDeLosVales = viewModelScope.launch {
@@ -5802,10 +5808,10 @@ class PaymentFlowViewModel @Inject constructor(
                     lectura?.isSuccess != true -> noSeCobra(
                         (lectura?.exceptionOrNull() as? com.avoqado.pos.areatickets.data.AreaTicketException)
                             ?.takeIf { it.code != com.avoqado.pos.areatickets.data.SIN_CONEXION }?.message
-                            ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR,
+                            ?: VALES_SIN_CONFIRMAR,
                     )
                     sesion.current()?.let { cobraLosValesDeLaSesion(cartState?.items.orEmpty(), it) } != true -> volverALaCuentaConSusVales()
-                    !detenerCobroDeLosVales() -> {
+                    !detenerCobroDeLosVales(yaPregunto = true) -> {
                         cerradoPorElTotal = false
                         abrirSinLeer(currentBaseAmount())
                     }

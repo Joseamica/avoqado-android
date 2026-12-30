@@ -2844,7 +2844,6 @@ class CartViewModel @Inject constructor(
             val hechos = mutableListOf<CambioDeVale>()
             val alRevesDeLoHecho = mutableListOf<CambioDeVale>()
             var aviso: String? = null
-            val habiaSesion = areaTicketRepository.session.current() != null
             try {
                 for (cambio in cambios) {
                     aviso = pedirCambioDeVale(cambio, venta)
@@ -2863,8 +2862,9 @@ class CartViewModel @Inject constructor(
             val faltaron = cambios.drop(hechos.size)
             // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
             val sinSesion = areaTicketRepository.session.current() == null
-            val vencioAhora = habiaSesion && sinSesion && areaTicketRepository.session.terminoVencida // lo dice `valesVencidos`
-            aviso?.takeUnless { vencioAhora }?.let {
+            // Quitando, lo dice `valesVencidos`. Con «Deshacer» van los dos: el vale que no regresó no es de los que salieron.
+            val yaLoDiceElOtro = regresando == null && sinSesion && areaTicketRepository.session.terminoVencida
+            aviso?.takeUnless { yaLoDiceElOtro }?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
