@@ -12,12 +12,14 @@ import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.PersonaRecordada
 import com.avoqado.pos.timeclock.data.Reconocido
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.TipoDeChecada
 import com.avoqado.pos.timeclock.data.TransporteDeChecadas
 import com.avoqado.pos.timeclock.data.TransporteHttpDeChecadas
+import com.avoqado.pos.timeclock.data.TurnoRecordado
 import com.avoqado.pos.timeclock.data.turnoAcabado
 import com.avoqado.pos.timeclock.data.model.StaffData
 import io.mockk.every
@@ -163,6 +165,56 @@ class ChecadorSinInternetTest {
         rechazaIdentify(409, "HUELLA_PIN_VIEJO", "Escribe tu PIN")
         repo.identifyStaff(PIN)
         assertEquals(Reconocido.NoLoConoce, memoria.buscar("venue-1", PIN))
+    }
+
+    /** Cerró la hoja antes de que contestara. En eso el gerente le dio ese PIN a Laura, que se identificó aquí. */
+    @Test fun `el rechazo atrasado de un PIN no olvida a quien se identifico despues con el (Codex r5 #4)`() = runBlocking {
+        val pregunto = CountDownLatch(1)
+        val llega = CountDownLatch(1)
+        rechazaIdentify(401)
+        alPreguntar = { pregunto.countDown(); llega.await() }
+        val laAtrasada = async(Dispatchers.IO) { repo.identifyStaff(PIN) }
+        withContext(Dispatchers.IO) { pregunto.await() }
+
+        contestaIdentify(turno = "te-2", quien = "laura")
+        identificada()
+        llega.countDown()
+        assertTrue(laAtrasada.await().exceptionOrNull() is ErrorDelServidor)
+        hayRed = false
+        assertEquals("laura" to "te-2", identificada().run { id to entryId })
+    }
+
+    /** Al revés: la que llega tarde es la respuesta de cuando ese PIN todavía era de ella. */
+    @Test fun `un PIN que ya le rechazaron no vuelve a servir porque llegue una respuesta anterior`() = runBlocking {
+        contestaIdentify(quien = "beto")
+        identificada("1357")
+        val pregunto = CountDownLatch(1)
+        val llega = CountDownLatch(1)
+        contestaIdentify()
+        alPreguntar = { pregunto.countDown(); llega.await() }
+        val laAtrasada = async(Dispatchers.IO) { identificada() }
+        withContext(Dispatchers.IO) { pregunto.await() }
+
+        rechazaIdentify(401)
+        assertTrue(repo.identifyStaff(PIN).exceptionOrNull() is ErrorDelServidor)
+        llega.countDown()
+        assertEquals("ana", laAtrasada.await().id)
+        hayRed = false
+        assertEquals(NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff(PIN).exceptionOrNull()?.message)
+    }
+
+    @Test fun `sin internet la persona y su turno se leen juntos, aunque su PIN pase a otra en ese momento (Codex r5 #5)`() = runBlocking {
+        contestaIdentify(turno = "te-1", descanso = true)
+        identificada()
+        hayRed = false
+        val laura = PersonaRecordada("laura", "Laura", firma = "f", turno = TurnoRecordado("2026-12-25T16:00:00Z", timeEntryId = "te-2"), vistoEn = ahora.toEpochMilli())
+        val leyendo = cola.deUnaVez {
+            async(Dispatchers.IO) { identificada() }.also {
+                withContext(Dispatchers.IO) { Thread.sleep(1_500) }   // ya buscó el PIN, o espera su lugar
+                memoria.recordar("venue-1", PIN, laura, memoria.epoca())
+            }
+        }
+        assertEquals("laura" to "te-2", leyendo.await().run { id to entryId })
     }
 
     @Test fun `con un SERVIDOR sin firma todo sigue como hoy`() = runBlocking {
@@ -623,7 +675,8 @@ class ChecadorSinInternetTest {
         hayRed = false
         repo.checar(ana, TipoDeChecada.ENTRADA, PIN, llave = "e-1")
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
-        assertEquals("e-1", dao.ultimaDe("venue-1", "ana")?.llave)
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN, llave = "s-1")
+        assertEquals("e-1", dao.porLlave("s-1")?.llaveEntrada)
     }
 
     @Test fun `al confirmarse su entrada con otra hora, el descanso que sigue por subir no se pierde de la hoja (Codex, codigo r2 #5)`() = runBlocking {

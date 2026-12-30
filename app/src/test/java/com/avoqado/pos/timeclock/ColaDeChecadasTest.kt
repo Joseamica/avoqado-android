@@ -479,18 +479,44 @@ class ColaDeChecadasTest {
         assertEquals("e2", dao.todas().last().llaveEntrada)
     }
 
-    @Test fun `la entrada rechazada tampoco se nombra tras reiniciar, ni la de antes al quitarla de la fila (Codex r4 #8)`() = runTest {
-        conLaEntradaChocada()
-        dao.guardar(checada("e2").copy(ocurrioAt = NUEVE + 1, estado = EstadoDeChecada.REVISION))
-        servidor.contesta = { RespuestaHttp(0, "") }
-        cola().checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2))
-        assertNull(dao.todas().last().llaveEntrada)
+    /** Tocó «e1», que sigue chocando, y luego «e2», que le rechazaron. */
+    @Test fun `una entrada rechazada es como si no la hubiera tocado, se quite o no y aunque la caja se reinicie (Codex r4 #8 y r5 #3)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.llave == "e2") rechazo(400, "HORA_FUERA_DE_RANGO", "Fuera de rango.") else RespuestaHttp(0, "") }
+        cola.checar(checada("e2").copy(ocurrioAt = NUEVE + 1))
+        assertEquals(listOf(EstadoDeChecada.PENDIENTE, EstadoDeChecada.REVISION), dao.todas().map { it.estado })
 
-        dao.borrar("s1")
-        val cola = cola()
+        suspend fun queNombra(cola: ColaDeChecadas): String? {
+            cola.checar(checada("s", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2))
+            return dao.todas().last().llaveEntrada.also { dao.borrar("s") }
+        }
+        assertEquals("e1" to "e1", queNombra(cola) to queNombra(cola()))
         cola.quitar("e2")
-        cola.checar(checada("s2", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 3))
-        assertNull(dao.todas().last().llaveEntrada)
+        assertEquals("Ya sin ella", "e1" to "e1", queNombra(cola) to queNombra(cola()))
+    }
+
+    @Test fun `tras una salida confirmada, la siguiente no nombra la entrada de antes, ni con la caja reiniciada (Codex r5 #3)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.llave == "e1") yaTieneEntrada() else subio("te-manana") }
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        assertEquals(listOf("e1"), dao.todas().map { it.llave })
+
+        for ((llave, laCola) in listOf("s2" to cola, "s3" to cola())) {   // entró en otra tablet
+            laCola.checar(checada(llave, SALIDA, turno = "te-tarde").copy(ocurrioAt = NUEVE + 2))
+            assertEquals(Triple(llave, "te-tarde", null), losDatos().last { it.first == llave })
+        }
+    }
+
+    @Test fun `una entrada que el SERVIDOR ya dio por terminada no la nombra la siguiente salida (Codex r5 #2)`() = runTest {
+        servidor.contesta = { RespuestaHttp(0, "") }
+        val cola = cola()
+        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
+        cola.yaAcabo("e1", "te-1")
+        for (turno in listOf(null, "te-2")) {
+            cola.checar(checada("s-$turno", SALIDA, turno = turno).copy(ocurrioAt = NUEVE + 1))
+            assertNull(dao.todas().last().llaveEntrada)
+            dao.borrar("s-$turno")
+        }
     }
 
     @Test fun `la salida que se adelanto ya cuenta aunque el SERVIDOR enseñe abierta su entrada (Codex r3 #3)`() = runTest {
@@ -513,13 +539,13 @@ class ColaDeChecadasTest {
     }
 
     /** Tocó «Entrada» otra vez, se la rechazaron enfrente (la hoja la quita), y luego marcó su salida. */
-    @Test fun `una salida no nombra una entrada que ya le rechazaron, ni la que toco antes que esa (Codex r2 #6 y r12 #3 de la terminal)`() = runTest {
+    @Test fun `una salida no nombra la entrada que le rechazaron enfrente, sino la que toco antes (Codex r2 #6 y r5 #3)`() = runTest {
         val cola = conLaEntradaChocada()
         servidor.contesta = { if (it.tipo == ENTRADA.name) yaTieneEntrada() else yaTieneSalida() }
         assertEquals("YA_TIENE_ENTRADA", (cola.checar(checada("e2").copy(ocurrioAt = NUEVE + 1)).exceptionOrNull() as ErrorDelServidor).code)
         cola.quitar("e2")
         assertEquals("YA_TIENE_SALIDA", (cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 2)).exceptionOrNull() as ErrorDelServidor).code)
-        assertEquals(Triple("s1", "te-manana", null), losDatos().last())
+        assertEquals(Triple("s1", "te-manana", "e1"), losDatos().last())
         assertEquals(EstadoDeChecada.REVISION to "te-manana", dao.todas().last().let { it.estado to it.timeEntryId })
     }
 

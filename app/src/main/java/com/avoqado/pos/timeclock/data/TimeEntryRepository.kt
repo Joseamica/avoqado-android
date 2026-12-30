@@ -68,7 +68,7 @@ class TimeEntryRepository @Inject constructor(
         val despues = cola?.trasSubirLoDe(quien.id) { preguntar(venueId, normalizedPin, huella, epoca) }
         if (despues != null && despues.exceptionOrNull() !is SinRespuesta && despues.getOrNull()?.sinInternet != true) return despues
         // Por quién es y no por su PIN: ya se sabe. Si la caja no pudo guardarla, queda lo que contestó la primera vez.
-        return memoria?.let { withContext(Dispatchers.IO) { it.de(venueId, quien.id) } }?.let { Result.success(comoLaRecuerda(venueId, it)) } ?: r
+        return cola?.deUnaVez { withContext(Dispatchers.IO) { memoria?.de(venueId, quien.id) }?.let { Result.success(comoLaRecuerda(venueId, it)) } } ?: r
     }
 
     private suspend fun preguntar(venueId: String, normalizedPin: String, huella: HuellaDelPin?, epoca: Long): Result<StaffData> {
@@ -99,7 +99,7 @@ class TimeEntryRepository @Inject constructor(
             } else {
                 val rechazo = ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody), responseCode)
                 if (responseCode == 401 || rechazo.code == DedoAPin.HUELLA_PIN_VIEJO) {
-                    withContext(Dispatchers.IO) { memoria?.olvidar(venueId, normalizedPin) }
+                    withContext(Dispatchers.IO) { memoria?.olvidar(venueId, normalizedPin, preguntadoEn) }
                 }
                 if (responseCode >= 500) deLaMemoria(venueId, normalizedPin) ?: Result.failure(rechazo) else Result.failure(rechazo)
             }
@@ -109,6 +109,8 @@ class TimeEntryRepository @Inject constructor(
             // Sin respuesta, o contestó algo que no es Avoqado (el portal del WiFi).
             Log.w("⏰", "Identificar sin respuesta: ${e.javaClass.simpleName}")
             deLaMemoria(venueId, normalizedPin) ?: Result.failure(SinRespuesta(humanNetworkMessage(e)))
+        } finally {
+            memoria?.contesto(preguntadoEn)
         }
     }
 
@@ -141,20 +143,21 @@ class TimeEntryRepository @Inject constructor(
     /** Quien tiene ese PIN según esta caja. null: esta caja no tiene memoria. */
     private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
         if (cola == null || memoria == null) return null
-        return when (val r = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }) {
-            is Reconocido.Es -> Result.success(comoLaRecuerda(venueId, r.quien))
-            Reconocido.NoLoConoce -> Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
-            is Reconocido.Espera -> Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
+        return cola.deUnaVez {
+            when (val r = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }) {
+                is Reconocido.Es -> Result.success(comoLaRecuerda(venueId, r.quien))
+                Reconocido.NoLoConoce -> Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
+                is Reconocido.Espera -> Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
+            }
         }
     }
 
-    /** Lo que sabe la caja de [persona], sin preguntarle a nadie: el turno que recuerda y lo que ella checó aquí y sigue por subir. */
+    /**
+     * Lo que sabe la caja de [persona], sin preguntarle a nadie: el turno que recuerda y lo que ella checó aquí y sigue por subir. Se llama dentro del
+     * mismo [ColaDeChecadas.deUnaVez] en que se leyó a [persona].
+     */
     private suspend fun comoLaRecuerda(venueId: String, persona: PersonaRecordada): StaffData {
-        val fila = cola!!
-        val turno = fila.deUnaVez {
-            val recordado = withContext(Dispatchers.IO) { memoria?.de(venueId, persona.staffId) }?.turno
-            runCatching { fila.turnoAhora(venueId, persona.staffId, recordado) }.getOrDefault(recordado)
-        }
+        val turno = runCatching { cola!!.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
         return StaffData(
             id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,
             requireClockInPhoto = persona.pideFoto, firma = persona.firma, sinInternet = true,

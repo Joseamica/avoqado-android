@@ -82,9 +82,6 @@ object ChecadasPendientesSql {
     const val PENDIENTES_DE = SIN_FOTO + "WHERE staffId = :staffId AND estado = 'PENDIENTE' ORDER BY orden"
     const val EN_REVISION = SIN_FOTO + "WHERE venueId = :venueId AND estado = 'REVISION' ORDER BY orden"
     const val POR_LLAVE = SIN_FOTO + "WHERE llave = :llave"
-    /** Lo último que tocó ahí (sin sus descansos) y sigue aquí, aunque lo hayan rechazado. */
-    const val ULTIMA_DE =
-        SIN_FOTO + "WHERE venueId = :venueId AND staffId = :staffId AND tipo NOT IN ('INICIO_DESCANSO', 'FIN_DESCANSO') ORDER BY orden DESC LIMIT 1"
     const val PERSONAS = "SELECT DISTINCT staffId FROM checadas_pendientes WHERE estado = 'PENDIENTE'"
     const val FOTO = "SELECT foto FROM checadas_pendientes WHERE llave = :llave"
     const val BORRAR = "DELETE FROM checadas_pendientes WHERE llave = :llave"
@@ -105,6 +102,11 @@ object ChecadasPendientesSql {
     /** El SERVIDOR ya tiene esa Entrada y su turno terminó. Se queda para subir su foto, pero ya no pone a trabajar a nadie. */
     const val YA_ACABO = "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE llave = :llave AND tipo = 'ENTRADA'"
 
+    /** Lo mismo de las Entradas que tocó antes que [llave], que el SERVIDOR acaba de anotar: ninguna Salida las nombra ya. */
+    const val LAS_DE_ANTES_YA_ACABARON =
+        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
+            "AND orden < (SELECT orden FROM checadas_pendientes WHERE llave = :llave)"
+
     const val SOLTAR_ESPERAS = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE'"
     const val SOLTAR_ESPERAS_DE = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE' AND staffId = :staffId"
 
@@ -121,9 +123,6 @@ interface ChecadasPendientesDao {
 
     @Query(ChecadasPendientesSql.PENDIENTES_DE)
     suspend fun pendientesDe(staffId: String): List<ChecadaPendienteEntity>
-
-    @Query(ChecadasPendientesSql.ULTIMA_DE)
-    suspend fun ultimaDe(venueId: String, staffId: String): ChecadaPendienteEntity?
 
     @Query(ChecadasPendientesSql.PERSONAS)
     suspend fun personasConPendientes(): List<String>
@@ -151,6 +150,9 @@ interface ChecadasPendientesDao {
 
     @Query(ChecadasPendientesSql.YA_ACABO)
     suspend fun yaAcabo(llave: String, timeEntryId: String): Int
+
+    @Query(ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON)
+    suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String): Int
 
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int
