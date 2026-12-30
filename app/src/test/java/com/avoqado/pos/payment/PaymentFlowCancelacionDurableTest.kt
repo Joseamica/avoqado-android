@@ -2038,6 +2038,22 @@ class PaymentFlowCancelacionDurableTest {
     }
 
     @Test
+    fun `P1 D5 - Revisar y F4 juntos - con la revision de otro cobro abierta el toque atrasado no cobra`() = runTest {
+        elServidorRegistra(110.0)
+        hayOtroCobroEnDuda()
+        viewModel.startPaymentFlow(cartConPaquete(), mesa = viewModel.mesaPorCobrar())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        viewModel.revisarCobroDeOtraVenta("req-vieja")
+
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+        assertEquals(emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+    }
+
+    @Test
     fun `P1 D5 - F4 y Esc juntos - cerrar mientras se abre el selector de terminal tambien cancela la venta`() = runTest {
         elServidorRegistra(110.0)
         cobrarConTarjeta(cartConPaquete())

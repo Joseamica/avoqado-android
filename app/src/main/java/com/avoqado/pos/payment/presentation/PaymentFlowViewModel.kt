@@ -6710,10 +6710,10 @@ class PaymentFlowViewModel @Inject constructor(
     fun selectTerminalAndPay(terminalId: String) {
         if (cerradoPorElTotal) return // D7
         if (bloquearSinVentas()) return
-        // hz:afea9bc6:D5: un toque de esta pantalla que llega cuando el cobro ya volvió a elegir (otro total) no manda nada.
-        if (_state.value !is PaymentFlowState.SelectingTerminal) return
+        // hz:afea9bc6:D5: un toque de esta pantalla que llega cuando ya se volvió a elegir (otro total) o se revisa otro cobro no manda nada.
+        if (_state.value.let { it is PaymentFlowState.SelectingPaymentMethod || (it as? PaymentFlowState.Undetermined)?.fromPreviousSale == true }) return
         if (aperturaMixta != null) {
-            if (bloquearCobroMixto() || isProcessingPayment) return
+            if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
                 volverAlTotalSinConexion()
                 return
