@@ -642,6 +642,11 @@ class TerminalPaymentService @Inject constructor(
     private fun soltado(requestId: String): CobroPendiente? =
         synchronized(soltados) { soltados[requestId] } ?: synchronized(attemptLock) { nadieContesto[requestId] }
 
+    /** ¿Este proceso ya lo soltó por un «no se cobró» y nada lo desmintió después? Lo que sí pasó y ya se aplicó o se reconoció no cuenta. */
+    private fun constaSinCobro(requestId: String): Boolean = synchronized(attemptLock) {
+        soltado(requestId) != null && requestId !in reconocidos && pendientes().none { it.requestId == requestId }
+    }
+
     /** Compatibilidad con callers antiguos: una advertencia no resuelve el dinero. */
     fun forgetUnresolvedCharge() { /* Financial uncertainty cannot be dismissed. */ }
 
@@ -1343,7 +1348,16 @@ class TerminalPaymentService @Inject constructor(
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
-        is CardChargeOutcome.Undetermined -> {
+        is CardChargeOutcome.Undetermined -> if (!ajeno && constaSinCobro(requestId)) {
+            // hz:15ec4b14:D11: mientras esta consulta esperaba, otra respuesta (la cancelación, el cobro) ya dijo cómo terminó: vale ésa.
+            // Ni vuelve a la lista ni se le dice a la cajera que no se sabe.
+            Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: de $requestId ya consta cómo terminó")
+            val sinContestar = requestId in nadieContesto
+            CardChargeOutcome.NotCharged(
+                if (sinContestar) CardChargeDecision.NADIE_CONTESTO_MENSAJE else CardChargeDecision.CANCEL_ALREADY_RESOLVED_MESSAGE,
+                sinCobroNiRechazo = true, nadieContesto = sinContestar,
+            ).toResult(requestId)
+        } else {
             // Sigue sin saberse: se conserva el requestId para poder volver a preguntar.
             if (ajeno) {
                 // C1 (Review Focus #5): la duda de OTRO aparato se muestra, pero no se guarda: no frena ninguna venta de
@@ -1352,9 +1366,6 @@ class TerminalPaymentService @Inject constructor(
             } else if (yaDeclaradoSinCobro(requestId)) {
                 // Su desenlace ya consta por la declaración del cajero: no se re-arma (P2 Codex).
                 Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: $requestId ya se declaró sin cobro")
-            } else if (pendientes().none { it.requestId == requestId } && soltado(requestId) != null) {
-                // hz:15ec4b14:D11: mientras esta consulta esperaba, otra (la cancelación, el cobro) ya supo cómo terminó y lo soltó.
-                Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: de $requestId ya consta cómo terminó")
             } else {
                 // Cada cobro conserva su entrada (25-sep): ya no hay otro cobro que le gane «la ranura».
                 armarLlave(requestId)

@@ -2889,7 +2889,7 @@ class CartViewModel @Inject constructor(
         val error = runCatching {
             if (cambio is CambioDeVale.Piezas) areaTicketRepository.fijarPiezas(valeId, cambio.renglonId, cambio.quedan)
             else areaTicketRepository.removeTicket(valeId)
-        }.onSuccess { replaceAreaTicketLines(it, venta) }.exceptionOrNull() ?: return null
+        }.onSuccess { replaceAreaTicketLines(it, venta, soltarSiQuedaVacia = false) }.exceptionOrNull() ?: return null
         if (error is kotlinx.coroutines.CancellationException) throw error
         Log.e("🎟️", "No se pudo cambiar el vale: ${error.message}")
         return when ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code) {
@@ -2898,7 +2898,7 @@ class CartViewModel @Inject constructor(
             // copia del aparato, que nunca retrocede: un latido pudo traer algo más nuevo que esta relectura (auditoría r1 N2 y N3).
             com.avoqado.pos.areatickets.data.VALE_FUERA_DE_LA_VENTA, com.avoqado.pos.areatickets.data.VALE_EN_OTRA_VENTA -> {
                 runCatching { areaTicketRepository.refresh() }
-                sesion.current()?.let { replaceAreaTicketLines(it, venta) }
+                sesion.current()?.let { replaceAreaTicketLines(it, venta, soltarSiQuedaVacia = false) }
                 VALE_YA_NO_ESTA
             }
             else -> error.message
@@ -3892,8 +3892,11 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (regla 8, Codex r6 #5). Sólo se proyecta a la venta [venta] que pidió la respuesta, si el carrito sigue en
      * ella y el apartado es suyo (sin dueño, tras reiniciar, lo adopta). La respuesta atrasada de una venta que ya se fue no
      * mete sus vales en la siguiente.
+     *
+     * [soltarSiQuedaVacia] (hz:15ec4b14:D11): el apartado puede volver abierto y ya sin vales (se quitó el último y su respuesta se perdió
+     * o sigue en camino). Sólo [pedirCambioDeVale] pasa false: [cambiarVales] la suelta al final, después de decir qué pasó.
      */
-    private fun replaceAreaTicketLines(checkout: AreaTicketCheckout, venta: String): Boolean {
+    private fun replaceAreaTicketLines(checkout: AreaTicketCheckout, venta: String, soltarSiQuedaVacia: Boolean = true): Boolean {
         // 🔴 D10 (Codex r1 #1): tampoco por la restauración al entrar a Cobrar. Mientras «Pagar después» manda esta venta, sus
         // vales se quedan apartados (sin dueño nuevo) y siguen la regla 8 cuando termine.
         if (pagarDespuesTomoLaFoto) return false
@@ -3921,9 +3924,7 @@ class CartViewModel @Inject constructor(
                 orderTaxPercent = null,
             )
         }
-        // hz:15ec4b14:D11: el apartado sigue abierto pero ya sin vales (se quitaron y la respuesta se perdió; lo trae el latido).
-        // «Quitar vale» suelta la venta al final de [cambiarVales], después de decir qué pasó.
-        if (!_cambiandoVales.value) soltarVentaYaCobrada()
+        if (soltarSiQuedaVacia) soltarVentaYaCobrada()
         // D2: si ya no queda vale, el descuento del cliente vuelve a ponerse solo (con vales no se pone).
         ponerDescuentoDelClienteSiToca()
         return true
