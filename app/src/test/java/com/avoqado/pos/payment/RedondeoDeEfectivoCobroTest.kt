@@ -448,6 +448,23 @@ class RedondeoDeEfectivoCobroTest {
         assertEquals(listOf(10000), importes)
     }
 
+    /** Codex r1 #3: el cupón vale lo mismo; lo que subió es el combo. Antes se detenía y los $90 que ya entraron se quedaban sin registrar. */
+    @Test
+    fun `P1 el combo termino, hay un cupon y ya pago por fuera - se registra lo que entro y se dice cuanto falta`() = runTest {
+        creada(110.0)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null)))
+        val cupon = Discount(id = "coupon_c", name = "Diez", type = "FIXED", value = 10.0, couponCode = "DIEZ")
+        vm.startPaymentFlow(CartState(items = listOf(combo), orderDiscount = cupon))
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        assertEquals(listOf(9000), importes)
+        assertEquals(
+            "Un precio de la cuenta cambió. El total es \$110.00 y el cliente ya pagó \$90.00: faltan \$20.00.",
+            vm.avisoDePrecio.value,
+        )
+    }
+
     @Test
     fun `P1 el combo termino y ya pago por fuera - se registra lo que entro y se dice cuanto falta`() = runTest {
         creada(120.0)

@@ -8148,7 +8148,11 @@ class PaymentFlowViewModel @Inject constructor(
                                     // existe, así que el siguiente intento cobra contra ELLA, sin crear otra. «Faltan» = lo que pedirá el
                                     // siguiente intento (T + r(T) − recibido).
                                     val totalQuePediraCents = cashReceivedCents + decision.faltanCents
-                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0) {
+                                    // 🔴 hz:afea9bc6:D8: subió un paquete o 2x1 que el SERVIDOR ya no respetó. Un centavo es redondeo, como en tarjeta. Si
+                                    // el dinero ya entró por fuera no hay nada que volver a elegir: se registra, y abajo se dice cuánto falta.
+                                    val comboSubio = adoptado > total + 1 && orderRequest.items.any { it.promotionRef != null }
+                                    val yaEntroPorFuera = comboSubio && cobradoPorFuera(manualCapturado, tenderCapturado)
+                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0 && !yaEntroPorFuera) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorPremio(
                                             orderResponse.data?.stampReward,
@@ -8160,18 +8164,14 @@ class PaymentFlowViewModel @Inject constructor(
                                         return@fold
                                     }
                                     // D5: lo mismo con un cupón que cambió de valor entre validarlo y cobrar; la orden ya lo trae.
-                                    if (orderRequest.couponCode != null && decision.faltanCents > 0) {
+                                    if (orderRequest.couponCode != null && decision.faltanCents > 0 && !yaEntroPorFuera) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorCupon(totalRealCents = totalQuePediraCents, recibidoCents = cashReceivedCents)
                                         isProcessingPayment = false
                                         _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
                                         return@fold
                                     }
-                                    // 🔴 hz:afea9bc6:D8: lo mismo con un paquete o 2x1 que el SERVIDOR ya no respetó (terminó o cambió). Un centavo es
-                                    // redondeo, como en tarjeta. Lo que entró por fuera ya entró: se registra, y abajo se dice cuánto falta.
-                                    val comboSubio = adoptado > total + 1 && orderRequest.items.any { it.promotionRef != null }
-                                    val porFuera = cobradoPorFuera(manualCapturado, tenderCapturado)
-                                    if (comboSubio && !porFuera && decision.faltanCents > 0) {
+                                    if (comboSubio && !yaEntroPorFuera && decision.faltanCents > 0) {
                                         _avisoDePrecio.value = avisoDeEfectivoCortoPorLaCuenta(totalQuePediraCents, cashReceivedCents)
                                         isProcessingPayment = false
                                         _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
@@ -8191,7 +8191,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             cambioCorrectoCents = decision.cambioCents,
                                         )
                                     }
-                                    if (comboSubio && porFuera) _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal(adoptado, total, esPagoCompleto())
+                                    if (yaEntroPorFuera) _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal(adoptado, total, esPagoCompleto())
                                     // 🔴 Codex r10 #1 + agregado 1: el apartado lleva el importe que de verdad se cobra y su orden ANTES de
                                     // mandarlo. Si la app muere o la venta se suelta, el barrido lo da por cobrado (y la cola lo sube) con
                                     // ESTE importe, y su venta en el cajón lleva su orden. Redondeo: con su ajuste y su cambio definitivos, en
