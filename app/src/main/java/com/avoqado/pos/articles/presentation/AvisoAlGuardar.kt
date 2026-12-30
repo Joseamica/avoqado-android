@@ -1,7 +1,10 @@
 package com.avoqado.pos.articles.presentation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.avoqado.pos.articles.data.SIN_SABER
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -14,12 +17,12 @@ import com.avoqado.pos.pos.data.ProductoSinConfirmar
  */
 @Composable
 internal fun AvisoAlGuardar(aviso: String?, onEntendido: () -> Unit) {
-    val dudas = remember { mutableSetOf<String>() }
+    var quedoEnDuda by remember { mutableStateOf(false) }
     if (aviso == null) return
     // El alta de un producto no se recuerda: su aviso vive en la lista, no en la ficha, y su llave ya sabe qué pasó.
-    if (aviso in SIN_SABER && aviso != ProductoSinConfirmar.message) dudas += aviso
+    if (aviso in SIN_SABER && aviso != ProductoSinConfirmar.message) quedoEnDuda = true
     AvoqadoDialog(
-        title = if (aviso in SIN_SABER || dudas.isNotEmpty()) "No se pudo confirmar" else "No se pudo guardar",
+        title = if (aviso in SIN_SABER || quedoEnDuda) "No se pudo confirmar" else "No se pudo guardar",
         description = aviso,
         onDismiss = onEntendido,
         actionButton = { PrimaryButton(text = "Entendido", onClick = onEntendido) },

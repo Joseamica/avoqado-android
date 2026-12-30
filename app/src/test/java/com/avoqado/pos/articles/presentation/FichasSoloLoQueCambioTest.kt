@@ -299,6 +299,35 @@ class FichasSoloLoQueCambioTest {
         assertEquals(Json.parseToJsonElement("""{"scope":"CATEGORY","targetCategoryIds":["c1"]}"""), leido(enviados[1]).second)
     }
 
+    /** Codex r5 #1: el «no» del menú llegó después de que la persona regresó el alcance; la hoja no lo movió, así que viaja. */
+    @Test fun `descuento - si el menu se pierde despues de volver a tocar el alcance tambien lo manda`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }
+        tocar("Cuenta")
+        guardarYFalla()
+        tocar("Categoría")
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        rule.waitForIdle()
+        guardar()
+        assertEquals(2, enviados.size)
+        assertEquals(Json.parseToJsonElement("""{"scope":"CATEGORY","targetCategoryIds":["c1"]}"""), leido(enviados[1]).second)
+    }
+
+    /** La hoja la regresó sola y no la manda; si la persona la toca, sí: en el servidor puede seguir la otra selección. */
+    @Test fun `descuento - lo que la hoja regreso sola viaja si la persona lo vuelve a tocar`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }
+        tocar("Postres")
+        guardarYFalla()
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        rule.waitForIdle()
+        tocar("Cuenta")
+        tocar("Categoría")
+        guardar()
+        assertEquals(2, enviados.size)
+        assertEquals(Json.parseToJsonElement("""{"scope":"CATEGORY","targetCategoryIds":["c1"]}"""), leido(enviados[1]).second)
+    }
+
     @Test fun `descuento - al perder el menu, Cuenta se manda como se ve`() {
         respuestas += false
         abrir { vm, cerrar -> DiscountFormSheet(buenFin, vm, cerrar) }

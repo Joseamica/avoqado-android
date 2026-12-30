@@ -83,6 +83,9 @@ fun DiscountFormSheet(
         mutableStateOf(discount?.targetCategoryIds?.toSet() ?: emptySet())
     }
 
+    // La hoja regresó sola el alcance o su selección a lo que el descuento ya tiene, y promete conservarlo (hz:212e7ce1:D2).
+    var alcanceRegresado by remember { mutableStateOf(false) }
+
     val isEditing = discount != null
 
     val formScopes = listOf(DiscountScope.ORDER, DiscountScope.ITEM, DiscountScope.CATEGORY)
@@ -99,12 +102,12 @@ fun DiscountFormSheet(
     // cambia solo: se limpia su selección y «Crear» queda apagado ([alcanceValido]) hasta que elija «Orden».
     LaunchedEffect(puedeLeerElMenu) {
         if (!puedeLeerElMenu) {
+            val seVeiaOtro = discount != null && alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds)
             scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
             selectedTargetItemIds = discount?.targetItemIds?.toSet() ?: emptySet()
             selectedTargetCategoryIds = discount?.targetCategoryIds?.toSet() ?: emptySet()
-            // La hoja regresó sola a lo que el descuento ya tiene y promete conservarlo: lo que ya viajó no se repite, salvo que la persona vuelva
-            // a tocar el alcance. «Cuenta» sí se ve completa y viaja como se ve (hz:212e7ce1:D2, Codex r2 #6, r3 #1 y r4 #1).
-            if (scope != DiscountScope.ORDER) enDuda -= "scope"
+            // «Cuenta» se ve completa: viaja como se ve.
+            if (seVeiaOtro && scope != DiscountScope.ORDER) alcanceRegresado = true
         }
     }
     val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
@@ -148,7 +151,9 @@ fun DiscountFormSheet(
                     targetItemIds = selectedTargetItemIds.toList(),
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
                     // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían, salvo que esta hoja ya haya mandado otros.
-                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) || "scope" in enDuda,
+                    // Los que la hoja regresó sola tampoco, hasta que la persona vuelva a tocar el alcance (Codex r2 #6, r3 #1, r4 #1 y r5 #1).
+                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) ||
+                        ("scope" in enDuda && (puedeLeerElMenu || !alcanceRegresado)),
                     abiertoCon = discount,
                     enDuda = enDuda,
                     onResult = handle,
@@ -250,7 +255,7 @@ fun DiscountFormSheet(
                     formScopes.forEach { ds ->
                         FilterChip(
                             selected = scope == ds,
-                            onClick = { scope = ds },
+                            onClick = { scope = ds; alcanceRegresado = false },
                             enabled = alcanceElegible(ds, puedeLeerElMenu, discount?.discountScope),
                             label = { Text(ds.label) },
                         )
