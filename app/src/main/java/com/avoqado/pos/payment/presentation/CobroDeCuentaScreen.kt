@@ -873,6 +873,9 @@ const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
 /** hz:15ec4b14:D22: en su cuenta y en la ficha de su cita. */
 const val PAGADA_CON_PAQUETE = "Pagada con paquete: no hay nada que cobrar."
 
+/** Otra caja la cambió y lo que se ve arriba todavía es lo de antes: se vuelve a leer al tocarlo. */
+internal const val LA_CUENTA_CAMBIO = "La cuenta cambió. Actualizar"
+
 /**
  * D39 r10: una cuenta abierta con productos que ya no debe nada (los puntos, una cortesía o un descuento la cubren) se cierra con un cobro
  * de $0.00, igual que Mesas cierra una cortesía (`TableOrderViewModel`, «cobrar $0 es justo lo que la cierra»; el SERVIDOR sólo acepta
@@ -1385,7 +1388,11 @@ fun AccionesDeCuentaAbierta(
         // D39 (Codex r2 #2): mientras viaja un canje no se abre el cobro: su relectura vaciaría la foto y reiniciaría el cobro abierto.
         // D39 r10: la que quedó en $0.00 (los puntos la cubren) se cierra con el mismo cobro, en $0.00.
         // hz:15ec4b14:D22: la que su paquete ya pagó no se cobra ni se cierra; si le agregan algo, aquí sale «Cobrar» por eso.
-        else if (cents == 0 && detalle?.pagadaConPaquete == true) Text(PAGADA_CON_PAQUETE)
+        // Mientras arriba siga lo de antes (se está releyendo, o esa lectura falló; Codex r5 #1) no se dicen las dos cosas: se actualiza.
+        else if (cents == 0 && detalle?.pagadaConPaquete == true) {
+            if (order.pagadaConPaquete == true) Text(PAGADA_CON_PAQUETE)
+            else TextButton(onClick = onSalioSinCobrar) { Text(LA_CUENTA_CAMBIO) }
+        }
         else if (cents != null && (cents > 0 || detalle?.let(::cierraEnCero) == true)) PrimaryButton(fullWidth = true, text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != order.id && !abriendo),
             onClick = { tocar(cents.takeIf { it > 0 }) }) // En $0.00 se confirma en la ventana.
         if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")

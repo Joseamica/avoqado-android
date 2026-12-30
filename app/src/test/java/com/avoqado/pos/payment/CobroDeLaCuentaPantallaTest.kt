@@ -112,7 +112,7 @@ class CobroDeLaCuentaPantallaTest {
 
     // hz:15ec4b14:D22: la cita que su paquete ya pagó ofrecía «Cerrar cuenta ($0.00)», con propina y forma de pago por cero pesos.
     @Test fun `la que su paquete ya pago no pide cerrarla, y si le agregan algo se cobra`() {
-        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING")
+        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", pagadaConPaquete = true)
         val enCero = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true,
             items = listOf(com.avoqado.pos.tables.data.OrderDetailItem("i1", productName = "Masaje", quantity = 1, unitPrice = 0.0, total = 0.0)))
         detalle.value = enCero
@@ -154,13 +154,19 @@ class CobroDeLaCuentaPantallaTest {
         detalle.value = pagada // lo que trae el toque de «Cobrar $280.00»
         rule.waitForIdle()
         assertEquals(1, relecturas)
+        // Codex r5 #1: esa relectura falló (500, WiFi malo) y arriba sigue lo de antes: no se contradice y se puede volver a pedir.
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
+        rule.onNodeWithText("La cuenta cambió. Actualizar").performClick()
+        rule.waitForIdle()
+        assertEquals(2, relecturas)
         arriba.value = abierta.copy(total = 0.0, pagadaConPaquete = true) // ya se releyó
         rule.waitForIdle()
-        assertEquals(1, relecturas)
+        assertEquals(2, relecturas)
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
 
         detalle.value = debe // y al revés: le agregan algo
         rule.waitForIdle()
-        assertEquals(2, relecturas)
+        assertEquals(3, relecturas)
     }
 
     // hz:15ec4b14:D22 (Codex r3 #9): desde la ficha de la cita se tocó «Cobrar $25.00» y otra caja acababa de quitar ese producto.
