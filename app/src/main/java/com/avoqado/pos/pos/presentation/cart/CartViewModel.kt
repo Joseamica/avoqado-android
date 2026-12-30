@@ -3850,6 +3850,11 @@ class CartViewModel @Inject constructor(
         }.getOrElse { error ->
             // Una cancelación (la pantalla se fue) no es un «Error» del vale: se deja pasar para que nada siga después.
             if (error is kotlinx.coroutines.CancellationException) throw error
+            // hz:4683c57c:D1: con vales en la cuenta, «ya venció» adelanta el latido que de todos modos venía en camino: o la revive y el siguiente
+            // disparo entra, o los de antes salen con su aviso. No se reintenta solo (Codex r2 a r5: el rechazo atrasado caía en otra cuenta).
+            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == com.avoqado.pos.areatickets.data.SESION_VENCIDA &&
+                _cartState.value.items.any { it.locked }
+            ) runCatching { heartbeatAreaTicketSession() }
             ScannedBarcodeResult.Error(error.message ?: "No se pudo consultar el vale. Revisa la conexión.")
         }
     }

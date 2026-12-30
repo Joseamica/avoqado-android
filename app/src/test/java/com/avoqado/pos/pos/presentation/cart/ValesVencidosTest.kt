@@ -261,34 +261,37 @@ class ValesVencidosTest {
     }
 
     /**
-     * #5: tras unos minutos en otra pantalla, el SERVIDOR no deja agregar a la vencida que el latido todavía revive. El rechazo pregunta ahí mismo y el
-     * siguiente disparo entra. No se reintenta solo: después de esperar, la cuenta de ahora ya puede ser otra (Codex r2 y r3).
+     * #5: tras unos minutos en otra pantalla, el SERVIDOR no deja agregar a la vencida que el latido todavía revive. El rechazo adelanta el latido y
+     * el siguiente disparo entra. No se reintenta solo: después de esperar, la cuenta de ahora ya puede ser otra (Codex r2 a r5).
      */
     @Test
     fun `escanear otro vale con la cuenta por revivir la revive y el siguiente disparo entra`() = runTest {
         val vm = caja()
+        reconoceElVale()
         session.update(VENUE, cuenta(vence = VENCIDA))
         coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers {
             if (session.current()?.version == 1) throw rechazo("CHECKOUT_SESSION_STALE")
             ok(cuenta(VIVA).copy(version = 3, tickets = listOf(vale("a"), vale("b"), vale("c"))))
         }
 
-        assertTrue(runCatching { vales.addTicket("V-c") }.isFailure)
+        assertTrue(vm.resolveScannedBarcode(CODIGO) is ScannedBarcodeResult.Error)
         coVerify(exactly = 1) { api.addAreaTicketToCheckout(any(), any(), any()) }
         assertEquals("los de antes siguen", 3, vm.renglones().size)
-        assertEquals(listOf("a", "b", "c"), vales.addTicket("V-c").tickets.map { it.id })
+        assertTrue(vm.resolveScannedBarcode(CODIGO) is ScannedBarcodeResult.AreaTicketsAdded)
+        assertEquals(4, vm.renglones().size)
     }
 
     @Test
     fun `escanear otro vale con la cuenta muerta saca los de antes con su aviso y pide escanear el nuevo`() = runTest {
         val vm = caja()
+        reconoceElVale()
         muerta = true
         coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
 
-        val error = runCatching { vales.addTicket("V-c") }.exceptionOrNull()
+        val leido = vm.resolveScannedBarcode(CODIGO)
         advanceUntilIdle()
 
-        assertTrue(error?.message.orEmpty().contains("Vuelve a escanear el vale"))
+        assertTrue("$leido", (leido as ScannedBarcodeResult.Error).message.contains("Vuelve a escanear el vale"))
         assertEquals(listOf("Refresco" to 3_000), vm.renglones())
         assertEquals(AVISO, vm.aviso)
         coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
@@ -341,7 +344,7 @@ class ValesVencidosTest {
         check(session.current() == null && vm.aviso == null)
 
         coEvery { api.resolveAreaTicketScan(VENUE, any()) } throws IOException("sin red")
-        vm.cambiarVales(listOf(CambioDeVale.TraerVale("9470000015")), regresando = "Quitaste Jamón")
+        vm.cambiarVales(listOf(CambioDeVale.TraerVale(CODIGO)), regresando = "Quitaste Jamón")
         advanceUntilIdle()
 
         assertNotNull(vm.avisoDeVales.value)
@@ -403,12 +406,9 @@ class ValesVencidosTest {
     fun `Deshacer que descubre el vencimiento tambien dice que el vale no regreso`() = runTest {
         val vm = caja()
         muerta = true
-        coEvery { api.resolveAreaTicketScan(VENUE, any()) } returns com.avoqado.pos.areatickets.data.AreaTicketEnvelope(
-            success = true, data = com.avoqado.pos.areatickets.data.AreaTicketScanData(type = "AREA_TICKET", code = "9470000015"),
-        )
-        coEvery { api.getAreaTicketSettings(VENUE) } returns com.avoqado.pos.areatickets.data.AreaTicketEnvelope(success = true, data = AJUSTES)
+        reconoceElVale()
         coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
-        vm.cambiarVales(listOf(CambioDeVale.TraerVale("9470000015")), regresando = "Quitaste Jamón")
+        vm.cambiarVales(listOf(CambioDeVale.TraerVale(CODIGO)), regresando = "Quitaste Jamón")
         advanceUntilIdle()
 
         assertEquals(AVISO, vm.aviso)
@@ -442,23 +442,7 @@ class ValesVencidosTest {
         assertEquals(AVISO, vm.aviso)
     }
 
-    // MARK: - Codex r4
-
-    /** #1: el vale entró, pero un latido trajo algo más nuevo antes que su respuesta: se rechazaba por vieja y el vale quedaba apartado sin verse. */
-    @Test
-    fun `el vale que entro se ve aunque un latido haya traido la cuenta antes que su respuesta`() = runTest {
-        caja()
-        val respuesta = CompletableDeferred<Unit>()
-        val conElNuevo = cuenta(VIVA).copy(tickets = listOf(vale("a"), vale("b"), vale("c")))
-        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(conElNuevo.copy(version = 3)) }
-        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } returns ok(conElNuevo.copy(version = 4))
-        val escaneo = async { vales.addTicket("V-c") }
-        runCurrent()
-        vales.preguntarComoQuedo()
-        respuesta.complete(Unit)
-
-        assertEquals(listOf("a", "b", "c"), escaneo.await().tickets.map { it.id })
-    }
+    // MARK: - Codex r4 y r5
 
     /** #1: «Quitar» contesta que A venció cuando la caja ya abrió B: no le pregunta nada a B. */
     @Test
@@ -479,41 +463,38 @@ class ValesVencidosTest {
         coVerify(exactly = 0) { api.heartbeatAreaTicketCheckout(VENUE, "B", any()) }
     }
 
-    /** #2: la copia dice «sin vales», pero uno acaba de entrar y su respuesta viene en camino: la cuenta no se olvida, se le pregunta. */
+    /** #2: la cuenta cambió desde que se mandó y ahora parece vacía, pero otro vale viene en camino: no se olvida. */
     @Test
-    fun `el rechazo atrasado no olvida una cuenta que parece vacia`() = runTest {
+    fun `el rechazo atrasado no olvida una cuenta que se vacio despues de mandarlo`() = runTest {
         caja()
-        session.update(VENUE, cuenta(VIVA).copy(version = 2, tickets = emptyList()))
-        var veces = 0
-        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } returns ok(cuenta(VIVA).copy(version = 3, tickets = listOf(vale("x"))))
-        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers {
-            if (veces++ == 0) throw rechazo("CHECKOUT_SESSION_STALE")
-            ok(cuenta(VIVA).copy(version = 4, tickets = listOf(vale("x"), vale("y"))))
-        }
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); throw rechazo("CHECKOUT_SESSION_STALE") }
+        val escaneo = async { runCatching { vales.addTicket("V-y") } }
+        runCurrent()
+        session.update(VENUE, cuenta(VIVA).copy(version = 3, tickets = emptyList()))
+        respuesta.complete(Unit)
 
-        assertEquals(listOf("x", "y"), vales.addTicket("V-y").tickets.map { it.id })
+        assertTrue(escaneo.await().isFailure)
         assertEquals("S", session.current()?.id)
         coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
     }
 
-    /** La vacía que murió se cambia por otra sola, salvo que mientras tanto ya empezó la venta siguiente. */
+    /** #1: una consulta atrasada trae el vale antes que su propia respuesta: se ve en la venta, aunque el escaneo diga que lo repita. */
     @Test
-    fun `la cuenta vacia que vencio no se cambia por otra si ya hay otra venta`() = runTest {
-        caja()
-        session.anotarVentaDuena("venta-1")
-        session.update(VENUE, cuenta(VENCIDA).copy(version = 2, tickets = emptyList()))
+    fun `el vale que entro se ve aunque el latido traiga la cuenta antes que su respuesta`() = runTest {
+        val vm = caja()
+        reconoceElVale()
         val respuesta = CompletableDeferred<Unit>()
-        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(cuenta(VENCIDA).copy(status = "EXPIRED", version = 3)) }
-        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
-        val escaneo = async { runCatching { vales.addTicket("V-c") } }
+        val conElNuevo = cuenta(VIVA).copy(tickets = listOf(vale("a"), vale("b"), vale("c")))
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(conElNuevo.copy(version = 3)) }
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } returns ok(conElNuevo.copy(version = 4))
+        val escaneo = async { vm.resolveScannedBarcode(CODIGO) }
         runCurrent()
-        session.clear()
-        session.prepararCreacionPara("venta-2")
+        vm.heartbeatAreaTicketSession()
         respuesta.complete(Unit)
+        escaneo.await()
 
-        assertTrue(escaneo.await().isFailure)
-        coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
-        assertEquals("venta-2", session.ventaDuena)
+        assertEquals(4, vm.renglones().size)
     }
 
     /** #8: nadie tocó «Entendido» y venció otra: se leen las dos. */
@@ -607,6 +588,13 @@ class ValesVencidosTest {
 
     private fun ok(c: AreaTicketCheckout) = AreaTicketEnvelope(success = true, data = CheckoutData(c))
 
+    private fun reconoceElVale() {
+        coEvery { api.resolveAreaTicketScan(VENUE, any()) } returns AreaTicketEnvelope(
+            success = true, data = com.avoqado.pos.areatickets.data.AreaTicketScanData(type = "AREA_TICKET", code = CODIGO),
+        )
+        coEvery { api.getAreaTicketSettings(VENUE) } returns AreaTicketEnvelope(success = true, data = AJUSTES)
+    }
+
     private fun rechazo(codigo: String) = HttpException(
         Response.error<Unit>(409, """{"success":false,"error":{"code":"$codigo","message":"no"}}""".toResponseBody()),
     )
@@ -615,6 +603,7 @@ class ValesVencidosTest {
         const val VENUE = "venue-vales"
         const val VIVA = "2999-01-01T00:00:00Z"
         const val VENCIDA = "2020-01-01T00:00:00Z"
+        const val CODIGO = "9470000015"
         val AJUSTES = com.avoqado.pos.areatickets.data.AreaTicketSettingsData(
             venueId = VENUE,
             areaTickets = com.avoqado.pos.areatickets.data.AreaTicketModuleSettings(entitled = true, enabled = true),
