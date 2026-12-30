@@ -543,7 +543,7 @@ private fun LoadedDetailView(
                     viewModel.clearReceiptResult()
                 }
             },
-            confirmEnabled = emailAddress.trim().isNotEmpty() && !isSendingReceipt && receiptResultMessage == null,
+            confirmEnabled = emailAddress.trim().isNotEmpty() && !isSendingReceipt,
             dismissEnabled = !isSendingReceipt,
             keyboardType = KeyboardType.Email,
         )
@@ -1070,13 +1070,13 @@ private fun ReceiptInputDialog(
         },
     ) {
         com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
-            com.avoqado.pos.payment.presentation.TEXTO_AL_CORREO_DEL_CLIENTE, onAlCliente, enabled = !isSending && resultMessage == null,
+            com.avoqado.pos.payment.presentation.TEXTO_AL_CORREO_DEL_CLIENTE, onAlCliente, enabled = !isSending && !isSuccess,
         )
         AvoqadoPillTextField(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            enabled = !isSending && resultMessage == null,
+            enabled = !isSending && !isSuccess,
             keyboardType = keyboardType,
         )
 
@@ -1110,7 +1110,7 @@ private fun PhoneReceiptDialog(
 ) {
     val isSuccess = resultMessage == "Ticket enviado por WhatsApp"
     // Sólo un número completo de su país (hz:nube0000:na519219); el campo dice debajo qué le falta.
-    val confirmEnabled = telefonoCompleto(digits.trim(), country.dialCode) && !isSending && resultMessage == null
+    val confirmEnabled = telefonoCompleto(digits.trim(), country.dialCode) && !isSending
 
     AvoqadoDialog(
         title = "Enviar ticket por WhatsApp",
@@ -1132,14 +1132,14 @@ private fun PhoneReceiptDialog(
         },
     ) {
         com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
-            com.avoqado.pos.payment.presentation.TEXTO_AL_TELEFONO_DEL_CLIENTE, onAlCliente, enabled = !isSending && resultMessage == null,
+            com.avoqado.pos.payment.presentation.TEXTO_AL_TELEFONO_DEL_CLIENTE, onAlCliente, enabled = !isSending && !isSuccess,
         )
         AvoqadoPhoneInput(
             country = country,
             onCountryChange = onCountryChange,
             digits = digits,
             onDigitsChange = onDigitsChange,
-            enabled = !isSending && resultMessage == null,
+            enabled = !isSending && !isSuccess,
             placeholder = "Número",
         )
 

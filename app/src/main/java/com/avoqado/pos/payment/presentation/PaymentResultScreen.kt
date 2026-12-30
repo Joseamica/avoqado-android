@@ -482,7 +482,12 @@ fun PaymentResultScreen(
                 if (offerReceipt) {
                     ReceiptOptionRow(
                         icon = rememberVectorPainter(Icons.Filled.Email),
-                        title = if (cuentaMixta == null) "Enviar por correo" else "Enviar último pago por correo",
+                        title = when {
+                            isSendingEmail -> "Enviando ticket por correo..."
+                            cuentaMixta == null -> "Enviar por correo"
+                            else -> "Enviar último pago por correo"
+                        },
+                        enCurso = isSendingEmail,
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendEmail != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -496,7 +501,12 @@ fun PaymentResultScreen(
 
                     ReceiptOptionRow(
                         icon = painterResource(R.drawable.ic_whatsapp),
-                        title = if (cuentaMixta == null) "Enviar por WhatsApp" else "Enviar último pago por WhatsApp",
+                        title = when {
+                            isSendingWhatsApp -> "Enviando ticket por WhatsApp..."
+                            cuentaMixta == null -> "Enviar por WhatsApp"
+                            else -> "Enviar último pago por WhatsApp"
+                        },
+                        enCurso = isSendingWhatsApp,
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendWhatsApp != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -803,6 +813,8 @@ private fun ReceiptOptionRow(
     detalle: String? = null,
     /** D20: cierra esta pantalla («Sin recibo»): en Windows se queda con el doble clic. */
     esSalida: Boolean = false,
+    /** hz:20bf198f:D6: trabajando (con internet malo tarda ~25 s): gira a la derecha, se lee completo y no se puede tocar otra vez. */
+    enCurso: Boolean = false,
 ) {
     val contentColor = if (enabled) {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -819,7 +831,7 @@ private fun ReceiptOptionRow(
             .fillMaxWidth()
             .then(
                 if (esSalida) Modifier.salidaConDobleClic(LocalEsEscritorio.current, enabled, onClick)
-                else Modifier.clickable(enabled = enabled, onClick = onClick),
+                else Modifier.clickable(enabled = enabled && !enCurso, onClick = onClick),
             )
             .padding(vertical = AvoqadoTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically,
@@ -840,7 +852,9 @@ private fun ReceiptOptionRow(
         if (detalle != null) {
             Text(text = detalle, style = MaterialTheme.typography.bodySmall, color = Warning)
         }
-        Icon(
+        if (enCurso) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else Icon(
             imageVector = Icons.Filled.ChevronRight,
             contentDescription = null,
             modifier = Modifier.size(20.dp),

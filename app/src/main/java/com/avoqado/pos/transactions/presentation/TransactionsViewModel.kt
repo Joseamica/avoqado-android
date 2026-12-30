@@ -1136,7 +1136,7 @@ class TransactionsViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     Log.e("📧", "❌ Email receipt failed: ${error.message}")
-                    _receiptResultMessage.value = error.message ?: "Error al enviar el ticket"
+                    _receiptResultMessage.value = com.avoqado.pos.payment.domain.textoDeTicketSinEnviar(error)
                 },
             )
             _isSendingReceipt.value = false
@@ -1155,7 +1155,7 @@ class TransactionsViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     Log.e("📨", "❌ WhatsApp receipt failed: ${error.message}")
-                    _receiptResultMessage.value = error.message ?: "Error al enviar el ticket"
+                    _receiptResultMessage.value = com.avoqado.pos.payment.domain.textoDeTicketSinEnviar(error)
                 },
             )
             _isSendingReceipt.value = false
