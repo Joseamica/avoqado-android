@@ -6680,17 +6680,16 @@ class PaymentFlowViewModel @Inject constructor(
         val ahora = reloj()
         val vigentes = pendientes.filter { !it.cobrado || ahora - (it.desdeMillis ?: ahora) < VENTANA_AVISO_MS }
         val siPaso = vigentes.firstOrNull { it.cobrado }?.let {
-            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it), esDeEsteCarrito(it.requestId)), yaCobrado = true)
+            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it), esDeEsteCarrito(it)), yaCobrado = true)
         }
         val duda = vigentes.firstOrNull { !it.cobrado }?.let {
             // hz:15ec4b14:D11: si es de este mismo carrito, no se le dice «otra venta».
-            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora, esDeEsteCarrito(it.requestId)), yaCobrado = false)
+            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora, esDeEsteCarrito(it)), yaCobrado = false)
         }
         return if (siPaso != null) siPaso to duda else duda to null
     }
 
-    private fun esDeEsteCarrito(requestId: String): Boolean =
-        cartState?.let { it.llaveParaLaMaquina == terminalPaymentService.contextoDe(requestId)?.venta } == true
+    private fun esDeEsteCarrito(cobro: ContextoDeCobro?): Boolean = cobro?.venta != null && cobro.venta == cartState?.llaveParaLaMaquina
 
     /** Importe + propina del cobro pendiente; `null` si su contexto no lo guardó (nunca un cero inventado). */
     private fun totalDe(ctx: ContextoDeCobro): Long? =
@@ -6719,7 +6718,7 @@ class PaymentFlowViewModel @Inject constructor(
     fun revisarCobroDeOtraVenta(requestId: String) {
         if (puedeRevisarOtroCobro()) reconcileThenOffer(
             requestId, currentBaseAmount() + currentTipCents,
-            encabezado = if (esDeEsteCarrito(requestId)) SAME_SALE_CHARGE_PREFIX else PREVIOUS_CHARGE_PREFIX,
+            encabezado = if (esDeEsteCarrito(terminalPaymentService.contextoDe(requestId))) SAME_SALE_CHARGE_PREFIX else PREVIOUS_CHARGE_PREFIX,
         )
     }
 

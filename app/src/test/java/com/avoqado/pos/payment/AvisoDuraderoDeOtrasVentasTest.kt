@@ -1109,13 +1109,24 @@ class AvisoDuraderoDeOtrasVentasTest {
         val id = postsEnviados.single()
         assertTrue(id in ids())
         alConsultar = { servicio.soltarLlaveSiEs(id) } // la cancelación se confirma con la consulta en vuelo
-        assertTrue(servicio.resolveOutcome(id) is TerminalPaymentResult.Undetermined)
+        val dicho = servicio.resolveOutcome(id) as TerminalPaymentResult.Error
+        assertFalse("la cancelación consta: no se cobró", dicho.nadieContesto)
         assertFalse("no vuelve al disco", id in ids())
         assertFalse(servicio.hayDudaDe("venta-1"))
         assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
 
-        // Sin nadie que la resolviera, sigue en duda como siempre; y lo cobrado manda aunque ya estuviera soltada.
+        // Si lo que consta es que nadie contestó, no se afirma que no pasó.
         alConsultar = {}
+        servicio.mandar()
+        val callada = postsEnviados.last()
+        estados[callada] = sinEvidencia
+        servicio.pedirCancelacion(callada, "t1", "venue-1")
+        servicio.soltarLlaveSiEs(callada)
+        estados.remove(callada)
+        assertTrue((servicio.resolveOutcome(callada) as TerminalPaymentResult.Error).nadieContesto)
+        assertEquals(listOf(callada), servicio.porConfirmarDe("venta-1").map { it.requestId })
+
+        // Sin nadie que la resolviera, sigue en duda como siempre; y lo cobrado manda aunque ya estuviera soltada.
         servicio.mandar()
         val otra = postsEnviados.last()
         servicio.resolveOutcome(otra)
@@ -1124,6 +1135,25 @@ class AvisoDuraderoDeOtrasVentasTest {
         estados[otra] = cobrado("pay-1")
         servicio.resolveOutcome(otra)
         assertTrue(servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(otra)
+        estados.remove(otra)
+        assertFalse("de uno que sí pasó nunca se dice que no", servicio.resolveOutcome(otra) is TerminalPaymentResult.Error)
+    }
+
+    /** Codex caja r5 #2: con «Revisar» abierto, la consulta atrasada seguía enseñando «sin confirmar» de una tarjeta ya cancelada. */
+    @Test
+    fun `D11 Revisar dice que no se realizo si la cancelacion se confirmo mientras su consulta viajaba`() = runTest {
+        val venta = cuenta()
+        servicio.mandar(venta.llaveParaLaMaquina)
+        val id = postsEnviados.last()
+        alConsultar = { servicio.soltarLlaveSiEs(id) }
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.revisarCobroDeOtraVenta(id)
+        advanceUntilIdle()
+        assertEquals("El cobro anterior no se realizó", vm.previousChargeResolved.value)
+        assertFalse(id in ids())
     }
 
     /** Codex caja r4 #3: «Seleccionar terminal» se quedaba con el aviso del momento en que se abrió. */
