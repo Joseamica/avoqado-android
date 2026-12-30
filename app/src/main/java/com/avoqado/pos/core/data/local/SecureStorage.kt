@@ -253,9 +253,7 @@ class SecureStorage @Inject constructor(
     fun guardarLlaveDeEmisionDeVales(venueId: String, llave: String): Boolean = LlaveDeEmisionDeVales.guardar(prefs, venueId, llave)
 
     /** Suelta la llave de [venueId] (y lo que se mandó con ella); con [siEs], sólo si sigue siendo ésa. */
-    fun soltarLlaveDeEmisionDeVales(venueId: String, siEs: String? = null) {
-        LlaveDeEmisionDeVales.soltar(prefs, venueId, siEs)
-    }
+    fun soltarLlaveDeEmisionDeVales(venueId: String, siEs: String? = null): Boolean = LlaveDeEmisionDeVales.soltar(prefs, venueId, siEs)
 
     /** 🔴 D5: llave + lo que se manda, juntos en disco ANTES del POST. Ver [LlaveDeEmisionDeVales.guardar]. */
     internal fun guardarIntentoDeVale(venueId: String, llave: String, intento: IntentoDeVale) =
@@ -273,17 +271,26 @@ class SecureStorage @Inject constructor(
     fun olvidarValeSinConfirmar(venueId: String, llave: String) = LlaveDeEmisionDeVales.olvidarSinConfirmar(prefs, venueId, llave)
 
     /** 🔴 D5: papel pendiente + olvidar el vale sin confirmar, juntos. Ver [LlaveDeEmisionDeVales.recuperado]. */
-    fun valeRecuperado(venueId: String, llave: String, codigo: String): Boolean = LlaveDeEmisionDeVales.recuperado(
-        prefs, venueId, llave, codigo, KEY_PENDING_AREA_TICKET_PRINT_CODE, KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID,
-    )
+    fun valeRecuperado(venueId: String, llave: String, codigo: String): Boolean =
+        LlaveDeEmisionDeVales.recuperado(prefs, venueId, llave, codigo)
 
-    var pendingAreaTicketPrintCode: String?
-        get() = prefs.getString(KEY_PENDING_AREA_TICKET_PRINT_CODE, null)
-        set(value) = prefs.edit().putString(KEY_PENDING_AREA_TICKET_PRINT_CODE, value).apply()
+    /** hz:fb957f68:D2: papel pendiente + soltar la llave que lo pidió, juntos. Ver [LlaveDeEmisionDeVales.confirmado]. */
+    fun valeEmitido(venueId: String, llave: String, codigo: String): Boolean =
+        LlaveDeEmisionDeVales.confirmado(prefs, venueId, llave, codigo)
 
-    var pendingAreaTicketPrintVenueId: String?
-        get() = prefs.getString(KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID, null)
-        set(value) = prefs.edit().putString(KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID, value).apply()
+    /** hz:fb957f68:D2: ver [ValesSinPapel]. */
+    fun valesSinPapel(venueId: String): List<String> = ValesSinPapel.leer(prefs, venueId)
+
+    /** Cuándo se atendió aquí por última vez (milisegundos), o null si no se sabe. */
+    fun valeSinPapelAtendido(venueId: String, codigo: String): Long? = ValesSinPapel.atendidos(prefs, venueId)[codigo]
+
+    /** Al cerrar su aviso con la X: pasa al final, para que el siguiente «Reimprimir» no se atore con el mismo. */
+    fun dejarAlFinalValeSinPapel(venueId: String, codigo: String) {
+        if (codigo in valesSinPapel(venueId)) ValesSinPapel.agregar(prefs, venueId, codigo)
+    }
+
+    fun olvidarValeSinPapel(venueId: String, codigo: String): Boolean =
+        ValesSinPapel.quitar(prefs.edit(), prefs, venueId, codigo).commit()
 
     /** D12: registros de impresión pendientes (JSON de una lista). Sólo lectura: se escribe con [commitAreaTicketPrintRecords]. */
     val pendingAreaTicketPrintRecords: String?
@@ -291,32 +298,25 @@ class SecureStorage @Inject constructor(
 
     /**
      * D12: la salida (papel o PDF) YA ocurrió. En UN `commit()` (síncrono, como `escribirPendientes`) se guarda la
-     * lista y, si [clearPendingReprint], se suelta el «pendiente de reimpresión»: si la app muere justo después, al
+     * lista y [codigoQueSalio] deja de estar pendiente en [venueId], sólo él: si la app muere justo después, al
      * volver NO ofrece reimprimir (sería un segundo papel) y el registro sigue en la lista.
      */
-    fun commitAreaTicketPrintRecords(json: String?, clearPendingReprint: Boolean): Boolean {
+    fun commitAreaTicketPrintRecords(json: String?, venueId: String? = null, codigoQueSalio: String? = null): Boolean {
         val editor = prefs.edit()
         if (json == null) editor.remove(KEY_PENDING_AREA_TICKET_PRINT_RECORDS) else editor.putString(KEY_PENDING_AREA_TICKET_PRINT_RECORDS, json)
-        if (clearPendingReprint) {
-            editor.remove(KEY_PENDING_AREA_TICKET_PRINT_CODE)
-            editor.remove(KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID)
-        }
+        if (venueId != null && codigoQueSalio != null) ValesSinPapel.quitar(editor, prefs, venueId, codigoQueSalio)
         return editor.commit()
     }
 
     /**
-     * Contextos de vales que no deben quedar huérfanos por logout/cambio de
-     * venue. `venueId == null` consulta todos (logout); con venue filtra el
-     * contexto actual (cambio de establecimiento).
+     * El cobro de vales abierto: no debe quedar huérfano por logout/cambio de venue. `venueId == null` consulta todos
+     * (logout); con venue filtra el contexto actual (cambio de establecimiento).
+     *
+     * hz:fb957f68:D2: un papel que no salió NO cuenta. El vale ya está en el SERVIDOR, el papel no se sincroniza solo («Espera a
+     * que se sincronice» no acababa nunca con la impresora descompuesta) y su código se queda en el aparato, en su sucursal.
      */
-    fun areaTicketRecoveryCount(venueId: String? = null): Int {
-        val checkoutMatches = areaTicketCheckoutId != null &&
-            (venueId == null || areaTicketCheckoutVenueId == venueId)
-        val printVenue = pendingAreaTicketPrintVenueId
-        val printMatches = pendingAreaTicketPrintCode != null &&
-            (venueId == null || printVenue == null || printVenue == venueId)
-        return listOf(checkoutMatches, printMatches).count { it }
-    }
+    fun areaTicketRecoveryCount(venueId: String? = null): Int =
+        if (areaTicketCheckoutId != null && (venueId == null || areaTicketCheckoutVenueId == venueId)) 1 else 0
 
     /**
      * Plan tier for the active venue ("FREE"|"PRO"|"PREMIUM"|"ENTERPRISE"),
@@ -1812,8 +1812,6 @@ class SecureStorage @Inject constructor(
         private const val KEY_AREA_TICKET_CHECKOUT_VENUE_ID = "areaTicketCheckoutVenueId"
         private const val KEY_AREA_TICKET_CREATE_KEY = "areaTicketCreateKey"
         private const val KEY_AREA_TICKET_MATERIALIZE_KEY = "areaTicketMaterializeKey"
-        private const val KEY_PENDING_AREA_TICKET_PRINT_CODE = "pendingAreaTicketPrintCode"
-        private const val KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID = "pendingAreaTicketPrintVenueId"
         private const val KEY_PENDING_AREA_TICKET_PRINT_RECORDS = "pendingAreaTicketPrintRecords"
         private const val KEY_PLAN_TIER = "planTier"
         private const val KEY_PLAN_EXEMPT = "planExempt"
@@ -1999,11 +1997,16 @@ internal object LlaveDeEmisionDeVales {
      * la de otra emisión (r7 #4), y lo que se mandó con ella se borra. Sin [siEs] («Vaciar»), D5: lo pedido sin respuesta NO se
      * tira en silencio; pasa a «sin confirmar» y sólo «Descartar» lo olvida (si no, el vale que sí salió quedaba ISSUED).
      */
-    fun soltar(prefs: SharedPreferences, venueId: String, siEs: String? = null) {
-        if (siEs != null && leer(prefs, venueId) != siEs) return
-        if (siEs == null) apartarSinConfirmar(prefs, venueId)
-        prefs.edit().remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true).commit()
+    /** `true` = la soltó ESTA llamada y el disco lo guardó. */
+    fun soltar(prefs: SharedPreferences, venueId: String, siEs: String? = null): Boolean {
+        if (siEs != null && leer(prefs, venueId) != siEs) return false
+        val editor = prefs.edit()
+        if (siEs == null) editor.apartarSinConfirmar(prefs, venueId)
+        return editor.sinLlave(venueId).commit()
     }
+
+    private fun SharedPreferences.Editor.sinLlave(venueId: String): SharedPreferences.Editor =
+        remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true)
 
     // ── 🔴 D5 (vales-ciclo): el vale a medias. Lo que se mandó vive y muere con su llave. ──────────────────────────────────
 
@@ -2040,22 +2043,22 @@ internal object LlaveDeEmisionDeVales {
      * confirmar», con SU llave, y el negocio queda sin llave viva (lo siguiente sale con otra). `true` si hay uno.
      */
     fun alArrancar(prefs: SharedPreferences, venueId: String): Boolean {
-        if (apartarSinConfirmar(prefs, venueId)) {
-            prefs.edit().remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true).commit()
-        }
+        val editor = prefs.edit()
+        if (editor.apartarSinConfirmar(prefs, venueId)) editor.sinLlave(venueId).commit()
         return valeSinConfirmar(prefs, venueId) != null
     }
 
-    /** Lo pedido con la llave viva de [venueId] y sin respuesta pasa a «sin confirmar» con SU llave. `true` si había. */
-    private fun apartarSinConfirmar(prefs: SharedPreferences, venueId: String): Boolean {
+    /**
+     * Lo pedido con la llave viva de [venueId] y sin respuesta pasa a «sin confirmar» con SU llave, en el MISMO `commit()` que suelta la
+     * llave (hz:fb957f68:D2, Codex r2 #1: en dos, WINDOWS podía perder las dos cosas y salía otro vale). `true` si había.
+     */
+    private fun SharedPreferences.Editor.apartarSinConfirmar(prefs: SharedPreferences, venueId: String): Boolean {
         val llave = prefs.getString(clave(venueId), null)
         val pedidos = leerIntentos(prefs, venueId)
         if (llave == null || pedidos.isEmpty()) return false
         // ponytail: ya hay uno sin confirmar ⇒ no se pisa; mientras exista, «Emitir vale» no deja pedir otro (④).
         if (prefs.getString(sinConfirmar(venueId), null) == null) {
-            prefs.edit()
-                .putString(sinConfirmar(venueId), json.encodeToString(ValeSinConfirmar.serializer(), ValeSinConfirmar(llave, pedidos)))
-                .commit()
+            putString(sinConfirmar(venueId), json.encodeToString(ValeSinConfirmar.serializer(), ValeSinConfirmar(llave, pedidos)))
         }
         return true
     }
@@ -2070,29 +2073,30 @@ internal object LlaveDeEmisionDeVales {
             ?.takeIf { it.intentos.isNotEmpty() }
 
     /**
-     * «Recuperar» confirmó el vale de [llave]: en UN `commit()` queda su papel pendiente (D12, claves [clavePapel] y
-     * [claveNegocioDelPapel]) y se olvida el vale sin confirmar (Codex r3 #1: con dos escrituras sueltas, en WINDOWS una podía
-     * fallar y perderse el papel, o quedar el registro y salir el original dos veces). `false` = no quedó; no se imprime.
+     * «Recuperar» confirmó el vale de [llave]: en UN `commit()` queda su papel pendiente ([ValesSinPapel]) y se olvida el vale sin
+     * confirmar (Codex r3 #1: con dos escrituras sueltas, en WINDOWS una podía fallar y perderse el papel, o quedar el registro y
+     * salir el original dos veces). `false` = no quedó; no se imprime, y la memoria vuelve a lo que decía el disco (r4 #3).
      */
-    fun recuperado(
-        prefs: SharedPreferences, venueId: String, llave: String, codigo: String, clavePapel: String, claveNegocioDelPapel: String,
-    ): Boolean {
-        if (valeSinConfirmar(prefs, venueId)?.llave != llave) return false
-        val antes = listOf(clavePapel, claveNegocioDelPapel, sinConfirmar(venueId)).associateWith { prefs.getString(it, null) }
-        val ok = prefs.edit().putString(clavePapel, codigo).putString(claveNegocioDelPapel, venueId).remove(sinConfirmar(venueId))
-            .commit() && prefs.getString(clavePapel, null) == codigo && prefs.getString(sinConfirmar(venueId), null) == null
-        if (!ok) {
-            // Codex r4 #3: las preferencias de ANDROID cambian la memoria ANTES de escribir; si el disco falló, la memoria
-            // decía que ya no había vale sin confirmar (el aviso se iba y «Emitir» salía con otra llave). Se regresa.
-            prefs.edit().apply { antes.forEach { (k, v) -> if (v == null) remove(k) else putString(k, v) } }.commit()
+    fun recuperado(prefs: SharedPreferences, venueId: String, llave: String, codigo: String): Boolean =
+        valeSinConfirmar(prefs, venueId)?.llave == llave &&
+            ValesSinPapel.agregar(prefs, venueId, codigo, listOf(sinConfirmar(venueId))) { remove(sinConfirmar(venueId)) }
+
+    /**
+     * hz:fb957f68:D2 (Codex r1 #1 y #5): el SERVIDOR confirmó el vale de [llave] recién pedido: su papel queda pendiente y su llave
+     * se suelta en UN `commit()`. `false` = no quedó: la llave sigue y el reintento trae el MISMO vale. Como [soltar], si la llave ya
+     * es otra no la toca.
+     */
+    fun confirmado(prefs: SharedPreferences, venueId: String, llave: String, codigo: String): Boolean {
+        val esEsa = leer(prefs, venueId) == llave
+        return ValesSinPapel.agregar(prefs, venueId, codigo, listOf(clave(venueId), intentos(venueId))) {
+            if (esEsa) sinLlave(venueId)
         }
-        return ok
     }
 
     /** Recuperado o descartado: se olvida, sólo si sigue siendo el de [llave]. */
-    fun olvidarSinConfirmar(prefs: SharedPreferences, venueId: String, llave: String) {
-        if (valeSinConfirmar(prefs, venueId)?.llave != llave) return
-        prefs.edit().remove(sinConfirmar(venueId)).commit()
+    fun olvidarSinConfirmar(prefs: SharedPreferences, venueId: String, llave: String): Boolean {
+        if (valeSinConfirmar(prefs, venueId)?.llave != llave) return false
+        return prefs.edit().remove(sinConfirmar(venueId)).commit()
     }
 }
 

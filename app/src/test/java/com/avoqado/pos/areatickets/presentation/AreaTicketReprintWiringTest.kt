@@ -46,14 +46,13 @@ class AreaTicketReprintWiringTest {
     private val printerService = mockk<PrinterService>()
     private val pdfGenerator = mockk<AreaTicketPdfGenerator>()
     private val secureStorage = mockk<SecureStorage>(relaxed = true) { every { guardarLlaveDeEmisionDeVales(any(), any()) } returns true; every { guardarIntentoDeVale(any(), any(), any()) } returns LlaveDeEmisionDeVales.Guardado.SI } // D2: el disco guarda la llave
+    private val porImprimir = ValesSinPapelDePrueba(secureStorage)
     private val impreso = slot<AreaTicketData>()
 
     @Before
     fun setUp() {
         every { secureStorage.venueId } returns "v1"
-        every { secureStorage.pendingAreaTicketPrintCode } returns null
-        every { secureStorage.pendingAreaTicketPrintVenueId } returns null
-        every { secureStorage.commitAreaTicketPrintRecords(any(), any()) } returns true
+        every { secureStorage.commitAreaTicketPrintRecords(any(), any(), any()) } returns true
         coEvery { repository.settings() } returns settings()
         coEvery { repository.issue(any(), any()) } returns VALE_EXTERNO
         coEvery { repository.resolveCheckoutScan(CODIGO) } returns
@@ -76,10 +75,10 @@ class AreaTicketReprintWiringTest {
 
     @Test
     fun `P2 reimprimir el pendiente sale con COPIA`() = runTest {
-        every { secureStorage.pendingAreaTicketPrintCode } returns CODIGO
+        porImprimir.lista += CODIGO
         val vm = viewModel()
 
-        vm.reprintPending {}
+        vm.reimprimirValeSinPapel()
 
         assertTrue(impreso.captured.externalRoute)
         assertTrue(impreso.captured.isReprint)
@@ -87,11 +86,12 @@ class AreaTicketReprintWiringTest {
 
     @Test
     fun `P2 el PDF del pendiente sale sin COPIA`() = runTest {
-        every { secureStorage.pendingAreaTicketPrintCode } returns CODIGO
+        porImprimir.lista += CODIGO
         val enPdf = slot<AreaTicketData>()
         every { pdfGenerator.generate(capture(enPdf), any()) } returns "%PDF-test".encodeToByteArray()
         val vm = viewModel()
 
+        vm.abrirValeSinPapel()
         vm.preparePendingPdf()
         withTimeout(5_000) {
             while (vm.state.value.pdfExport == null) yield()
