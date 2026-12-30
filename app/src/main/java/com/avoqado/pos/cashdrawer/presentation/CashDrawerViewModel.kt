@@ -53,6 +53,7 @@ import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
@@ -533,6 +534,13 @@ class CashDrawerViewModel @Inject constructor(
     fun hayAQuienPreguntarPorLaCaja(): Boolean = conectividad.isOnline() && !aparatoEnNinguna
 
     /**
+     * 🔴 SÓLO PARA PRUEBAS (hz:29f1cd57:D1): dónde corre [esperarSiHayCaja]. El reloj de las pruebas de Compose sigue en el hilo que lo
+     * despierta: si es uno de `Default`, a veces dibuja ahí mientras la prueba lee la pantalla, y truena. En la app no pasa: la
+     * pantalla siempre regresa a su hilo.
+     */
+    internal var dondeEspera: CoroutineContext = Dispatchers.Default
+
+    /**
      * hz:ddb06eb6:D3: la espera de UNA visita a «Caja», que entró a las [entroA] ([ahoraMs]). Regresa cuando ya se puede decir «No hay
      * caja abierta»: el SERVIDOR contestó algo que se le preguntó desde entonces, ya nadie está preguntando, se fue la red o pasaron
      * 5 s. Vive en la pantalla y aquí no guarda nada: este ViewModel lo comparten «Cierre del día» y todas las visitas, y ésas no pueden
@@ -540,7 +548,7 @@ class CashDrawerViewModel @Inject constructor(
      */
     suspend fun esperarSiHayCaja(entroA: Long) {
         // Con el reloj de verdad, no el de la pantalla: aunque ésta se atore, nadie se queda sin poder abrir.
-        withContext(Dispatchers.Default) {
+        withContext(dondeEspera) {
             withTimeoutOrNull(entroA + TOPE_PREGUNTANDO_POR_LA_CAJA_MS - ahoraMs()) {
                 val yaNoHayQueEsperar = merge(
                     repository.respuestaDeLaCaja.filterNotNull()

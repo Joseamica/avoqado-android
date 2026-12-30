@@ -1,5 +1,10 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import android.os.Handler
+import android.os.Looper
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
@@ -117,7 +122,15 @@ class CajaCargandoMientrasPreguntaTest {
             permissionOverrideRepository = mockk(relaxed = true),
             comprobantes = mockk(relaxed = true),
             secureStorage = almacen,
-        )
+        ).also { it.dondeEspera = porElHiloPrincipal }
+
+    /** Con el reloj de verdad, pero de regreso siempre por el hilo de la pantalla (hz:29f1cd57:D1). */
+    private val porElHiloPrincipal by lazy {
+        val principal = Handler(Looper.getMainLooper())
+        object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) { principal.post(block) }
+        }
+    }
 
     @After
     fun soltar() {
