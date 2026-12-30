@@ -12,6 +12,8 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
+import com.avoqado.pos.articles.data.model.InventoryMethod
+import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
@@ -29,7 +31,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -347,6 +351,13 @@ class ArticlesViewModel @Inject constructor(
         }
     }
 
+    /** La ficha cuyo último guardado falló, y los datos que alcanzó a mandar: pudieron quedar guardados aunque se perdiera la respuesta. */
+    private var enDuda: Pair<ArticleProduct, Set<String>>? = null
+
+    /**
+     * hz:e8fc64b1:D7: manda sólo lo que se ve distinto de como se abrió la ficha. Mandarla entera regresaba el precio y el costo que
+     * otra persona acababa de cambiar, porque la ficha se abre con la lista que la tablet ya tenía.
+     */
     fun updateProduct(
         productId: String,
         name: String,
@@ -365,7 +376,7 @@ class ArticlesViewModel @Inject constructor(
         durationMinutes: Int? = null,
         /** La ficha se abrió desde el catálogo guardado (sin red): trae datos viejos y no se guarda (r2 R2-14). */
         abiertaSinConexion: Boolean = false,
-        /** hz:8241b8ca:D6: el producto con el que se abrió la ficha; vaciar un dato que traía lo borra. */
+        /** El producto con el que se abrió la ficha. Vaciar un dato que traía lo borra (hz:8241b8ca:D6). */
         abiertaCon: ArticleProduct? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
@@ -376,24 +387,29 @@ class ArticlesViewModel @Inject constructor(
             try {
                 repository.clearError()
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
-                val payload = buildJsonObject {
-                    put("name", name)
-                    // hz:8241b8ca:D6: borrar es `null` explícito; ausente = no se toca. Lo que la ficha no traía no se manda.
-                    if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
-                    put("type", type.name)
-                    // hz:8241b8ca:D11/D12: categoría, unidad y duración sólo si se tocaron; una ficha vieja pisaba lo cambiado en el panel.
-                    if (categoryId != null && categoryId != abiertaCon?.categoryId) put("categoryId", categoryId)
-                    if (sku != null) put("sku", sku)
-                    if (gtin != null) put("gtin", gtin) else if (!abiertaCon?.gtin.isNullOrBlank()) put("gtin", JsonNull)
-                    if (price != null) put("price", price)
-                    if (cost != null) put("cost", cost) else if (abiertaCon?.cost != null) put("cost", JsonNull)
-                    put("active", isActive)
-                    put("trackInventory", trackInventory)
-                    if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
-                    if (unit != null && unit != abiertaCon?.unit) put("unit", unit)
-                    if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != abiertaCon?.durationMinutes) put("durationMinutes", durationMinutes?.let { JsonPrimitive(it) } ?: JsonNull)
-                }.toString()
+                val enPantalla = (abiertaCon ?: ArticleProduct(id = productId)).copy(
+                    name = name, description = description, type = type.name, categoryId = categoryId, sku = sku, gtin = gtin,
+                    price = price, cost = cost, active = isActive, trackInventory = trackInventory,
+                    // Lo que no se enseña (inventario apagado, duración de lo que no es servicio) se queda como llegó.
+                    inventoryMethod = inventoryMethod ?: abiertaCon?.inventoryMethod,
+                    unit = unit ?: abiertaCon?.unit,
+                    durationMinutes = if (type == ProductType.APPOINTMENTS_SERVICE) durationMinutes else abiertaCon?.durationMinutes,
+                ).comoLaEnsenaLaFicha()
+                val alAbrir = abiertaCon?.comoLaEnsenaLaFicha().orEmpty()
+                // ponytail: cualquier fallo cuenta como duda, también un rechazo claro del SERVIDOR; volver a mandar lo que se ve no daña.
+                val dudosos = enDuda?.takeIf { it.first === abiertaCon }?.second.orEmpty()
+                val llaves = enPantalla.keys.filterTo(mutableSetOf()) { it in dudosos || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
+                // El método sin su interruptor (o al revés) armaría una mezcla que nadie eligió.
+                if (llaves.any { it in INVENTARIO }) llaves += INVENTARIO
+                val datos = enPantalla.filter { (llave, valor) -> llave in llaves && (valor != JsonNull || llave in SE_PUEDEN_BORRAR) }
+                if (datos.isEmpty()) { onResult(true); return@launch }
+                // El precio que se vio era por pieza o por kilo: si ya es lo otro, el SERVIDOR lo rechaza en vez de cambiarle el sentido.
+                val formaDeVenta = abiertaCon?.soldByWeight?.takeIf { datos.keys.any { it in SEGUN_LA_FORMA_DE_VENTA } }
+                val payload = JsonObject(
+                    if (formaDeVenta == null) datos else datos + ("expectedSoldByWeight" to JsonPrimitive(formaDeVenta)),
+                ).toString()
                 val success = repository.updateProduct(productId, payload)
+                enDuda = if (success || abiertaCon == null) null else abiertaCon to datos.keys
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
                 if (success) _lastSaveSuccess.value = "¡Producto actualizado!"
                 onResult(success)
@@ -1157,6 +1173,34 @@ internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: In
 
 /** El tope del SERVIDOR para el nombre de una opción y de un grupo (`menu.schema.ts`). */
 private const val NOMBRE_DE_OPCION_MAX = 255
+
+private val INVENTARIO = setOf("trackInventory", "inventoryMethod")
+
+/** Vaciarlos en la ficha los borra (`null` explícito). El SKU y la categoría no: la base los pide siempre. */
+private val SE_PUEDEN_BORRAR = setOf("description", "gtin", "cost", "durationMinutes")
+
+private val SEGUN_LA_FORMA_DE_VENTA = setOf("price", "cost", "unit")
+
+/** Lo que `ProductDetailView` pinta con este producto, con las llaves del SERVIDOR. Vacío es `null`. PURA. */
+private fun ArticleProduct.comoLaEnsenaLaFicha(): Map<String, JsonElement> {
+    val rastrea = trackInventory == true
+    val metodo = InventoryMethod.entries.firstOrNull { it.name == inventoryMethod } ?: InventoryMethod.QUANTITY
+    return mapOf(
+        "name" to JsonPrimitive(name),
+        "description" to JsonPrimitive(description?.ifBlank { null }),
+        "type" to JsonPrimitive(productType.name),
+        "categoryId" to JsonPrimitive(categoryId),
+        "sku" to JsonPrimitive(sku?.ifBlank { null }),
+        "gtin" to JsonPrimitive(gtin?.ifBlank { null }),
+        "price" to JsonPrimitive(price),
+        "cost" to JsonPrimitive(cost),
+        "active" to JsonPrimitive(active ?: true),
+        "trackInventory" to JsonPrimitive(rastrea),
+        "inventoryMethod" to if (rastrea) JsonPrimitive(metodo.name) else JsonNull,
+        "unit" to JsonPrimitive(unit?.ifBlank { null } ?: MeasurementUnit.UNIT.name.takeIf { rastrea }),
+        "durationMinutes" to JsonPrimitive(durationMinutes),
+    )
+}
 
 private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6
 

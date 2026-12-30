@@ -146,7 +146,9 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
+        // Vaciar el SKU no se puede guardar (la base lo pide siempre): se dice, en vez de cerrar como si se hubiera borrado.
+        val sinSku = "Escribe el SKU del producto.".takeIf { sku.isBlank() && !product?.sku.isNullOrBlank() }
+        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
@@ -371,7 +373,7 @@ fun ProductDetailView(
                     OutlinedTextField(
                         value = price,
                         onValueChange = { price = it },
-                        label = { Text("Precio") },
+                        label = { Text(if (product?.soldByWeight == true) "Precio por kilo" else "Precio") },
                         prefix = { Text("$") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -381,7 +383,7 @@ fun ProductDetailView(
                     OutlinedTextField(
                         value = cost,
                         onValueChange = { cost = it },
-                        label = { Text("Costo") },
+                        label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
                         prefix = { Text("$") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,

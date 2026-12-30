@@ -2,11 +2,15 @@ package com.avoqado.pos.articles.presentation.products
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.articles.data.ArticlesRepository
@@ -19,14 +23,11 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -37,7 +38,8 @@ import org.robolectric.annotation.Config
 
 /**
  * hz:8241b8ca:D6: borrar «Costo», «Código de barras» o «Descripción» al editar no se mandaba y decía «¡Producto actualizado!».
- * Borrar es `null` explícito; lo que no se toca no puede cambiar.
+ * Borrar es `null` explícito; lo que no se toca no puede cambiar: ni viaja (hz:e8fc64b1:D7), porque una ficha abierta hace rato
+ * regresaba el precio y el costo que otra persona acababa de cambiar en el panel.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h1600dp-port")
@@ -48,15 +50,17 @@ class BorrarAlEditarTest {
         id = "p1", name = "Agua", description = "Botella de 600 ml", gtin = "7501000000001", price = 20.0, cost = 8.5,
     )
 
-    /** Abre la ficha real (con su ViewModel real), deja que [editar] toque los campos, guarda y devuelve lo que se mandó. */
-    private fun guardar(producto: ArticleProduct, editar: () -> Unit): JsonObject {
-        val enviado = slot<String>()
+    private val enviados = mutableListOf<String>()
+    private var cierres = 0
+
+    /** Abre la ficha real, con su ViewModel real. El SERVIDOR contesta [respuestas], en orden (la última se repite). */
+    private fun abrir(producto: ArticleProduct, vararg respuestas: Boolean = booleanArrayOf(true)) {
         val repository = mockk<ArticlesRepository>(relaxed = true) {
             every { categories } returns MutableStateFlow(emptyList())
             every { errorMessage } returns MutableStateFlow(null)
             every { lecturas } returns MutableStateFlow(emptyMap())
             every { listasNegadas } returns MutableStateFlow(emptySet())
-            coEvery { updateProduct("p1", capture(enviado)) } returns true
+            coEvery { updateProduct("p1", capture(enviados)) } returnsMany respuestas.toList()
         }
         val vm = ArticlesViewModel(
             repository,
@@ -64,14 +68,31 @@ class BorrarAlEditarTest {
             mockk<RefreshGateFactory>(relaxed = true),
             mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true },
         )
-        rule.setContent { AvoqadoTheme { ProductDetailView(product = producto, viewModel = vm, onDismiss = {}) } }
-        editar()
-        rule.onNodeWithText("Guardar").performClick()
-        rule.waitForIdle()
-        return Json.parseToJsonElement(enviado.captured).jsonObject
+        rule.setContent { AvoqadoTheme { ProductDetailView(product = producto, viewModel = vm, onDismiss = { cierres++ }) } }
     }
 
+    private fun tocarGuardar() {
+        rule.onNodeWithText("Guardar").performClick()
+        rule.waitForIdle()
+    }
+
+    /** Abre la ficha, deja que [editar] toque los campos, guarda y devuelve lo que se mandó. */
+    private fun guardar(producto: ArticleProduct, editar: () -> Unit): JsonObject {
+        abrir(producto)
+        editar()
+        tocarGuardar()
+        return Json.parseToJsonElement(enviados.single()).jsonObject
+    }
+
+    private fun json(texto: String) = Json.parseToJsonElement(texto)
+
     private fun campo(etiqueta: String) = rule.onNode(hasSetTextAction() and hasText(etiqueta))
+
+    /** 0 = «Rastrear inventario», 1 = «Activo». */
+    private fun interruptor(cual: Int): SemanticsNodeInteraction {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Activo"))
+        return rule.onAllNodes(isToggleable())[cual]
+    }
 
     @Test fun `borrar costo, código y descripción los manda como null`() {
         val json = guardar(completo) {
@@ -85,12 +106,82 @@ class BorrarAlEditarTest {
         assertEquals(JsonNull, json["description"])
     }
 
-    @Test fun `cambiar sólo el nombre no borra nada`() {
-        val json = guardar(completo) { campo("Nombre").performTextReplacement("Agua natural") }
+    /** Un producto con todo puesto, y con lo que la ficha enseña distinto de como llegó (tipo que ANDROID no conoce, sin unidad). */
+    private val conTodo = completo.copy(
+        type = "RETAIL", sku = "AG-1", active = false, trackInventory = true, inventoryMethod = "RECIPE", unit = null,
+        categoryId = "c1", durationMinutes = 30, soldByWeight = false,
+    )
 
-        assertEquals(JsonPrimitive(8.5), json["cost"])
-        assertEquals("7501000000001", json.getValue("gtin").jsonPrimitive.content)
-        assertEquals("Botella de 600 ml", json.getValue("description").jsonPrimitive.content)
+    @Test fun `cambiar sólo la descripción manda sólo la descripción`() {
+        val json = guardar(conTodo) { campo("Descripción (opcional)").performTextReplacement("Fría") }
+
+        assertEquals(json("""{"description":"Fría"}"""), json)
+    }
+
+    @Test fun `el precio, el costo y la unidad dicen con qué forma de venta se vieron`() {
+        val json = guardar(conTodo) { campo("Precio").performTextReplacement("28") }
+
+        assertEquals(json("""{"price":28.0,"expectedSoldByWeight":false}"""), json)
+    }
+
+    @Test fun `con un SERVIDOR viejo, que no dice la forma de venta, el precio viaja solo`() {
+        val json = guardar(conTodo.copy(soldByWeight = null)) { campo("Precio").performTextReplacement("28") }
+
+        assertEquals(json("""{"price":28.0}"""), json)
+    }
+
+    @Test fun `sin tocar nada, Guardar cierra y no manda nada`() {
+        abrir(conTodo)
+        tocarGuardar()
+
+        assertEquals(emptyList<String>(), enviados)
+        assertEquals(1, cierres)
+    }
+
+    @Test fun `apagar el inventario manda sólo eso`() {
+        val apagado = guardar(conTodo) { interruptor(0).performClick() }
+        assertEquals(json("""{"trackInventory":false}"""), apagado)
+    }
+
+    @Test fun `prender el inventario manda también el método y la unidad`() {
+        val prendido = guardar(conTodo.copy(trackInventory = false, inventoryMethod = null)) { interruptor(0).performClick() }
+        assertEquals(json("""{"trackInventory":true,"inventoryMethod":"QUANTITY","unit":"UNIT","expectedSoldByWeight":false}"""), prendido)
+    }
+
+    @Test fun `prender Activo manda sólo eso`() {
+        val json = guardar(conTodo) { interruptor(1).performClick() }
+        assertEquals(json("""{"active":true}"""), json)
+    }
+
+    /** Se perdió la respuesta de «$28»: el SERVIDOR pudo guardarlo. Regresarlo a $20 tiene que viajar aunque sea lo que traía la ficha. */
+    @Test fun `lo que viajó en un guardado que falló se vuelve a mandar como se ve`() {
+        abrir(conTodo, false, true)
+        campo("Precio").performTextReplacement("28")
+        tocarGuardar()
+        rule.onNodeWithText("Entendido").performClick()
+        campo("Precio").performTextReplacement("20")
+        campo("Nombre").performTextReplacement("Agua natural")
+        tocarGuardar()
+
+        assertEquals(json("""{"name":"Agua natural","price":20.0,"expectedSoldByWeight":false}"""), json(enviados.last()))
+        assertEquals(1, cierres)
+    }
+
+    @Test fun `vaciar el SKU no se puede guardar, y lo dice`() {
+        abrir(conTodo)
+        campo("SKU").performTextReplacement("")
+        tocarGuardar()
+
+        rule.onNodeWithText("Escribe el SKU del producto.").assertExists()
+        assertEquals(emptyList<String>(), enviados)
+        assertEquals(0, cierres)
+    }
+
+    @Test fun `lo que va por kilo lo dice en el precio y en el costo`() {
+        abrir(conTodo.copy(soldByWeight = true))
+
+        campo("Precio por kilo").assertExists()
+        campo("Costo por kilo").assertExists()
     }
 
     @Test fun `lo que la ficha no traía y sigue vacío no se manda`() {

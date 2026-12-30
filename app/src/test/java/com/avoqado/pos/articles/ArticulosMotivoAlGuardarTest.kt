@@ -72,6 +72,22 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         verify { client.newCall(match { it.method == "DELETE" && it.url.queryParameter("explain") == "true" }) }
     }
 
+    /** hz:e8fc64b1:D7: «Ábrelo de nuevo para ver cómo quedó» sólo sirve si la lista ya trae lo nuevo. */
+    @Test
+    fun `si el producto cambio mientras se guardaba, relee la lista y conserva el motivo`() = runTest {
+        val motivo = "Este producto cambió mientras se guardaba. Ábrelo de nuevo para ver cómo quedó."
+        val rechazo = clientQueResponde(409, """{"success":false,"message":"$motivo"}""")
+        val lista = clientQueResponde(200, """{"success":true,"data":[{"id":"producto-1","name":"Agua","price":28}]}""")
+        val repository = repositorio(
+            mockk { every { newCall(any()) } answers { (if (firstArg<Request>().method == "PUT") rechazo else lista).newCall(firstArg()) } },
+        )
+
+        assertFalse(repository.updateProduct("producto-1", "{}"))
+
+        assertEquals(28.0, repository.products.value.single().price)
+        assertEquals(motivo, repository.errorMessage.value)
+    }
+
     @Test
     fun `sin red dice que no hay conexion`() = runTest {
         guardados.forEach { (respaldo, guardar) ->
