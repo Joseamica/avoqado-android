@@ -392,11 +392,12 @@ class AreaTicketPdfGenerator @Inject constructor() {
         if (double) drawLine(MARGIN, y + 3f, PAGE_WIDTH - MARGIN, y + 3f, linePaint)
     }
 
-    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+    /** Por palabras; la que sola no cabe (una referencia sin espacios) se parte por letras, para no invadir el importe. */
+    internal fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
         if (paint.measureText(text) <= maxWidth) return listOf(text)
         val lines = mutableListOf<String>()
         var current = ""
-        text.split(Regex("\\s+")).forEach { word ->
+        text.split(Regex("\\s+")).flatMap { partirPalabra(it, paint, maxWidth) }.forEach { word ->
             val candidate = if (current.isEmpty()) word else "$current $word"
             if (paint.measureText(candidate) <= maxWidth || current.isEmpty()) {
                 current = candidate
@@ -407,6 +408,17 @@ class AreaTicketPdfGenerator @Inject constructor() {
         }
         if (current.isNotEmpty()) lines += current
         return lines.ifEmpty { listOf(text) }
+    }
+
+    private fun partirPalabra(palabra: String, paint: Paint, maxWidth: Float): List<String> {
+        val pedazos = mutableListOf<String>()
+        var resto = palabra
+        while (resto.isNotEmpty()) {
+            val caben = paint.breakText(resto, true, maxWidth, null).coerceAtLeast(1)
+            pedazos += resto.take(caben)
+            resto = resto.drop(caben)
+        }
+        return pedazos
     }
 
     private fun paint(
