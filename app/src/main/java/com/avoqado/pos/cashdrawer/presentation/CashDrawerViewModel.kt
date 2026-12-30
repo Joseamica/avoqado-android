@@ -982,6 +982,7 @@ class CashDrawerViewModel @Inject constructor(
                         paperWidth = printer.paperWidth,
                         switchToSingleByteFirst = printer.empiezaEnUnByte, // la integrada, o la genérica con su ajuste (hz:b0c28cec:D4)
                         tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+                        leftMarginChars = printer.leftMarginChars,
                     ),
                     printer,
                 )
@@ -1476,6 +1477,7 @@ class CashDrawerViewModel @Inject constructor(
                 // papel sale en blanco; la genérica china, con su ajuste. Mismo criterio que `escposFor`.
                 switchToSingleByteFirst = printer.empiezaEnUnByte,
                 tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+                leftMarginChars = printer.leftMarginChars,
                 sinConfirmar = sinConfirmar,
                 cierreRechazado = cierreRechazado,
                 noRegistrada = noRegistrada,
