@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -120,9 +121,10 @@ class MesaAutomaticoPantallaTest {
         mesa()
         listOf("Descuento de temporada larguísimo ($10.50/kg)", "−$1,234.50", "Quitar").forEach { texto ->
             val nodo = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            assertTrue("«$texto» se sale", nodo.getBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
+            assertTrue("«$texto» se sale", nodo.getUnclippedBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
             val medida = mutableListOf<TextLayoutResult>().also { nodo.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { f -> f(it) } }.single()
             assertTrue("«$texto» sale cortado: ${medida.lineCount} renglones en ${medida.size}", !medida.multiParagraph.didExceedMaxLines)
+            assertTrue("«$texto» sale partido: ${medida.size}", medida.size.width >= medida.multiParagraph.minIntrinsicWidth.toInt())
         }
     }
 

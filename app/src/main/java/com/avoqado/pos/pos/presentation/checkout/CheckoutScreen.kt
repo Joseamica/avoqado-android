@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -3542,6 +3543,8 @@ private fun CartItemDetailContent(
 
         HorizontalDivider()
 
+        // Con la letra grande y un nombre largo no cabe todo: esto se desplaza, y el encabezado y «Quitar producto» se quedan (hz:2eb4740a:D14).
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         AutomaticoEnElDetalle(item, onCambiarAutomatico)
 
         // Quantity selector — oculto en líneas por peso (D9: cada pesada es 1 línea con cantidad 1)
@@ -3687,8 +3690,7 @@ private fun CartItemDetailContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        Spacer(modifier = Modifier.weight(1f))
+        } // fin de lo que se desplaza
 
         // Delete button at bottom
         HorizontalDivider()

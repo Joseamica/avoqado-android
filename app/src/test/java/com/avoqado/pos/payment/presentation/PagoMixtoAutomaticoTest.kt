@@ -227,7 +227,10 @@ class PagoMixtoAutomaticoTest {
 
     @Test
     fun `emitir un vale nunca manda el automatico`() {
-        val cuerpo = Json { encodeDefaults = true }.encodeToString(intentoDeVale(CartState(items = listOf(limonada, tresConDiezMenos))))
-        assertFalse(cuerpo, listOf("firma-1", "firma-diez", "autoDiscount").any { it in cuerpo })
+        val items = listOf(limonada, tresConDiezMenos)
+        val cuerpo = Json { encodeDefaults = true }.encodeToString(intentoDeVale(CartState(items = items)))
+        // En ningún campo: `discountId` también rebajaría el vale.
+        val delAutomatico = items.flatMap { it.automatico!!.run { listOf(id, nombre, firma) } }
+        assertEquals(cuerpo, emptyList<String>(), (delAutomatico + "autoDiscount").filter { it in cuerpo })
     }
 }

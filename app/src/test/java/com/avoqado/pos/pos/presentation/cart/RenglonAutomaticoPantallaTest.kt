@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -198,6 +199,28 @@ class RenglonAutomaticoPantallaTest {
         listOf("Volver a poner", "Cortesía", "Quitar producto").forEach(::cabe)
     }
 
+    /** hz:2eb4740a:D14 · El detalle más alto: por pieza trae «Cantidad» y, en un negocio de comida, «+ Para llevar». */
+    @Test fun `con la letra al maximo un nombre largo con su monto por pieza deja Quitar producto completo y se puede tocar`() {
+        RuntimeEnvironment.setFontScale(2f)
+        var quitados = 0
+        suelto = porKilo.copy(name = "Café de olla", unitPrice = 5_000, weightKg = null, quantity = 3,
+            automatico = porKilo.automatico!!.copy(montoCents = 1_000))
+        detalleSuelto(tipo = "DINE_IN", alQuitarProducto = { quitados++ })
+        assertEquals("renglones del nombre", 4, leer("Descuento de temporada larguísimo ($10 c/u)").medida().lineCount)
+        listOf("Cantidad", "+ Para llevar").forEach { leer(it).assertExists() }
+        cabe("Quitar producto")
+        compose.onNodeWithText("Quitar producto").performClick()
+        assertEquals(1, quitados)
+
+        // Con una nota larga ya no cabe todo: lo de en medio se desplaza, y el encabezado y «Quitar producto» no se mueven.
+        suelto = suelto.copy(itemNote = "Sin azúcar, con la leche aparte y la canela en la mesa")
+        listOf("Cortesía", "Quitar").forEach {
+            leer(it).performScrollTo()
+            assertEquals("«$it»: nada lo tapa", leer(it).getUnclippedBoundsInRoot(), leer(it).getBoundsInRoot())
+            listOf("$150.00", "Café de olla", it, "Quitar producto").forEach(::cabe)
+        }
+    }
+
     // MARK: - El detalle, con el carrito de verdad
 
     /** Lo que la caja pondría en este momento. */
@@ -296,13 +319,15 @@ class RenglonAutomaticoPantallaTest {
 
     private var suelto by mutableStateOf(corte)
 
-    private fun detalleSuelto(oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, fondo: (Color) -> Unit = {}) =
+    private fun detalleSuelto(
+        oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, tipo: String? = null, alQuitarProducto: () -> Unit = {}, fondo: (Color) -> Unit = {},
+    ) =
         compose.setContent {
             AvoqadoTheme(darkTheme = oscuro) {
                 fondo(MaterialTheme.colorScheme.surface)
                 CartItemDetailPanel(
-                    item = suelto, isTablet = false, tipoDeLaVenta = null, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
-                    onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = {}, onCambiarAutomatico = onCambiar,
+                    item = suelto, isTablet = false, tipoDeLaVenta = tipo, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
+                    onUpdatePriceAdjustment = {}, onDelete = alQuitarProducto, onDismiss = {}, onCambiarAutomatico = onCambiar,
                 )
             }
         }
