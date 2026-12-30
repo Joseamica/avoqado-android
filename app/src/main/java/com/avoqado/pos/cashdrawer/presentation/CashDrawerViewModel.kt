@@ -868,7 +868,7 @@ class CashDrawerViewModel @Inject constructor(
         _avisoDelRetiro.value = null
     }
 
-    /** El aviso de un papel (viejo o «Reimprimir») no tapa el «Se subirá…» del retiro que se acaba de hacer: va debajo (hz:ae1ef5f1:D1). */
+    /** El aviso de un papel (viejo o «Reimprimir») no tapa el «Falta sincronizarlo…» del retiro que se acaba de hacer: va debajo (hz:ae1ef5f1:D1). */
     private fun avisarDelPapel(texto: String) {
         val sinConfirmar = RETIRO_SIN_CONFIRMAR.takeIf { _avisoDelRetiro.value?.startsWith(it) == true }
         _avisoDelRetiro.value = listOfNotNull(sinConfirmar, texto).joinToString("\n\n")
@@ -1581,7 +1581,8 @@ private const val RETIRO_SIN_RED =
     "Sin conexión. Para retirar necesitas el PIN de un gerente, y eso requiere internet. El efectivo se queda en la caja."
 private const val RETIRO_SOLO_GERENTE =
     "Sólo un gerente puede retirar efectivo. Pídele que lo haga con su usuario, o que el dueño active el PIN de gerente en el panel."
-private const val RETIRO_SIN_CONFIRMAR = "Retiro registrado. Se subirá al servidor cuando vuelva la conexión."
+/** hz:29f1cd57:D3: sale por cualquier «no confirmado» (sin red, SERVIDOR lento o con error): no dice que falta internet, porque aquí no se sabe. */
+private const val RETIRO_SIN_CONFIRMAR = "Retiro registrado. Falta sincronizarlo: se envía solo, no lo repitas."
 private const val RETIRO_NO_SE_IMPRIMIO = "El retiro quedó registrado, pero no se imprimió el comprobante."
 private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de tickets en esta caja."
 private const val REIMPRESION_NO_SALIO = "No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo."
