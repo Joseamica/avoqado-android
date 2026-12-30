@@ -57,9 +57,8 @@ sealed interface EvidenciaDelDetalle {
         val pagosCompletados: Int,
         val cobrosConSaldo: Int,
         val esCuentaDeTarjetas: Boolean,
-        /** hz:15ec4b14:D22: el total de hoy y si sigue pagada por su paquete: otra caja pudo agregarle algo. Null: no se sabe el total. */
+        /** hz:15ec4b14:D22: el de hoy, porque otra caja pudo agregarle algo. Null: no se sabe. */
         val total: Double? = null,
-        val pagadaConPaquete: Boolean? = null,
     ) : EvidenciaDelDetalle
 
     /**
@@ -143,7 +142,8 @@ class CopiaDeCuentas @Inject constructor(
             val vinieron = cuentas.mapTo(HashSet()) { it.id }
             val frontera = cuentas.mapNotNull { VenueDateTimeFormatter.parseIso(it.createdAt) }.minOrNull()
             val ausentes = filas.values.filter { g ->
-                g.cuenta.id !in vinieron && when (lectura) {
+                // hz:15ec4b14:D22: la que su paquete pagó falta en «Abiertas» a propósito, no porque se haya cerrado.
+                g.cuenta.id !in vinieron && g.cuenta.pagadaConPaquete != true && when (lectura) {
                     Lectura.SUELTA -> false
                     Lectura.LISTA_COMPLETA -> true
                     // `>` estricto (Codex r3 H2): el servidor ordena sólo por createdAt; un empate con la frontera puede estar en la página 2.
@@ -172,7 +172,7 @@ class CopiaDeCuentas @Inject constructor(
                     cobrosConSaldo = evidencia.cobrosConSaldo,
                     esCuentaDeTarjetas = evidencia.esCuentaDeTarjetas,
                     total = evidencia.total ?: fila.total,
-                    pagadaConPaquete = evidencia.pagadaConPaquete,
+                    pagadaConPaquete = fila.pagadaConPaquete.takeIf { evidencia.saldoCents == 0 },
                 ), vista)
                 evidencia is EvidenciaDelDetalle.Abono -> filas[orderId] = CuentaGuardada(fila.copy(
                     saldoPendienteCents = evidencia.saldoCents,

@@ -248,7 +248,6 @@ fun OrderDetail.comoEvidencia(): com.avoqado.pos.orders.data.EvidenciaDelDetalle
         cobrosConSaldo = cobrosConSaldo ?: 0,
         esCuentaDeTarjetas = esCuentaDeTarjetas,
         total = total,
-        pagadaConPaquete = pagadaConPaquete,
     )
 
 /**

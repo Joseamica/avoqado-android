@@ -39,8 +39,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-internal const val CON_PIN_UNA_SUCURSAL = "Con PIN sólo abres esta sucursal. Para cambiar, cierra sesión y entra con tu correo."
-
 @HiltViewModel
 class MoreMenuViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -227,9 +225,9 @@ class MoreMenuViewModel @Inject constructor(
     val hasMultipleVenues: Boolean
         get() = secureStorage.venuesList.size > 1
 
-    /** Lo que dice la tarjeta «Sucursal» cuando no se puede tocar porque se entró con PIN; null = nada que explicar. */
-    val porQueNoCambiaDeSucursal: String?
-        get() = CON_PIN_UNA_SUCURSAL.takeIf { !hasMultipleVenues && secureStorage.pinDejoUnaSucursal }
+    /** hz:15ec4b14:D12: tocar «Sucursal» dice por qué no se cambia, en vez de no hacer nada. */
+    val conPinNoCambiaDeSucursal: Boolean
+        get() = !hasMultipleVenues && secureStorage.entroConPin
 
     /** Para armar los atajos al panel web: sin él no se puede saber a qué negocio llevar. */
     val venueSlug: String?
