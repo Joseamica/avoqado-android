@@ -1845,6 +1845,8 @@ class PaymentFlowViewModel @Inject constructor(
             // D7 v17-v18 (r18 #4, r19 #3): la pantalla del cobro se fue (p. ej. a «Más» desde un aviso), no sólo giró: ningún toque
             // pendiente sigue, y la tarjeta que todavía crea la venta se detiene como con «Cancelar» en ese momento.
             anularToquesPendientes()
+            // hz:afea9bc6:D7 (Codex r5 #5): se fue mientras se comprobaban los vales. Nada se abre a sus espaldas; al volver, está en el carrito.
+            if (lecturaDeLosVales?.isActive == true) salirDelFlujo()
             // v21 (r22 #5): sólo el «Procesando…» de la tarjeta que crea la venta; el del borrado local (`efectivoEnVuelo`) lo corta su espera.
             val fase = _state.value
             if (fase is PaymentFlowState.Processing && !fase.efectivoEnVuelo && createdOrderId == null && isProcessingPayment &&
@@ -5768,7 +5770,7 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = PaymentFlowState.Loading
             lecturaDeLosVales = viewModelScope.launch {
                 val lectura = kotlinx.coroutines.withTimeoutOrNull(RELEER_VALES_TRAS_CAMBIO_MS) {
-                    runCatching { areaTicketRepository.comprobarCambioSinRespuesta(apartado) }
+                    runCatching { areaTicketRepository.comprobarCambioSinRespuesta(apartado.id) }
                 }
                 if (otraVenta(venta)) return@launch
                 when {
@@ -5777,7 +5779,6 @@ class PaymentFlowViewModel @Inject constructor(
                             ?.takeIf { it.code != com.avoqado.pos.areatickets.data.SIN_CONEXION }?.message
                             ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR,
                     )
-                    // La sesión y no la lectura: si ya venció, la lectura la olvidó y sus vales no están apartados.
                     sesion.current()?.let { cobraLosValesDeLaSesion(cartState?.items.orEmpty(), it) } != true -> volverALaCuentaConSusVales()
                     !detenerCobroDeLosVales() -> {
                         cerradoPorElTotal = false

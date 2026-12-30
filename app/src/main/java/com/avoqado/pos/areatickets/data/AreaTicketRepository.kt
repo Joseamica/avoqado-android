@@ -90,6 +90,10 @@ internal const val SIN_CONEXION = "AREA_TICKETS_REQUIRE_CONNECTION"
 const val CAMBIO_DE_VALES_SIN_CONFIRMAR =
     "No hay conexión con Avoqado y no pudimos confirmar el cambio. Revisa la cuenta e inténtalo otra vez."
 
+/** No es un fallo del cobro: la sesión se quedó abierta demasiado tiempo. Lo único que hay que hacer es volver a escanear, y el vale sigue vivo. */
+private const val LA_CUENTA_DE_VALES_VENCIO =
+    "El cobro de estos vales quedó abierto demasiado tiempo y venció. Vuelve a escanear el vale para cobrarlo — no se cobró nada."
+
 internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicketException {
     val apiError = body?.let { raw ->
         runCatching {
@@ -100,10 +104,7 @@ internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicke
     val message = when (code) {
         "CHECKOUT_TERMINAL_MISMATCH" ->
             "Esta terminal no funciona como Caja de vales. Escanea el vale en la terminal de Caja o configúrala en Dashboard → Configuración → Vales por área → Terminales."
-        // No es un fallo del cobro: la sesión se quedó abierta demasiado tiempo. Lo
-        // único que hay que hacer es volver a escanear, y el vale sigue vivo.
-        "CHECKOUT_SESSION_STALE" ->
-            "El cobro de estos vales quedó abierto demasiado tiempo y venció. Vuelve a escanear el vale para cobrarlo — no se cobró nada."
+        SESION_VENCIDA -> LA_CUENTA_DE_VALES_VENCIO
         else -> apiError?.message ?: when (statusCode) {
             401 -> "La sesión venció. Inicia sesión de nuevo."
             // hz:4c6cc82a:D14: a quien ya dieron de baja no es la terminal la que no puede.
@@ -261,12 +262,18 @@ class AreaTicketSession @Inject constructor(
 
     /**
      * 🔴 DINERO (hz:afea9bc6:D7). El apartado al que se le pidió un cambio (escanear, quitar, bajar piezas) que se quedó sin respuesta: el
-     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro la relee antes de ofrecer cómo pagar, y sólo esa lectura lo borra: un latido u otro
-     * cambio pudieron salir antes que él. No se repite ni se arma la cuenta antes: repetirlo revivía cambios que la cajera ya había corregido, y
+     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro pregunta antes de ofrecer cómo pagar, y sólo esa pregunta lo borra: el latido
+     * automático u otro cambio pudieron salir antes que él. No se repite ni se arma la cuenta antes: repetirlo revivía cambios que la cajera ya había corregido, y
      * armarla la dejaba cobrable en otra caja (Codex r3 y r4). Sólo en memoria: tras reiniciar, la copia se lee del SERVIDOR.
      */
     @Volatile
     var cambioSinRespuesta: String? = null
+        private set
+
+    /** Sólo la cuenta vigente: el error tardío de la venta anterior no borra la marca de ésta (Codex r5 #1). */
+    fun anotarCambioSinRespuesta(checkoutId: String) { if (_checkout.value?.id == checkoutId) cambioSinRespuesta = checkoutId }
+
+    fun olvidarCambioSinRespuesta() { cambioSinRespuesta = null }
 
     /** hz:310453f8:D2: el SERVIDOR dijo que NO la armó (`CHECKOUT_TICKETS_CHANGED`): el siguiente cobro la arma sin volver a escanear. */
     fun noSeArmo(checkoutId: String) { if (_checkout.value?.id == checkoutId) cobroQueLaArmo = null }
@@ -595,18 +602,22 @@ class AreaTicketRepository @Inject constructor(
         pedir()
     } catch (error: Throwable) {
         val dijoQueNo = error is AreaTicketException && error.code != SIN_CONEXION && (error.status ?: 0) < 500
-        if (!dijoQueNo) session.cambioSinRespuesta = checkoutId
+        if (!dijoQueNo) session.anotarCambioSinRespuesta(checkoutId)
         throw error
     }
 
-    /** hz:afea9bc6:D7: relee la cuenta con un cambio sin respuesta. La vencida se lee todavía «OPEN»: el latido la revive, o dice que ya murió. */
-    suspend fun comprobarCambioSinRespuesta(checkout: AreaTicketCheckout) {
-        session.cambioSinRespuesta = null // antes de leer: un cambio que se pierda mientras tanto vuelve a anotarse
+    /**
+     * hz:afea9bc6:D7: cómo quedó la cuenta tras un cambio sin respuesta. Se pregunta con el latido y no leyéndola: la vencida se lee todavía «OPEN», y
+     * si venció lo decide el reloj del SERVIDOR, no el de la tablet. «Venció» también lo contesta al cruzarse con el latido automático, así que se
+     * pregunta otra vez. La que de verdad murió contesta entonces «EXPIRED» y el latido la olvida: se dice que venció, no que «cambió» (Codex r4 a r6).
+     */
+    suspend fun comprobarCambioSinRespuesta(checkoutId: String) {
+        session.olvidarCambioSinRespuesta() // antes de preguntar: un cambio que se pierda mientras tanto vuelve a anotarse
         try {
-            val leida = refresh(objetivo = checkout)
-            if (leida != null && !isAreaTicketCheckoutUsable(leida.status, leida.expiresAt)) heartbeat()
+            try { heartbeat() } catch (error: AreaTicketException) { if (error.code == SESION_VENCIDA) heartbeat() else throw error }
+            if (session.current()?.id != checkoutId) throw AreaTicketException(SESION_VENCIDA, LA_CUENTA_DE_VALES_VENCIO, false)
         } catch (error: Throwable) {
-            session.cambioSinRespuesta = checkout.id
+            session.anotarCambioSinRespuesta(checkoutId)
             throw error
         }
     }
