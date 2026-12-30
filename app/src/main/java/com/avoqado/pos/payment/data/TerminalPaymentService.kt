@@ -1859,7 +1859,7 @@ data class RespuestaDeCancelacion(
      * sesión), igual que los 5xx y los plazos agotados. Un 4xx de negocio NO: ahí el servidor
      * contestó, y quien decide es el estado durable del cobro.
      */
-    val esTransitoria: Boolean get() = http == null || http >= 500 || http in setOf(401, 408, 429)
+    val esTransitoria: Boolean get() = http == null || http >= 500 || http == 408 || http == 429 || http == 401
 }
 
 /**

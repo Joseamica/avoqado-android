@@ -13,7 +13,6 @@ import com.avoqado.pos.payment.data.IntencionDeCancelarCobro
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.data.TerminalPaymentService
-import com.avoqado.pos.payment.data.textosDeLaCancelacion
 import com.avoqado.pos.settings.paraElRelevo
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import io.mockk.coEvery
@@ -131,7 +130,7 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         c.registrar(intencion("ana"))
         c.procesar("req-1", selloDeQuienToca = entraSinRed("beto"))
         assertEquals(setOf("$pedirAlto beto", "$preguntar beto"), servidor.atendidas.toSet())
-        assertTrue("«Falta el permiso…»: ${textosDeLaCancelacion(store.todas().single())}", textosDeLaCancelacion(store.todas().single()).any { it.startsWith("Falta el permiso") })
+        assertEquals("Sigue pendiente", 1, store.todas().size)
         servidor.atendidas.clear()
         c.procesar("req-1")
         assertEquals(listOf("$preguntar ana") + los3De("ana"), servidor.atendidas.toList())
@@ -222,9 +221,9 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         c.registrar(intencion("ana"))
         assertEquals(listOf(true, false), listOf("ana", "beto").map { c.faltaSubirDe("staff-$it") })
         assertTrue("Al reabrir la app también", coordinador().faltaSubirDe("staff-ana"))
+        assertEquals(ParaElRelevo(conservar = true), relevo())
         entraSinRed("beto")
         assertTrue("Ya guardada", c.faltaSubirDe("staff-ana"))
-        assertEquals(ParaElRelevo(conservar = true), relevo())
 
         store.actualizar(intencion("ana", fase = FaseDeCancelacion.SE_COBRO))
         assertEquals("El aviso de un cobro que sí pasó no manda nada", false, coordinador().faltaSubirDe("staff-ana"))

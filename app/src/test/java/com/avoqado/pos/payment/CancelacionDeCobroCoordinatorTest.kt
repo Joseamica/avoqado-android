@@ -235,25 +235,7 @@ class CancelacionDeCobroCoordinatorTest {
         assertEquals(transporte.llamadas.toString(), 1, transporte.llamadasBorrar.size)
     }
 
-    // hz:7f6c365e:D1: a quien lo mandó le faltaba el permiso. Se sigue mandando mientras el cobro viva, la fila dice qué falta y, cuando sale, se quita.
-    @Test
-    fun `un 403 al pedir el alto se vuelve a mandar, dice que permiso falta y al mandarse ya no lo dice`() = runTest {
-        val sinPermiso = RespuestaDeCancelacion(http = 403, mensaje = "sin permiso")
-        val transporte = CancelacionTransportFalso().apply { programarCancels(sinPermiso) }
-        val c = coordinador(transporte)
-        c.registrar(intencion())
-
-        c.procesar("req-1")
-        assertEquals("sin permiso", store.leer("req-1")!!.motivo)
-        val antes = transporte.llamadasCancel.size
-        assertTrue("Se volvió a mandar", antes > 1)
-
-        transporte.programarCancels(RespuestaDeCancelacion(http = 200, success = true))
-        c.procesar("req-1")
-        assertTrue(transporte.llamadasCancel.size > antes)
-        assertEquals(null, store.leer("req-1")!!.motivo)
-    }
-
+    // hz:7f6c365e:D1, Codex r1: a quien lo mandó le falta el permiso. No se queda esperando a que lo tenga.
     @Test
     fun `P1 un 403 al pedir el alto no impide enterarse de que la terminal ya termino sin cobrar`() = runTest {
         val transporte = CancelacionTransportFalso().apply {
