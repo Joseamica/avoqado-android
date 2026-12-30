@@ -2679,13 +2679,9 @@ class PaymentFlowViewModel @Inject constructor(
     /** D10: «Salir» de la revisión de un cobro de OTRA venta regresa a ésta. Con uno de ésta no: su tarjeta sigue en duda y se queda pendiente. */
     fun salirRegresaAEstaVenta(): Boolean = hayVentaPorTerminar() && revisaCobroDeOtraVenta()
 
-    /** El cobro de otra venta, si salió de este aparato: de ahí sale su importe. */
-    private fun cobroDeEsteAparato(requestId: String): ContextoDeCobro? =
-        terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()).firstOrNull { it.requestId == requestId }
-
     private fun comoQuedo(requestId: String, siPaso: Boolean) = AvisoDeOtroCobro(
         requestId,
-        if (siPaso) textoCobroQueSiPaso(cobroDeEsteAparato(requestId)?.let(::totalDe)) else OTRO_COBRO_NO_SE_REALIZO,
+        if (siPaso) textoCobroQueSiPaso(terminalPaymentService.contextoDe(requestId)?.let(::totalDe)) else OTRO_COBRO_NO_SE_REALIZO,
         yaCobrado = siPaso,
     )
 
@@ -6650,6 +6646,9 @@ class PaymentFlowViewModel @Inject constructor(
         val turno = ++revisionDeOtrasVentas
         val otras = terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso())
         publicarAviso(otras)
+        // D10 (Codex r4 #5): una consulta que este turno deja sin publicar pudo ya guardar que el revisado SÍ pasó: lo guardado manda sobre la duda.
+        _avisoDeLoRevisado.value?.takeIf { r -> !r.yaCobrado && otras.any { it.requestId == r.requestId && it.cobrado } }
+            ?.let { _avisoDeLoRevisado.value = comoQuedo(it.requestId, siPaso = true) }
         val aConsultar = terminalPaymentService.loteDeRevision(otras.filterNot { it.cobrado })
         if (aConsultar.isEmpty()) return
         viewModelScope.launch {
@@ -7073,7 +7072,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 // 🔴 hz:afea9bc6:D5: el paquete terminó o el cupón cambió a media venta. Nada va a la terminal por más de lo
                                 // que se veía (un centavo es redondeo). Con premio, sólo si subió el paquete: si el SERVIDOR comparó el total
                                 // (409, D7) eso no pasa, y con un paquete en la cuenta no lo compara (hz:afea9bc6:D8, Codex r3 #1).
-                                if (!conBilleteEnMano && adoptado > total + 1 && (response.data?.stampReward == null || cambioDeLosCombosCents > 1)) {
+                                if (!conBilleteEnMano && adoptado > total + 1 && (response.data?.stampReward == null || cambioDeLosCombosCents > 0)) {
                                     volverAElegirConElTotalNuevo(adoptado, antes = _avisoDePrecio.value.takeIf { cambios.isNotEmpty() })
                                     return@fold
                                 }
@@ -9869,7 +9868,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (salirRegresaAEstaVenta()) {
             // No se supo cómo quedó, y se dice; con su importe si salió de este aparato. La pantalla no repite la línea que ya lo nombre.
             val enDuda = cobroEnRevision?.requestId?.let { id ->
-                val suyo = cobroDeEsteAparato(id)
+                val suyo = terminalPaymentService.contextoDe(id)
                 if (suyo?.cobrado == true) comoQuedo(id, siPaso = true)
                 else AvisoDeOtroCobro(id, textoCobroSinConfirmar(suyo?.let(::totalDe), suyo?.desdeMillis, reloj()), yaCobrado = false)
             }

@@ -2997,7 +2997,7 @@ class CartViewModel @Inject constructor(
      */
     private fun cuponConPremioLoImpide(descuento: Discount?, premio: com.avoqado.pos.loyalty.data.PremioPorAplicar?): Boolean {
         if (descuento?.couponCode.isNullOrBlank() || premio == null) return false
-        _avisoDelPremio.value = com.avoqado.pos.pos.data.CUPON_NO_SE_COMBINA_CON_PREMIO
+        _avisoDeDescuento.value = com.avoqado.pos.pos.data.CUPON_NO_SE_COMBINA_CON_PREMIO // no el del premio: su cotización lo pisaría
         return true
     }
 

@@ -344,7 +344,7 @@ class CartViewModelDescuentoDelClienteTest {
         assertNull(conCupon.cartState.value.pendingStampReward)
         assertEquals("HOLA10", conCupon.cartState.value.couponCode)
         assertEquals(antes, conCupon.cartState.value.totalCents)
-        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conCupon.avisoDelPremio.value)
+        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conCupon.avisoDeDescuento.value)
         // Quita el cupón: el premio ya entra.
         conCupon.applyOrderDiscount(null)
         assertTrue(conCupon.setPendingStampReward(premio))
@@ -354,14 +354,14 @@ class CartViewModelDescuentoDelClienteTest {
         conPremio.applyOrderDiscount(cupon)
         assertNull(conPremio.cartState.value.orderDiscount)
         assertEquals(premio, conPremio.cartState.value.pendingStampReward)
-        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conPremio.avisoDelPremio.value)
+        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conPremio.avisoDeDescuento.value)
 
         // Un descuento que no es cupón sigue conviviendo con el premio, y quitar el premio no pasa por este freno.
-        conPremio.descartarAvisoDelPremio()
+        conPremio.consumeAvisoDeDescuento()
         conPremio.applyOrderDiscount(manual)
         assertEquals(manual, conPremio.cartState.value.orderDiscount)
         assertTrue(conPremio.setPendingStampReward(null))
-        assertNull(conPremio.avisoDelPremio.value)
+        assertNull(conPremio.avisoDeDescuento.value)
     }
 
     @Test

@@ -31,6 +31,7 @@ import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
 import com.avoqado.pos.payment.domain.ChargeStatusProbe
+import com.avoqado.pos.payment.presentation.AvisoDeOtroCobro
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -1911,6 +1912,43 @@ class PaymentFlowCancelacionDurableTest {
         coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
     }
 
+    /** Codex r4 #1: el paquete sube UN centavo, el premio ya no cuadra y el SERVIDOR no lo aplica: el total sube $10.01, no un centavo. */
+    @Test
+    fun `P1 D8 - el paquete subio un centavo y por eso se cayo el premio - tampoco va a la terminal`() = runTest {
+        elServidorRegistra(100.01)
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.success(
+            CreateOrderResponse(
+                success = true,
+                data = OrderData(
+                    id = "order-1", orderNumber = "77", total = 100.01,
+                    items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = 100.01)),
+                    promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
+                    stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(
+                        applied = false, code = "STAMP_REWARD_AMOUNT_CHANGED", discount = 10.01,
+                    ),
+                ),
+            ),
+        )
+        viewModel.startPaymentFlow(
+            cartConPaquete().copy(
+                orderDiscount = null,
+                pendingStampReward = com.avoqado.pos.loyalty.data.PremioPorAplicar(id = "rw1", etiqueta = "Diez", tipo = "FIXED_AMOUNT", valor = 10.0),
+            ),
+        )
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("a la terminal no le llega un importe que nadie vio", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        assertEquals("Un precio de la cuenta cambió. El total es $100.01. No se cobró nada.", viewModel.avisoDePrecio.value)
+
+        viewModel.descartarAvisoDePrecio()
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals("una sola vez, sobre la misma venta", listOf<Pair<Int, String?>>(10_001 to "order-1"), cobradoEnLaTerminal)
+    }
+
     @Test
     fun `P1 D5 - la propina ya elegida va en el total que se dice y se cobra aparte`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
@@ -2337,7 +2375,7 @@ class PaymentFlowCancelacionDurableTest {
     }
 
     /**
-     * La familia completa (r1 #2, r2 #2, r3 #2 y #3): «Revisar ese cobro» y CUALQUIER otro botón de esas pantallas, tocado antes o después de
+     * La familia completa (r1 #2, r2 #2, r3 #2 y #3, r4 #7): «Revisar ese cobro» y CUALQUIER otro botón de esas pantallas, tocado antes o después de
      * que conteste, con cada respuesta. Siempre se regresa a esta venta diciendo cómo quedó el otro, se cobra una vez, y nada de la revisión
      * que conteste tarde mueve el cobro ya mandado (con «Volver a esta venta» tocado antes, la respuesta llega con ese cobro en curso).
      * «Elegir terminal» es el paso final de todos; «otra forma de pago» no se ofrece ahí. «Cancelar» va en la siguiente.
@@ -2350,10 +2388,13 @@ class PaymentFlowCancelacionDurableTest {
             "Volver a consultar" to { viewModel.recheckCardCharge() },
             "Ya revisé la terminal" to { viewModel.declararNoCobrado() },
             "Volver a esta venta" to { viewModel.salirDejandoPendiente() },
+            // La pantalla vuelve a preguntar sola cada 5 s: esa respuesta llega con el cobro de esta venta ya en la terminal.
+            "La consulta sola y Volver" to { viewModel.recheckCardCharge(automatica = true); runCurrent(); viewModel.salirDejandoPendiente() },
         )
         for (yaContesto in listOf(false, true)) for ((boton, tocar) in botones) for (respuesta in respuestasDelOtro) {
             val caso = "$boton · ${respuesta::class.simpleName} · yaContesto=$yaContesto"
             setup()
+            io.mockk.clearMocks(orderRepository, answers = false)
             cobrarConLaTerminalOcupada(tardaElCobro = 10_000)
             advanceUntilIdle()
             revisarElOtro(respuesta)
@@ -2363,7 +2404,15 @@ class PaymentFlowCancelacionDurableTest {
             if (viewModel.state.value !is PaymentFlowState.SelectingTerminal) { advanceTimeBy(2_500); runCurrent() }
             if (viewModel.state.value is PaymentFlowState.Undetermined) viewModel.salirDejandoPendiente() // sigue en duda: ella regresa
             assertEquals(caso, PaymentFlowState.SelectingTerminal(1500), viewModel.state.value)
-            assertEquals("$caso: dice cómo quedó", "req-otra", viewModel.avisoDeLoRevisado.value?.requestId)
+            // Si se regresó antes de que contestara, no se sabe: la respuesta tardía ya no manda aquí.
+            val seSupo = respuesta.takeIf { yaContesto || "Volver" !in boton || boton == "Volver a consultar" }
+            val dice = when (seSupo) {
+                is TerminalPaymentResult.Success -> "El cobro de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez."
+                is TerminalPaymentResult.Error -> "El otro cobro no se realizó. Ya puedes cobrar esta venta."
+                else -> "Quedó un cobro sin confirmar en otra venta. Si es esta misma venta, no la cobres otra vez."
+            }
+            assertEquals("$caso: dice cómo quedó", AvisoDeOtroCobro("req-otra", dice, yaCobrado = seSupo is TerminalPaymentResult.Success),
+                viewModel.avisoDeLoRevisado.value)
             assertNull(caso, viewModel.previousChargeResolved.value)
             assertFalse(caso, viewModel.debeSalir.value)
 
@@ -2374,6 +2423,7 @@ class PaymentFlowCancelacionDurableTest {
             advanceUntilIdle()
             assertTrue(caso, viewModel.state.value is PaymentFlowState.Success)
             assertEquals(caso, listOf<Pair<Int, String?>>(1500 to "order-1"), cobradoEnLaTerminal)
+            coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
             assertTrue(caso, transporte.llamadasBorrar.isEmpty())
         }
     }
@@ -2404,12 +2454,17 @@ class PaymentFlowCancelacionDurableTest {
         amountCents = centavos, tipCents = 0, desdeMillis = System.currentTimeMillis(),
     )
 
+    /** Lo que este aparato guarda de otros cobros: la lista de avisos y, aunque un cobro ya haya salido de ella, su importe. */
+    private fun esteAparatoGuarda(vararg cobros: ContextoDeCobro) {
+        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns cobros.toList()
+        cobros.forEach { every { terminalPaymentService.contextoDe(it.requestId) } returns it }
+    }
+
     /** Codex r2 #3: este aparato guarda dos dudas y la pantalla sólo pinta la más nueva. La que se fue a revisar también se dice. */
     @Test
     fun `P1 D10 - salir sin saber, con otra duda mas nueva en este aparato - se nombra la que se reviso`() = runTest {
         elOtroCobro(otroEnDuda)
-        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns
-            listOf(pendienteDeAqui("req-nueva", 5_000), pendienteDeAqui("req-otra", 3_000))
+        esteAparatoGuarda(pendienteDeAqui("req-nueva", 5_000), pendienteDeAqui("req-otra", 3_000))
         cobrarConLaTerminalOcupada()
         advanceUntilIdle()
         viewModel.revisarCobroQueOcupa()
@@ -2428,7 +2483,7 @@ class PaymentFlowCancelacionDurableTest {
     fun `P1 D10 - salir sin saber y el selector averigua que no se cobro - la linea lo dice`() = runTest {
         val suyo = pendienteDeAqui("req-otra", 3_000)
         elOtroCobro(otroEnDuda)
-        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(suyo)
+        esteAparatoGuarda(suyo)
         cobrarConLaTerminalOcupada()
         advanceUntilIdle()
         viewModel.revisarCobroQueOcupa()
@@ -2448,7 +2503,7 @@ class PaymentFlowCancelacionDurableTest {
     fun `P1 D10 - salir sin saber y el selector averigua que SI paso - la linea conserva su importe`() = runTest {
         val suyo = pendienteDeAqui("req-otra", 3_000)
         elOtroCobro(otroEnDuda)
-        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(suyo)
+        esteAparatoGuarda(suyo)
         cobrarConLaTerminalOcupada()
         advanceUntilIdle()
         viewModel.revisarCobroQueOcupa()
@@ -2456,6 +2511,46 @@ class PaymentFlowCancelacionDurableTest {
         every { terminalPaymentService.loteDeRevision(any()) } returns listOf(suyo)
         elOtroCobro(TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "req-otra"))
         viewModel.salirDejandoPendiente()
+        advanceUntilIdle()
+
+        regresoASuVenta()
+        assertEquals("El cobro de \$30.00 de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.", viewModel.avisoDeLoRevisado.value?.texto)
+    }
+
+    /** Codex r4 #5: la consulta ya guardó que SÍ pasó, pero espera a otra duda y «Reintentar» la deja sin decirlo: manda lo guardado. */
+    @Test
+    fun `P1 D10 - Reintentar cuando ya se guardo que el otro SI paso - la linea lo dice, no la duda`() = runTest {
+        val suyo = pendienteDeAqui("req-otra", 3_000)
+        val nueva = pendienteDeAqui("req-nueva", 5_000)
+        elOtroCobro(otroEnDuda)
+        esteAparatoGuarda(nueva, suyo)
+        cobrarConLaTerminalOcupada()
+        advanceUntilIdle()
+        viewModel.revisarCobroQueOcupa()
+        advanceUntilIdle()
+        viewModel.salirDejandoPendiente()
+        advanceUntilIdle()
+        assertEquals("montaje", false, viewModel.avisoDeLoRevisado.value?.yaCobrado)
+
+        esteAparatoGuarda(nueva, suyo.copy(cobrado = true))
+        viewModel.retry()
+        advanceUntilIdle()
+
+        regresoASuVenta()
+        assertEquals("El cobro de \$30.00 de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.", viewModel.avisoDeLoRevisado.value?.texto)
+        assertEquals(true, viewModel.avisoDeLoRevisado.value?.yaCobrado)
+    }
+
+    /** Codex r4 #6: se confirmó más de 10 min después: ya salió de la lista de avisos y aun así se dice de cuánto era. */
+    @Test
+    fun `P1 D10 - el otro SI paso y ya salio de la lista por viejo - la linea dice su importe`() = runTest {
+        val suyo = pendienteDeAqui("req-otra", 3_000)
+        elOtroCobro(TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "req-otra"))
+        esteAparatoGuarda(suyo)
+        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns emptyList()
+        cobrarConLaTerminalOcupada()
+        advanceUntilIdle()
+        viewModel.revisarCobroQueOcupa()
         advanceUntilIdle()
 
         regresoASuVenta()
