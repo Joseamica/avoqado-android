@@ -249,6 +249,7 @@ class TerminalPaymentService @Inject constructor(
             // Ronda 2: la ventana de 10 min arranca en el cobro (`creadoEn`); si no consta, en cuándo se CONFIRMÓ.
             desdeMillis = if (datos.has("creadoEn")) datos.optLong("creadoEn") else entrada.cobradoEn,
             cobrado = entrada.cobrado,
+            venta = PendientesDeTarjeta.ventaDe(entrada.contexto),
             deLaBandeja = if (datos.has(BANDEJA_SALDO)) {
                 com.avoqado.pos.onlineorders.data.CobroDeLaBandeja(datos.optLong(BANDEJA_SALDO), datos.optBoolean(BANDEJA_FOLIO),
                     fueraDeLaBandeja = datos.optBoolean(BANDEJA_FUERA))
@@ -1351,6 +1352,9 @@ class TerminalPaymentService @Inject constructor(
             } else if (yaDeclaradoSinCobro(requestId)) {
                 // Su desenlace ya consta por la declaración del cajero: no se re-arma (P2 Codex).
                 Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: $requestId ya se declaró sin cobro")
+            } else if (pendientes().none { it.requestId == requestId } && soltado(requestId) != null) {
+                // hz:15ec4b14:D11: mientras esta consulta esperaba, otra (la cancelación, el cobro) ya supo cómo terminó y lo soltó.
+                Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: de $requestId ya consta cómo terminó")
             } else {
                 // Cada cobro conserva su entrada (25-sep): ya no hay otro cobro que le gane «la ranura».
                 armarLlave(requestId)
@@ -1890,6 +1894,8 @@ data class ContextoDeCobro(
     val desdeMillis: Long? = null,
     /** H2: consta que SÍ pasó: no se vuelve a consultar y dura 10 min desde el cobro (o hasta su «Entendido»). */
     val cobrado: Boolean = false,
+    /** La venta de mostrador (la llave del carrito) que cobraba; null en mesas o en uno de una versión anterior. */
+    val venta: String? = null,
     /** R100: salió de la bandeja «Pedidos en línea» (lo que debía la orden y si es folio); null = cualquier otro cobro. */
     val deLaBandeja: com.avoqado.pos.onlineorders.data.CobroDeLaBandeja? = null,
 )
