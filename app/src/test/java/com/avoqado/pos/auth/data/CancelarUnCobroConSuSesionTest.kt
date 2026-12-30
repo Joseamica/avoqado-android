@@ -115,6 +115,22 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(listOf("$anular beto"), servidor.atendidas.toList())
     }
 
+    @Test fun `P1 un 403 al alto no cuenta como mandado - la terminal lo recibe con la sesion de Ana`() = runBlocking {
+        noSeCobro()
+        val comoSiempre = servidor.respuesta
+        servidor.respuesta = { ruta, quien, cuerpo ->
+            if (ruta == pedirAlto && quien == "beto") json(403, """{"message":"Permission 'payments:create' required"}""") else comoSiempre(ruta, quien, cuerpo)
+        }
+        val c = coordinador()
+        c.registrar(intencion("ana"))
+        c.procesar("req-1", selloDeQuienToca = entraSinRed("beto"))
+        assertEquals("Beto tocó «Volver a consultar» sin el permiso de cobrar", listOf("$pedirAlto beto"), servidor.atendidas.toList())
+        assertEquals("Falta mandarlo", FaseDeCancelacion.PEDIR_CANCEL, store.leer("req-1")!!.faseActual)
+        c.procesar("req-1")
+        assertEquals(listOf("$pedirAlto beto") + los3De("ana"), servidor.atendidas.toList())
+        assertTrue(store.todas().isEmpty())
+    }
+
     @Test fun `P1 quien declara No se cobro termina con su sesion aunque una corrida de fondo con la de Ana ya este en camino`() = runBlocking {
         noSeCobro("ana")
         val c = coordinador()
