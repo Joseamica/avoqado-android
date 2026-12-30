@@ -417,6 +417,31 @@ class FichasSoloLoQueCambioTest {
         )
     }
 
+    /** Codex r7 #1: sin el menú los renglones se ven («Cantidad: 10») pero no se tocan; lo que ya viajó tiene que quedar como se ve. */
+    @Test fun `paquete - si se pierde el menu, los productos que ya viajaron quedan como se ven`() {
+        respuestas += false
+        abrir { vm, cerrar -> CreditPackFormSheet(diezClases, vm, cerrar) }
+        escribir("10", "12")
+        guardarYFalla()
+        negadas.value = setOf(ArticleSection.PRODUCTS)
+        rule.waitForIdle()
+        rule.onNodeWithText("Cantidad: 10").assertExists()
+        guardar()
+        seMando(
+            """paquete {"items":[{"productId":"lagree","quantity":12,"unlimited":false}]}""",
+            """paquete {"items":[{"productId":"lagree","quantity":10,"unlimited":false}]}""",
+        )
+    }
+
+    @Test fun `paquete - sin el menu, los productos que no viajaron no se mandan`() {
+        abrir { vm, cerrar -> CreditPackFormSheet(diezClases, vm, cerrar) }
+        negadas.value = setOf(ArticleSection.PRODUCTS)
+        rule.waitForIdle()
+        escribir("Nombre", "Diez clases")
+        guardar()
+        seMando("""paquete {"name":"Diez clases"}""")
+    }
+
     // MARK: - Grupo de modificadores
 
     private val leche = ArticleModifier("m1", "Almendra", price = 10.0, active = true)

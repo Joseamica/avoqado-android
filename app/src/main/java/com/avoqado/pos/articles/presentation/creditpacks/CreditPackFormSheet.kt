@@ -229,8 +229,9 @@ fun CreditPackFormSheet(
                     validityDays = validityDays.toIntOrNull(),
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
-                    // Los que ya viajaron en un guardado que falló van otra vez, aunque la persona los haya regresado.
-                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems) ?: packItems.takeIf { puedeLeerElMenu && "items" in enDuda },
+                    // Los que ya viajaron en un guardado que falló van otra vez como se ven, aunque la persona los haya regresado o ya no pueda
+                    // cambiarlos: si no, la hoja decía «Cantidad: 10» y se quedaban 12 (hz:212e7ce1:D2, Codex r7 #1).
+                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems) ?: packItems.takeIf { "items" in enDuda },
                     abiertoCon = pack,
                     enDuda = enDuda,
                     onResult = handle,
