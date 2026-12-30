@@ -150,7 +150,7 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
                         TextButton(onClick = { pickingCustomer = true }, enabled = !busy) { Text(TextosCambio.CAMBIAR) }
                     }
                     // Teléfono obligatorio (spec §4): si el cliente no lo tiene, se pide aquí y se guarda en su ficha.
-                    storeCreditCustomer?.takeIf { it.phoneChecked && it.phone.isNullOrBlank() }?.let { c ->
+                    storeCreditCustomer?.takeIf { it.leFaltaTelefono }?.let { c ->
                         var phone by rememberSaveable(c.id) { mutableStateOf("") }
                         AvoqadoPillTextField(value = phone, onValueChange = { phone = it }, placeholder = TextosCambio.TELEFONO,
                             enabled = !busy, keyboardType = KeyboardType.Phone)

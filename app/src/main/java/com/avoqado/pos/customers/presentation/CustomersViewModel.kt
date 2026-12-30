@@ -17,6 +17,7 @@ import com.avoqado.pos.customers.data.AltaSinConfirmar
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.RechazoAlEditarCliente
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
+import com.avoqado.pos.customers.data.model.ContactoOculto
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.domain.AVISO_SERVIDOR_FALLO_CLIENTES
 import com.avoqado.pos.customers.domain.AVISO_FALTA_PIN_EDITAR_CLIENTE
@@ -29,8 +30,10 @@ import com.avoqado.pos.customers.domain.PERMISO_EDITAR_CLIENTES
 import com.avoqado.pos.customers.domain.accesoAEditarCliente
 import com.avoqado.pos.customers.domain.cambiosDeContacto
 import com.avoqado.pos.customers.domain.erroresDeContacto
+import com.avoqado.pos.customers.domain.avisoDeBusquedaEnGuardados
 import com.avoqado.pos.customers.domain.avisoDeMasResultados
 import com.avoqado.pos.customers.domain.filtrarClientesLocal
+import com.avoqado.pos.customers.domain.marcarNombresRepetidos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -179,8 +182,9 @@ class CustomersViewModel @Inject constructor(
                     val sinRed = ServerErrorText.isOffline(e)
                     if (!sinRed) Log.e("👤", "Error buscando clientes: ${e.message}")
                     _offline.value = sinRed
-                    _avisoDeGuardados.value = if (sinRed) AVISO_SIN_RED_CLIENTES else AVISO_SERVIDOR_FALLO_CLIENTES
-                    _customers.value = filtrarClientesLocal(repository.clientesGuardados(), texto)
+                    val guardados = repository.clientesGuardados()
+                    _avisoDeGuardados.value = avisoDeBusquedaEnGuardados(texto, guardados, sinRed)
+                    _customers.value = marcarNombresRepetidos(filtrarClientesLocal(guardados, texto), guardados)
                 },
             )
             _isLoading.value = false
@@ -485,7 +489,7 @@ class CustomersViewModel @Inject constructor(
                     // técnico en rojo (Codex r2 #6). Una respuesta del servidor trae su propio texto.
                     _errorDeEdicion.value = if (e !is RechazoAlEditarCliente && (e is java.io.IOException || ServerErrorText.isOffline(e))) {
                         AVISO_SIN_RED_EDITAR_CLIENTE
-                    } else if (conPin && (e as? RechazoAlEditarCliente)?.codigo == 403) {
+                    } else if (conPin && e is RechazoAlEditarCliente && e.codigo == 403 && !e.contactoOculto) {
                         AVISO_FALTA_PIN_EDITAR_CLIENTE
                     } else {
                         e.message ?: "No se pudo guardar el cliente. Intenta de nuevo."
@@ -495,6 +499,9 @@ class CustomersViewModel @Inject constructor(
             _isSaving.value = false
         }
     }
+
+    /** Para ofrecer «Enviar al correo del cliente» en un recibo: qué tiene guardado [id] que esta persona no ve. */
+    suspend fun contactoOcultoDe(id: String, nombre: String?): ContactoOculto? = repository.contactoOcultoDe(id, nombre)
 
     companion object {
         /** Espera tras la última tecla antes de preguntar al servidor. */
