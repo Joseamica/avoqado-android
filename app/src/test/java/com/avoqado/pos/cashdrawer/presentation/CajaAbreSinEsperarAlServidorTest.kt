@@ -5,7 +5,9 @@ import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.conectividadDePrueba
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
+import com.avoqado.pos.cashdrawer.data.EstadoDeLosCobros
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
 import com.avoqado.pos.cashdrawer.eventoJson
 import com.avoqado.pos.cashdrawer.haceMinutos
@@ -21,7 +23,11 @@ import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import okhttp3.MediaType.Companion.toMediaType
@@ -64,13 +70,15 @@ class CajaAbreSinEsperarAlServidorTest {
     }
 
     /** Sólo [ruta] se programa; lo demás es «sin red». */
-    private fun cliente(ruta: String = "/open", open: () -> Pair<Int, String>): OkHttpClient = mockk {
+    private fun cliente(ruta: String = "/open", open: () -> Pair<Int, String>) =
+        clientePorRuta { if (it.endsWith(ruta)) open() else throw UnknownHostException("sin red") }
+
+    private fun clientePorRuta(contestar: (String) -> Pair<Int, String>): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             val call = llamadaFalsa()
             every { call.execute() } answers {
-                if (!request.url.encodedPath.endsWith(ruta)) throw UnknownHostException("sin red")
-                val (code, body) = open()
+                val (code, body) = contestar(request.url.encodedPath)
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("x")
                     .body(body.toResponseBody("application/json".toMediaType())).build()
             }
@@ -80,10 +88,12 @@ class CajaAbreSinEsperarAlServidorTest {
 
     private fun repositorio(
         ruta: String = "/open", dao: FakeCashDrawerDao = FakeCashDrawerDao(), almacen: SecureStorage = almacen(), open: () -> Pair<Int, String>,
-    ) = CashDrawerRepository(
+    ) = repositorio(cliente(ruta, open), dao, almacen)
+
+    private fun repositorio(client: OkHttpClient, dao: FakeCashDrawerDao, almacen: SecureStorage = almacen()) = CashDrawerRepository(
         dao = dao,
         secureStorage = almacen,
-        client = cliente(ruta, open),
+        client = client,
         pendingCashSales = sinCobrosEnCola(),
         conectividad = conectividadDePrueba(),
     )
@@ -109,7 +119,7 @@ class CajaAbreSinEsperarAlServidorTest {
     }
 
     @Test
-    fun `con el servidor sin contestar la caja se pinta ya y sin decir que no hay conexion`() {
+    fun `con el servidor sin contestar la caja se pinta ya y dice que esta por sincronizar`() {
         val repo = repositorio {
             if (!contesta.await(8, TimeUnit.SECONDS)) throw IOException("colgado")
             201 to sesionJson("srv-1", cajaCreada = true, startingAmount = 500.00)
@@ -120,10 +130,164 @@ class CajaAbreSinEsperarAlServidorTest {
 
         esperar("la caja no se pintó mientras el servidor no contestaba") { vm.currentSession.value != null }
         assertEquals(50_000, vm.expectedAmountCents.value)
-        assertEquals(EstadoDeLaApertura.CONFIRMADA, vm.estadoDeLaApertura.value)
+        esperar("no dijo que está por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+        assertEquals("el SERVIDOR todavía no contesta", 1L, contesta.count)
 
         contesta.countDown()
         esperar("al contestar, la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-1" }
+        esperar("confirmada, siguió por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.CONFIRMADA }
+    }
+
+    /** hz:8095744c:D10: con «Un movimiento no se registró» a la vista, cada cambio del cajón relee la caja: también al abrir la siguiente. */
+    @Test
+    fun `con un movimiento rechazado a la vista la apertura queda por sincronizar hasta que confirma`() {
+        val dao = conCajaAbierta()
+        val disco = almacen()
+        runBlocking {
+            var envios = 0 // sin red al hacerlo; el SERVIDOR lo niega cuando vuelve
+            repositorio("/pay-in", dao, disco) {
+                if (++envios == 1) throw IOException("sin red")
+                403 to """{"success":false,"message":"No tienes permiso para registrar entradas."}"""
+            }.run { addPayIn(1_000, "Cambio"); reproducirPendientes() }
+            dao.updateSession(dao.getSession("srv-1")!!.copy(status = "CLOSED"))
+        }
+        val vm = pantalla(repositorio(dao = dao, almacen = disco) {
+            if (!contesta.await(8, TimeUnit.SECONDS)) throw IOException("colgado")
+            201 to sesionJson("srv-2", cajaCreada = true, startingAmount = 500.00)
+        })
+        vm.esperarSuTrabajo()
+        assertEquals(listOf("PAY_IN"), vm.rechazadas.value.map { it.kind })
+
+        vm.openSession(50_000)
+        esperar("la caja no se pintó") { vm.currentSession.value != null }
+        vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
+        esperar("no dice que está por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+        assertEquals("el SERVIDOR todavía no contesta", 1L, contesta.count)
+
+        contesta.countDown()
+        esperar("al contestar, la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-2" }
+        esperar("confirmada, siguió por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.CONFIRMADA }
+    }
+
+    /** Codex D10 r1 #1: la apertura ya falló y la cola sigue esperando el historial del cierre anterior: eso ya se sabe y se dice. */
+    @Test
+    fun `si la apertura ya fallo lo dice aunque la cola siga pidiendo el historial del cierre anterior`() {
+        val dao = conCajaAbierta()
+        var pidieronElHistorial = false
+        val repo = repositorio(
+            clientePorRuta { ruta ->
+                val yaAbrioLaNueva = dao.sessions.values.any { it.id != "srv-1" }
+                when {
+                    !yaAbrioLaNueva -> throw UnknownHostException("sin red")
+                    ruta.endsWith("/close") -> 200 to """{"success":true}"""
+                    ruta.endsWith("/open") -> 500 to "{}"
+                    ruta.endsWith("/history") -> { pidieronElHistorial = true; contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") }
+                    else -> throw UnknownHostException("sin red")
+                }
+            },
+            dao,
+        )
+        runBlocking { repo.closeSession("srv-1", 50_000, null) }
+        val vm = pantalla(repo)
+        vm.esperarSuTrabajo()
+
+        vm.openSession(50_000)
+        esperar("no se pidió el historial del cierre") { pidieronElHistorial }
+        vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
+
+        esperar("la apertura no llegó y la barra de arriba no lo dijo") { repo.estadoDeLosCobros.value == EstadoDeLosCobros.ESPERANDO_LA_APERTURA }
+        assertEquals("el historial todavía no contesta", 1L, contesta.count)
+        assertEquals("la apertura ya falló", EstadoDeLaApertura.PENDIENTE, vm.estadoDeLaApertura.value)
+    }
+
+    /** Codex D10 r1 #2: cambiar de modo (Mostrador, Mesas) hace otra pantalla de Caja; la cola es la misma. */
+    @Test
+    fun `otra pantalla de Caja dice lo mismo que la que abrio`() {
+        val repo = repositorio { contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") }
+        val primera = pantalla(repo)
+        primera.esperarSuTrabajo()
+        primera.openSession(50_000)
+        esperar("la caja no se pintó") { primera.currentSession.value != null }
+
+        val otra = pantalla(repo)
+        runBlocking { otra.releerSinTronar() }
+        assertEquals("la otra pantalla no vio la caja", 50_000, otra.expectedAmountCents.value)
+        esperar("no dice que está por sincronizar") { otra.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+        assertEquals("el SERVIDOR todavía no contesta", 1L, contesta.count)
+
+        assertEquals("la apertura va en camino", EstadoDeLaApertura.PENDIENTE, primera.estadoDeLaApertura.value)
+    }
+
+    /** Codex D10 r1 #4: «Reintentar» la regresa a por sincronizar. */
+    @Test
+    fun `reintentar una apertura rechazada la deja por sincronizar`() {
+        var envios = 0
+        val repo = repositorio {
+            if (++envios == 1) return@repositorio 403 to """{"success":false,"message":"No tienes permiso para abrir la caja."}"""
+            contesta.await(8, TimeUnit.SECONDS)
+            throw IOException("colgado")
+        }
+        val vm = pantalla(repo)
+        vm.openSession(50_000)
+        esperar("no quedó rechazada") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.RECHAZADA }
+        vm.esperarSuTrabajo()
+
+        vm.reintentarApertura(repo.operacionesRechazadas().single())
+        esperar("no se volvió a mandar") { envios == 2 }
+        vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
+        esperar("no dice que está por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+        assertEquals("el SERVIDOR todavía no contesta", 1L, contesta.count)
+
+        contesta.countDown()
+        esperar("la apertura no llegó y la barra de arriba no lo dijo") { repo.estadoDeLosCobros.value == EstadoDeLosCobros.ESPERANDO_LA_APERTURA }
+        assertEquals("sigue por sincronizar", EstadoDeLaApertura.PENDIENTE, vm.estadoDeLaApertura.value)
+    }
+
+    /** Codex D10 r2 #1: guardada la apertura, algo truena antes de mandarla. Se dice igual. */
+    @Test
+    fun `si algo truena entre guardar la apertura y mandarla queda por sincronizar`() {
+        var fallas = 1
+        var envios = 0
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getSessionEvents(sessionId: String): List<CashDrawerEventEntity> {
+                if (fallas-- > 0) throw IllegalStateException("la base no contestó")
+                return super.getSessionEvents(sessionId)
+            }
+        }
+        val vm = pantalla(repositorio(dao = dao) { envios++; throw IOException("colgado") })
+        vm.esperarSuTrabajo()
+
+        vm.openSession(50_000)
+        vm.esperarSuTrabajo()
+
+        assertEquals("la caja no se pintó", 50_000, vm.expectedAmountCents.value)
+        assertEquals("nadie la mandó", 0, envios)
+        assertEquals(EstadoDeLaApertura.PENDIENTE, vm.estadoDeLaApertura.value)
+    }
+
+    /** Codex D10 r2 #2: abierta desde el cobro; la pantalla de Caja la enseña igual, vaya en camino o haya fallado. */
+    @Test
+    fun `la apertura hecha desde el cobro sale por sincronizar en Caja`() {
+        var enviando = false
+        val repo = repositorio { enviando = true; contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") }
+        val vm = pantalla(repo)
+        vm.esperarSuTrabajo()
+        val avisos = CoroutineScope(Dispatchers.Default)
+        try {
+            avisos.launch { repo.cambiosDelCajon.collect { vm.alCambiarLasMarcas() } } // la pantalla a la vista
+            runBlocking { repo.abrirSinEsperarAlServidor(50_000) }
+            avisos.launch { repo.sincronizarCajonPrimero() }
+            esperar("no salió") { enviando }
+            runBlocking { vm.releerSinTronar() } // volver a «Más»
+            esperar("no dice que está por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+            assertEquals("el SERVIDOR todavía no contesta", 1L, contesta.count)
+
+            contesta.countDown()
+            esperar("la apertura no llegó y la barra de arriba no lo dijo") { repo.estadoDeLosCobros.value == EstadoDeLosCobros.ESPERANDO_LA_APERTURA }
+            assertEquals("sigue por sincronizar", EstadoDeLaApertura.PENDIENTE, vm.estadoDeLaApertura.value)
+        } finally {
+            avisos.cancel()
+        }
     }
 
     /** Codex D9 r1 #1: la hora de apertura de la nueva queda después de lo que se manda de la anterior. */

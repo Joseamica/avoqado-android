@@ -194,8 +194,8 @@ class CashDrawerViewModel @Inject constructor(
     val cajasAdoptadas: StateFlow<List<CashDrawerRepository.CajaAdoptada>> = _cajasAdoptadas.asStateFlow()
 
     /**
-     * 🔴 «Caja abierta sin conexión» (P2 #4). Una caja cuyo `OPEN` sigue en la cola se veía
-     * IDÉNTICA a una que el servidor ya conoce. Offline es un estado NORMAL y se DICE.
+     * 🔴 «Por sincronizar» (P2 #4). Una caja cuyo `OPEN` sigue en la cola se veía IDÉNTICA a una que el servidor ya conoce, y se
+     * DICE. No afirma nada de la conexión (hz:8095744c:D10).
      */
     private val _estadoDeLaApertura = MutableStateFlow(EstadoDeLaApertura.CONFIRMADA)
     val estadoDeLaApertura: StateFlow<EstadoDeLaApertura> = _estadoDeLaApertura.asStateFlow()
@@ -463,7 +463,7 @@ class CashDrawerViewModel @Inject constructor(
         mostrarElSiguienteAvisoDeCajaYaCerrada()
         // hz:ddb06eb6:D3: la caja que otro abrió se ve en cuanto queda guardada, sin esperar al historial: también si contestó tarde o
         // si lo preguntó otra ventana de la app.
-        if (_currentSession.value == null && !_abriendoCaja.value) viewModelScope.launch { releerSinTronar(sinPonerAviso = true) }
+        if (_currentSession.value == null && !_abriendoCaja.value) viewModelScope.launch { releerSinTronar() }
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
         // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
@@ -472,7 +472,7 @@ class CashDrawerViewModel @Inject constructor(
         // hz:da5edf63:D1: y lo rechazado deja de contar en esta misma pantalla (o vuelve a contar, si el SERVIDOR sí lo tenía). Sólo lee
         // lo guardado (sin red).
         if (habiaRechazadas || _rechazadas.value.isNotEmpty()) viewModelScope.launch { releerSinTronar() }
-        // hz:bac4f430:D9: «Caja abierta sin conexión» se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
+        // hz:bac4f430:D9: el aviso de la apertura pendiente se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
         if (_estadoDeLaApertura.value != EstadoDeLaApertura.PENDIENTE) return
         viewModelScope.launch {
             val caja = _currentSession.value?.id
@@ -483,8 +483,8 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /** Sólo lo guardado en el aparato, sin red. */
-    suspend fun releerSinTronar(sinPonerAviso: Boolean = false) {
-        runCatching { releerLaCaja(sinPonerAviso) }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+    suspend fun releerSinTronar() {
+        runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
@@ -549,7 +549,7 @@ class CashDrawerViewModel @Inject constructor(
                 )
                 merge(
                     // Antes de decir que no hay se relee: la caja que llegó ya está guardada. Si a media lectura se va la red, no se espera.
-                    yaNoHayQueEsperar.take(1).map { releerSinTronar(sinPonerAviso = true) },
+                    yaNoHayQueEsperar.take(1).map { releerSinTronar() },
                     conectividad.isConnected.filter { !it }.map { },
                 ).first()
             }
@@ -653,9 +653,8 @@ class CashDrawerViewModel @Inject constructor(
             try {
                 // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
                 // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
-                // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
                 runCatching { repository.reponerEntradasEncoladas() }
-                releerLaCaja(sinPonerAviso = true)
+                releerLaCaja()
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
@@ -669,10 +668,9 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
-     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinPonerAviso]: antes de
-     * preguntar; puede quitar el «sin conexión» de una caja que ya no es ésta, pero no ponerlo: todavía no se sabe.
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red.
      */
-    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) = candadoDeLaRelectura.withLock {
+    private suspend fun releerLaCaja() = candadoDeLaRelectura.withLock {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
@@ -680,8 +678,7 @@ class CashDrawerViewModel @Inject constructor(
             _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
             _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
             pintarLaCaja(session)
-            val estado = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
-            if (!sinPonerAviso || estado != EstadoDeLaApertura.PENDIENTE) _estadoDeLaApertura.value = estado
+            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
             if (cajaGuardada()?.id == session?.id) break
         }
     }
@@ -730,11 +727,10 @@ class CashDrawerViewModel @Inject constructor(
             var guardada = false
             try {
                 repository.openSession(startingAmountCents) {
-                    // La caja ya está en el aparato: se pinta sin esperar al servidor. El aviso de «sin conexión» todavía no: no
-                    // se sabe si la apertura va a llegar.
+                    // La caja ya está en el aparato: se pinta sin esperar al servidor, «Por sincronizar» hasta que confirme.
                     guardada = true
-                    _estadoDeLaApertura.value = EstadoDeLaApertura.CONFIRMADA
                     pintarLaCaja(it)
+                    _estadoDeLaApertura.value = repository.estadoDeApertura(it.id)
                     _abriendoCaja.value = false
                 }
                 Log.d(TAG, "✅ Session opened")

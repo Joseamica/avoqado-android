@@ -292,17 +292,21 @@ class CajaCargandoMientrasPreguntaTest {
         assertTrue("la petición seguía en camino", cajas.none { it.respuesta.isDone })
     }
 
-    /** Codex r3 #6: la primera lectura no lo pone, y la que hace la pantalla al aparecer tampoco: el envío sigue en camino. */
+    /** hz:8095744c:D10: el envío sigue en camino y hay internet: se dice que falta confirmar, no que no hay conexión. */
     @Test
-    fun `una apertura que va en camino no dice sin conexion al entrar`() {
+    fun `una apertura que tarda en llegar sale Por sincronizar y se quita al confirmar`() {
         guardaLaCaja.complete(Unit)
         val cobro = CoroutineScope(Dispatchers.IO).launch { repo.openSession(50_000) }
         hasta("la apertura salga hacia el SERVIDOR") { pedidos.any { it.ruta.endsWith("/open") } }
         app()
         entra()
+        fun porSincronizar() = rule.onAllNodes(hasText("Por sincronizar", substring = true)).fetchSemanticsNodes().size
         hasta("salga la caja") { cuantos("Caja abierta") > 0 }
-        pasan(500)
-        assertEquals(0, cuantos("Caja abierta sin conexión: se sincronizará al recuperar la red"))
+        hasta("diga que falta confirmar") { porSincronizar() == 1 }
+        assertEquals(0, rule.onAllNodes(hasText("sin conexión", substring = true, ignoreCase = true)).fetchSemanticsNodes().size)
+
+        pedidos.first { it.ruta.endsWith("/open") }.respuesta.complete(sesionJson("srv-1", cajaCreada = true, startingAmount = 500.00))
+        hasta("se quite al confirmar") { cuantos("Caja abierta") > 0 && porSincronizar() == 0 }
         cobro.cancel()
     }
 
