@@ -505,13 +505,14 @@ class RefundSubmitRulesTest {
     }
 
     @Test
-    fun `P1 D7 si la terminal abrio con el total lo dice y dice que hacer`() {
+    fun `P1 D7 si la terminal no confirmo el importe lo dice y dice que hacer`() {
         val sinPropina = ImporteParaLaTerminal(5000, 0)
         assertTrue(textoAbiertaEnLaTerminal(sinPropina, 5000).startsWith("Abierta en la terminal con $50.00. Falta que la confirmen ahí"))
         listOf(null, 11000).forEach { abrioCon ->
             assertEquals(
-                "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial», escribe $50.00 y quita «Incluir propina en el " +
-                    "reembolso». Si no aparece esa opción, no lo confirmes. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada.",
+                "Ojo: la terminal no confirmó el importe. Si ahí ves este cobro, antes de confirmar enciende «Reembolso parcial», escribe $50.00 y quita " +
+                    "«Incluir propina en el reembolso». Si no ves el cobro o esa opción, no confirmes nada. Hasta que lo confirmen con la tarjeta no se " +
+                    "ha reembolsado nada.",
                 textoAbiertaEnLaTerminal(sinPropina, abrioCon),
             )
         }
@@ -525,12 +526,23 @@ class RefundSubmitRulesTest {
         fun texto(propina: Int?, ya: Boolean = false, queda: Boolean = true) =
             textoAbiertaEnLaTerminal(ImporteParaLaTerminal(5000, propina), abrioCon = 11000, yaSeDevolvioParte = ya, quedaPropina = queda)
         listOf(texto(1000), texto(1000, ya = true), texto(0, ya = true)).forEach {
-            assertTrue(it, it.contains("No lo confirmes ahí: actualiza la app de la terminal"))
+            assertTrue(it, it.contains("No confirmes nada ahí: actualiza la app de la terminal"))
             assertFalse(it, it.contains("escribe"))
         }
         listOf(texto(null), texto(null, ya = true), texto(0, ya = true, queda = false)).forEach {
-            assertTrue(it, it.contains("«Reembolso parcial» y escribe $50.00. Si no aparece esa opción, no lo confirmes."))
+            assertTrue(it, it.contains("«Reembolso parcial» y escribe $50.00. Si no ves el cobro o esa opción, no confirmes nada."))
             assertFalse("esa casilla allá ya no sale", it.contains("propina"))
         }
+    }
+
+    /** Codex r1 #5: sin respuesta, una terminal vieja pudo abrir con el total y nadie lo decía. */
+    @Test
+    fun `P1 D7 sin respuesta se dice con que importe se puede confirmar alla`() {
+        assertEquals(
+            "No se pudo confirmar que el reembolso se abrió. Revisa la terminal antes de volver a enviarlo. Si ahí está abierto, confírmalo sólo si dice " +
+                "$50.00 y «Es el importe que se eligió en la caja».",
+            textoSinConfirmarEnLaTerminal(ImporteParaLaTerminal(5000, 0)),
+        )
+        assertFalse("con todo el cobro no hay importe que comparar", textoSinConfirmarEnLaTerminal(null).contains("confírmalo"))
     }
 }

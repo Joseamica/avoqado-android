@@ -146,7 +146,7 @@ class IssueRefundNetworkGateControlsTest {
             assertTrue(trozo.indexOf("conexion.iniciar(necesitaRed, ::vigente)") in 1 until trozo.indexOf(llamada))
             assertTrue(trozo.indexOf(salida) in 1 until trozo.indexOf("if (!vigente()) return@launch"))
             // D5: los dos caminos de la terminal dicen su propio «sin conexión» (o la duda, si un envío pudo llegar).
-            assertTrue(trozo.contains("textoDeFalloDeListaDeTerminales(null, pudoLlegar(pago)); return@launch"))
+            assertTrue(trozo.contains("textoDeFalloDeListaDeTerminales(null, duda(pago)); return@launch"))
         }
         // hz:801a9cf9:D2: por artículos y por importe salen por el mismo envío, que guarda quien abrió la hoja antes de tocar la red.
         val reembolsar = fuente.substring(devolver, fuente.indexOf("enabled = canSubmit", devolver))

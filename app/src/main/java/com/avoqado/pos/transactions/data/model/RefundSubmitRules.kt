@@ -174,8 +174,8 @@ data class ImporteParaLaTerminal(val amountCents: Int, val tipRefundCents: Int?)
  * Con cuánto se abre en la terminal. `null` = con todo lo que queda, como siempre: no se eligió nada, se eligió todo, o los productos se pagaron
  * entre varios cobros y de éste sale lo que alcance ([avisoDeProductosSobreElTope]). Lo que no vale no llega aquí: [noSeAbreEnLaTerminal].
  *
- * [propinaCents]: `null` = la reparte el SERVIDOR. [todosLosProductos]: van todas las piezas que quedan; juntas suman a veces 1 o 2 centavos menos
- * que la venta por el reparto de unidades, y pedirlas «en parte» las rechazaría la terminal que sólo reembolsa completo.
+ * [propinaCents]: `null` = la reparte el SERVIDOR. [todosLosProductos]: van todas las piezas que quedan, sin dejar propina; juntas suman a veces 1 o
+ * 2 centavos menos que la venta por el reparto de unidades, y pedirlas «en parte» las rechazaría la terminal que sólo reembolsa completo.
  */
 fun importeParaLaTerminal(
     porArticulos: Boolean, importe: Double, propinaCents: Int?, tope: Double, disponible: Double, todosLosProductos: Boolean = false,
@@ -194,8 +194,8 @@ fun noSeAbreEnLaTerminal(seEligioAlgo: Boolean, importe: Double, tope: Double, e
     seEligioAlgo && (importe <= 0 || importe > tope + 0.001 && !entreVariosCobros)
 
 /**
- * Qué falta, ya abierta en la terminal. [abrioCon] es con cuánto dijo la terminal que abrió: una de una versión anterior ignora lo elegido y abre
- * con todo lo que queda, y si nadie lo dice se le devuelve de más al cliente.
+ * Qué falta, ya abierta en la terminal. [abrioCon] es con cuánto dijo la terminal que abrió. Una de una versión anterior no lo dice: ignora lo
+ * elegido y abre con todo lo que queda, o ni siquiera encontró ese cobro (sólo busca en su última lista). Si nadie lo avisa se le devuelve de más.
  *
  * Esa versión sólo sabe repartir la propina en proporción o no tocarla, y lo segundo sólo si del cobro no se ha devuelto nada ([yaSeDevolvioParte]).
  * Lo que no puede repetir igual no se manda a escribir: le quitaría al mesero una propina que aquí se decidió dejar.
@@ -207,13 +207,22 @@ fun textoAbiertaEnLaTerminal(pedido: ImporteParaLaTerminal?, abrioCon: Int?, yaS
     if (abrioCon == pedido.amountCents) return "Abierta en la terminal con $importe. $falta"
     val dejaLaPropina = pedido.tipRefundCents == 0 && quedaPropina
     if ((pedido.tipRefundCents ?: 0) > 0 || dejaLaPropina && yaSeDevolvioParte) {
-        return "Ojo: la terminal abrió con el total y su versión no puede repartir la propina como la elegiste. No lo confirmes ahí: actualiza la app " +
-            "de la terminal e inténtalo otra vez."
+        return "Ojo: la terminal no confirmó el importe y su versión no puede repartir la propina como la elegiste. No confirmes nada ahí: actualiza " +
+            "la app de la terminal e inténtalo otra vez."
     }
     val pasos = if (dejaLaPropina) ", escribe $importe y quita «Incluir propina en el reembolso»" else " y escribe $importe"
-    return "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial»$pasos. Si no aparece esa " +
-        "opción, no lo confirmes. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada."
+    return "Ojo: la terminal no confirmó el importe. Si ahí ves este cobro, antes de confirmar enciende «Reembolso parcial»$pasos. Si no ves el " +
+        "cobro o esa opción, no confirmes nada. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada."
 }
+
+/**
+ * La solicitud salió y nadie contestó: pudo abrirse, y una terminal de una versión anterior la abre con el total. «Es el importe que se eligió en la
+ * caja» sólo lo escribe la que sí lo entendió (hz:15ec4b14:D7, Codex r1 #5).
+ */
+fun textoSinConfirmarEnLaTerminal(pedido: ImporteParaLaTerminal?): String = TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA +
+    pedido?.let {
+        " Si ahí está abierto, confírmalo sólo si dice ${formatMoney(it.amountCents / 100.0)} y «Es el importe que se eligió en la caja»."
+    }.orEmpty()
 
 /**
  * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
