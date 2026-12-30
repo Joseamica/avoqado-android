@@ -89,7 +89,8 @@ class ChecadorSinInternetTest {
         },
     )
     private var ahora = Instant.parse("2026-12-25T18:00:00Z")   // 12:00 en México
-    private val repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, client, memoria, cola).apply {
+    private var sucursal = "venue-1"
+    private val repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } answers { sucursal } }, client, memoria, cola).apply {
         reloj = { ahora.toEpochMilli() }
     }
 
@@ -324,6 +325,60 @@ class ChecadorSinInternetTest {
         contestaIdentify(turno = "te-1", descanso = true, llave = dao.todas().single().llave)
         rechazaIdentify(503)
         assertEquals("te-1" to true, identificada().run { entryId to onBreak })
+    }
+
+    /** Entró aquí sin respuesta y salió a descanso en otra tablet. Con la primera pregunta en camino, su entrada por fin subió. */
+    @Test fun `la confirmacion de su entrada no borra el descanso que ya venia en la respuesta (Codex r4 #1)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+
+        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""") }
+        contestaIdentify(turno = "te-1", descanso = true, llave = dao.todas().single().llave)
+        rechazaIdentify(503)
+        alPreguntar = { runBlocking { cola.alDia("ana") } }
+        assertEquals("te-1" to true, identificada().run { entryId to onBreak })
+        hayRed = false
+        assertTrue(identificada().onBreak)
+    }
+
+    @Test fun `la salida que subio cuando la caja ya no la conocia tampoco se pierde (Codex r4 #2)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+
+        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contestaIdentify(turno = "te-1")
+        rechazaIdentify(503)
+        alPreguntar = { memoria.olvidar("venue-1", PIN); runBlocking { cola.alDia("ana") } }
+        assertFalse(identificada().clockedIn)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+    }
+
+    @Test fun `las dos preguntas son de la misma sucursal aunque la caja ya este en otra (Codex r4 #4)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+        server.takeRequest()
+
+        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contestaIdentify()
+        contestaIdentify(turno = "te-1")
+        alPreguntar = { sucursal = "venue-2" }
+        assertEquals("te-1", identificada().entryId)
+        assertEquals(2, List(2) { server.takeRequest().path!! }.count { "/venues/venue-1/" in it })
+        hayRed = false
+        assertEquals("La otra sucursal no la conoce", NO_TE_CONOCE_SIN_INTERNET, repo.identifyStaff(PIN).exceptionOrNull()?.message)
+    }
+
+    /** La primera respuesta contaba la entrada que seguía por subir. Al subir la rechazaron, y la segunda pregunta ya no contestó. */
+    @Test fun `si le rechazan su entrada no queda la respuesta que la contaba, aunque la caja no deje buscar por PIN (Codex r4 #5)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+
+        contesta = { RespuestaHttp(409, """{"message":"Fuera de rango.","code":"HORA_FUERA_DE_RANGO"}""") }
+        contestaIdentify()
+        rechazaIdentify(503)
+        alPreguntar = { alPreguntar = { listOf("0001", "0002", "0003").forEach { memoria.buscar("venue-1", it) } } }
+        assertFalse(identificada().clockedIn)
     }
 
     @Test fun `la salida que sube mientras la hoja lee no la deja trabajando (Codex r3 #4)`() = runBlocking {
