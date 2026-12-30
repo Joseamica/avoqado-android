@@ -18,13 +18,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.components.PlanGate
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -38,10 +39,8 @@ fun ActivateReservationsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    DisposableEffect(viewModel) {
-        viewModel.alFrente = true
-        onDispose { viewModel.alFrente = false }
-    }
+    // Se detiene en cuanto se toca otra pestaña, antes de que acabe la animación que la quita de la pantalla.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.seFue = true }
     LaunchedEffect(state.didSucceed) {
         if (state.didSucceed) onActivated()
     }

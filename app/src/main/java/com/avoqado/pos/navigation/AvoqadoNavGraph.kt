@@ -821,11 +821,11 @@ private fun MainScaffold(
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable("activate-reservations") {
+                composable("activate-reservations") { esta ->
                     com.avoqado.pos.reservations.presentation.onboarding.ActivateReservationsScreen(
                         onActivated = {
                             onTabsShouldRefresh()
-                            navController.popBackStack()
+                            navController.cierraDesde(esta)
                         },
                         onBack = { navController.popBackStack() },
                     )
@@ -1180,11 +1180,11 @@ private fun MainScaffold(
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable("activate-reservations") {
+                composable("activate-reservations") { esta ->
                     com.avoqado.pos.reservations.presentation.onboarding.ActivateReservationsScreen(
                         onActivated = {
                             onTabsShouldRefresh()
-                            navController.popBackStack()
+                            navController.cierraDesde(esta)
                         },
                         onBack = { navController.popBackStack() },
                     )

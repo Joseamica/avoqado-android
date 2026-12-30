@@ -66,8 +66,8 @@ class ActivateReservationsViewModel @Inject constructor(
     val requiredTier: PlanTier?
         get() = planManager.requiredTier(RESERVATIONS_FEATURE_CODE)
 
-    /** Lo pone la pantalla mientras está a la vista. */
-    var alFrente = false
+    /** Lo pone la pantalla en cuanto se va, aunque luego regrese: esa activación ya no cambia el modo. */
+    var seFue = false
 
     fun activate() {
         if (_state.value.isActivating || _state.value.didSucceed) return
@@ -83,6 +83,7 @@ class ActivateReservationsViewModel @Inject constructor(
             return
         }
         _state.value = _state.value.copy(isActivating = true, error = null)
+        seFue = false
         viewModelScope.launch {
             val sucursal = secureStorage.venueId.orEmpty()
             val rechazo = reservationApi.ponerCalendarioEnLasCajas().exceptionOrNull()
@@ -104,9 +105,9 @@ class ActivateReservationsViewModel @Inject constructor(
             // (Codex r3 #5). Sin el permiso las reservas quedan activadas igual y el modo se queda: el Calendario sale por las
             // reservas, no por el modo (`MainTabsPolicy`).
             //
-            // Y sólo si sigue aquí: con internet lento la cajera ya se fue a «Cobrar», y cambiar el modo rehace la pantalla y se lleva el
-            // importe que estaba tecleando (hz:d3f49dab:D1, Codex código r2 #1).
-            if (alFrente && posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
+            // Y sólo si no se ha ido: con internet lento ya empezó otra venta en «Cobrar», y cambiar el modo rehace la pantalla y se la
+            // lleva, también si volvió aquí a ver si ya había quedado (hz:d3f49dab:D1, Codex código r2 #1 y r3 #1).
+            if (!seFue && posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
                 cambioDeModo.cambiar(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS, pedirPin = false)
             }
             _state.value = ActivateReservationsUiState(didSucceed = true)

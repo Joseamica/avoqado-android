@@ -67,7 +67,7 @@ class ActivateReservationsViewModelTest {
     private fun activarCon(respuesta: Result<Unit>): ActivateReservationsUiState {
         val storage = storageWith(planTier = "PRO")
         coEvery { api.ponerCalendarioEnLasCajas() } returns respuesta
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes)
         vm.activate()
         dispatcher.scheduler.advanceUntilIdle()
         return vm.state.value
@@ -104,7 +104,7 @@ class ActivateReservationsViewModelTest {
         val storage = storageWith(planTier = "PRO")
         coEvery { api.ponerCalendarioEnLasCajas() } answers { every { storage.venueId } returns "tienda"; Result.success(Unit) }
         every { ajustes.calendarioActivado("spa") } returns false
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes)
         vm.activate()
         advanceUntilIdle()
         assertEquals(ActivateReservationsUiState(), vm.state.value)
@@ -115,7 +115,7 @@ class ActivateReservationsViewModelTest {
     fun `activate desde Retail persiste el flag y mueve el dispositivo a Reservas`() = runTest(dispatcher) {
         val storage = storageWith(planTier = null) // fail-open: plan unknown
         val posModeManager = posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes)
 
         vm.activate()
         advanceUntilIdle()
@@ -134,8 +134,8 @@ class ActivateReservationsViewModelTest {
     fun `si ya se fue a otra pestana mientras contestaba se activa y no cambia el modo`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "PRO")
         lateinit var vm: ActivateReservationsViewModel
-        coEvery { api.ponerCalendarioEnLasCajas() } answers { vm.alFrente = false; Result.success(Unit) }
-        vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        coEvery { api.ponerCalendarioEnLasCajas() } answers { vm.seFue = true; Result.success(Unit) }
+        vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(PosMode.RETAIL), cambio, api, ajustes)
 
         vm.activate()
         advanceUntilIdle()
@@ -150,7 +150,7 @@ class ActivateReservationsViewModelTest {
         val storage = storageWith(planTier = "PRO")
         val posModeManager = posModeIn(PosMode.RETAIL)
         coEvery { cambio.cambiar(any(), any()) } returns ResultadoDelCambio.Aviso("sin permiso")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes)
 
         vm.activate()
         advanceUntilIdle()
@@ -170,7 +170,7 @@ class ActivateReservationsViewModelTest {
         // citas. Medido en el iPad el 2026-08-04.
         val storage = storageWith(planTier = "PRO")
         val posModeManager = posModeIn(com.avoqado.pos.settings.domain.PosMode.RESTAURANT)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio, api, ajustes)
 
         vm.activate()
         advanceUntilIdle()
@@ -184,7 +184,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate ignored after success`() = runTest(dispatcher) {
         val storage = storageWith(planTier = null)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes)
 
         vm.activate(); advanceUntilIdle()
         vm.activate(); advanceUntilIdle()
@@ -198,7 +198,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate refuses on FREE plan and never flips local toggle`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "FREE")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes)
 
         assertFalse(vm.hasReservationsFeature)
 
@@ -215,7 +215,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate works on PRO plan`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "PRO")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes)
 
         assertTrue(vm.hasReservationsFeature)
 
@@ -229,7 +229,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate works on exempt FREE venue (grandfathered)`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "FREE", planExempt = true)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes)
 
         assertTrue(vm.hasReservationsFeature)
 
@@ -242,7 +242,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `requiredTierLabel is Pro`() {
         val storage = storageWith(planTier = "FREE")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes).apply { alFrente = true }
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio, api, ajustes)
         assertEquals("Pro", vm.requiredTierLabel)
     }
 }

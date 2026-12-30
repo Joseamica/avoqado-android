@@ -214,8 +214,15 @@ class SecureStorage @Inject constructor(
         get() = venueId?.let { prefs.getBoolean("$KEY_RESERVATIONS_ENABLED.$it", prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)) } ?: false
 
     /** Con la sucursal que lo dijo, no la activa: en medio pudo cambiar (Codex código r1 #5). `false` = no se pudo escribir en el disco. */
-    fun guardarCalendario(venueId: String, sale: Boolean): Boolean =
-        prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$venueId", sale).commit()
+    fun guardarCalendario(venueId: String, sale: Boolean): Boolean {
+        val llave = "$KEY_RESERVATIONS_ENABLED.$venueId"
+        // Sin cambio no se escribe: esto corre al volver a la app, en el hilo de la pantalla (Codex código r3 #2). Lo que no cupo en el
+        // disco sí se repite: en la memoria ya se ve puesto.
+        if (!calendarioSinDisco && prefs.contains(llave) && prefs.getBoolean(llave, !sale) == sale) return true
+        return prefs.edit().putBoolean(llave, sale).commit().also { calendarioSinDisco = !it }
+    }
+
+    @Volatile private var calendarioSinDisco = false
 
     /**
      * Vales por área (AREA_TICKETS) — opt-in POR VENUE, apagado por defecto.
