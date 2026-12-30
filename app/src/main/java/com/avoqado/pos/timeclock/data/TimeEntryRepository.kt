@@ -105,12 +105,9 @@ class TimeEntryRepository @Inject constructor(
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
-                memoria.recordar(
-                    venueId, pin,
-                    PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
-                    epoca,
-                )
-                val ahora = cola.turnoAhora(venueId, staff.id, turno)
+                val quien = PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj())
+                memoria.recordar(venueId, pin, quien, epoca)
+                val ahora = cola.turnoAhora(venueId, staff.id, turno, quien.mandaDesde())
                 cola.alIdentificarse(staff.id)
                 if (ahora == turno) conFirma else conFirma.conTurno(ahora)
             }
@@ -122,6 +119,10 @@ class TimeEntryRepository @Inject constructor(
         }
     }
 
+    /** Desde cuándo manda ese turno sobre una Entrada por subir. Uno de otro día no manda: el SERVIDOR lo cierra al recibirla. */
+    private fun PersonaRecordada.mandaDesde(): Long =
+        if (turno != null && turnoAcabado(turno.clockInTime, java.time.Instant.ofEpochMilli(reloj()))) 0 else vistoEn
+
     /** Quien tiene ese PIN según esta caja. null: esta caja no tiene memoria. */
     private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
         val fila = cola ?: return null
@@ -131,7 +132,7 @@ class TimeEntryRepository @Inject constructor(
             Reconocido.NoLoConoce -> return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
             is Reconocido.Espera -> return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
         }
-        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
+        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno, persona.mandaDesde()) }.getOrDefault(persona.turno)
         return Result.success(
             StaffData(
                 id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,

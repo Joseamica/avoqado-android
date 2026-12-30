@@ -15,7 +15,7 @@ import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** El turno abierto de una persona según lo último que supo esta caja. Se nombra por su id o, si su Entrada sigue en la fila, por la llave de ésta. */
+/** El turno abierto de una persona según lo último que supo esta caja. Se nombra por su id o por la llave de su Entrada, si se checó aquí. */
 @Serializable
 data class TurnoRecordado(
     /** ISO en UTC, como lo manda el SERVIDOR. */

@@ -302,6 +302,64 @@ class ColaDeChecadasTest {
         assertEquals("te-hoy", turnoRecordado()?.timeEntryId)
     }
 
+    @Test fun `una que choco y al fin se acepta es el turno de ahora, no el que la caja recordaba antes (Direccion r1)`() = runTest {
+        recordar(TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-ayer"))
+        servidor.contesta = { rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada.") }
+        val cola = cola(arrancada = true)
+        cola.checar(checada("hoy").copy(ocurrioAt = NUEVE))
+
+        servidor.contesta = { subio("te-hoy") }   // ya cerraron el de ayer
+        advanceTimeBy(5 * 60_000)
+
+        assertEquals("te-hoy", turnoRecordado()?.timeEntryId)
+    }
+
+    @Test fun `una entrada que el SERVIDOR ya tenia y cuyo turno ya acabo no se recuerda abierta (Codex r2 #3)`() = runTest {
+        recordar(TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-ayer"))
+        servidor.contesta = { RespuestaHttp(200, """{"timeEntryId":"te-hoy","repetida":true,"yaTerminada":true}""") }
+
+        cola().checar(checada("hoy").copy(ocurrioAt = NUEVE))
+
+        assertNull("Ni ése, ni el de ayer", turnoRecordado())
+    }
+
+    @Test fun `si el SERVIDOR dice que ese turno ya tiene salida, la caja deja de recordarlo abierto, y sólo ése (Codex r2 #5)`() = runTest {
+        val deHoy = TurnoRecordado("2026-12-25T15:00:00Z", timeEntryId = "te-hoy")
+        recordar(deHoy)
+        val cola = cola()
+        fun yaTieneSalida(turno: String) =
+            RespuestaHttp(409, """{"message":"Esta entrada ya tiene salida.","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"$turno"}}""")
+
+        servidor.contesta = { yaTieneSalida("te-ayer") }
+        cola.checar(checada("s1", SALIDA).copy(ocurrioAt = NUEVE))
+        assertEquals("El de ayer no es el de hoy", deHoy, turnoRecordado())
+
+        servidor.contesta = { yaTieneSalida("te-hoy") }
+        cola.checar(checada("s2", SALIDA).copy(ocurrioAt = NUEVE))
+        assertNull(turnoRecordado())
+
+        recordar(deHoy)
+        servidor.contesta = { rechazo(409, "YA_TIENE_SALIDA", "Esta entrada ya tiene salida.") }
+        cola.checar(checada("s3", SALIDA).copy(ocurrioAt = NUEVE))
+        assertEquals("Un SERVIDOR que no dice cuál: no se adivina", deHoy, turnoRecordado())
+        cola.checar(checada("s4", SALIDA, turno = "te-hoy").copy(ocurrioAt = NUEVE))
+        assertNull("Salvo que la checada ya lo nombrara", turnoRecordado())
+    }
+
+    @Test fun `la confirmacion tardia de una entrada no termina el descanso que empezo despues (Codex r5 #1)`() = runTest {
+        servidor.contesta = { RespuestaHttp(0, "") }   // la registró, y se perdió la respuesta
+        val cola = cola(arrancada = true)
+        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
+        val enDescanso = TurnoRecordado("2026-12-25T14:59:59Z", timeEntryId = "te-1", enDescanso = true, descanso = "d1")
+        recordar(enDescanso)   // lo empezó en otra tablet y aquí se identificó
+
+        servidor.contesta = { subio("te-1") }
+        advanceTimeBy(5 * 60_000)
+
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+        assertEquals(enDescanso, turnoRecordado())
+    }
+
     @Test fun `el regreso confirmado tarde no termina el descanso que la caja ya sabe que sigue`() = runTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         val cola = cola(arrancada = true)
@@ -423,6 +481,11 @@ class ColaDeChecadasTest {
         assertEquals(RespuestaDeChecada.Subio("te-1", 0.0, cerradoA = "2026-12-25T20:00:00.000Z"), leerRespuestaDeChecada(RespuestaHttp(201, noUsada)))
         assertNull((leerRespuestaDeChecada(subio()) as RespuestaDeChecada.Subio).cerradoA)
 
+        assertEquals(RespuestaDeChecada.Subio("te-1", yaTerminada = true),
+            leerRespuestaDeChecada(RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""")))
+        assertEquals("te-1", (leerRespuestaDeChecada(RespuestaHttp(409,
+            """{"message":"Ya","code":"YA_TIENE_SALIDA","details":{"timeEntryId":"te-1"}}""")) as RespuestaDeChecada.Rechazada).timeEntryId)
+
         val sinSaber = listOf(
             RespuestaHttp(0, ""), RespuestaHttp(500, """{"message":"x","code":"YA_TIENE_ENTRADA"}"""), RespuestaHttp(502, "<html>"),
             rechazo(409, "CHECADA_EN_PROCESO", "Espera"), rechazo(429, "TOO_MANY", "Espera"), RespuestaHttp(403, "<html>"),
@@ -448,7 +511,11 @@ class ColaDeChecadasTest {
         val deAyer = TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-1")
         val e1 = checada("e1").copy(ocurrioAt = 1_798_200_000_000)
         assertEquals(TurnoRecordado("2026-12-25T12:00:00Z", llaveEntrada = "e1"), turnoConLoGuardado(deAyer, listOf(e1)))
-        assertNull(turnoConLoGuardado(deAyer, listOf(checada("s1", SALIDA))))
+        val s1 = checada("s1", SALIDA).copy(ocurrioAt = 1_798_232_400_000)   // el 25, a las 21:00Z
+        assertNull("Sin nombrar ninguno, el que ya había empezado", turnoConLoGuardado(deAyer, listOf(s1)))
+        val deManana = TurnoRecordado("2026-12-26T15:00:00Z", timeEntryId = "te-3")
+        assertEquals("La salida de ayer que sigue por subir no saca a quien hoy ya entró en otro aparato", deManana, turnoConLoGuardado(deManana, listOf(e1, s1)))
+        assertEquals("Ni la que nombra otro turno", deManana, turnoConLoGuardado(deManana, listOf(s1.copy(timeEntryId = "te-1", ocurrioAt = 1_798_300_000_000))))
         val enElSegundo = deAyer.copy(enDescanso = true, descanso = "d2")
         val fin1 = checada("f1", FIN_DESCANSO).copy(descanso = "d1")
         assertEquals("El SERVIDOR ya dice que está en OTRO descanso: el regreso del anterior, que se quedó sin respuesta, no lo termina",
@@ -460,8 +527,9 @@ class ColaDeChecadasTest {
             enElSegundo, turnoConLoGuardado(enElSegundo, sinSaberDeCual))
         assertNull("Un regreso sin turno no inventa uno", turnoConLoGuardado(null, listOf(fin1)))
         val chocada = e1.copy(primerChoqueEn = 5)
-        assertEquals("Lo que el SERVIDOR ya rechazó, y lo que lo nombra, no cuenta",
-            deAyer, turnoConLoGuardado(deAyer, listOf(chocada, checada("s1", SALIDA, llaveEntrada = "e1"))))
+        assertEquals("Una entrada que chocó puede no existir", deAyer, turnoConLoGuardado(deAyer, listOf(chocada)))
+        assertNull("Pero quien ya marcó su salida ya salió, aunque su entrada repetida haya chocado (Codex r2 #1)",
+            turnoConLoGuardado(deAyer, listOf(chocada, s1.copy(llaveEntrada = "e1"))))
     }
 
     @Test fun `cuanto espero una checada`() {
@@ -479,6 +547,7 @@ class ColaDeChecadasTest {
 
     private companion object {
         const val HOY = 1_766_700_000_000L
+        const val NUEVE = 1_798_210_800_000L   // 2026-12-25T15:00:00Z, las 9:00 en México
         const val VENUE = "venue-1"
         const val PIN = "2468"
 

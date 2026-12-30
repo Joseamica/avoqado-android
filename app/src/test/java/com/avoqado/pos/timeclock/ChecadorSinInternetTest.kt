@@ -175,6 +175,66 @@ class ChecadorSinInternetTest {
         assertEquals(conInternet.llaveEntrada, identificada().llaveEntrada)
     }
 
+    @Test fun `una entrada por subir no tapa el descanso que el SERVIDOR ya sabe (Codex r6 #1)`() = runBlocking {
+        contestaIdentify()
+        val ana = identificada()
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
+
+        ahora = ahora.plusSeconds(3_600)
+        contestaIdentify(turno = "te-1", desde = "2026-12-25T17:59:58.000Z", descanso = true)   // y salió a descanso en otra tablet
+        val conInternet = identificada()
+        assertEquals("te-1" to true, conInternet.entryId to conInternet.onBreak)
+        hayRed = false
+        val sinInternet = identificada()
+        assertEquals("te-1" to true, sinInternet.entryId to sinInternet.onBreak)
+        assertEquals("Sigue por subir", 1, dao.todas().size)
+    }
+
+    @Test fun `el turno de ayer que el SERVIDOR todavia enseña no esconde la entrada de hoy (Codex r7 #1)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // no alcanzó a subir
+        val deHoy = dao.todas().single().llave
+
+        ahora = ahora.plusSeconds(60)
+        contestaIdentify(turno = "te-ayer", desde = "2026-12-24T20:00:00.000Z")   // ayer salió en otra tablet que sigue sin internet
+        assertEquals("Su salida de hoy nombra la entrada de hoy", null to deHoy, identificada().run { entryId to llaveEntrada })
+        hayRed = false
+        assertEquals(true to deHoy, identificada().run { clockedIn to llaveEntrada })
+    }
+
+    @Test fun `quien ya marco su salida no vuelve a estar trabajando porque su entrada siga por subir (Codex r7 #2)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
+        ahora = ahora.plusSeconds(60)
+        contestaIdentify(turno = "te-1", desde = "2026-12-25T17:59:58.000Z")
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+
+        ahora = ahora.plusSeconds(60)
+        contestaIdentify()   // su gerente cerró ese turno desde el panel
+        assertFalse(identificada().clockedIn)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+        assertEquals("Siguen por subir", 2, dao.todas().size)
+    }
+
+    @Test fun `quien salio y volvio a entrar sin internet sigue trabajando aunque el SERVIDOR todavia enseñe el turno anterior`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+        ahora = ahora.plusSeconds(3_600)
+        contestaIdentify(turno = "te-1")
+        val fuera = identificada()
+        assertFalse(fuera.clockedIn)
+        ahora = ahora.plusSeconds(1)
+        repo.checar(fuera, TipoDeChecada.ENTRADA, PIN)
+
+        ahora = ahora.plusSeconds(60)
+        contestaIdentify(turno = "te-1")
+        val dentro = identificada()
+        assertEquals(dao.todas().last().llave to null, dentro.llaveEntrada to dentro.entryId)
+        hayRed = false
+        assertEquals(dentro.llaveEntrada, identificada().llaveEntrada)
+    }
+
     @Test fun `sin internet, un turno de ayer que nadie cerro ofrece Entrada`() = runBlocking {
         contestaIdentify(turno = "te-1")
         identificada()
