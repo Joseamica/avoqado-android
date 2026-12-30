@@ -57,10 +57,11 @@ class BorrarAlEditarTest {
 
     private val enviados = mutableListOf<String>()
     private var cierres = 0
+    private var sinCostos = false
     private var abierta by mutableStateOf(true)
 
     /** Abre la ficha real, con su ViewModel real. El SERVIDOR contesta [respuestas], en orden (la última se repite). */
-    private fun abrir(producto: ArticleProduct, vararg respuestas: Boolean = booleanArrayOf(true)) {
+    private fun abrir(producto: ArticleProduct?, vararg respuestas: Boolean = booleanArrayOf(true)) {
         val repository = mockk<ArticlesRepository>(relaxed = true) {
             every { categories } returns MutableStateFlow(emptyList())
             every { errorMessage } returns MutableStateFlow(null)
@@ -72,7 +73,7 @@ class BorrarAlEditarTest {
             repository,
             mockk<PlanManager>(relaxed = true),
             mockk<RefreshGateFactory>(relaxed = true),
-            mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true },
+            mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true; every { ocultaCostos } answers { sinCostos } },
         )
         rule.setContent {
             AvoqadoTheme { if (abierta) ProductDetailView(product = producto, viewModel = vm, onDismiss = { cierres++; abierta = false }) }
@@ -119,6 +120,29 @@ class BorrarAlEditarTest {
         assertEquals(JsonNull, json["cost"])
         assertEquals(JsonNull, json["gtin"])
         assertEquals(JsonNull, json["description"])
+    }
+
+    /** hz:e255fb63:D1: sin red el catálogo guardado todavía trae el costo que bajó un gerente: ni se pinta ni se manda. */
+    @Test fun `quien no ve costos no ve el campo y editar el precio no manda costo`() {
+        sinCostos = true
+        val json = guardar(completo) {
+            campo("Costo").assertDoesNotExist()
+            rule.onNodeWithText("8.5", substring = true).assertDoesNotExist()
+            campo("Precio").performTextReplacement("25")
+        }
+
+        assertEquals(setOf("price"), json.keys)
+    }
+
+    /** Le quitan la casilla con la ficha abierta y un costo ya tecleado: el costo no viaja y lo demás sí se guarda. */
+    @Test fun `si deja de ver costos con la ficha abierta, el costo tecleado no viaja`() {
+        val json = guardar(completo) {
+            campo("Costo").performTextReplacement("9")
+            sinCostos = true
+            campo("Precio").performTextReplacement("25")
+        }
+
+        assertEquals(setOf("price"), json.keys)
     }
 
     /** Un producto con todo puesto, y con lo que la ficha enseña distinto de como llegó (tipo que ANDROID no conoce, sin unidad). */

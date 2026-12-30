@@ -60,6 +60,7 @@ class ArticlesViewModelTest {
             repository, PlanManager(storage), refreshGateFactory,
             mockk<com.avoqado.pos.core.domain.RoleManager> {
                 every { puedeEnArticulos(any()) } returns true
+                every { ocultaCostos } returns false
                 // D7: «Paquetes de crédito» pide los productos de su selector sólo a quien lee el menú.
                 every { canReadMenu } returns true
             },

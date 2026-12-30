@@ -1257,7 +1257,7 @@ class SecureStorage @Inject constructor(
         val guardada = escribirOTodoIgual { editor ->
             editor.conQuienEntra(
                 quien.id, quien.email, quien.firstName, quien.lastName, venue.id, venue.name, venue.slug, venue.timezone, venue.role,
-                venue.permissions, venue.permisosVigentes,
+                venue.permisosPorGuardar, venue.permisosVigentes,
             )
             if (sid != null && verificador?.staffId == quien.id && verificador.venueId == venue.id) editor.conElVerificador(verificador.copy(sid = sid))
             editor.putString(KEY_ACCESS_TOKEN, suya.access).putString(KEY_REFRESH_TOKEN, suya.refresh)

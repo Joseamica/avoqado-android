@@ -76,6 +76,9 @@ class ArticlesViewModel @Inject constructor(
 
     // MARK: - Permisos por botón (hz:5fad4f26:D4)
 
+    /** hz:e255fb63:D1: sin esto la ficha no enseña ni manda el costo, tampoco el que ya estaba en el catálogo guardado. */
+    val veCostos: Boolean get() = !roleManager.ocultaCostos
+
     /** ¿Se le ofrece este botón a quien está adentro? El permiso que el SERVIDOR pide en esa llamada ([AccionDeArticulos]). */
     fun puede(accion: AccionDeArticulos): Boolean = roleManager.puedeEnArticulos(accion.permiso)
 
@@ -391,6 +394,7 @@ class ArticlesViewModel @Inject constructor(
                     "inventoryMethod".takeIf { inventoryMethod == null },
                     "unit".takeIf { unit == null },
                     "durationMinutes".takeIf { type != ProductType.APPOINTMENTS_SERVICE },
+                    "cost".takeIf { !veCostos },
                 )
                 val enPantalla = (abiertaCon ?: ArticleProduct(id = productId)).copy(
                     name = name, description = description, type = type.name, categoryId = categoryId, sku = sku, gtin = gtin,

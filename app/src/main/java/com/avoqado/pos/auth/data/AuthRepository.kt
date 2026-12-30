@@ -221,7 +221,7 @@ class AuthRepository @Inject constructor(
                     accessToken = response.accessToken!!,
                     refreshToken = response.refreshToken ?: "",
                     venueTimezone = primaryVenue.timezone,
-                    venuePermissions = primaryVenue.permissions,
+                    venuePermissions = primaryVenue.permisosPorGuardar,
                     permisosVigentes = primaryVenue.permisosVigentes,
                 )
             secureStorage.anotarMarcas(marcas.ifEmpty { venues.map { it.marca() } })
@@ -582,7 +582,7 @@ class AuthRepository @Inject constructor(
                     accessToken = response.accessToken,
                     refreshToken = response.refreshToken ?: "",
                     venueTimezone = venue.timezone,
-                    venuePermissions = venue.permissions,
+                    venuePermissions = venue.permisosPorGuardar,
                     permisosVigentes = venue.permisosVigentes,
                     // El verificador del PIN de quien entra va en la MISMA escritura que su sesión (Codex bloqueo r1 #4).
                     verificadorDePin = verificador,
@@ -1073,7 +1073,7 @@ internal fun VenueData.toStoredVenue() = StoredVenue(
     role = role,
     roleDisplayName = roleDisplayName,
     timezone = timezone,
-    permissions = permissions,
+    permissions = permisosPorGuardar,
     organizationId = organizationId,
     venueType = type,
     permisosVigentes = permisosVigentes,

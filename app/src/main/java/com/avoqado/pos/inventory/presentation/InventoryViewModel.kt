@@ -388,7 +388,10 @@ class InventoryViewModel @Inject constructor(
      * mesero que entra a la ficha no ve un botón que le contesta «sin permiso»). Sin la lista de permisos, por puesto.
      */
     val puedeMandarCorreo: Boolean
-        get() = roleManager?.hasVenuePermission("inventory:update", fallbackRoles = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")) ?: true
+        get() = veCostos && (roleManager?.hasVenuePermission("inventory:update", fallbackRoles = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")) ?: true)   // el correo lleva los precios
+
+    /** hz:e255fb63:D1: sin esto, las compras van por cantidades y no se crean, ni se envían, ni se mandan por correo órdenes. */
+    val veCostos: Boolean get() = roleManager?.ocultaCostos != true
 
     private val _mermaDesdeInventario = MutableStateFlow<MermaDesdeInventario?>(null)
     private var aperturasDeMerma = 0L

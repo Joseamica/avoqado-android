@@ -1,6 +1,7 @@
 package com.avoqado.pos.tpvsettings.data
 
 import android.util.Log
+import com.avoqado.pos.core.domain.conMarcaDeCostos
 import com.avoqado.pos.core.data.local.PreferencesDataStore
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
@@ -669,7 +670,7 @@ class TpvSettingsRepository internal constructor(
 
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
-            result.data.permisosDeLaSesion?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
+            result.data.permisosDeLaSesion?.conMarcaDeCostos(result.data.costosOcultos)?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
 
             // El nombre del puesto (hz:2d212ea6:D3): una caja que nunca cierra sesión también lo pone al día. Mismo boleto, sello y sucursal.
             result.data.puestoDeLaSesion?.let { p -> whileCurrent { secureStorage.guardarNombreDelPuestoSi(sello, venueId, p.role, p.nombre) } }
@@ -1259,6 +1260,9 @@ internal data class VenueSettingsData(
     val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
+    /** Quien pide no ve costos (hz:e255fb63:D1). Ausente ⇒ null ⇒ se ven, como siempre. */
+    @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
+    val costosOcultos: Boolean? = null,
     /** El puesto de quien pide, como lo llama el negocio (hz:2d212ea6:D3). Ausente (servidor viejo) ⇒ null ⇒ se conserva el guardado. */
     val puestoDeLaSesion: PuestoDeLaSesion? = null,
     /**

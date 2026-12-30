@@ -57,6 +57,7 @@ fun PurchaseOrderDetailView(
     val recibiendo by viewModel.recibiendo.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
     val repetida by viewModel.recepcionRepetida.collectAsState()
+    val veCostos = viewModel.veCostos
     val correoPorMandar by viewModel.correoPorMandar.collectAsState()
     val lectura by viewModel.lecturaDeLaFicha.collectAsState()
 
@@ -154,7 +155,7 @@ fun PurchaseOrderDetailView(
         }
 
         // Subtotal, IVA y total como los guardó el SERVIDOR (hz:99a60f18:D1). Una versión vieja no los trae: no se inventan.
-        totalesDelServidor(order)?.let { t ->
+        totalesDelServidor(order)?.takeIf { veCostos }?.let { t ->
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) {
                 FilaDeTotal("Subtotal", t.subtotal)
                 FilaDeTotal("IVA", t.iva)
@@ -235,13 +236,15 @@ fun PurchaseOrderDetailView(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
             )
-            Text(
-                text = "Costo",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-            )
+            if (veCostos) {
+                Text(
+                    text = "Costo",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+                )
+            }
         }
 
         // Items list
@@ -250,7 +253,7 @@ fun PurchaseOrderDetailView(
             contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
         ) {
             items(order.items, key = { it.id }) { item ->
-                PurchaseOrderItemRow(item = item)
+                PurchaseOrderItemRow(item = item, veCostos = veCostos)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
@@ -264,6 +267,11 @@ fun PurchaseOrderDetailView(
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 when {
+                    order.canBeSent && !veCostos -> Text(
+                        text = "La envía quien ve los costos.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     order.canBeSent -> {
                         PrimaryButton(
                             text = "Enviar orden",
@@ -292,7 +300,7 @@ fun PurchaseOrderDetailView(
 // MARK: - Purchase Order Item Row
 
 @Composable
-private fun PurchaseOrderItemRow(item: PurchaseOrderItem) {
+private fun PurchaseOrderItemRow(item: PurchaseOrderItem, veCostos: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -318,12 +326,14 @@ private fun PurchaseOrderItemRow(item: PurchaseOrderItem) {
             color = if (item.isComplete) Success else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
         )
-        Text(
-            text = item.displayCost,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-        )
+        if (veCostos) {
+            Text(
+                text = item.displayCost,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+            )
+        }
     }
 }
 

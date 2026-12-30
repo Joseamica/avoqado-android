@@ -35,6 +35,7 @@ class CostoIlegibleTest {
             every { isSaving } returns MutableStateFlow(false)
             every { errorMessage } returns MutableStateFlow(null)
             every { puede(any()) } returns true
+            every { veCostos } returns true
         }
         rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
         rule.onNode(hasSetTextAction() and hasText("Nombre")).performTextInput("Agua")

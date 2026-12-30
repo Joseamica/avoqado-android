@@ -381,16 +381,18 @@ fun ProductDetailView(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    OutlinedTextField(
-                        value = cost,
-                        onValueChange = { cost = it },
-                        label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
-                        prefix = { Text("$") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    )
+                    if (viewModel.veCostos) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                        OutlinedTextField(
+                            value = cost,
+                            onValueChange = { cost = it },
+                            label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
+                            prefix = { Text("$") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        )
+                    }
                 }
             }
 
