@@ -113,4 +113,10 @@ class SaldoDeMesaDelServidorTest {
             OrderDetail("o", total = 100.0, paymentStatus = "PAID"),
         )) assertEquals("$cuenta", true, motivoCuentaNoSimple(cuenta) != null)
     }
+
+    /** hz:29f1cd57:D5: salen porque el cobro sigue en la cola, también con internet y el SERVIDOR con error: no culpan a la conexión. */
+    @Test fun `la cuenta cobrada que falta sincronizar no culpa al internet`() {
+        assertEquals("Esta cuenta ya está pagada: falta sincronizarla. Se envía sola, no la cobres otra vez.", CUENTA_COBRADA_AQUI)
+        assertEquals("Ya se cobró aquí y falta sincronizarlo: se envía solo. Si falta algo, cóbralo cuando se sincronice.", COBRO_AQUI_SIN_SUBIR)
+    }
 }
