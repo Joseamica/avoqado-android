@@ -211,6 +211,12 @@ class ForbiddenInterceptor(
             return response
         }
 
+        // hz:e255fb63:D1: tampoco es falta de permiso para editar; el formulario ya dice qué pasa y a quién pedírselo.
+        if (RespuestaProhibida.esContactoOculto(body)) {
+            Log.w("🔒 RBAC", "403 de contacto oculto en ${request.url.encodedPath} — lo dice el formulario")
+            return response
+        }
+
         // El candado de PLAN tampoco es falta de permiso: lo resuelve el
         // upsell, no un administrador dando permisos.
         if (parsed.featureCode != null) {

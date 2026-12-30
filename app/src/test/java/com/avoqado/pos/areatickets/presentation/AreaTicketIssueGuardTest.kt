@@ -55,6 +55,7 @@ class AreaTicketIssueGuardTest {
     private fun viewModel(settlementRoute: String = "AVOQADO"): AreaTicketOperationsViewModel {
         // Un negocio de verdad: el "" del mock relajado es «sin negocio» y el registro del papel no se guardaría.
         every { secureStorage.venueId } returns "venue-1"
+        ValesSinPapelDePrueba(secureStorage)
         coEvery { repository.settings() } returns settings(settlementRoute)
         // Por default el servidor acepta y la impresión sale bien: cada prueba sólo sobreescribe lo que le toca.
         coEvery { repository.issue(any(), any()) } returns ticket()
@@ -194,6 +195,7 @@ class AreaTicketIssueGuardTest {
         every { secureStorage.soltarLlaveDeEmisionDeVales(any(), any()) } answers {
             val siEs = secondArg<String?>()
             if (siEs == null || llavesGuardadas[firstArg()] == siEs) llavesGuardadas.remove(firstArg<String>())
+            true
         }
         coEvery { repository.issue(any(), any()) } coAnswers {
             val contenido = firstArg<List<IssueAreaTicketLineRequest>>().joinToString { "${it.clientLineId}×${it.quantity}" }

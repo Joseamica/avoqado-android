@@ -3,6 +3,7 @@ package com.avoqado.pos.payment.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.core.data.network.conPagadosAlLlegar
@@ -2146,10 +2147,12 @@ class OrderRepository @Inject constructor(
 
     // MARK: - Send Receipt via Email
 
+    /** [recipientCustomerId]: «al del cliente» cuando quien manda no ve su contacto (hz:e255fb63:D1); va en lugar de [email]. */
     suspend fun sendReceiptEmail(
         paymentId: String?,
-        email: String,
+        email: String?,
         receiptAccessKey: String? = null,
+        recipientCustomerId: String? = null,
     ): Result<Unit> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
         val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
@@ -2162,13 +2165,14 @@ class OrderRepository @Inject constructor(
 
         return try {
             val bodyJson = buildJsonObject {
-                put("email", email)
+                email?.let { put("email", it) }
+                recipientCustomerId?.let { put("recipientCustomerId", it) }
                 normalizedPaymentId?.let { put("paymentId", it) }
                 normalizedReceiptAccessKey?.let { put("receiptAccessKey", it) }
             }.toString()
 
             val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/receipts/send-email")
+                .url("$baseUrl/mobile/venues/$venueId/receipts/send-email")
                 .header("Authorization", "Bearer $token")
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
@@ -2183,7 +2187,12 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📧", "❌ Email receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
+                // «Al del cliente» falla por su ficha («Este cliente no tiene correo guardado.»): lo explica el SERVIDOR.
+                if (recipientCustomerId != null && code in 400..499) {
+                    Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al enviar el ticket ($code)")))
+                } else {
+                    Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
+                }
             }
         } catch (e: Exception) {
             Log.e("📧", "❌ Email receipt error: ${e.message}")
@@ -2195,8 +2204,9 @@ class OrderRepository @Inject constructor(
 
     suspend fun sendReceiptWhatsApp(
         paymentId: String?,
-        phone: String,
+        phone: String?,
         receiptAccessKey: String? = null,
+        recipientCustomerId: String? = null,
     ): Result<Unit> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
@@ -2209,13 +2219,14 @@ class OrderRepository @Inject constructor(
 
         return try {
             val bodyJson = buildJsonObject {
-                put("phone", phone)
+                phone?.let { put("phone", it) }
+                recipientCustomerId?.let { put("recipientCustomerId", it) }
                 normalizedPaymentId?.let { put("paymentId", it) }
                 normalizedReceiptAccessKey?.let { put("receiptAccessKey", it) }
             }.toString()
 
             val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/receipts/send-whatsapp")
+                .url("$baseUrl/mobile/venues/$venueId/receipts/send-whatsapp")
                 .header("Authorization", "Bearer $token")
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
@@ -2230,7 +2241,12 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📨", "❌ WhatsApp receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
+                // «Al del cliente» falla por su ficha («Este cliente no tiene correo guardado.»): lo explica el SERVIDOR.
+                if (recipientCustomerId != null && code in 400..499) {
+                    Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al enviar el ticket ($code)")))
+                } else {
+                    Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
+                }
             }
         } catch (e: Exception) {
             Log.e("📨", "❌ WhatsApp receipt error: ${e.message}")

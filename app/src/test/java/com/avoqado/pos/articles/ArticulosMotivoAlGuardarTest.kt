@@ -72,6 +72,34 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         verify { client.newCall(match { it.method == "DELETE" && it.url.queryParameter("explain") == "true" }) }
     }
 
+    /** hz:e8fc64b1:D7: «Ábrelo de nuevo para ver cómo quedó» sólo sirve si la lista ya trae lo nuevo. */
+    @Test
+    fun `si el producto cambio mientras se guardaba, relee la lista y conserva el motivo`() = runTest {
+        val motivo = "Este producto cambió mientras se guardaba. Ábrelo de nuevo para ver cómo quedó."
+        val rechazo = clientQueResponde(409, """{"success":false,"message":"$motivo","code":"PRODUCT_CHANGED"}""")
+        val lista = clientQueResponde(200, """{"success":true,"data":[{"id":"producto-1","name":"Agua","price":28}]}""")
+        val repository = repositorio(
+            mockk { every { newCall(any()) } answers { (if (firstArg<Request>().method == "PUT") rechazo else lista).newCall(firstArg()) } },
+        )
+
+        assertFalse(repository.updateProduct("producto-1", "{}"))
+
+        assertEquals(28.0, repository.products.value.single().price)
+        assertEquals(motivo, repository.errorMessage.value)
+    }
+
+    /** Un SKU repetido también es 409, y no hace esperar a que baje la lista (Codex r1 #3). El cliente sólo sabe contestar el rechazo. */
+    @Test
+    fun `otro 409 dice su motivo sin releer la lista`() = runTest {
+        val rechazo = clientQueResponde(409, """{"success":false,"message":"Ya existe un producto con ese SKU"}""")
+        val repository = repositorio(rechazo)
+
+        assertFalse(repository.updateProduct("producto-1", "{}"))
+
+        assertEquals("Ya existe un producto con ese SKU", repository.errorMessage.value)
+        verify(exactly = 1) { rechazo.newCall(any()) }
+    }
+
     @Test
     fun `sin red dice que no hay conexion`() = runTest {
         guardados.forEach { (respaldo, guardar) ->

@@ -54,14 +54,13 @@ fun motivoParaNoGuardar(puedeConfigurar: Boolean, hayRed: Boolean, ventaAMedias:
 }
 
 /**
- * 🔴 Cambiar el papel con algo a medio vender lo dejaría en una pantalla que ya no lo atiende. En la app, las cinco
- * señales son `ActiveCartState.hasItems`, `AreaTicketSession.checkout.value != null`, `areaTicketCheckoutId != null`,
- * `pendingAreaTicketPrintCode != null` y `valeSinConfirmar(venueId) != null`.
+ * 🔴 Cambiar el papel con algo a medio vender lo dejaría en una pantalla que ya no lo atiende. En la app, las cuatro
+ * señales son `ActiveCartState.hasItems`, `AreaTicketSession.checkout.value != null`, `areaTicketCheckoutId != null` y
+ * `valeSinConfirmar(venueId) != null`. Un vale por imprimir no estorba: «Cobrar» lo ofrece con cualquier papel (hz:fb957f68:D2).
  */
 fun ventaAMedias(
     carritoConProductos: Boolean,
     cobroDeValesAbierto: Boolean,
     cobroDeValesGuardado: Boolean,
-    valePorImprimir: Boolean,
     valeSinConfirmar: Boolean,
-): Boolean = carritoConProductos || cobroDeValesAbierto || cobroDeValesGuardado || valePorImprimir || valeSinConfirmar
+): Boolean = carritoConProductos || cobroDeValesAbierto || cobroDeValesGuardado || valeSinConfirmar

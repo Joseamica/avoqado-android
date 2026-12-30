@@ -55,6 +55,7 @@ class AreaTicketComandaAlEmitirTest {
 
     private fun viewModel(): AreaTicketOperationsViewModel {
         every { secureStorage.venueId } returns "venue-1"
+        ValesSinPapelDePrueba(secureStorage)
         coEvery { repository.settings() } returns settings()
         coEvery { repository.issue(any(), any()) } returns ticket()
         coEvery { repository.recordPrint(any(), any(), any(), any(), any(), any()) } returns Unit

@@ -1,6 +1,7 @@
 package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.payment.data.model.CAMBIO_DE_PRECIO
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.model.ComboPrintLines
@@ -19,6 +20,7 @@ import com.avoqado.pos.printing.data.model.ComboPrintLines
 /** Un renglón de la lista de productos, tal como lo ve el cliente. */
 data class RenglonCliente(
     val key: String,
+    /** 0 = no es un producto («Cambio de precio»): se pinta sin «1×». */
     val cantidad: Int,
     val nombre: String,
     /** Debajo del nombre, más chico: modificadores, peso, cortesía, descuento, nota. */
@@ -76,12 +78,16 @@ internal fun detalleDeLinea(item: CartItem): String? = listOfNotNull(
  * [premioCents] lo pasa quien llama: en el carrito es el ESTIMADO, y en el cobro, lo
  * que el servidor confirmó (`premioEnLaCuenta`).
  */
-fun descuentosParaElCliente(cart: CartState, premioCents: Int): List<DescuentoCliente> = listOfNotNull(
+fun descuentosParaElCliente(
+    cart: CartState,
+    premioCents: Int,
+    deCuentaCents: Int = cart.descuentoDeCuentaMostradoCents,
+): List<DescuentoCliente> = listOfNotNull(
     // Codex rumbo A r2 #7: con la cotización del combo, los descuentos del SERVIDOR tal cual (el mismo número que el carrito y el cobro).
     DescuentoCliente("Descuento en productos", cart.descuentoDeProductosMostradoCents).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.orderDiscount?.name?.takeIf { it.isNotBlank() }?.let { if (it == VARIOS_DESCUENTOS) it else "Descuento ($it)" } ?: "Descuento",
-        cart.descuentoDeCuentaMostradoCents,
+        deCuentaCents,
     ).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.pendingStampReward?.etiqueta?.takeIf { it.isNotBlank() }?.let { "Premio: $it" } ?: "Premio",
@@ -99,6 +105,8 @@ fun descuentosParaElCliente(cart: CartState, premioCents: Int): List<DescuentoCl
  *
  * @param premioCents el premio de cartilla que manda en la cuenta: lo confirmado por
  *   el servidor si ya lo hay, si no el estimado del carrito.
+ * @param cambioDePrecioCents no nulo cuando el total ya lo dijo el servidor ([montoACobrarCents]): lo que cambió algún precio (0 = ninguno),
+ *   en su renglón. [brutoCents]: lo que suman los productos ya con ese cambio. El descuento de la cuenta es entonces lo que falta para ese total (un cupón lo recalcula el servidor).
  */
 fun desgloseDelCobro(
     cart: CartState?,
@@ -106,15 +114,23 @@ fun desgloseDelCobro(
     premioCents: Int,
     esPagoCompleto: Boolean,
     montoACobrarCents: Int,
+    cambioDePrecioCents: Int? = null,
+    brutoCents: Int? = null,
 ): CustomerContent.Total = when {
     !esPagoCompleto -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents, etiqueta = "Tu parte")
     cart == null || cart.items.isEmpty() -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents)
     else -> CustomerContent.Total(
         // El carrito ya restó su estimado del premio; se cambia por el que manda.
-        totalCents = cart.totalCents + cart.stampRewardCents - premioCents + tipCents,
-        renglones = renglonesParaElCliente(cart.items),
-        subtotalCents = cart.subtotalMostradoCents,
-        descuentos = descuentosParaElCliente(cart, premioCents),
+        totalCents = (if (cambioDePrecioCents != null) montoACobrarCents else cart.totalCents + cart.stampRewardCents - premioCents) + tipCents,
+        renglones = renglonesParaElCliente(cart.items) + listOfNotNull(
+            cambioDePrecioCents?.takeIf { it != 0 }?.let { RenglonCliente("cambio-de-precio", 0, CAMBIO_DE_PRECIO, null, it) },
+        ),
+        subtotalCents = brutoCents.takeIf { cambioDePrecioCents != null } ?: cart.subtotalMostradoCents,
+        descuentos = if (cambioDePrecioCents == null) descuentosParaElCliente(cart, premioCents) else descuentosParaElCliente(
+            cart, premioCents,
+            deCuentaCents = (brutoCents ?: cart.subtotalMostradoCents) + cart.taxCents - montoACobrarCents -
+                cart.descuentoDeProductosMostradoCents - premioCents,
+        ),
         taxCents = cart.taxCents,
         tipCents = tipCents,
     )

@@ -1113,7 +1113,7 @@ class PaymentFlowViewModelTest {
         ),
     )
 
-    private fun sesionDeVales(pagado: String, vararg vales: AreaTicket) = AreaTicketCheckout(
+    private fun sesionDeVales(pagado: String, vararg vales: AreaTicket, debe: String = "3.00") = AreaTicketCheckout(
         id = "checkout-vales",
         status = "MATERIALIZED",
         version = 2,
@@ -1125,11 +1125,11 @@ class PaymentFlowViewModelTest {
             paymentStatus = "PENDING",
             status = "OPEN",
             paidAmount = pagado,
-            total = "3.00",
-            remainingBalance = "3.00",
+            total = debe,
+            remainingBalance = debe,
         ),
         tickets = vales.toList(),
-        totals = AreaTicketCheckoutTotals(subtotal = "3.00", discountAmount = "0.00", total = "3.00"),
+        totals = AreaTicketCheckoutTotals(subtotal = debe, discountAmount = "0.00", total = debe),
     )
 
     private fun lineaDeVale(lineaId: String, centavos: Int) = CartItem(
@@ -1647,27 +1647,29 @@ class PaymentFlowViewModelTest {
     }
 
     @Test
-    fun `P1 un importe libre de cortesia junto con vales viaja en cero`() = runTest {
+    fun `P1 un importe libre de cortesia junto con vales viaja como cortesia, con lo que se regalo`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
         val enviados = slot<List<com.avoqado.pos.areatickets.data.NormalCheckoutItem>>()
         coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
-        val regalo = CartItem(id = "regalo", type = CartItemType.CustomAmount, name = "Regalo", unitPrice = 2000, isCortesia = true)
+        val regalo = CartItem(id = "regalo", type = CartItemType.CustomAmount, name = "Regalo", unitPrice = 2000, isCortesia = true, cortesiaReason = "Regalo")
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100), regalo)))
         viewModel.confirmCashCustom(100)
         advanceUntilIdle()
 
-        assertEquals(0, enviados.captured.single().unitPrice)
+        // hz:afea9bc6:D2: antes viajaba en $0 y el regalo no quedaba en ningún lado; ahora el SERVIDOR lo registra, como en Cobrar.
+        val renglon = enviados.captured.single()
+        assertEquals(Triple(2000, true, "Regalo"), Triple(renglon.unitPrice, renglon.isCortesia, renglon.cortesiaReason))
     }
 
-    // D2 (20-oct, Codex r7 AJENO 4): el cajero confirma efectivo con vales y toca «Cancelar» mientras se arma la orden de los
-    // vales. Antes, al volver de materializar, el efectivo se registraba igual: cobro de una venta que el cajero canceló. Ahora
-    // la misma puerta que tarjeta: la generación cambió, no se registra nada y se suelta el apartado.
+    // D2 (20-oct, Codex r7 AJENO 4): efectivo con vales y «Cancelar» mientras se arma la orden. Desde el 29-dic (hz:afea9bc6:D2, Codex r3 #1)
+    // es como en Cobrar: con el billete en la mano no hay «Cancelar»; quien salía ya no veía el cambio correcto si la cuenta salía por otro
+    // total. El efectivo se registra una vez.
     @Test
-    fun `P1 cancelar mientras se arma la orden de vales no registra el efectivo`() = runTest {
-        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+    fun `P1 con el efectivo en la mano no se cancela mientras se arma la orden de vales`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         val armando = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } returns sesion
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
@@ -1680,11 +1682,152 @@ class PaymentFlowViewModelTest {
         armando.complete(Unit)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) {
+        coVerify(exactly = 1) {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         }
-        coVerify(exactly = 1) { areaTicketRepository.cancel(any()) }
-        assertTrue("regresa al carrito", viewModel.debeSalir.value)
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+        assertFalse(viewModel.debeSalir.value)
+    }
+
+    // MARK: - hz:afea9bc6:D2 (Codex r4 #1 y r5 #1): la cuenta que armó otro cobro y no se pudo soltar no recibe dinero otra vez
+
+    private fun hayValesArmados(sesion: AreaTicketCheckout, por: String? = "otro-cobro") {
+        every { areaTicketRepository.session.current() } returns sesion
+        every { areaTicketRepository.session.cobroQueLaArmo } returns por
+    }
+
+    private fun TestScope.abrirCobroDeVales(resumeOrderId: String? = null, items: List<CartItem> = listOf(lineaDeVale("a", 100))) {
+        viewModel.startPaymentFlow(CartState(items = items), resumeOrderId = resumeOrderId, apertura = "ap-${java.util.UUID.randomUUID()}")
+        advanceUntilIdle()
+    }
+
+    /** El carrito con su vale, «Dividir cuenta» y «Pedidos → Cobrar» de esa cuenta entran por la misma puerta. */
+    @Test
+    fun `P1 los vales que armo otro cobro se sueltan antes de ofrecer como pagar, por cualquier entrada`() = runTest {
+        val entradas = listOf<() -> Unit>(
+            { abrirCobroDeVales() },
+            { viewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 50); abrirCobroDeVales() },
+            {
+                viewModel.setSplitConfig(type = "FULLPAYMENT")
+                abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+            },
+        )
+        entradas.forEachIndexed { i, entrar ->
+            hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00"))
+            entrar()
+
+            val estado = viewModel.state.value as PaymentFlowState.Error
+            assertEquals(com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO, estado.message)
+            assertTrue("sólo «Volver al carrito»", estado.soloVolverAlCarrito)
+            coVerify(exactly = i + 1) { areaTicketRepository.cancel(soloSi = "checkout-vales") }
+        }
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `sin internet para soltarlos tampoco se cobra, y dice por que`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        coEvery { areaTicketRepository.cancel(any()) } throws
+            com.avoqado.pos.areatickets.data.AreaTicketException("AREA_TICKETS_REQUIRE_CONNECTION", "Sin conexión", true)
+        abrirCobroDeVales()
+        assertEquals("Sin conexión", (viewModel.state.value as PaymentFlowState.Error).message)
+    }
+
+    /**
+     * Codex r6 #1: la tarjeta sigue viva en la terminal y el SERVIDOR no suelta la cuenta. Si el cobro abría «para consultarla», la terminal
+     * rechazaba, el cliente transfería y ahí se cancelaba la cuenta con el dinero ya recibido. Consultarla ya lo hace «Cobrar» antes de abrir.
+     */
+    @Test
+    fun `P1 con una tarjeta sin resolver de esa venta no se ofrece otra forma de pago, y al rechazarse se suelta`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        every { terminalPaymentService.pendienteDeLaVenta("order-vales") } returns "req-1"
+        coEvery { areaTicketRepository.cancel(any()) } throws com.avoqado.pos.areatickets.data.AreaTicketException(
+            CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE, "Hay un cobro en curso en la terminal para esta orden.", false,
+        )
+        abrirCobroDeVales()
+
+        val esperando = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA, esperando.message)
+        assertTrue("sólo «Volver al carrito»", esperando.soloVolverAlCarrito)
+        viewModel.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        coEvery { areaTicketRepository.cancel(any()) } returns null // la terminal contestó «rechazada»
+        abrirCobroDeVales()
+        assertEquals(com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO, (viewModel.state.value as PaymentFlowState.Error).message)
+    }
+
+    /**
+     * Otra caja le abonó y esta copia no lo sabía: se relee y se dice. «Pedidos» tampoco sigue: traía el importe de antes del abono y habría
+     * recibido de más (Codex r7 #2). Su siguiente «Cobrar» vuelve a leer la cuenta y ya pasa por lo que falta.
+     */
+    @Test
+    fun `P1 si otra caja ya le abono no se cobra con el importe viejo, y el siguiente Cobrar pasa por el saldo`() = runTest {
+        val saldo = { falta: Int -> listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = falta)) }
+        for ((orden, renglones) in listOf("order-vales" to saldo(300), null to listOf(lineaDeVale("a", 300)))) {
+            var copia = sesionDeVales("0.00", valeDeArea("a", "3.00"))
+            hayValesArmados(copia)
+            every { areaTicketRepository.session.current() } answers { copia }
+            coEvery { areaTicketRepository.cancel(any()) } throws
+                com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "La venta ya tiene abonos", false)
+            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "3.00"), debe = "1.00").also { copia = it } }
+            abrirCobroDeVales(orden, renglones)
+            assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (viewModel.state.value as PaymentFlowState.Error).message)
+        }
+        abrirCobroDeVales("order-vales", saldo(100))
+        assertFalse("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+    }
+
+    /**
+     * Codex r7 #1: la app se reinició con la cuenta armada y «Pedidos» abrió el cobro antes de que terminaran de restaurarse los vales. Con la
+     * transferencia ya recibida, los tomaba como suyos, los veía armados por otro cobro y cancelaba la cuenta sin registrar el dinero.
+     */
+    @Test
+    fun `P1 los vales que se restauran con el cobro de Pedidos ya abierto no lo cancelan, y el dinero se registra en su cuenta`() = runTest {
+        every { areaTicketRepository.session.current() } returns null
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pago", receiptAccessKey = null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        viewModel.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("order-vales", any(), any(), any(), any(), any(), ManualPaymentMethod.TRANSFER, any(), capturedVenueId = any(), lineasDelTicket = any()) }
+    }
+
+    /** Visto en la D3: con el aviso «saldo pendiente $100» a la vista, el carrito cobraba los $150 y al registrar la transferencia los rechazaba. */
+    @Test
+    fun `P1 una venta de vales con abono solo se cobra por su saldo, y lo dice antes de ofrecer como pagar`() = runTest {
+        hayValesArmados(sesionDeVales("1.00", valeDeArea("a", "1.00")), por = null)
+        abrirCobroDeVales()
+        assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (viewModel.state.value as PaymentFlowState.Error).message)
+
+        abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+        assertFalse("su saldo sí se cobra", viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+    }
+
+    @Test
+    fun `P1 con el pago de esa cuenta en confirmacion no se ofrece como pagar, tampoco desde Pedidos`() = runTest {
+        for (orden in listOf(null, "order-vales")) {
+            hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "PAYMENT_PENDING"), por = null)
+            abrirCobroDeVales(orden)
+            assertTrue((viewModel.state.value as PaymentFlowState.Error).message.startsWith("Este cobro sigue en confirmación"))
+        }
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+    }
+
+    @Test
+    fun `una venta de vales sin armar abre el cobro como siempre`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "OPEN", order = null), por = null)
+        abrirCobroDeVales()
+        assertFalse(viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
     }
 
     // Regla 9 (rediseño r7, Codex r6 #5): las tareas de salida soltaban «el apartado vigente», que pudo ser ya otra venta.
@@ -1735,7 +1878,8 @@ class PaymentFlowViewModelTest {
         }
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
-        viewModel.confirmCashCustom(100)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
         runCurrent()
         viewModel.cancelarVenta()
         armando.complete(Unit)
@@ -1746,10 +1890,33 @@ class PaymentFlowViewModelTest {
         assertTrue("regresa al carrito", viewModel.debeSalir.value)
     }
 
+    /** Codex r5: la otra mitad de la de arriba. La cuenta SÍ se armó, pero la cajera ya había cancelado: nada llega a la terminal. */
+    @Test
+    fun `P1 con tarjeta, la cuenta que se arma tras cancelar no llega a la terminal y suelta sus vales`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
+        val armando = CompletableDeferred<Unit>()
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        runCurrent()
+        viewModel.cancelarVenta()
+        armando.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { areaTicketRepository.cancel(soloSi = "checkout-vales") }
+        assertTrue("regresa al carrito", viewModel.debeSalir.value)
+    }
+
     @Test
     fun `P1 materializar A tarde no cancela ni cierra el cobro B que ya se abrio`() = runTest {
-        val sesionA = sesionDeVales("0.00", valeDeArea("a", "3.00"))
-        val sesionB = sesionDeVales("0.00", valeDeArea("b", "3.00")).copy(id = "checkout-b")
+        // Dos ventas recién escaneadas: ninguna cuenta está armada todavía (una ya armada por otro cobro se suelta al abrir).
+        val sesionA = sesionDeVales("0.00", valeDeArea("a", "3.00")).copy(status = "OPEN", order = null)
+        val sesionB = sesionDeVales("0.00", valeDeArea("b", "3.00")).copy(id = "checkout-b", status = "OPEN", order = null)
+        every { areaTicketRepository.session.cobroQueLaArmo } returns null
         var sesionActual: AreaTicketCheckout? = sesionA
         val armandoA = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } answers { sesionActual }
@@ -2174,7 +2341,7 @@ class PaymentFlowViewModelTest {
 
     @Test
     fun `P1 D1 el pago de vales sin respuesta se reintenta con la misma llave aunque el latido ya olvido el apartado`() = runTest {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
@@ -2202,7 +2369,7 @@ class PaymentFlowViewModelTest {
     @Test
     fun `P1 D1 si el reenvio recibe un error temporal, el siguiente Reintentar vuelve a mandar el mismo pago`() = runTest {
         // Codex r4 #1: un 429 de un intermediario gastaba el reenvío y el siguiente toque decía «ya no están apartados».
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
@@ -2233,7 +2400,7 @@ class PaymentFlowViewModelTest {
 
     /** El primer envío se queda sin respuesta (y el latido olvida el apartado); cada reenvío recibe [rechazo]. */
     private fun reenvioDeValesRechazado(llaves: MutableList<String>, rechazo: Throwable): () -> Unit {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         coEvery {
@@ -2301,7 +2468,7 @@ class PaymentFlowViewModelTest {
     @Test
     fun `D1 el primer rechazo sin un envio perdido antes no pregunta por la llave`() = runTest {
         // Sólo el REENVÍO pregunta: un rechazo al primer envío se decide como siempre.
-        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } returns sesion
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery {
@@ -2318,7 +2485,7 @@ class PaymentFlowViewModelTest {
 
     @Test
     fun `D1 el reenvio del pago de vales no sobrevive a cancelar la venta`() = runTest {
-        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"), debe = "1.00")
         every { areaTicketRepository.session.current() } answers { sesionActual }
         coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
@@ -7512,6 +7679,27 @@ class PaymentFlowViewModelTest {
         assertEquals(PaymentFlowViewModel.TARJETA_SIN_RED, estado.message)
         assertEquals(PaymentErrorSource.NETWORK, estado.source)
         coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** hz:afea9bc6:D9 (visto en la D3): la cajera leía el texto de la librería de red, en inglés y con la dirección del servidor. */
+    @Test
+    fun `P2 tarjeta - si la conexion se corta al crear la venta se dice en espanol y lo que dice el SERVIDOR no cambia`() = runTest {
+        fun loQueLee(error: Throwable): String {
+            coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.failure(error)
+            viewModel.startPaymentFlow(
+                CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("prod-1"), name = "Americano", unitPrice = 5500))),
+            )
+            viewModel.selectPaymentMethod(PaymentMethod.CARD)
+            viewModel.selectTerminalAndPay("t1")
+            advanceUntilIdle()
+            return (viewModel.state.value as PaymentFlowState.Error).message
+        }
+
+        assertEquals(
+            "Sin conexión. Revisa la red e inténtalo de nuevo.",
+            loQueLee(java.io.IOException("unexpected end of stream on http://10.0.0.1:3000/...", java.io.EOFException())),
+        )
+        assertEquals("Ese producto ya no está a la venta.", loQueLee(OrderRepository.ServerException(400, "Ese producto ya no está a la venta.")))
     }
 
     // MARK: - Dividir por producto, fase 1 (27-oct): combo completo (D4), saldo real (D7), pantalla de la parte (D8)

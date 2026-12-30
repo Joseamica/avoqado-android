@@ -357,7 +357,6 @@ class PapelDelAparatoGateViewModel @Inject constructor(
         carritoConProductos = activeCartState.hasItems,
         cobroDeValesAbierto = repository.session.checkout.value != null,
         cobroDeValesGuardado = secureStorage.areaTicketCheckoutId != null,
-        valePorImprimir = secureStorage.pendingAreaTicketPrintCode != null,
         valeSinConfirmar = secureStorage.valeSinConfirmar(venueId) != null,
     )
 }

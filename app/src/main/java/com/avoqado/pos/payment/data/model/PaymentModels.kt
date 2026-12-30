@@ -598,6 +598,29 @@ fun avisoDeEfectivoCortoPorCupon(totalRealCents: Int, recibidoCents: Int): Strin
         "faltan ${com.avoqado.pos.core.util.formatMoney(falta / 100.0)}."
 }
 
+/** hz:afea9bc6:D2: la cuenta de los vales salió por más que el carrito (un combo retirado, un precio nuevo) y el efectivo no alcanza. */
+fun avisoDeEfectivoCortoPorLaCuenta(totalRealCents: Int, recibidoCents: Int): String =
+    "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
+        "faltan ${com.avoqado.pos.core.util.formatMoney((totalRealCents - recibidoCents).coerceAtLeast(0) / 100.0)}."
+
+/** Lo mismo con tarjeta: todavía no se cobró nada y la cajera se lo dice al cliente antes de volver a elegir. */
+fun avisoDeTotalNuevoDeLaCuenta(totalRealCents: Int): String =
+    "Un precio de la cuenta cambió. El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}. No se cobró nada."
+
+/** El renglón que explica por qué se cobra otro total que el de los productos del carrito. No es un producto: en pantalla va con cantidad 0. */
+const val CAMBIO_DE_PRECIO = "Cambio de precio"
+
+/**
+ * hz:afea9bc6:D2: el cliente ya pagó por fuera (transferencia, otra terminal) y la cuenta salió por otro total. null = nada que decir: es el
+ * mismo (el SERVIDOR da por pagado un centavo) o es una parte ([pagoCompleto] false) y todavía falta, como se esperaba.
+ */
+fun avisoDePagoPorFueraConOtroTotal(totalRealCents: Int, pagadoCents: Int, pagoCompleto: Boolean): String? {
+    fun pesos(cents: Int) = com.avoqado.pos.core.util.formatMoney(cents / 100.0)
+    if (kotlin.math.abs(totalRealCents - pagadoCents) <= 1 || (!pagoCompleto && pagadoCents < totalRealCents)) return null
+    val diferencia = if (totalRealCents > pagadoCents) "faltan ${pesos(totalRealCents - pagadoCents)}" else "son ${pesos(pagadoCents - totalRealCents)} de más"
+    return "Un precio de la cuenta cambió. El total es ${pesos(totalRealCents)} y el cliente ya pagó ${pesos(pagadoCents)}: $diferencia."
+}
+
 /** Lo que se cobra en una venta con premio de cartilla, y qué hay que decirle al cajero. */
 data class CobroConPremio(val totalCents: Int, val aviso: String?)
 
@@ -716,9 +739,15 @@ data class DeOtroCliente(val name: String? = null, val orderNumber: String? = nu
 @Serializable
 data class CreatedOrderItemData(
     val externalId: String? = null,
+    /** A qué promoción de la cuenta pertenece ([OrderPromotionData.id]); null = producto suelto. */
+    val orderPromotionId: String? = null,
+    /** Lo que cobró el renglón, en PESOS, con sus extras y la rebaja de su combo. */
+    val total: Double? = null,
     val isCortesia: Boolean? = null,
     val cortesiaReason: String? = null,
-)
+) {
+    val totalCents: Int? get() = total?.let { kotlin.math.round(it * 100).toInt() }
+}
 
 /**
  * El premio de cartilla, según el servidor (`StampRewardOnOrderResult`). `discountAmount` va en

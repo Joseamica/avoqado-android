@@ -109,16 +109,16 @@ class PapelDelAparatoTest {
 
     @Test
     fun `P1 cada señal sola es una venta a medias`() {
-        val señales = 5
+        val señales = 4
         repeat(señales) { i ->
             val s = BooleanArray(señales) { it == i }
-            assertTrue("señal $i", ventaAMedias(s[0], s[1], s[2], s[3], s[4]))
+            assertTrue("señal $i", ventaAMedias(s[0], s[1], s[2], s[3]))
         }
     }
 
     @Test
     fun `sin ninguna señal no hay venta a medias`() {
-        assertFalse(ventaAMedias(false, false, false, false, false))
+        assertFalse(ventaAMedias(false, false, false, false))
     }
 
     // MARK: - Servidor viejo vs lista vacía

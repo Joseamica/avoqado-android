@@ -127,6 +127,8 @@ data class ArticleProduct(
     val trackInventory: Boolean? = null,
     val inventoryMethod: String? = null,
     val unit: String? = null,
+    /** `price` y `cost` son por kilo. `null`: el SERVIDOR no lo dijo. */
+    val soldByWeight: Boolean? = null,
     val categoryId: String? = null,
     val category: ArticleCategory? = null,
     val modifierGroups: List<ProductModifierGroupJoin>? = null,

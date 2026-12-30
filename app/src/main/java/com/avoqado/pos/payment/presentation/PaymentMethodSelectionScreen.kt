@@ -1770,7 +1770,7 @@ private fun PaymentItemCard(item: PaymentItem) {
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
+                if (item.quantity > 0) Text( // 0 = un concepto que no es producto («Cambio de precio»)
                     text = item.weightSummary ?: "${item.quantity} x ${formatAmount(item.unitPrice)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

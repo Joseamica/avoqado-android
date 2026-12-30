@@ -510,6 +510,15 @@ private fun LoadedDetailView(
         }
     }
 
+    // hz:e255fb63:D1: el contacto del cliente de la venta que esta persona no ve; sólo se averigua con el envío abierto.
+    val contactoOculto = if (showEmailInput || showWhatsAppInput) {
+        com.avoqado.pos.customers.presentation.contactoOcultoDelCliente(
+            hiltViewModel<CustomersViewModel>(), transaction.customerId, transaction.customerName,
+        )
+    } else {
+        null
+    }
+
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
@@ -526,13 +535,15 @@ private fun LoadedDetailView(
                     viewModel.sendReceiptEmail(transaction.id, email)
                 }
             },
+            onAlCliente = { viewModel.sendReceiptEmail(transaction.id, null, transaction.customerId) }
+                .takeIf { contactoOculto?.correo == true },
             onDismiss = {
                 if (!isSendingReceipt) {
                     showEmailInput = false
                     viewModel.clearReceiptResult()
                 }
             },
-            confirmEnabled = emailAddress.trim().isNotEmpty() && !isSendingReceipt && receiptResultMessage == null,
+            confirmEnabled = emailAddress.trim().isNotEmpty() && !isSendingReceipt,
             dismissEnabled = !isSendingReceipt,
             keyboardType = KeyboardType.Email,
         )
@@ -553,6 +564,8 @@ private fun LoadedDetailView(
                     viewModel.sendReceiptWhatsApp(transaction.id, "+${whatsAppCountry.dialCode}$digits")
                 }
             },
+            onAlCliente = { viewModel.sendReceiptWhatsApp(transaction.id, null, transaction.customerId) }
+                .takeIf { contactoOculto?.telefono == true },
             onDismiss = {
                 if (!isSendingReceipt) {
                     showWhatsAppInput = false
@@ -1028,6 +1041,7 @@ private fun ReceiptInputDialog(
     isSending: Boolean,
     resultMessage: String?,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     confirmEnabled: Boolean,
     dismissEnabled: Boolean,
@@ -1055,11 +1069,14 @@ private fun ReceiptInputDialog(
             )
         },
     ) {
+        com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
+            com.avoqado.pos.payment.presentation.TEXTO_AL_CORREO_DEL_CLIENTE, onAlCliente, enabled = !isSending && !isSuccess,
+        )
         AvoqadoPillTextField(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            enabled = !isSending && resultMessage == null,
+            enabled = !isSending && !isSuccess,
             keyboardType = keyboardType,
         )
 
@@ -1087,12 +1104,13 @@ private fun PhoneReceiptDialog(
     isSending: Boolean,
     resultMessage: String?,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     dismissEnabled: Boolean,
 ) {
     val isSuccess = resultMessage == "Ticket enviado por WhatsApp"
     // Sólo un número completo de su país (hz:nube0000:na519219); el campo dice debajo qué le falta.
-    val confirmEnabled = telefonoCompleto(digits.trim(), country.dialCode) && !isSending && resultMessage == null
+    val confirmEnabled = telefonoCompleto(digits.trim(), country.dialCode) && !isSending
 
     AvoqadoDialog(
         title = "Enviar ticket por WhatsApp",
@@ -1113,12 +1131,15 @@ private fun PhoneReceiptDialog(
             )
         },
     ) {
+        com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
+            com.avoqado.pos.payment.presentation.TEXTO_AL_TELEFONO_DEL_CLIENTE, onAlCliente, enabled = !isSending && !isSuccess,
+        )
         AvoqadoPhoneInput(
             country = country,
             onCountryChange = onCountryChange,
             digits = digits,
             onDigitsChange = onDigitsChange,
-            enabled = !isSending && resultMessage == null,
+            enabled = !isSending && !isSuccess,
             placeholder = "Número",
         )
 

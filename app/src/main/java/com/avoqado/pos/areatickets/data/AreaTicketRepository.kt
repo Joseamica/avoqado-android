@@ -23,7 +23,13 @@ class AreaTicketException(
     val retryable: Boolean,
     /** El status HTTP, si vino del servidor (Codex r8: la lectura de «Guardar» distingue el 403). */
     val status: Int? = null,
-) : Exception(message)
+) : Exception(message) {
+    /**
+     * Al armar la venta: el SERVIDOR la revisó y dijo que no (un descuento que no se comprueba, un renglón mal, sin permiso para rebajar o
+     * regalar). No nació ninguna cuenta y repetir da el mismo «no»: se corrige en el carrito, con los vales todavía en él.
+     */
+    val ventaRechazada: Boolean get() = code == DESCUENTO_SIN_COMPROBAR || status == 400 || status == 403
+}
 
 private val areaTicketErrorJson = Json { ignoreUnknownKeys = true }
 
@@ -56,6 +62,13 @@ internal fun isAreaTicketCheckoutUsable(
 internal fun AreaTicketCheckout.tieneAbono(): Boolean =
     status == "PARTIALLY_PAID" || (order?.paidAmount?.moneyToCents() ?: 0) > 0
 
+/**
+ * La cuenta de estos vales ya la armó un cobro (o la pidió y se perdió la respuesta) y nadie la ha pagado. Sólo sirve dentro de ESE cobro
+ * ([AreaTicketSession.cobroQueLaArmo], regla 4): otro cobro, completo o dividido, la suelta y se vuelve a escanear.
+ */
+internal fun AreaTicketCheckout.armadaSinAbono(cobroQueLaArmo: String?): Boolean =
+    (order != null || cobroQueLaArmo != null) && !tieneAbono() && status in setOf("OPEN", "MATERIALIZED")
+
 /** La sesión cambió debajo de esta respuesta (se soltó y se abrió otra): no se aplica a la nueva (regla 3). */
 private fun sesionReemplazada() = AreaTicketException(
     "CHECKOUT_SUPERSEDED",
@@ -73,9 +86,13 @@ internal const val VALE_FUERA_DE_LA_VENTA = "AREA_TICKET_NOT_IN_CHECKOUT"
 internal const val VALE_EN_OTRA_VENTA = "AREA_TICKET_ALREADY_CLAIMED"
 internal const val SIN_CONEXION = "AREA_TICKETS_REQUIRE_CONNECTION"
 
-/** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, la caja se pone al día sola antes de cobrar. */
+/** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, el cobro lo relee antes de ofrecer cómo pagar (hz:afea9bc6:D7). */
 const val CAMBIO_DE_VALES_SIN_CONFIRMAR =
     "No hay conexión con Avoqado y no pudimos confirmar el cambio. Revisa la cuenta e inténtalo otra vez."
+
+/** No es un fallo del cobro: la sesión se quedó abierta demasiado tiempo. Lo único que hay que hacer es volver a escanear, y el vale sigue vivo. */
+private const val LA_CUENTA_DE_VALES_VENCIO =
+    "El cobro de estos vales quedó abierto demasiado tiempo y venció. Vuelve a escanear el vale para cobrarlo — no se cobró nada."
 
 internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicketException {
     val apiError = body?.let { raw ->
@@ -87,10 +104,7 @@ internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicke
     val message = when (code) {
         "CHECKOUT_TERMINAL_MISMATCH" ->
             "Esta terminal no funciona como Caja de vales. Escanea el vale en la terminal de Caja o configúrala en Dashboard → Configuración → Vales por área → Terminales."
-        // No es un fallo del cobro: la sesión se quedó abierta demasiado tiempo. Lo
-        // único que hay que hacer es volver a escanear, y el vale sigue vivo.
-        "CHECKOUT_SESSION_STALE" ->
-            "El cobro de estos vales quedó abierto demasiado tiempo y venció. Vuelve a escanear el vale para cobrarlo — no se cobró nada."
+        SESION_VENCIDA -> LA_CUENTA_DE_VALES_VENCIO
         else -> apiError?.message ?: when (statusCode) {
             401 -> "La sesión venció. Inicia sesión de nuevo."
             // hz:4c6cc82a:D14: a quien ya dieron de baja no es la terminal la que no puede.
@@ -245,6 +259,21 @@ class AreaTicketSession @Inject constructor(
         private set
 
     fun anotarCobroQueLaArmo(cobroId: String) { cobroQueLaArmo = cobroId }
+
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D7). El apartado al que se le pidió un cambio (escanear, quitar, bajar piezas) que se quedó sin respuesta: el
+     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro pregunta antes de ofrecer cómo pagar, y sólo esa pregunta lo borra: el latido
+     * automático u otro cambio pudieron salir antes que él. No se repite ni se arma la cuenta antes: repetirlo revivía cambios que la cajera ya había corregido, y
+     * armarla la dejaba cobrable en otra caja (Codex r3 y r4). Sólo en memoria: tras reiniciar, la copia se lee del SERVIDOR.
+     */
+    @Volatile
+    var cambioSinRespuesta: String? = null
+        private set
+
+    /** Sólo la cuenta vigente: el error tardío de la venta anterior no borra la marca de ésta (Codex r5 #1). */
+    fun anotarCambioSinRespuesta(checkoutId: String) { if (_checkout.value?.id == checkoutId) cambioSinRespuesta = checkoutId }
+
+    fun olvidarCambioSinRespuesta() { cambioSinRespuesta = null }
 
     /** hz:310453f8:D2: el SERVIDOR dijo que NO la armó (`CHECKOUT_TICKETS_CHANGED`): el siguiente cobro la arma sin volver a escanear. */
     fun noSeArmo(checkoutId: String) { if (_checkout.value?.id == checkoutId) cobroQueLaArmo = null }
@@ -561,15 +590,36 @@ class AreaTicketRepository @Inject constructor(
             }
             throw AreaTicketException("CHECKOUT_SESSION_FROZEN", mensaje, false)
         }
-        val updated = request {
-            api.addAreaTicketToCheckout(
-                venueId,
-                checkout.id,
-                AddTicketRequest(code.trim(), UUID.randomUUID().toString()),
-            )
-        }.checkout
+        val updated = cambiando(checkout.id) {
+            request { api.addAreaTicketToCheckout(venueId, checkout.id, AddTicketRequest(code.trim(), UUID.randomUUID().toString())) }.checkout
+        }
         if (!session.updateIf(checkout.id, venueId, updated)) throw sesionReemplazada()
         return updated
+    }
+
+    /** hz:afea9bc6:D7: anota el cambio que falló sin que el SERVIDOR dijera que no (sin red, respuesta perdida, un 5xx, la pantalla que se fue). */
+    private suspend fun cambiando(checkoutId: String, pedir: suspend () -> AreaTicketCheckout): AreaTicketCheckout = try {
+        pedir()
+    } catch (error: Throwable) {
+        val dijoQueNo = error is AreaTicketException && error.code != SIN_CONEXION && (error.status ?: 0) < 500
+        if (!dijoQueNo) session.anotarCambioSinRespuesta(checkoutId)
+        throw error
+    }
+
+    /**
+     * hz:afea9bc6:D7: cómo quedó la cuenta tras un cambio sin respuesta. Se pregunta con el latido y no leyéndola: la vencida se lee todavía «OPEN», y
+     * si venció lo decide el reloj del SERVIDOR, no el de la tablet. «Venció» también lo contesta al cruzarse con el latido automático, así que se
+     * pregunta otra vez. La que de verdad murió contesta entonces «EXPIRED» y el latido la olvida: se dice que venció, no que «cambió» (Codex r4 a r6).
+     */
+    suspend fun comprobarCambioSinRespuesta(checkoutId: String) {
+        session.olvidarCambioSinRespuesta() // antes de preguntar: un cambio que se pierda mientras tanto vuelve a anotarse
+        try {
+            try { heartbeat() } catch (error: AreaTicketException) { if (error.code == SESION_VENCIDA) heartbeat() else throw error }
+            if (session.current()?.id != checkoutId) throw AreaTicketException(SESION_VENCIDA, LA_CUENTA_DE_VALES_VENCIO, false)
+        } catch (error: Throwable) {
+            session.anotarCambioSinRespuesta(checkoutId)
+            throw error
+        }
     }
 
     suspend fun removeTicket(ticketId: String): AreaTicketCheckout {
@@ -595,7 +645,7 @@ class AreaTicketRepository @Inject constructor(
             ?: throw AreaTicketException("CHECKOUT_NOT_FOUND", "No hay una sesión de vales abierta.", false)
         suspend fun intento(): AreaTicketCheckout? = kotlinx.coroutines.withTimeoutOrNull(PLAZO_POR_INTENTO_MS) {
             try {
-                request { pedir(venueId, checkout.id) }.checkout
+                cambiando(checkout.id) { request { pedir(venueId, checkout.id) }.checkout }
             } catch (error: AreaTicketException) {
                 when (error.code) {
                     SIN_CONEXION -> null
@@ -652,10 +702,7 @@ class AreaTicketRepository @Inject constructor(
         // el cajero salió sin red (no se pudo soltar) y luego cambió el carrito, reusarla cobraba la orden vieja y lo nuevo se
         // quedaba fuera. Otro cobro, o desconocido (tras reiniciar) ⇒ se suelta y se vuelve a escanear. Con abono no: la venta
         // sigue por su saldo (quien llama exige que el carrito continúe esa orden). Con un pago en confirmación tampoco.
-        val armadaOPedida = checkout.order != null || cobroQueLaArmo != null
-        if (armadaOPedida && cobroQueLaArmo != cobroId && !checkout.tieneAbono() &&
-            checkout.status in setOf("OPEN", "MATERIALIZED")
-        ) {
+        if (cobroQueLaArmo != cobroId && checkout.armadaSinAbono(cobroQueLaArmo)) {
             cancel(soloSi = checkout.id)
             throw AreaTicketException(
                 "CHECKOUT_CART_CHANGED",
@@ -681,7 +728,7 @@ class AreaTicketRepository @Inject constructor(
                 )
             }.checkout
         } catch (error: AreaTicketException) {
-            if (error.code == VALES_CAMBIARON || error.code == DESCUENTO_SIN_COMPROBAR) session.noSeArmo(checkout.id)
+            if (error.code == VALES_CAMBIARON || error.ventaRechazada) session.noSeArmo(checkout.id)
             throw error
         }
         session.updateIf(checkout.id, venueId, updated)

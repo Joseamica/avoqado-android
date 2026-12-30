@@ -14,6 +14,16 @@ data class DescuentoDelCliente(
     val maxDiscountAmount: Double? = null,
 )
 
+const val TELEFONO_OCULTO = "Teléfono oculto"
+const val CORREO_OCULTO = "Correo oculto"
+
+/**
+ * hz:e255fb63:D1: qué contacto SÍ está guardado y esta persona no ve (le falta `customers:view-contact`). El dato llega `null`, nunca
+ * una máscara. Ausente = se ve todo, o un servidor anterior.
+ */
+@Serializable
+data class ContactoOculto(val telefono: Boolean = false, val correo: Boolean = false)
+
 @Serializable
 data class Customer(
     val id: String,
@@ -38,6 +48,9 @@ data class Customer(
     val storeCredit: CustomerStoreCredit? = null,
     /** Descuento asignado a su ficha (aditivo): `null` = sin descuento o servidor anterior. */
     val descuentoDelCliente: DescuentoDelCliente? = null,
+    val contactoOculto: ContactoOculto? = null,
+    /** Otro cliente del negocio se ve igual que éste y sin su contacto no se distinguen. */
+    val nombreRepetido: Boolean = false,
 ) {
     val fullName: String
         get() {
@@ -55,8 +68,15 @@ data class Customer(
             return combined.ifEmpty { "?" }
         }
 
+    /** Lo que se enseña: el dato, «Teléfono oculto» si hay uno que esta persona no ve, o null si de verdad no hay. */
+    val telefonoVisible: String?
+        get() = phone ?: TELEFONO_OCULTO.takeIf { contactoOculto?.telefono == true }
+
+    val correoVisible: String?
+        get() = email ?: CORREO_OCULTO.takeIf { contactoOculto?.correo == true }
+
     val displayContact: String?
-        get() = phone ?: email
+        get() = telefonoVisible ?: correoVisible
 }
 
 @Serializable
