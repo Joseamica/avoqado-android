@@ -279,6 +279,10 @@ class MoreMenuViewModelCambiarUsuarioTest {
             val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true) { every { faltaSubirDe("staff-ana") } returns true }
             construir(cola(), f.service, memoria = memoriaCon("beto"), pagarDespues = cuentas).switchUser("1234")
             coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = true) }
+            // hz:7f6c365e:D1: igual por una cancelación de cobro que no ha terminado
+            val cancelaciones = mockk<com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator>(relaxed = true) { every { faltaSubirDe("staff-ana") } returns true }
+            construir(cola(), f.service, memoria = memoriaCon("beto"), cancelaciones = cancelaciones).switchUser("1234")
+            coVerify(exactly = 2) { auth.switchUser("1234", null, conservar = true) }
 
             // Nadie ha entrado aquí con PIN: no hay cómo conservarla
             construir(cola(), f.service, memoria = memoriaCon(), pagarDespues = cuentas).switchUser("1234")
@@ -483,6 +487,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         cajon: CashDrawerRepository? = null,
         memoria: MemoriaDelChecador? = null,
         pagarDespues: com.avoqado.pos.payment.data.PayLaterQueue? = null,
+        cancelaciones: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -518,6 +523,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             dedoAPin = dedoAPin,
             memoria = memoria,
             payLaterQueue = pagarDespues,
+            cancelacionDeCobro = cancelaciones,
         )
     }
 

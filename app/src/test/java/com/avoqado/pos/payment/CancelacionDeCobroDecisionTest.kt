@@ -340,6 +340,27 @@ class CancelacionDeCobroDecisionTest {
     fun `el boton de la declaracion dice lo mismo que el de la terminal`() {
         assertEquals("No se cobró", CancelacionDeCobro.BOTON_DECLARAR_NO_COBRADO)
     }
+    // hz:7f6c365e:D1: si sólo falta cancelar la venta (a quien canceló le falta el permiso), la fila ya no dice que la terminal no confirma.
+    @Test
+    fun `la fila que solo espera cancelar la venta lo dice, con quien la cancelo y que permiso falta`() {
+        val fila = com.avoqado.pos.payment.data.IntencionDeCancelarCobro(
+            id = "req-1", requestId = "req-1", venueId = "v1", orderId = "o1", borrarOrden = true, creadaEn = 1,
+            fase = com.avoqado.pos.payment.data.FaseDeCancelacion.BORRAR_ORDEN.name, operadorId = "staff-ana", operadorNombre = "Ana",
+            motivo = "Permission 'orders:cancel-unpaid' required",
+        )
+        assertEquals(
+            listOf("No se cobró. Falta cancelar la venta.", "Falta el permiso «cancelar una cuenta sin cobrar».", "La canceló Ana"),
+            com.avoqado.pos.payment.data.textosDeLaCancelacion(fila),
+        )
+        assertEquals("Cancelar la venta", com.avoqado.pos.payment.data.botonDeLaCancelacion(fila))
+        val sinRed = fila.copy(sinRed = true, motivo = null, operadorNombre = null)
+        assertEquals(listOf(CancelacionDeCobro.CUERPO_SIN_RED), com.avoqado.pos.payment.data.textosDeLaCancelacion(sinRed))
+        val esperando = sinRed.copy(sinRed = false, fase = "PEDIR_CANCEL")
+        assertEquals(listOf(CancelacionDeCobro.CUERPO_PENDIENTE), com.avoqado.pos.payment.data.textosDeLaCancelacion(esperando))
+        assertEquals("Volver a consultar", com.avoqado.pos.payment.data.botonDeLaCancelacion(esperando))
+        assertEquals("El aviso de un cobro que sí pasó", listOf("La canceló Ana"), com.avoqado.pos.payment.data.textosDeLaCancelacion(fila.copy(fase = "SE_COBRO", motivo = null)))
+    }
+
     // D19 (4-nov): con la terminal ya suelta, la fila de «Por revisar» ya no promete que la venta «se cancelará sola».
     @Test
     fun `D19 la fila de Por revisar dice que la terminal esta libre y ya no promete cancelarse sola`() {

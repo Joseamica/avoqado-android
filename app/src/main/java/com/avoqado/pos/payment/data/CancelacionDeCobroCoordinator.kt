@@ -93,6 +93,8 @@ class CancelacionDeCobroCoordinator internal constructor(
     private val esperasDeSondeo: List<Long> = listOf(1_000L, 2_000L),
     private val tickMs: Long = 30_000L,
     private val saldoPendiente: (String, String) -> Boolean = { _, _ -> false },
+    /** hz:7f6c365e:D1: las sesiones de esta caja. Hilt y Guice siempre la pasan; null sólo en las pruebas que no tratan de ellas. */
+    private val sesiones: com.avoqado.pos.core.data.local.SecureStorage? = null,
 ) {
     @Inject
     constructor(
@@ -107,6 +109,7 @@ class CancelacionDeCobroCoordinator internal constructor(
         servidorAlcanzable = connectivityMonitor.isServerReachable,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         saldoPendiente = { venue, order -> com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.cuentaTrabada(secureStorage.giftCardRequestsJson, venue, order) },
+        sesiones = secureStorage,
     )
 
     /** D1: ids cuya marca de conservar se apagó en este proceso; una corrida en vuelo con la copia vieja no la revive. */
@@ -182,6 +185,12 @@ class CancelacionDeCobroCoordinator internal constructor(
     fun procesarAhora(id: String) {
         scope.launch { procesar(id, ignorarEspera = true) }
     }
+
+    /** «Volver a consultar» en «Operaciones por revisar»: lo pide quien está en la pantalla y sale con SU sesión, no con la de quien canceló. */
+    fun procesarPorToque(id: String) = procesarAhora(id)
+
+    /** hz:7f6c365e:D1: ¿todavía va a salir sola alguna cancelación de [staffId]? Entonces su sesión se queda en la caja. */
+    fun faltaSubirDe(staffId: String): Boolean = false
 
     /** D19 (Codex r2 #1): intenciones que DEBEN volver a consultarse aunque una corrida en vuelo se coma el `procesarAhora`. */
     private val repreguntar: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

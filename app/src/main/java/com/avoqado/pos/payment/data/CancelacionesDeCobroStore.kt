@@ -81,9 +81,19 @@ data class IntencionDeCancelarCobro(
      * [borrarOrden] sigue en `true` a propósito: una versión vieja que no conoce este campo borra como hoy. `false` por omisión.
      */
     val conservarSiCancelAceptado: Boolean = false,
+    /**
+     * hz:7f6c365e:D1: quién tenía la sesión al cancelar (no es [actorStaffId], el vendedor elegido) y su nombre. Sale con su sesión.
+     * Nulos en las que guardó una versión anterior: salen con la de quien está, como antes.
+     */
+    val operadorId: String? = null,
+    val operadorNombre: String? = null,
 ) {
     val faseActual: FaseDeCancelacion get() = FaseDeCancelacion.de(fase)
 }
+
+fun textosDeLaCancelacion(fila: IntencionDeCancelarCobro): List<String> = emptyList()
+
+fun botonDeLaCancelacion(fila: IntencionDeCancelarCobro): String = ""
 
 /** Dónde viven las intenciones de cancelar entre arranques de la app. */
 interface CancelacionesDeCobroStore {
