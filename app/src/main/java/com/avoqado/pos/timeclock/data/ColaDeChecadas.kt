@@ -258,8 +258,8 @@ class ColaDeChecadas @Inject constructor(
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<RespuestaDeChecada?>>()
     private val juntos = Mutex()
 
-    /** Lo último que tocó cada quien, si fue una Entrada y ya subió. Mientras siga por subir, lo dice su fila. */
-    private val ultimaSubida = HashMap<Pair<String, String>, String>()
+    /** La última Entrada o Salida de cada quien que ya subió, por el orden en que las tocó. De las que siguen por subir, lo dice su fila. */
+    private val ultimaSubida = HashMap<Pair<String, String>, ChecadaPendienteEntity>()
 
     /** Lo que recuerda la caja y lo que sigue por subir: [anotar] los cambia juntos y la hoja los lee juntos. */
     internal suspend inline fun <T> deUnaVez(leer: () -> T): T = juntos.withLock(action = leer)
@@ -291,10 +291,7 @@ class ColaDeChecadas @Inject constructor(
         val tocada = instante()
         val fila = deUnaVez {
             val suya = if (nueva.tipo == TipoDeChecada.SALIDA.name) entradaDeAntes(nueva) else nueva.llaveEntrada
-            nueva.copy(arranque = tocada.arranque, instanteMs = tocada.ms, llaveEntrada = suya).also {
-                dao.guardar(it)
-                if (it.entraOSale) ultimaSubida -= it.venueId to it.staffId
-            }
+            nueva.copy(arranque = tocada.arranque, instanteMs = tocada.ms, llaveEntrada = suya).also { dao.guardar(it) }
         }
         return when (val r = mandarYEsperar(fila.llave, fila.staffId)) {
             is RespuestaDeChecada.Subio -> Result.success(ChecadaRegistrada(r.horas, r.fotoGuardada, cerradoA = r.cerradoA))
@@ -314,9 +311,10 @@ class ColaDeChecadas @Inject constructor(
 
     /** La Entrada que tocó aquí justo antes de esa Salida. Si ya subió y la hoja no enseñaba ningún turno, el suyo ya terminó. */
     private suspend fun entradaDeAntes(salida: ChecadaPendienteEntity): String? {
-        ultimaSubida[salida.venueId to salida.staffId]?.let { llave -> return llave.takeIf { salida.timeEntryId != null || salida.llaveEntrada != null } }
-        return ultimaPorSubir(salida)?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name && it.timeEntryId == null }?.llave
-            ?: salida.llaveEntrada?.takeIf { dao.porLlave(it)?.estado != EstadoDeChecada.REVISION }
+        val subida = ultimaSubida[salida.venueId to salida.staffId]
+        val ultima = listOfNotNull(subida, ultimaPorSubir(salida)).maxByOrNull { it.orden }?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }
+        val vale = if (ultima === subida) salida.timeEntryId != null || salida.llaveEntrada != null else ultima?.timeEntryId == null
+        return ultima?.llave?.takeIf { vale } ?: salida.llaveEntrada?.takeIf { dao.porLlave(it)?.estado != EstadoDeChecada.REVISION }
     }
 
     /** Quienes tienen algo por subir. */
@@ -441,11 +439,11 @@ class ColaDeChecadas @Inject constructor(
                 memoria.cambiarTurno(f.venueId, f.staffId) {
                     it.tras(quedo, r.timeEntryId)?.takeUnless { t -> acabo && t.timeEntryId == r.timeEntryId }
                 }
-                if (f.tipo == TipoDeChecada.ENTRADA.name) {
-                    if (ultimaPorSubir(f)?.llave == f.llave) ultimaSubida[f.venueId to f.staffId] = f.llave
-                    dao.yaEstaSuEntrada(f.llave)
+                if (f.tipo == TipoDeChecada.ENTRADA.name) dao.yaEstaSuEntrada(f.llave)
+                if (f.entraOSale) {
+                    ultimaSubida.merge(f.venueId to f.staffId, f) { antes, esta -> maxOf(antes, esta, compareBy { it.orden }) }
+                    dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
                 }
-                if (f.entraOSale) dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
                 dao.borrar(f.llave)
             }
             is RespuestaDeChecada.Rechazada -> {

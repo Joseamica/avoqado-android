@@ -153,19 +153,19 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
-    /** El SERVIDOR rechazó ese PIN. [preguntadoEn]: si alguien se identificó con él en una pregunta más nueva, ya es suyo. */
-    fun olvidar(venueId: String, pin: String, preguntadoEn: Long? = null) = seguro(Unit) {
+    /** El SERVIDOR rechazó ese PIN. [preguntadoEn]: si alguien se identificó con él en una pregunta más nueva, ya es suyo; sin él, la más nueva es ésta. */
+    fun olvidar(venueId: String, pin: String, preguntadoEn: Long = siguiente()) = seguro(Unit) {
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)
-            if (r.vacia()) return@seguro
             val llave = r.llaveDe(pin)
             val masNueva = delPin[llave] ?: 0
-            val suDuena = r.personas[llave]?.staffId?.takeIf { preguntadoEn != null && masNueva > preguntadoEn }
-            if (preguntadoEn != null) delPin[llave] = maxOf(masNueva, preguntadoEn)
+            val suDuena = r.personas[llave]?.staffId?.takeIf { masNueva > preguntadoEn }
+            delPin[llave] = maxOf(masNueva, preguntadoEn)
             val personas = if (suDuena == null) r.personas - llave else r.personas
             val accesos = if (suDuena == null || r.accesos[llave]?.quien?.id != suDuena) r.accesos - llave else r.accesos
-            if (personas != r.personas || accesos != r.accesos) escribir(epoca, venueId, r.copy(personas = personas, accesos = accesos))
+            // Vacía también se escribe: con otra sal ese PIN tendría otra llave, y una respuesta anterior lo reviviría.
+            if (r.vacia() || personas != r.personas || accesos != r.accesos) escribir(epoca, venueId, r.copy(personas = personas, accesos = accesos))
         }
     }
 
