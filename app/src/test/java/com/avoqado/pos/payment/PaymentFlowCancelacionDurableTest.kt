@@ -1830,9 +1830,15 @@ class PaymentFlowCancelacionDurableTest {
 
     private val cobradoEnLaTerminal = mutableListOf<Pair<Int, String?>>()
 
+    /** Con un premio, el alta lleva también cuál es y cuánto se esperaba que restara. */
+    private fun elServidorRegistra(venta: OrderData) {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), stampRewardId = any(), stampRewardExpectedDiscount = any(), capturedVenueId = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = venta))
+    }
+
     private fun elServidorRegistra(pesos: Double) {
-        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
-            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", orderNumber = "77", total = pesos)))
+        elServidorRegistra(OrderData(id = "order-1", orderNumber = "77", total = pesos))
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } answers {
             cobradoEnLaTerminal += secondArg<Int>() to args.firstOrNull { it == "order-1" } as String?
             TerminalPaymentResult.Error("Terminal offline")
@@ -1878,15 +1884,12 @@ class PaymentFlowCancelacionDurableTest {
     fun `P1 D8 - el paquete termino y hay un premio - tampoco va a la terminal sin volver a elegir`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
         elServidorRegistra(115.0)
-        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.success(
-            CreateOrderResponse(
-                success = true,
-                data = OrderData(
-                    id = "order-1", orderNumber = "77", total = 115.0,
-                    items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = 120.0)),
-                    promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
-                    stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = true, discountAmount = 10.0),
-                ),
+        elServidorRegistra(
+            OrderData(
+                id = "order-1", orderNumber = "77", total = 115.0,
+                items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = 120.0)),
+                promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
+                stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = true, discountAmount = 10.0),
             ),
         )
         val cart = cartConPaquete().copy(
@@ -1909,7 +1912,9 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
         assertEquals("una sola vez, sobre la misma venta", listOf<Pair<Int, String?>>(11_000 to "order-1"), cobradoEnLaTerminal)
-        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+        coVerify(exactly = 1) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), stampRewardId = "rw1", stampRewardExpectedDiscount = 1_000, capturedVenueId = any())
+        }
     }
 
     /**
@@ -1923,16 +1928,13 @@ class PaymentFlowCancelacionDurableTest {
             setup()
             cobradoEnLaTerminal.clear()
             elServidorRegistra(cobrado)
-            coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.success(
-                CreateOrderResponse(
-                    success = true,
-                    data = OrderData(
-                        id = "order-1", orderNumber = "77", total = cobrado,
-                        items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = cobrado)),
-                        promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
-                        stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(
-                            applied = false, code = "STAMP_REWARD_AMOUNT_CHANGED", discount = premioDeAhora,
-                        ),
+            elServidorRegistra(
+                OrderData(
+                    id = "order-1", orderNumber = "77", total = cobrado,
+                    items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = cobrado)),
+                    promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
+                    stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(
+                        applied = false, code = "STAMP_REWARD_AMOUNT_CHANGED", discount = premioDeAhora,
                     ),
                 ),
             )
