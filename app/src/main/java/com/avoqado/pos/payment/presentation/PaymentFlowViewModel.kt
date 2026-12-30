@@ -6232,6 +6232,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?, montoEfectivoTecleado: Boolean) {
+        if (cancelandoEstaVenta()) return
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
         // D5 · B1: la mesa cobrada por la cola de mesas nunca va a la terminal, aunque vuelva la red ([motivoSinTarjeta]).
         if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || vaPorLaColaDeMesas(mesaDelCobro?.orderId))) return
@@ -6725,6 +6726,13 @@ class PaymentFlowViewModel @Inject constructor(
         pagarEnTerminalElegida(terminalId)
     }
 
+    /**
+     * La cajera ya eligió cancelar y la venta se está borrando: un toque de la pantalla anterior (Esc y F4 juntos, hz:afea9bc6:D5) no
+     * cobra ni quita la cancelación de la pantalla. Lo miran los puntos por donde pasa todo cobro: tarjeta, efectivo y elegir forma.
+     */
+    private fun cancelandoEstaVenta(): Boolean =
+        _state.value is PaymentFlowState.CancelandoCobro || _state.value is PaymentFlowState.CancelacionPendiente
+
     private fun pagarEnTerminalElegida(terminalId: String) {
         selectedTerminalId = terminalId
         _canPrintOnTerminal.value = true
@@ -6733,6 +6741,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun confirmPayment() {
         if (cerradoPorElTotal) return // D7
+        if (cancelandoEstaVenta()) return
         if ((_state.value as? PaymentFlowState.Error)?.sinReintentar == true) return // fase 2, fix round 1 #1
         if (bloquearSinVentas()) return
         // D12: un cobro sólo de efectivo puro nunca manda nada a la terminal (su efectivo va por `processCashPayment`).
@@ -7582,6 +7591,7 @@ class PaymentFlowViewModel @Inject constructor(
         toqueDeEfectivo: EfectivoEnRevision? = null,
     ) {
         if (cerradoPorElTotal) return // D7: una continuación que esperó al disco ya pasó la guarda pública
+        if (cancelandoEstaVenta()) return
         if (descartandoApartados) return
         if (comboSinCotizarSale(cartState)) return
         val toqueDelAlta = generacionDeToques // D7 v19 (r20 #2): la continuación conserva el número de su toque
@@ -8953,7 +8963,7 @@ class PaymentFlowViewModel @Inject constructor(
     fun retry() {
         if (cerradoPorElTotal) return // D7: tras el 409 de total, «Reintentar» no vuelve a crear; la X sale al carrito
         // D1 (Codex r5 #2): un toque viejo de «Reintentar tarjeta» con «Cancelar venta» ya en curso no abre el selector.
-        if (_state.value is PaymentFlowState.CancelandoCobro || _state.value is PaymentFlowState.CancelacionPendiente) return
+        if (cancelandoEstaVenta()) return
         // Fase 2 (fix round 1 #1, #8): la venta que no se cobra con este cuerpo no reintenta; la que no se pudo leer, se relee.
         val enError = _state.value as? PaymentFlowState.Error
         if (enError?.sinReintentar == true) return

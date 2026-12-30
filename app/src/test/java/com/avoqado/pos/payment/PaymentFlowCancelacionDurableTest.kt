@@ -2064,6 +2064,53 @@ class PaymentFlowCancelacionDurableTest {
         assertTrue("la ✕ pasa por la cancelación durable", viewModel.ventaCreadaSinCobrar())
     }
 
+    /** Codex r4: el orden inverso. La X ya mandó borrar la venta y llega [toque] de la pantalla anterior: la cancelación manda. */
+    private fun kotlinx.coroutines.test.TestScope.trasLaXNoCobra(antes: () -> Unit, toque: () -> Unit) {
+        elServidorRegistra(110.0)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
+        cobrarConTarjeta(cartConPaquete())
+        advanceUntilIdle()
+        antes()
+        runCurrent()
+        val borrado = CompletableDeferred<Unit>()
+        transporte.antesDeContestarBorrar = { borrado.await() }
+
+        viewModel.cancelarVenta()
+        toque()
+        runCurrent()
+
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.CancelandoCobro)
+        borrado.complete(Unit)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("a la terminal no le llega nada", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        verify(exactly = 0) { cashPaymentRepository.processCashPayment(any(), any()) }
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue("la cancelación termina y cierra el cobro", viewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `P1 D5 - Esc y F4 juntos - con la venta cancelandose la terminal elegida tarde no cobra`() = runTest {
+        trasLaXNoCobra(antes = { viewModel.selectPaymentMethod(PaymentMethod.CARD) }) { viewModel.selectTerminalAndPay("t1") }
+    }
+
+    @Test
+    fun `P1 D5 - con la venta cancelandose, elegir tarjeta tarde no vuelve a abrir el selector`() = runTest {
+        trasLaXNoCobra(antes = {}) { viewModel.selectPaymentMethod(PaymentMethod.CARD) }
+    }
+
+    @Test
+    fun `P1 D5 - con la venta cancelandose, el billete tecleado tarde no se registra`() = runTest {
+        trasLaXNoCobra(antes = { viewModel.selectPaymentMethod(PaymentMethod.CASH) }) { viewModel.processCashPayment(20_000) }
+    }
+
+    @Test
+    fun `P1 D5 - con la venta cancelandose, Ya pago de otra forma tarde no se registra`() = runTest {
+        trasLaXNoCobra(antes = {}) {
+            viewModel.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        }
+    }
+
     @Test
     fun `P1 D5 - mientras se crea la venta no se entra a Revisar otro cobro - su respuesta cerraria esta`() = runTest {
         val alta = CompletableDeferred<Result<CreateOrderResponse>>()
