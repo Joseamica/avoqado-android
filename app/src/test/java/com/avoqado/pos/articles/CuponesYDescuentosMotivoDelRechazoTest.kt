@@ -70,24 +70,20 @@ class CuponesYDescuentosMotivoDelRechazoTest {
     @Test
     fun `una respuesta que no es de la API cae al texto propio`() = runTest {
         guardados.forEach { (respaldo, guardar) ->
-            val repository = repositorio(clientQueResponde(500, "<html>Internal Server Error</html>"))
+            val repository = repositorio(clientQueResponde(403, "<html>Access denied</html>"))
 
             assertFalse(guardar(repository))
             assertEquals(respaldo, repository.errorMessage.value)
         }
     }
 
-    /** hz:212e7ce1:D2 (Codex r1 #3): el intermediario perdió la respuesta; el SERVIDOR pudo haber guardado. Con su propio motivo, sí se sabe. */
+    /** hz:212e7ce1:D2 (Codex r1 #3 y r3 #4): se perdió la respuesta o el SERVIDOR falló; pudo haber guardado, con mensaje o sin él. */
     @Test
-    fun `un 502 a 504 del intermediario dice que no sabemos`() = runTest {
-        for (code in 502..504) guardados.forEach { (respaldo, guardar) ->
-            val intermediario = repositorio(clientQueResponde(code, "<html>$code</html>"))
-            assertFalse(guardar(intermediario))
-            assertEquals(respaldo, if ("crear" in respaldo) NO_SABEMOS_SI_SE_CREO else NO_SABEMOS_SI_SE_GUARDO, intermediario.errorMessage.value)
-
-            val nuestro = repositorio(clientQueResponde(code, """{"message":"Estamos en mantenimiento"}"""))
-            assertFalse(guardar(nuestro))
-            assertEquals("Estamos en mantenimiento", nuestro.errorMessage.value)
+    fun `un 408 o un 5xx dice que no sabemos`() = runTest {
+        for (code in listOf(408, 500, 502, 503, 504)) for (cuerpo in listOf("<html>$code</html>", """{"message":"Gateway Timeout"}""")) guardados.forEach { (respaldo, guardar) ->
+            val repository = repositorio(clientQueResponde(code, cuerpo))
+            assertFalse(guardar(repository))
+            assertEquals("$respaldo · $code", if ("crear" in respaldo) NO_SABEMOS_SI_SE_CREO else NO_SABEMOS_SI_SE_GUARDO, repository.errorMessage.value)
         }
     }
 

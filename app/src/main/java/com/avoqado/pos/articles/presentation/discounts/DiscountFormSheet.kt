@@ -145,9 +145,9 @@ fun DiscountFormSheet(
                     targetItemIds = selectedTargetItemIds.toList(),
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
                     // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían. El que ya mandó esta hoja, sólo mientras se vea: sin el
-                    // menú, la hoja promete conservar los que el descuento ya tiene (hz:212e7ce1:D2, Codex r2 #6).
+                    // menú, la hoja promete conservar los que el descuento ya tiene (hz:212e7ce1:D2, Codex r2 #6 y r3 #1).
                     enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) ||
-                        ("scope" in enDuda && (puedeLeerElMenu || !scope.pideElMenu())),
+                        ("scope" in enDuda && scope in formScopes && (puedeLeerElMenu || !scope.pideElMenu())),
                     abiertoCon = discount,
                     enDuda = enDuda,
                     onResult = handle,

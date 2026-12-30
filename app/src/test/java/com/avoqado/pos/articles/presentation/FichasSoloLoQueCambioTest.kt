@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
@@ -30,6 +31,7 @@ import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
 import com.avoqado.pos.articles.presentation.discounts.DiscountFormSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierGroupFormSheet
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
@@ -38,6 +40,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -46,6 +49,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 
 /**
  * hz:212e7ce1:D2: las hojas de categoría, grupo, extra, cupón, descuento y paquete mandaban la ficha entera; una hoja abierta con datos
@@ -65,8 +70,12 @@ class FichasSoloLoQueCambioTest {
 
     private fun manda(quien: String, datos: String): Boolean {
         enviados += "$quien $datos"
-        return respuestas.removeFirstOrNull() ?: true
+        return (respuestas.removeFirstOrNull() ?: true).also { if (!it) motivo.value = motivos.removeFirstOrNull() }
     }
+
+    /** Por qué falló, en orden, junto con el `false` de [respuestas]. */
+    private val motivos = ArrayDeque<String>()
+    private val motivo = MutableStateFlow<String?>(null)
 
     private val negadas = MutableStateFlow<Set<ArticleSection>>(emptySet())
 
@@ -75,7 +84,9 @@ class FichasSoloLoQueCambioTest {
         every { categories } returns MutableStateFlow(listOf(ArticleCategory("c1", "Bebidas"), ArticleCategory("c2", "Postres")))
         every { modifierGroups } returns MutableStateFlow(emptyList())
         every { discounts } returns MutableStateFlow(emptyList())
-        every { errorMessage } returns MutableStateFlow(null)
+        every { errorMessage } returns motivo
+        every { setError(any()) } answers { motivo.value = firstArg() }
+        every { clearError() } answers { motivo.value = null }
         every { isLoading } returns MutableStateFlow(false)
         every { lecturas } returns MutableStateFlow(emptyMap())
         every { listasNegadas } returns negadas
@@ -257,6 +268,54 @@ class FichasSoloLoQueCambioTest {
         guardar()
         seMando("""descuento {"scope":"CATEGORY","targetCategoryIds":["c1","c2"]}""")
         assertEquals(1, cierres)
+    }
+
+    /** Codex r3 #1: un alcance que la hoja no ofrece no se ve; mandarlo deshacía la categoría que sí entró. */
+    @Test fun `descuento - un alcance que la hoja no ofrece no se manda al perder el menu`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "MODIFIER"), vm, cerrar) }
+        tocar("Categoría")
+        tocar("Postres")
+        guardarYFalla()
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        rule.waitForIdle()
+        guardar()
+        seMando("""descuento {"scope":"CATEGORY","targetCategoryIds":["c2"]}""")
+    }
+
+    // MARK: - Lo que se dice cuando no se sabe
+
+    /** Codex r3 #3: el segundo intento ni salió; del primero se sigue sin saber. */
+    @Test fun `un reintento sin red no dice que fallo lo que quedo sin confirmar`() {
+        respuestas += listOf(false, false, false)
+        motivos += listOf(ServerErrorText.SIN_CONEXION, NO_SABEMOS_SI_SE_GUARDO, ServerErrorText.SIN_CONEXION)
+        abrir { vm, cerrar -> CategoryFormSheet(bebidas, vm, cerrar) }
+        escribir("Descripción (opcional)", "Calientes")
+        for (titulo in listOf("No se pudo guardar", "No se pudo confirmar", "No se pudo confirmar")) {
+            guardar()
+            rule.onNodeWithText(titulo).assertExists()
+            rule.onNodeWithText(if ("confirmar" in titulo) NO_SABEMOS_SI_SE_GUARDO else ServerErrorText.SIN_CONEXION).assertExists()
+            tocar("Entendido")
+        }
+    }
+
+    /** Codex r3 #2: el aviso manda a volver a abrir la ficha; antes de darlo se espera la lista, y si no llega, no se espera más de 5 s. */
+    @Test fun `el aviso de no sabemos espera a que la lista se relea`() {
+        for (llega in listOf(true, false)) {
+            val lista = CompletableDeferred<Result<Unit>>()
+            coEvery { repository.fetchCategories() } coAnswers { lista.await() }
+            respuestas += false
+            motivos += NO_SABEMOS_SI_SE_GUARDO
+            val dijo = mutableListOf<Boolean>()
+            vm.updateCategory("c1", "Frías", abiertaCon = bebidas) { dijo += it }
+            ShadowLooper.idleMainLooper(4_000, TimeUnit.MILLISECONDS)
+            assertEquals(emptyList<Boolean>(), dijo)
+            assertEquals(true, vm.isSaving.value)
+            if (llega) lista.complete(Result.success(Unit)) else ShadowLooper.idleMainLooper(1_100, TimeUnit.MILLISECONDS)
+            ShadowLooper.idleMainLooper()
+            assertEquals(listOf(false), dijo)
+            assertEquals(NO_SABEMOS_SI_SE_GUARDO, vm.errorMessage.value)
+        }
     }
 
     // MARK: - Paquete

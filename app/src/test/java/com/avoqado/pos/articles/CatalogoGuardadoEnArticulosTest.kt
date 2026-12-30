@@ -224,6 +224,25 @@ class CatalogoGuardadoEnArticulosTest {
         assertFalse(repo.vistaSinConexion.value)
     }
 
+    /** hz:212e7ce1:D2 (Codex r3 #5): al abrir un descuento se vuelve a pedir la lista; la copia vieja del disco no la pisa. */
+    @Test
+    fun `si la lista del servidor llega mientras se lee el disco, la copia guardada no la pisa`() = runTest {
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "Copia vieja", priceValue = 520.0))
+        val lento = mockk<CachedPayloadDao>()
+        lateinit var repo: ArticlesRepository
+        coEvery { lento.get(any()) } coAnswers {
+            repo.fetchProducts()
+            disco.get(firstArg())
+        }
+        repo = ArticlesRepository(secureStorage, servidorQueContesta(0 to "", 200 to """[{"id":"p1","name":"Al día","price":480.0}]"""), PayloadCache(lento))
+
+        repo.fetchProducts()
+
+        assertEquals("Al día", repo.products.value.single().name)
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
     @Test
     fun `sin red y sin catalogo guardado - la seccion dice que no hay conexion`() = runTest {
         val repo = ArticlesRepository(secureStorage, sinRed, PayloadCache(disco()))

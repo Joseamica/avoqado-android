@@ -59,11 +59,11 @@ private val LECTURA_VIEJA = Result.failure<Unit>(IllegalStateException("Ya se sa
 
 /** hz:212e7ce1:D2: la petición salió y no hubo respuesta. Al editar, «Guardar» otra vez manda lo mismo y no daña; una alta repetida sí crearía otra. */
 internal const val NO_SABEMOS_SI_SE_GUARDO =
-    "No sabemos si se guardó: se cortó la conexión o el servidor tardó en contestar. Toca «Guardar» otra vez para confirmarlo."
+    "No sabemos si se guardó: se cortó la conexión o el servidor no contestó bien. Toca «Guardar» otra vez para confirmarlo."
 internal const val NO_SABEMOS_SI_SE_CREO =
-    "No sabemos si se creó: se cortó la conexión o el servidor tardó en contestar. Búscalo en la lista antes de crearlo otra vez."
+    "No sabemos si se creó: se cortó la conexión o el servidor no contestó bien. Búscalo en la lista antes de crearlo otra vez."
 internal const val NO_SABEMOS_SI_SE_AGREGO =
-    "No pudimos confirmar si se agregó el modificador. Cierra y vuelve a abrir el grupo para revisarlo antes de guardar de nuevo."
+    "No pudimos confirmar si se agregó el modificador. Cuando regrese la conexión, cierra y vuelve a abrir el grupo para revisarlo antes de guardar de nuevo."
 
 /** Los avisos de «no sabemos»: la hoja no les pone el título «No se pudo guardar». */
 internal val SIN_SABER = setOf(NO_SABEMOS_SI_SE_GUARDO, NO_SABEMOS_SI_SE_CREO, NO_SABEMOS_SI_SE_AGREGO, ProductoSinConfirmar.message)
@@ -358,7 +358,9 @@ class ArticlesRepository @Inject constructor(
     private suspend fun executeRequest(request: Request): Pair<Int, String> =
         withContext(Dispatchers.IO) {
             val response = client.newCall(request).execute()
-            response.code to (response.body?.string() ?: "")
+            // Un rechazo cuya explicación se corta sigue siendo un rechazo: no es «no sabemos» (hz:212e7ce1:D2, Codex r3 #6).
+            val cuerpo = runCatching { response.body?.string() }.getOrElse { if (response.isSuccessful) throw it else null }
+            response.code to (cuerpo ?: "")
         }
 
     /**
@@ -414,7 +416,7 @@ class ArticlesRepository @Inject constructor(
                     _products.value = emptyList()
                     _vistaSinConexion.value = false
                 }
-                if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+                if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello, turno)) return Result.failure(e)
                 // D7: si el «no» es del puesto, la sección lo dice en su lugar; sin el aviso rojo encima.
                 val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello, turno)
                 if (!delPuesto) sinCargar(ArticleSection.PRODUCTS, sello, _products.value.isEmpty())
@@ -424,7 +426,7 @@ class ArticlesRepository @Inject constructor(
             Log.e(TAG, "❌ fetchProducts exception: ${e.message}", e)
             // Sin red (IVA por producto, plan 7, spec §10): sin lista, se enseña el catálogo que ya guardó el cobro, con su IVA.
             // Es lectura: crear o editar sigue necesitando red. Nunca pisa una lista buena.
-            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado(sello, turno)) return Result.failure(e)
             sinCargar(ArticleSection.PRODUCTS, sello, _products.value.isEmpty(), e)
             Result.failure(e)
         } finally {
@@ -433,7 +435,7 @@ class ArticlesRepository @Inject constructor(
     }
 
     /** El catálogo que guardó el cobro (`ProductsRepository`, mismo endpoint), en lectura. `true` si había algo que enseñar. */
-    private suspend fun hidratarDelCatalogoGuardado(sello: Long): Boolean {
+    private suspend fun hidratarDelCatalogoGuardado(sello: Long, turno: Long): Boolean {
         if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         val venue = secureStorage.venueId ?: return false
         val guardado = payloadCache.load(PayloadCache.TYPE_PRODUCTS, venue) ?: return false
@@ -441,8 +443,9 @@ class ArticlesRepository @Inject constructor(
             json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Product.serializer()), guardado.json)
         }.getOrNull().orEmpty()
         if (productos.isEmpty()) return false
-        // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro.
-        if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
+        // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro; y si ya se leyó
+        // la lista del SERVIDOR, la copia no la pisa (hz:212e7ce1:D2, Codex r3 #5).
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu() || llegoTarde(ArticleSection.PRODUCTS, turno)) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
         // Falló aunque haya qué enseñar: sin esto contaría como «sin leer» y cada refresco la pediría sin la pausa entre intentos.
@@ -476,7 +479,7 @@ class ArticlesRepository @Inject constructor(
                     false
                 }
                 is EnvioConLlave.Desenlace.NuncaSalio -> {
-                    _errorMessage.value = "Sin conexión. Revisa la red e inténtalo de nuevo."
+                    _errorMessage.value = ServerErrorText.SIN_CONEXION
                     false
                 }
                 is EnvioConLlave.Desenlace.Respondio -> if (desenlace.codigo in 200..299) {
@@ -1330,9 +1333,9 @@ class ArticlesRepository @Inject constructor(
         else -> respaldo
     }
 
-    /** Un 502 a 504 sin el mensaje del SERVIDOR es del intermediario: perdió la respuesta de algo que pudo quedar guardado (Codex r1 #3). */
+    /** Un 408 o un 5xx, con mensaje o sin él, no dice que no se guardó: pudo fallar después de guardar o perder la respuesta (Codex r1 #3 y r3 #4). */
     private fun motivoDelRechazo(code: Int, body: String, respaldo: String, siNoSabemos: String): String =
-        if (code in 502..504 && mensajeDelServidor(body) == null) siNoSabemos else ServerErrorText.fromResponseBody(body, respaldo)
+        if (code == 408 || code >= 500) siNoSabemos else ServerErrorText.fromResponseBody(body, respaldo)
 
     private fun mensajeDelServidor(body: String): String? = runCatching {
         (json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject)?.get("message")

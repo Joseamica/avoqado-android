@@ -30,6 +30,8 @@ object ServerErrorText {
      */
     const val CUENTA_YA_PAGADA = "Esta cuenta ya está pagada. Este cobro no se registró: revisa la cuenta y no la cobres otra vez."
 
+    const val SIN_CONEXION = "Sin conexión. Revisa la red e inténtalo de nuevo."
+
     /** hz:4c6cc82a:D14: igual que arriba, el inglés se queda en el servidor: hay código que lo compara ([RespuestaProhibida]). */
     const val SIN_ACCESO_A_LA_SUCURSAL = "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta."
     private const val SIN_ACCESO_EN_INGLES = "No access to this venue"
@@ -53,7 +55,7 @@ object ServerErrorText {
     fun humanize(
         error: Throwable?,
         fallback: String = "No se pudo completar la acción. Inténtalo de nuevo.",
-        offlineMessage: String = "Sin conexión. Revisa la red e inténtalo de nuevo.",
+        offlineMessage: String = SIN_CONEXION,
     ): String {
         if (error == null) return fallback
         return when (error) {

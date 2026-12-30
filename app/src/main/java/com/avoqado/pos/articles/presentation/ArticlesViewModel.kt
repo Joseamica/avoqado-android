@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
+import com.avoqado.pos.articles.data.SIN_SABER
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -445,22 +447,33 @@ class ArticlesViewModel @Inject constructor(
         enviar: suspend (String) -> Boolean,
     ) {
         viewModelScope.launch {
-            var entro = false
             _isSaving.value = true
             try {
                 repository.clearError()
                 enDuda += datos.keys
-                entro = datos.isEmpty() || enviar(JsonObject(datos).toString())
+                val entro = datos.isEmpty() || enviar(JsonObject(datos).toString())
+                if (!entro) releerTrasUnFallo(releer)
                 onResult(entro)
             } finally {
                 _isSaving.value = false
             }
-            if (!entro) releerTrasUnFallo(releer)
         }
     }
 
-    /** El corte que tiró el guardado suele seguir un rato: se insiste, o la lista se queda vieja y lo que sí se creó no sale en ella. */
+    /**
+     * Tras un fallo la lista se relee aparte. Si no se sabe si entró, el aviso la espera un poco: manda a revisar la lista o a volver a abrir la
+     * ficha, y ahí tiene que estar ya lo guardado (hz:212e7ce1:D2, Codex r3 #2).
+     */
     private suspend fun releerTrasUnFallo(releer: suspend () -> Result<Unit>) {
+        val motivo = repository.errorMessage.value
+        val lectura = viewModelScope.launch { insistirEnLeer(releer) }
+        if (motivo !in SIN_SABER) return
+        withTimeoutOrNull(5_000) { lectura.join() }
+        motivo?.let(repository::setError)
+    }
+
+    /** El corte que tiró el guardado suele seguir un rato: se insiste, o la lista se queda vieja y lo que sí se creó no sale en ella. */
+    private suspend fun insistirEnLeer(releer: suspend () -> Result<Unit>) {
         // ponytail: cinco intentos cada 5 s, más lo que tarde cada uno; si el corte dura más, la lista se jala a mano.
         repeat(5) {
             if (releer().isSuccess) return
@@ -605,6 +618,7 @@ class ArticlesViewModel @Inject constructor(
                     repository.setError(respaldo)
                 }
                 Log.d(TAG, if (guardado) "✅ Modifier group $groupId fully updated" else "❌ Modifier group $groupId not fully updated")
+                if (!guardado) releerTrasUnFallo(repository::fetchModifierGroups)
                 onResult(guardado)
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Modifier group update failed: ${e.message}")
@@ -615,7 +629,6 @@ class ArticlesViewModel @Inject constructor(
             } finally {
                 _isSaving.value = false
             }
-            if (!guardado) releerTrasUnFallo(repository::fetchModifierGroups)
         }
     }
 
