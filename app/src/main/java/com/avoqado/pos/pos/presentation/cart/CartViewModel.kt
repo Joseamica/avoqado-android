@@ -2075,8 +2075,9 @@ class CartViewModel @Inject constructor(
                 if (habiaApartado && apartado == null) {
                     val vencio = areaTicketRepository.session.terminoVencida
                     _cartState.update { state ->
-                        state.conRenglones(state.items.filter { it.areaTicketId == null })
-                            .copy(valesVencidos = avisoDeValesVencidos(state.items).takeIf { vencio } ?: state.valesVencidos)
+                        val aviso = if (vencio) avisoDeValesVencidos(state.items) else null
+                        state.conRenglones(state.items.filter { it.areaTicketId == null }) // el anterior que nadie leyó también se queda
+                            .copy(valesVencidos = listOfNotNull(state.valesVencidos, aviso).joinToString("\n\n").ifEmpty { null })
                     }
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
@@ -2843,6 +2844,7 @@ class CartViewModel @Inject constructor(
             val hechos = mutableListOf<CambioDeVale>()
             val alRevesDeLoHecho = mutableListOf<CambioDeVale>()
             var aviso: String? = null
+            val habiaSesion = areaTicketRepository.session.current() != null
             try {
                 for (cambio in cambios) {
                     aviso = pedirCambioDeVale(cambio, venta)
@@ -2861,7 +2863,8 @@ class CartViewModel @Inject constructor(
             val faltaron = cambios.drop(hechos.size)
             // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
             val sinSesion = areaTicketRepository.session.current() == null
-            aviso?.takeUnless { sinSesion && areaTicketRepository.session.terminoVencida }?.let { // si venció, lo dice `valesVencidos`
+            val vencioAhora = habiaSesion && sinSesion && areaTicketRepository.session.terminoVencida // lo dice `valesVencidos`
+            aviso?.takeUnless { vencioAhora }?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho

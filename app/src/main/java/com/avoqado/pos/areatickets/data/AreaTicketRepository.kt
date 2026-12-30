@@ -516,7 +516,9 @@ class AreaTicketRepository @Inject constructor(
             // todavía la revive con el latido, que sale al volver a «Cobrar»; si ya no, el latido lo dice.
             val laDecideElLatido = venta != null && venta == (session.ventaDuena ?: venta) &&
                 current.status == "OPEN" && current.tickets.isNotEmpty() && !current.pudoArmarse()
-            return if (laDecideElLatido) current else descartarVencida(current)
+            if (!laDecideElLatido) return descartarVencida(current)
+            session.anotarCambioSinRespuesta(current.id) // si el latido no pasa, «Cobrar» pregunta antes de ofrecer cómo pagar
+            return current
         }
         val checkoutId = session.persistedCheckoutId(venueId) ?: return null
         // F1 (vales-ciclo, Codex r3): el dueño se aparta ANTES de preguntar. Si mientras tanto otra venta pide un vale, ya no hereda
@@ -560,22 +562,36 @@ class AreaTicketRepository @Inject constructor(
      */
     private fun AreaTicketCheckout.pudoArmarse() = order != null || session.cobroQueLaArmo != null
 
+    /** Terminó por tiempo: venció, o la soltó [descartarVencida] y el latido se enteró primero (Codex r2 #4). */
+    private fun AreaTicketCheckout.vencio(final: String) =
+        final == "EXPIRED" || final == "CANCELLED" && !isAreaTicketCheckoutUsable(status, expiresAt)
+
     suspend fun resolveCheckoutScan(code: String): AreaTicketScanData =
         request { api.resolveAreaTicketScan(venueId(), ScanRequest(code.trim(), "CHECKOUT")) }
 
     /**
      * hz:310453f8:D2: quitar el último vale deja la sesión abierta y sin latido, y a los 2 min vence. El siguiente escaneo la olvida y
-     * abre otra, una sola vez. hz:4683c57c:D1: con vales adentro se pregunta antes: el SERVIDOR no agrega a una vencida que el latido
-     * todavía revive; si de verdad murió, sus vales salen con su aviso y el escaneado empieza otra.
+     * abre otra, una sola vez. hz:4683c57c:D1: con vales adentro se pregunta antes, porque el SERVIDOR no agrega a una vencida que el latido
+     * todavía revive; si murió (o ya la había terminado: contesta «se congeló»), sus vales salen con su aviso y éste se vuelve a escanear.
+     * 🔴 Después de esperar sólo se reintenta en la MISMA cuenta que dijo que no: la de ahora puede ser la del siguiente cliente (Codex r2).
      */
-    suspend fun addTicket(code: String): AreaTicketCheckout = try {
-        agregarVale(code)
-    } catch (error: AreaTicketException) {
-        val vencida = session.current()?.takeIf { error.code == SESION_VENCIDA } ?: throw error
-        val duena = session.ventaDuena
-        if (vencida.tickets.isEmpty()) session.clearIf(vencida.id) else preguntarComoQuedo()
-        if (session.current() == null) duena?.let(session::anotarVentaDuena)
-        agregarVale(code)
+    suspend fun addTicket(code: String): AreaTicketCheckout {
+        val laDelIntento = session.current()?.id
+        return try {
+            agregarVale(code)
+        } catch (error: AreaTicketException) {
+            val pasada = session.current()?.takeIf { it.id == laDelIntento && it.status == "OPEN" } ?: throw error
+            if (error.code == SESION_VENCIDA && pasada.tickets.isEmpty()) {
+                val duena = session.ventaDuena
+                session.clearIf(pasada.id)
+                duena?.let(session::anotarVentaDuena)
+            } else {
+                if (error.code != SESION_VENCIDA && error.code != COBRO_YA_EMPEZO) throw error
+                preguntarComoQuedo()
+                if (session.current()?.id != pasada.id) throw AreaTicketException(SESION_VENCIDA, LA_CUENTA_DE_VALES_VENCIO, false)
+            }
+            agregarVale(code)
+        }
     }
 
     private suspend fun agregarVale(code: String): AreaTicketCheckout {
@@ -673,6 +689,10 @@ class AreaTicketRepository @Inject constructor(
             }
         }
         val updated = intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
+        if (updated.status == "EXPIRED") { // venció entre hacerlo y contestar
+            session.clearIf(checkout.id, vencida = true)
+            throw AreaTicketException(SESION_VENCIDA, LA_CUENTA_DE_VALES_VENCIO, false)
+        }
         if (session.updateIf(checkout.id, venueId, updated)) return updated
         // Un latido ya trajo algo más nuevo de ESTA sesión: vale esa copia. Si es otra sesión, no.
         return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()
@@ -697,7 +717,7 @@ class AreaTicketRepository @Inject constructor(
         }.checkout
         // Terminada (pagada, cancelada o vencida): se olvida y el carrito saca sus vales; proyectarla los volvía a meter.
         if (updated.status in AREA_TICKET_TERMINAL_STATUSES) {
-            session.clearIf(checkout.id, vencida = updated.status == "EXPIRED")
+            session.clearIf(checkout.id, vencida = checkout.vencio(updated.status))
             return null
         }
         return updated.takeIf { session.updateIf(checkout.id, venueId, it) }
@@ -760,7 +780,7 @@ class AreaTicketRepository @Inject constructor(
         val checkout = objetivo ?: return null
         val updated = request { api.getAreaTicketCheckout(venueId, checkout.id) }.checkout
         if (updated.status in AREA_TICKET_TERMINAL_STATUSES) {
-            session.clearIf(checkout.id, vencida = updated.status == "EXPIRED")
+            session.clearIf(checkout.id, vencida = checkout.vencio(updated.status))
             return updated
         }
         session.updateIf(checkout.id, venueId, updated)
