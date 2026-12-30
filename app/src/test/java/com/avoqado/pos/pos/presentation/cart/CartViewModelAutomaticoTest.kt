@@ -562,6 +562,35 @@ class CartViewModelAutomaticoTest {
         assertNull(areaTicketIssueBlocker(vm.cartState.value))
     }
 
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `P1 el que emite vales tampoco pone un monto`() {
+        bajan(diezMenos())
+        every { areaTicketRepository.ajustesGuardados("venue-1") } returns papel(emite = true)
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertNull(vm.unico.automatico)
+        assertEquals(15_000, vm.cartState.value.totalCents)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+    }
+
+    /** hz:2eb4740a:D14 · El carrito que ya lo traía cuando el aparato empezó a emitir. */
+    @Test
+    fun `P1 un monto bloquea el vale solo si de verdad rebaja`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProduct(corte.copy(priceValue = 0.0))
+        assertNotNull("montaje: lo trae, pero no rebaja", vm.unico.automaticoVigente)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+
+        vm.clearCart()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertEquals(12_000, vm.cartState.value.totalCents)
+        assertTrue("se veria en 120 y saldria en 150", areaTicketIssueBlocker(vm.cartState.value).orEmpty().contains("descuentos automáticos"))
+        vm.quitarAutomatico(vm.unico.id)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+    }
+
     private fun papel(emite: Boolean) = AreaTicketSettingsData(
         venueId = "venue-1",
         areaTickets = AreaTicketModuleSettings(entitled = true, enabled = emite),

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -165,6 +166,36 @@ class RenglonAutomaticoPantallaTest {
 
         venta = CartState(items = listOf(corte.copy(automatico = largo)))
         cabe("−$10.00")
+    }
+
+    /** hz:2eb4740a:D14 · 117.571 kg con «$10.50 menos por kilo»: el nombre más largo que se espera, con su monto, y un importe de miles. */
+    private val porKilo = corte.copy(name = "Crema a granel", unitPrice = 18_000, weightKg = 117.571,
+        automatico = horaFeliz.copy(nombre = "Descuento de temporada larguísimo", porcentaje = 0.0, montoCents = 1_050))
+    private val deTemporada = "Descuento de temporada larguísimo ($10.50/kg)"
+
+    @Test fun `con la letra grande un nombre largo con su monto por kilo se lee entero en el renglon`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        venta = CartState(items = listOf(porKilo))
+        carrito()
+        listOf(deTemporada, "−$1,234.50").forEach(::cabe)
+    }
+
+    /** Al doble, junto a «$21,162.78», el nombre sólo cabría partiendo sus palabras: como con el %, lo que nunca se pierde es el importe. */
+    @Test fun `con la letra al maximo un nombre largo con su monto por kilo deja el importe a la vista en el renglon`() {
+        RuntimeEnvironment.setFontScale(2f)
+        venta = CartState(items = listOf(porKilo))
+        carrito()
+        completo("−$1,234.50")
+        assertEquals("nada lo tapa", leer("−$1,234.50").getUnclippedBoundsInRoot(), leer("−$1,234.50").getBoundsInRoot())
+    }
+
+    @Test fun `con la letra al maximo un nombre largo con su monto por kilo se lee entero en el detalle y no empuja Quitar`() {
+        RuntimeEnvironment.setFontScale(2f)
+        suelto = porKilo
+        detalleSuelto()
+        listOf(deTemporada, "−$1,234.50", "Quitar", "Cortesía", "Quitar producto").forEach(::cabe)
+        suelto = porKilo.copy(automaticoQuitado = true)
+        listOf("Volver a poner", "Cortesía", "Quitar producto").forEach(::cabe)
     }
 
     // MARK: - El detalle, con el carrito de verdad

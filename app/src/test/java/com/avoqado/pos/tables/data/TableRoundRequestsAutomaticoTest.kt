@@ -4,6 +4,7 @@ import com.avoqado.pos.payment.data.model.AutoDiscountRequest
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.tables.presentation.tresConDiezMenos
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -26,6 +27,13 @@ class TableRoundRequestsAutomaticoTest {
         assertEquals(null, manda(limonada.copy(automaticoQuitado = true)))
         assertEquals(null, manda(limonada.copy(isCortesia = true)))
         assertEquals(null, manda(limonada.copy(promotionInstanceId = "i", promotionId = "p", promotionGroupId = "g", promotionOptionId = "o")))
+    }
+
+    /** hz:2eb4740a:D14 · El monto no viaja: el SERVIDOR lo saca de la firma y lo multiplica por la cantidad de este mismo renglón. */
+    @Test fun `P1 un monto en 3 piezas va con sus 3 piezas y su firma, y si no rebaja nada no viaja`() {
+        val pedido = buildTableRoundRequests(listOf(tresConDiezMenos)).single()
+        assertEquals(3 to AutoDiscountRequest("firma-diez", "2026-12-29T00:30:00Z"), pedido.quantity to pedido.autoDiscount)
+        assertEquals(null, manda(tresConDiezMenos.copy(unitPrice = 0)))
     }
 
     /** Como Retrofit, que manda los nulos explícitos: un SERVIDOR anterior recibe el mismo cuerpo de siempre. */

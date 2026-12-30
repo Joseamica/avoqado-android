@@ -66,6 +66,22 @@ class SaldoSinRedAutomaticoTest : ConTabletaDePrueba() {
         assertEquals(4000, cobrar(pantalla))
     }
 
+    /** hz:2eb4740a:D14 · «$10 menos»: la limonada en $90 y 3 cafés de $50 en $120, no en $140. */
+    @Test fun `P1 un monto en 3 piezas se separa y se cobra sin internet en 120`() = runTest {
+        tablet.ponAutomaticos = HoraFelizDePrueba(SUCURSAL, listOf(HoraFelizDePrueba.DIEZ_MENOS)).pon
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        mandar(pantalla, limonada)
+        val ronda = mandar(pantalla, cafe, cafe, cafe)
+        esperarHasta("sumar la mesa") { pantalla.payableTotalCents == 9000 + 12000 }
+
+        assertNull(separar(pantalla, "sync:$ronda:0"))
+        assertEquals(9000, cobrar(pantalla))
+        verLaNueva(pantalla)
+        assertEquals(12000, cobrar(pantalla))
+    }
+
     // MARK: - Del SERVIDOR
 
     private fun cuenta(vararg items: OrderDetailItem, descuentos: List<AppliedOrderDiscount> = emptyList(), version: Int = 3): OrderDetail {

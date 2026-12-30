@@ -259,7 +259,7 @@ data class CartItem(
      *
      * Cortesía: 0 por la misma razón que [grossPrice].
      *
-     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con la misma cuenta.
+     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con su propia cuenta ([rebajaCents]).
      */
     val itemDiscountCents: Int
         get() = automaticoVigente?.rebajaCents(lineBeforeDiscountCents, quantity, weightKg?.let { (it * 1000).roundToInt() })

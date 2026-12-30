@@ -25,6 +25,8 @@ import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.tables.presentation.HoraFelizDePrueba
+import com.avoqado.pos.tables.presentation.tresConDiezMenos
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -32,6 +34,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -179,6 +182,38 @@ class PagoMixtoAutomaticoTest {
         }
     }
 
+    // «$10 menos» en 3 cafés de $50 (hz:2eb4740a:D14): el efectivo recibe los $120 del carrito y la orden, las 3 piezas con su firma.
+    private val firmado = AutoDiscountRequest("firma-diez", HoraFelizDePrueba.AGREGADO)
+
+    @Test
+    fun `P1 un monto en 3 piezas junto a un vale cobra 120 mas el vale`() = runTest {
+        val sueltos = slot<List<NormalCheckoutItem>>()
+        coEvery { vales.materialize(capture(sueltos), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+
+        vm.startPaymentFlow(CartState(items = listOf(delVale, tresConDiezMenos)))
+        vm.confirmCashCustom(12_100)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { efectivo.processCashPayment(100 + 12_000, 12_100) }
+        assertEquals(listOf(3 to firmado), sueltos.captured.map { it.quantity to it.autoDiscount })
+    }
+
+    @Test
+    fun `P1 un monto en 3 piezas al dividir por producto paga 120`() = runTest {
+        every { vales.session.current() } returns null
+        val pedido = slot<CreateOrderRequest>()
+        coEvery { ordenes.createOrder(capture(pedido), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "orden-1", total = 205.0)))
+
+        vm.setSplitConfig(type = "BYPRODUCT", selectedItemIds = listOf(tresConDiezMenos.id))
+        vm.startPaymentFlow(CartState(items = listOf(limonada, tresConDiezMenos)))
+        vm.confirmCashCustom(12_000)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { efectivo.processCashPayment(12_000, 12_000) }
+        assertEquals(3 to firmado, pedido.captured.items.single { it.productId == "cafe" }.let { it.quantity to it.autoDiscount })
+    }
+
     @Test
     fun `sin automatico el suelto se escribe como antes, y con el lo lleva`() {
         val json = Json { encodeDefaults = true }
@@ -192,7 +227,7 @@ class PagoMixtoAutomaticoTest {
 
     @Test
     fun `emitir un vale nunca manda el automatico`() {
-        val cuerpo = Json { encodeDefaults = true }.encodeToString(intentoDeVale(CartState(items = listOf(limonada))))
-        assertFalse(cuerpo, cuerpo.contains("firma-1") || cuerpo.contains("autoDiscount"))
+        val cuerpo = Json { encodeDefaults = true }.encodeToString(intentoDeVale(CartState(items = listOf(limonada, tresConDiezMenos))))
+        assertFalse(cuerpo, listOf("firma-1", "firma-diez", "autoDiscount").any { it in cuerpo })
     }
 }

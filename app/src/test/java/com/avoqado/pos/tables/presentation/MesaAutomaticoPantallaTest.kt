@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
@@ -24,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -88,6 +92,38 @@ class MesaAutomaticoPantallaTest {
                 discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1")))
         }
         seLee("enviado")
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos» en 3 cafés de $50: los mismos centavos que en el carrito en los tres momentos. */
+    @Test fun `P1 un monto en 3 piezas se lee igual sin enviar, por sincronizar y enviado`() {
+        pendientes = listOf(PendingLine(tresConDiezMenos, null))
+        mesa()
+        fun seLee(momento: String, vararg textos: String) = textos.forEach {
+            compose.onNodeWithText(it, useUnmergedTree = true).assertExists("$momento: «$it»")
+        }
+        seLee("sin enviar", "$150.00", "Promo de la tarde ($10 c/u)", "−$30.00")
+        compose.runOnIdle { enCola = pendientes.map { it.copy(externalId = "sync:ronda:0") }; pendientes = emptyList() }
+        seLee("por sincronizar", "$150.00", "Promo de la tarde ($10 c/u)", "−$30.00")
+        compose.runOnIdle {
+            enCola = emptyList()
+            cuenta = OrderDetail(id = "o1", total = 120.0, discountAmount = 30.0, items = listOf(OrderDetailItem("i1", "cafe", "Café", 3, 50.0, 150.0)),
+                discounts = listOf(AppliedOrderDiscount("d1", "Promo de la tarde", 30.0, itemId = "i1")))
+        }
+        seLee("enviado", "$150.00", "Promo de la tarde", "−$30.00")
+    }
+
+    /** hz:2eb4740a:D14 · 117.571 kg con «$10.50 menos por kilo»: ni el nombre se corta ni «Quitar» se sale. */
+    @Test fun `con la letra al maximo un nombre largo con su monto por kilo se lee entero y Quitar sigue a la vista`() {
+        RuntimeEnvironment.setFontScale(2f)
+        pendientes = listOf(PendingLine(limonada.copy(name = "Crema a granel", unitPrice = 18_000, weightKg = 117.571,
+            automatico = limonada.automatico!!.copy(nombre = "Descuento de temporada larguísimo", porcentaje = 0.0, montoCents = 1_050)), null))
+        mesa()
+        listOf("Descuento de temporada larguísimo ($10.50/kg)", "−$1,234.50", "Quitar").forEach { texto ->
+            val nodo = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            assertTrue("«$texto» se sale", nodo.getBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
+            val medida = mutableListOf<TextLayoutResult>().also { nodo.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { f -> f(it) } }.single()
+            assertTrue("«$texto» sale cortado: ${medida.lineCount} renglones en ${medida.size}", !medida.multiParagraph.didExceedMaxLines)
+        }
     }
 
     /** Ya en cocina, la rebaja sigue dicha bajo su producto. El precio del renglón es el de lista, como antes. */
