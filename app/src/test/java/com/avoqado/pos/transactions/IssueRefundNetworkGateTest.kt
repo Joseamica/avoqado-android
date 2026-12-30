@@ -31,7 +31,7 @@ private class InicioDeDevolucion {
     }, mockk<SecureStorage>(relaxed = true))
     var vigente = true
     init {
-        coEvery { terminal.requestRefundOnTerminal(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { terminal.requestRefundOnTerminal(any(), any(), any()) } returns Result.success(null)
         coEvery { terminal.fetchOnlineTerminals(any()) } returns TerminalListResult.Success(emptyList())
         coEvery { refunds.issueAssociatedRefund(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(AssociatedRefundData("refund", 5.01, 0.0, "COMPLETED"))
@@ -103,7 +103,7 @@ class IssueRefundNetworkGateControlsTest {
     @Test fun dobleToqueAntesDeDespachoYMientrasEsperaConservaUnSoloEnvio() = runTest {
         val f = InicioDeDevolucion()
         val respuesta = CompletableDeferred<Unit>()
-        coEvery { f.terminal.requestRefundOnTerminal(any(), any(), any()) } coAnswers { respuesta.await(); Result.success(Unit) }
+        coEvery { f.terminal.requestRefundOnTerminal(any(), any(), any()) } coAnswers { respuesta.await(); Result.success(null) }
         var submitting = false
         fun tocar(): Job? {
             if (!puedeEnviarDevolucion(true, false, f.online.value && f.servidor.value, submitting)) return null
@@ -121,7 +121,7 @@ class IssueRefundNetworkGateControlsTest {
 
     @Test fun contextoReemplazadoDuranteRespuestaNoPublicaExito() = runTest {
         val f = InicioDeDevolucion(); val respuesta = CompletableDeferred<Unit>()
-        coEvery { f.terminal.requestRefundOnTerminal(any(), any(), any()) } coAnswers { respuesta.await(); Result.success(Unit) }
+        coEvery { f.terminal.requestRefundOnTerminal(any(), any(), any()) } coAnswers { respuesta.await(); Result.success(null) }
         var exito = false; var submitting = true
         val envio = launch {
             val r = f.conexion.iniciar(true, { f.vigente }) { f.llamar("I1") }

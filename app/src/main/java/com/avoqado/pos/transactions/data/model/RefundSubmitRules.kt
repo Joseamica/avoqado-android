@@ -167,6 +167,54 @@ fun topeReembolsable(
         (remainingRefundableSale ?: (remainingRefundable - paymentTipAmount)).coerceAtLeast(0.0)
     }
 
+/** Lo que se eligió en la caja, para que la terminal abra con eso (hz:15ec4b14:D7). [amountCents] lleva la propina adentro. */
+data class ImporteParaLaTerminal(val amountCents: Int, val tipRefundCents: Int?)
+
+/**
+ * Con cuánto se abre en la terminal. `null` = con todo lo que queda, como siempre: no se eligió nada, se eligió todo, o los productos se pagaron
+ * entre varios cobros y de éste sale lo que alcance ([avisoDeProductosSobreElTope]). Lo que no vale no llega aquí: [noSeAbreEnLaTerminal].
+ *
+ * [propinaCents]: `null` = la reparte el SERVIDOR. [todosLosProductos]: van todas las piezas que quedan; juntas suman a veces 1 o 2 centavos menos
+ * que la venta por el reparto de unidades, y pedirlas «en parte» las rechazaría la terminal que sólo reembolsa completo.
+ */
+fun importeParaLaTerminal(
+    porArticulos: Boolean, importe: Double, propinaCents: Int?, tope: Double, disponible: Double, todosLosProductos: Boolean = false,
+): ImporteParaLaTerminal? {
+    val centavos = centavosDelImporte(importe) + if (porArticulos) propinaCents ?: 0 else 0
+    return ImporteParaLaTerminal(centavos, propinaCents).takeUnless {
+        importe <= 0 || importe > tope + 0.001 || centavosDelImporte(disponible) - centavos <= if (todosLosProductos) 2 else 0
+    }
+}
+
+/**
+ * Se eligió algo que no se puede reembolsar ([importe] en $0, o más de lo que queda): la terminal no se abre con otra cosa y el pie dice por qué.
+ * [entreVariosCobros]: el producto no cabe porque se pagó en más de un cobro; ahí sí se abre, con lo que quede de éste (hz:0e9fdf20:D16).
+ */
+fun noSeAbreEnLaTerminal(seEligioAlgo: Boolean, importe: Double, tope: Double, entreVariosCobros: Boolean): Boolean =
+    seEligioAlgo && (importe <= 0 || importe > tope + 0.001 && !entreVariosCobros)
+
+/**
+ * Qué falta, ya abierta en la terminal. [abrioCon] es con cuánto dijo la terminal que abrió: una de una versión anterior ignora lo elegido y abre
+ * con todo lo que queda, y si nadie lo dice se le devuelve de más al cliente.
+ *
+ * Esa versión sólo sabe repartir la propina en proporción o no tocarla, y lo segundo sólo si del cobro no se ha devuelto nada ([yaSeDevolvioParte]).
+ * Lo que no puede repetir igual no se manda a escribir: le quitaría al mesero una propina que aquí se decidió dejar.
+ */
+fun textoAbiertaEnLaTerminal(pedido: ImporteParaLaTerminal?, abrioCon: Int?, yaSeDevolvioParte: Boolean = false, quedaPropina: Boolean = true): String {
+    val falta = "Falta que la confirmen ahí con la tarjeta — hasta entonces no se ha reembolsado nada. Cuando se haga, la venta se actualiza sola."
+    if (pedido == null) return "Abierta en la terminal. $falta"
+    val importe = formatMoney(pedido.amountCents / 100.0)
+    if (abrioCon == pedido.amountCents) return "Abierta en la terminal con $importe. $falta"
+    val dejaLaPropina = pedido.tipRefundCents == 0 && quedaPropina
+    if ((pedido.tipRefundCents ?: 0) > 0 || dejaLaPropina && yaSeDevolvioParte) {
+        return "Ojo: la terminal abrió con el total y su versión no puede repartir la propina como la elegiste. No lo confirmes ahí: actualiza la app " +
+            "de la terminal e inténtalo otra vez."
+    }
+    val propina = if (dejaLaPropina) " y quita «Incluir propina en el reembolso»" else ""
+    return "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial», escribe $importe$propina. Si no aparece esa " +
+        "opción, no lo confirmes. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada."
+}
+
 /**
  * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
  * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta, con qué

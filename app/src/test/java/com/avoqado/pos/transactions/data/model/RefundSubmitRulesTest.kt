@@ -466,4 +466,71 @@ class RefundSubmitRulesTest {
             avisoDeProductosSobreElTope(productos = 100.0, queda = 0.0),
         )
     }
+
+    // hz:15ec4b14:D7: se escribía $50 y la terminal abría con todo el cobro.
+    @Test
+    fun `P1 D7 la terminal abre con lo que se escribio, y la propina quitada viaja en cero`() {
+        fun porImporte(pesos: Double, propina: Int? = null, tope: Double = 110.0) = importeParaLaTerminal(false, pesos, propina, tope, disponible = 110.0)
+        assertEquals(ImporteParaLaTerminal(5000, null), porImporte(50.0))
+        assertEquals(ImporteParaLaTerminal(10000, 0), porImporte(100.0, propina = 0, tope = 100.0))
+        assertEquals(ImporteParaLaTerminal(10999, null), porImporte(109.99))
+        assertNull("todo lo que queda abre completo, como siempre", porImporte(110.0))
+        assertNull("sin escribir nada, igual", porImporte(0.0))
+        assertNull("lo que no cabe no viaja", porImporte(100.01, propina = 0, tope = 100.0))
+    }
+
+    @Test
+    fun `P1 D7 por productos viaja lo elegido mas la propina marcada`() {
+        fun porProductos(pesos: Double, propina: Int?, todos: Boolean = false) =
+            importeParaLaTerminal(true, pesos, propina, tope = 100.0, disponible = 110.0, todosLosProductos = todos)
+        assertEquals(ImporteParaLaTerminal(4000, 0), porProductos(40.0, propina = 0))
+        assertEquals(ImporteParaLaTerminal(5000, 1000), porProductos(40.0, propina = 1000))
+        assertEquals("toda la venta, sin la propina del mesero", ImporteParaLaTerminal(10000, 0), porProductos(100.0, propina = 0))
+        assertNull("toda la venta y su propina = completo", porProductos(100.0, propina = 1000))
+        assertNull("van todos: el centavo del reparto de unidades no lo vuelve parcial", porProductos(99.99, propina = 1000, todos = true))
+        assertEquals("falta uno de $0.01: es parcial", ImporteParaLaTerminal(10999, 1000), porProductos(99.99, propina = 1000))
+        assertEquals("todos, pero la cuenta traía algo más", ImporteParaLaTerminal(9500, 1000), porProductos(85.0, propina = 1000, todos = true))
+        assertNull("lo que se pagó entre varios cobros abre lo que alcance", porProductos(800.0, propina = 0))
+    }
+
+    @Test
+    fun `P1 D7 lo que no vale no abre la terminal con otra cosa`() {
+        fun noSeAbre(algo: Boolean, pesos: Double, varios: Boolean = false) = noSeAbreEnLaTerminal(algo, pesos, tope = 40.0, entreVariosCobros = varios)
+        assertFalse("sin elegir nada abre completo, como siempre", noSeAbre(false, 0.0))
+        assertFalse(noSeAbre(true, 40.0))
+        assertTrue("sólo una cortesía, o «0»", noSeAbre(true, 0.0))
+        assertTrue("más de lo que queda", noSeAbre(true, 60.0))
+        assertFalse("se pagó entre varios cobros: de éste sale lo que alcance (D16)", noSeAbre(true, 60.0, varios = true))
+        assertTrue(noSeAbre(true, 0.0, varios = true))
+    }
+
+    @Test
+    fun `P1 D7 si la terminal abrio con el total lo dice y dice que hacer`() {
+        val sinPropina = ImporteParaLaTerminal(5000, 0)
+        assertTrue(textoAbiertaEnLaTerminal(sinPropina, 5000).startsWith("Abierta en la terminal con $50.00. Falta que la confirmen ahí"))
+        listOf(null, 11000).forEach { abrioCon ->
+            assertEquals(
+                "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial», escribe $50.00 y quita «Incluir propina en el " +
+                    "reembolso». Si no aparece esa opción, no lo confirmes. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada.",
+                textoAbiertaEnLaTerminal(sinPropina, abrioCon),
+            )
+        }
+        assertFalse(textoAbiertaEnLaTerminal(ImporteParaLaTerminal(5000, null), null).contains("propina"))
+        assertTrue(textoAbiertaEnLaTerminal(null, null).startsWith("Abierta en la terminal. Falta que la confirmen ahí"))
+    }
+
+    // La versión anterior sólo reparte la propina en proporción o no la toca, y lo segundo sólo en el primer reembolso del cobro.
+    @Test
+    fun `P1 D7 lo que una terminal vieja no puede repetir igual no se manda a escribir`() {
+        fun texto(propina: Int?, ya: Boolean = false, queda: Boolean = true) =
+            textoAbiertaEnLaTerminal(ImporteParaLaTerminal(5000, propina), abrioCon = 11000, yaSeDevolvioParte = ya, quedaPropina = queda)
+        listOf(texto(1000), texto(1000, ya = true), texto(0, ya = true)).forEach {
+            assertTrue(it, it.contains("No lo confirmes ahí: actualiza la app de la terminal"))
+            assertFalse(it, it.contains("escribe"))
+        }
+        listOf(texto(null), texto(null, ya = true), texto(0, ya = true, queda = false)).forEach {
+            assertTrue(it, it.contains("escribe $50.00. Si no aparece esa opción, no lo confirmes."))
+            assertFalse("esa casilla allá ya no sale", it.contains("propina"))
+        }
+    }
 }

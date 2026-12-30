@@ -279,6 +279,21 @@ class ReembolsoASaldoTest {
         assertEquals(setOf("requestId", "paymentId", "reason"), enviado().keys)
     }
 
+    @Test fun `P1 D7 a la terminal viaja el importe elegido con su propina, y regresa con cuanto abrio`() = runBlocking {
+        val terminal = TerminalPaymentService(mockk(relaxed = true) {
+            every { venueId } returns "venue"; every { accessToken } returns "token"
+        }, OkHttpClient())
+        terminal.baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        fun enviado() = Json.parseToJsonElement(server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        server.enqueue(respuesta(200, """{"success":true,"status":"opened","openedAmountCents":5000}"""))
+        assertEquals(5000, terminal.requestRefundOnTerminal("t1", "payment", importe = ImporteParaLaTerminal(5000, 0)).getOrThrow())
+        enviado().let { assertEquals(5000, it["amountCents"]!!.jsonPrimitive.int); assertEquals(0, it["tipRefundCents"]!!.jsonPrimitive.int) }
+        // La propina la reparte el SERVIDOR: el campo no viaja. Y uno anterior no dice con cuánto abrió.
+        server.enqueue(respuesta(200, """{"success":true,"status":"opened"}"""))
+        assertNull(terminal.requestRefundOnTerminal("t1", "payment", importe = ImporteParaLaTerminal(5000, null)).getOrThrow())
+        enviado().let { assertEquals(5000, it["amountCents"]!!.jsonPrimitive.int); assertFalse(it.containsKey("tipRefundCents")) }
+    }
+
     // MARK: - Lo pendiente: se guarda antes, se borra sólo con éxito o con un rechazo definitivo
 
     @Test fun `se guarda en disco ANTES del POST y se borra con el éxito`() = runBlocking {
