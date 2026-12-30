@@ -8167,6 +8167,16 @@ class PaymentFlowViewModel @Inject constructor(
                                         _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
                                         return@fold
                                     }
+                                    // 🔴 hz:afea9bc6:D8: lo mismo con un paquete o 2x1 que el SERVIDOR ya no respetó (terminó o cambió). Un centavo es
+                                    // redondeo, como en tarjeta. Lo que entró por fuera ya entró: se registra, y abajo se dice cuánto falta.
+                                    val comboSubio = adoptado > total + 1 && orderRequest.items.any { it.promotionRef != null }
+                                    val porFuera = cobradoPorFuera(manualCapturado, tenderCapturado)
+                                    if (comboSubio && !porFuera && decision.faltanCents > 0) {
+                                        _avisoDePrecio.value = avisoDeEfectivoCortoPorLaCuenta(totalQuePediraCents, cashReceivedCents)
+                                        isProcessingPayment = false
+                                        _state.value = PaymentFlowState.SelectingPaymentMethod(adoptado)
+                                        return@fold
+                                    }
                                     val totalFinal = decision.amountCents
                                     if (totalFinal != adoptado) serverTotalOverrideCents = null
                                     val redondeoFinal = decision.roundingCents
@@ -8181,6 +8191,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             cambioCorrectoCents = decision.cambioCents,
                                         )
                                     }
+                                    if (comboSubio && porFuera) _avisoDePrecio.value = avisoDePagoPorFueraConOtroTotal(adoptado, total, esPagoCompleto())
                                     // 🔴 Codex r10 #1 + agregado 1: el apartado lleva el importe que de verdad se cobra y su orden ANTES de
                                     // mandarlo. Si la app muere o la venta se suelta, el barrido lo da por cobrado (y la cola lo sube) con
                                     // ESTE importe, y su venta en el cajón lleva su orden. Redondeo: con su ajuste y su cambio definitivos, en

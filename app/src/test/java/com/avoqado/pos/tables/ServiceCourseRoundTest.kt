@@ -117,6 +117,14 @@ class ServiceCourseRoundTest {
         val snapshot = Json.parseToJsonElement(wire).jsonObject["promotionRef"]!!.jsonObject["selections"]!!.jsonArray
         assertEquals("Al momento", snapshot[0].jsonObject["serviceCourse"]!!.jsonObject["label"]!!.jsonPrimitive.content)
         assertFalse(wire.contains("same-product"))
+        assertFalse("sin su hora, la llave no viaja", wire.contains("addedAt"))
+    }
+
+    @Test fun `la ronda dice cuando se agrego el combo, para que conserve su precio (hz afea9bc6 D8)`() {
+        val hora = "2026-12-30T18:00:00Z"
+        val ronda = buildTableRoundRequests(listOf(line("g1", immediate), line("g2", dessert)).map { it.copy(promotionAddedAt = hora) })
+        val ref = Json.parseToJsonElement(Json.encodeToString(ronda.single())).jsonObject["promotionRef"]!!.jsonObject
+        assertEquals(hora, ref["addedAt"]!!.jsonPrimitive.content)
     }
 
     @Test fun `immediate rename preserves null legacy course and durable snapshot`() {

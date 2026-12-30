@@ -2714,6 +2714,7 @@ class CartViewModel @Inject constructor(
         if (times.isNotEmpty() && elegidas.any { times[it.grupo.id] == null }) return false
         val importes = importesDePromocion(promotion, elegidas)
         val instanceId = UUID.randomUUID().toString()
+        val agregadoEn = java.time.Instant.now().toString()
         val nuevas = elegidas.mapIndexed { index, elegida ->
             CartItem(
                 type = CartItemType.ProductItem(elegida.opcion.productId),
@@ -2732,6 +2733,7 @@ class CartViewModel @Inject constructor(
                 promotionId = promotion.id,
                 promotionGroupId = elegida.grupo.id,
                 promotionOptionId = elegida.opcion.id,
+                promotionAddedAt = agregadoEn,
                 serviceCourse = times[elegida.grupo.id],
             )
         }
@@ -3302,6 +3304,7 @@ class CartViewModel @Inject constructor(
                     promotionId = item.promotionId,
                     promotionGroupId = item.promotionGroupId,
                     promotionOptionId = item.promotionOptionId,
+                    promotionAddedAt = item.promotionAddedAt,
                     importeDelCombo = item.importeDelCombo,
                     comboConExtras = item.comboConExtras,
                     serviceCourse = item.serviceCourse,
@@ -4770,6 +4773,7 @@ class CartViewModel @Inject constructor(
                 promotionId = savedItem.promotionId,
                 promotionGroupId = savedItem.promotionGroupId,
                 promotionOptionId = savedItem.promotionOptionId,
+                promotionAddedAt = savedItem.promotionAddedAt,
                 importeDelCombo = savedItem.importeDelCombo,
                 comboConExtras = savedItem.comboConExtras,
                 serviceCourse = savedItem.serviceCourse,

@@ -391,6 +391,78 @@ class RedondeoDeEfectivoCobroTest {
         assertEquals(llave.captured, externa.captured)
     }
 
+    // MARK: - hz:afea9bc6:D8 · el combo que el SERVIDOR ya no respetó
+
+    /** «2x1» de $100 como lo deja «Agregar» en el carrito. */
+    private val combo = CartItem(
+        id = "c1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10000,
+        promotionInstanceId = "i1", promotionId = "2x1", promotionGroupId = "g1", promotionOptionId = "o1",
+    )
+    private fun nadaRegistrado() = coVerify(exactly = 0) {
+        orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+            importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),
+            cashRoundingCents = any(), cashRoundingMode = any())
+    }
+
+    @Test
+    fun `P1 el combo termino y el efectivo exacto no alcanza - no se registra un cobro corto y se dice cuanto falta`() = runTest {
+        creada(120.0)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null, cashRetainedCents = 12000)))
+        cobrar(CartState(items = listOf(combo)), recibido = 10000)
+        advanceUntilIdle()
+
+        assertEquals(12000, (vm.state.value as PaymentFlowState.SelectingPaymentMethod).amount)
+        assertEquals("Un precio de la cuenta cambió. El total es \$120.00: faltan \$20.00.", vm.avisoDePrecio.value)
+        nadaRegistrado()
+        assertTrue("salir de aquí cancela la venta que ya nació (D5)", vm.ventaCreadaSinCobrar())
+
+        // El siguiente intento cobra ESA venta completa, sin crear otra.
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(12000)
+        advanceUntilIdle()
+        assertEquals(listOf(12000), importes)
+        assertTrue(vm.state.value is PaymentFlowState.Success)
+        coVerify(exactly = 1) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any())
+        }
+    }
+
+    @Test
+    fun `el combo termino y el efectivo si alcanza - se cobra completo con el cambio correcto, sin pasos de mas`() = runTest {
+        creada(120.0)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null, cashRetainedCents = 12000)))
+        cobrar(CartState(items = listOf(combo)), recibido = 20000)
+        advanceUntilIdle()
+
+        assertEquals(listOf(12000), importes)
+        assertEquals(8000, (vm.state.value as PaymentFlowState.Success).changeAmount)
+    }
+
+    @Test
+    fun `un centavo de redondeo del combo no detiene el cobro`() = runTest {
+        creada(100.01)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null, cashRetainedCents = 10000)))
+        cobrar(CartState(items = listOf(combo)), recibido = 10000)
+        advanceUntilIdle()
+
+        assertEquals(listOf(10000), importes)
+    }
+
+    @Test
+    fun `P1 el combo termino y ya pago por fuera - se registra lo que entro y se dice cuanto falta`() = runTest {
+        creada(120.0)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null)))
+        vm.startPaymentFlow(CartState(items = listOf(combo)))
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        assertEquals(listOf(10000), importes)
+        assertEquals(
+            "Un precio de la cuenta cambió. El total es \$120.00 y el cliente ya pagó \$100.00: faltan \$20.00.",
+            vm.avisoDePrecio.value,
+        )
+    }
+
     @Before
     fun setup() {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
