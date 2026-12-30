@@ -175,6 +175,18 @@ class PagarDespuesCarritoTest {
         val guardada = fila.filas.value.single()
         assertEquals(listOf("staff-ana", "ana"), listOf(guardada.operadorId, guardada.operadorNombre))
         assertEquals(listOf<Long?>(7L), sellos)
+
+        // Con un descuento que aprobó el gerente no hay fila: también sale con la sesión de quien tocó.
+        quien = "ana"
+        every { secureStorage.venuePermissions } returns listOf("orders:create", "discounts:apply", "tpv-orders:discount")
+        val conAprobacion = createViewModel(terminal = terminal)
+        conAprobacion.addProduct(cafe)
+        conAprobacion.setSelectedCustomer("cli-1", "Lupita")
+        conAprobacion.applyOrderDiscount(Discount(id = "d-gerente", name = "10% gerencial", value = 10.0, requiresApproval = true))
+        conAprobacion.createPayLaterOrder("cli-1")
+        assertEquals("beto", quien)
+        assertEquals(listOf<Long?>(7L, 7L), sellos)
+        assertEquals("Sigue habiendo una sola fila", 1, fila.filas.value.size)
     }
 
     @Test

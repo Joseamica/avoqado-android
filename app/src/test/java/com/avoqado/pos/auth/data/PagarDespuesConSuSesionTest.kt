@@ -2,7 +2,6 @@ package com.avoqado.pos.auth.data
 
 import com.avoqado.pos.bloqueo.ParaElRelevo
 import com.avoqado.pos.core.data.sync.SyncOutbox
-import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
@@ -22,6 +21,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -67,6 +67,13 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         }
     }
 
+    private fun sinPermiso() {
+        servidor.respuesta = { ruta, _, _ ->
+            if (ruta.endsWith("/release")) json(200, """{"success":true,"released":true}""")
+            else json(403, """{"message":"Permission 'orders:create' required"}""")
+        }
+    }
+
     private fun json(code: Int, cuerpo: String) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json")
         .setHeader("X-Correlation-ID", "cid").setBody(cuerpo)
 
@@ -108,28 +115,36 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
 
     @Test fun `el gerente la pasa a carritos guardados sin esperar a Ana, y el no dice a quien le falta el permiso`() = runBlocking {
         val q = cola()
-        val suya = fila("ana", "ana", conVenta = true).copy(estado = Estado.RECUPERAR, motivo = ServerErrorText.humanize("Permission 'orders:create' required"))
-        q.guardar(suya)
+        q.guardar(fila("ana", "ana", conVenta = true))
         entraSinRed("beto")
+        sinPermiso()
+        q.drenar()
         val leFalta = "A ana le falta el permiso «abrir una cuenta»."
-        assertEquals(leFalta, detalleDePagarDespues(suya))
-        assertEquals("Lo demás se dice igual", "El producto ya no existe", detalleDePagarDespues(suya.copy(motivo = "El producto ya no existe")))
-        assertEquals("Una fila vieja no sabe de quién es", suya.motivo, detalleDePagarDespues(suya.copy(operadorNombre = null)))
+        assertEquals(leFalta, detalleDePagarDespues(q.filas.value.single()))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
         assertEquals(leFalta, carritos.savedCarts.value.single().motivoPagarDespues)
         assertTrue(q.filas.value.isEmpty())
     }
 
+    @Test fun `P1 si la subio otra persona, el permiso le falta a ella y no a quien hizo la cuenta`() = runBlocking {
+        val q = cola()
+        entraSinRed("beto")
+        q.guardar(fila("beto", "beto", conVenta = true))
+        entraSinRed("carla")
+        servidor.credencialesMalas += "beto"   // ya no hay sesión de Beto: sale con la de Carla (founder, 21-nov)
+        sinPermiso()
+        q.drenar()
+        val espera = q.filas.value.single()
+        assertEquals(listOf("A carla le falta el permiso «abrir una cuenta».", "La hizo beto"), listOf(detalleDePagarDespues(espera), quienHizoPagarDespues(espera)))
+        assertTrue("Y a Carla no le sale una ventana por lo de Beto", crear in servidor.deFondo)
+    }
+
     @Test fun `la que rechazan con su duena en la pantalla pasa a sus carritos, como antes, y su no si se ve`() = runBlocking {
         val q = cola()
         q.guardar(fila("ana", "ana", conVenta = true))
-        servidor.respuesta = { ruta, _, _ ->
-            if (ruta.endsWith("/release")) json(200, """{"success":true,"released":true}""")
-            else json(403, """{"message":"Permission 'orders:create' required"}""")
-        }
+        sinPermiso()
         q.drenar()
-        assertEquals("No tienes permiso para hacer esto. Pídele a un administrador que te active «abrir una cuenta».",
-            carritos.savedCarts.value.single().motivoPagarDespues)
+        assertEquals("A ana le falta el permiso «abrir una cuenta».", carritos.savedCarts.value.single().motivoPagarDespues)
         assertTrue(servidor.deFondo.isEmpty())
     }
 
@@ -221,15 +236,19 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(listOf("$crear beto"), servidor.atendidas.toList())
     }
 
-    @Test fun `el no a la cuenta de otra persona no abre una ventana a quien esta trabajando`() = runBlocking {
+    @Test fun `P1 reintentar termina con la sesion de quien lo toco aunque entre otra persona a la mitad`() = runBlocking {
         val q = cola()
+        q.guardar(fila("ana", "ana", conVenta = true).copy(estado = Estado.RECHAZADA))
         entraSinRed("beto")
-        q.guardar(fila("beto", "beto", conVenta = true))
+        sinPermiso()
+        val llega = retener(crear)
+        val reintento = async(Dispatchers.IO) { q.reintentar("pay-later:ana") }
+        esperar(llega)
         entraSinRed("carla")
-        servidor.credencialesMalas += "beto"
-        servidor.respuesta = { _, _, _ -> json(403, """{"message":"No tienes permiso","required":"orders:create"}""") }
-        q.drenar()
-        assertTrue("Va de fondo", crear in servidor.deFondo)
+        soltar(crear)
+        reintento.await()
+        assertEquals(listOf("$crear beto", "$crear/by-external-id/pay-later:ana/release beto"), servidor.atendidas.toList())
+        assertEquals("A beto le falta el permiso «abrir una cuenta».", q.filas.value.single().motivo)
     }
 
     @Test fun `antes de soltar su sesion intenta subir lo suyo, y el plazo no retiene ni cancela`() = runBlocking {
@@ -249,12 +268,38 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertEquals("La que iba en camino terminó, una sola vez", listOf("$crear ana"), servidor.atendidas.toList())
     }
 
-    @Test fun `sin internet la caja no la espera`() = runBlocking {
+    @Test fun `P1 la que ya iba en camino al cerrar sesion espera su respuesta aunque la cola se detenga`() = runBlocking {
+        lasCrea()
+        val q = cola().apply { io = Dispatchers.IO }
+        q.guardar(fila("ana", "ana"))
+        val llega = retener(crear)
+        q.start()
+        esperar(llega)
+        q.vaciarAntesDeSoltar("staff-ana", plazoMs = 200)
+        q.stop()
+        soltar(crear)
+        withTimeout(10_000) { q.filas.first { it.isEmpty() } }
+        assertEquals(listOf("$crear ana"), servidor.atendidas.toList())
+    }
+
+    @Test fun `P1 antes de soltar su sesion sube primero lo suyo y luego lo de las demas`() = runBlocking {
+        lasCrea()
         val q = cola()
+        entraSinRed("beto")
+        q.guardar(fila("ana", "ana"))
+        q.guardar(fila("beto", "beto", creada = 2))
+        q.vaciarAntesDeSoltar("staff-beto")
+        assertEquals(listOf("$crear beto", "$crear ana"), servidor.atendidas.toList())
+    }
+
+    @Test fun `sin internet la caja lo intenta y no espera el plazo`() = runBlocking {
+        val q = cola().apply { io = Dispatchers.IO }
         q.guardar(fila("ana", "ana"))
         hayRed = false
-        q.vaciarAntesDeSoltar("staff-ana")
-        assertEquals(Estado.PENDIENTE, q.filas.value.single().estado)
+        val inicio = System.nanoTime()
+        q.vaciarAntesDeSoltar("staff-ana", plazoMs = 30_000)
+        assertTrue(System.nanoTime() - inicio < 10_000_000_000)
+        assertEquals(listOf(Estado.PENDIENTE, 1), q.filas.value.single().let { listOf(it.estado, it.intentos) })
     }
 
     @Test fun `mientras le falte subir una cuenta, la sesion de Ana se conserva`() = runBlocking {

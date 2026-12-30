@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.SavedCartsRepository
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -145,7 +147,7 @@ fun detalleDePagarDespues(fila: PayLaterRow): String? = when (fila.estado) {
     PayLaterRow.Estado.REVISAR -> fila.motivo ?: fila.totalRegistradoCents
         ?.let { "Se registró por ${formatMoneyFromCents(it)}, no por ${formatMoneyFromCents(fila.totalEsperadoCents)}" }
         ?: PAGAR_DESPUES_IMPORTE_DESCONOCIDO
-    else -> fila.motivo?.let { m -> fila.operadorNombre?.takeIf { it.isNotBlank() }?.let { ServerErrorText.paraQuienRevisa(m, it) } ?: m }
+    else -> fila.motivo
 }
 
 /**
@@ -354,8 +356,7 @@ class PayLaterQueue @Inject constructor(
         // D8 (Codex r1 #2): con la sucursal de SU fila. Las filas de versiones anteriores traen la venta sin sucursal y, en
         // pleno cambio de sucursal, se habría anotado con la que se deja.
         // hz:0fd37c8c:D1 (Codex r1 #2): con el motivo del rechazo, para que la cajera sepa por qué volvió y dónde se cobra.
-        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, 
-            motivoPagarDespues = if (esDeOtraPersona(fila)) detalleDePagarDespues(fila) else fila.motivo)) &&
+        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = fila.motivo)) &&
             borrar(fila.id)
     }
 
@@ -452,7 +453,7 @@ class PayLaterQueue @Inject constructor(
      * venta), queda RECHAZADA, como antes. Devuelve el desenlace final: `Creada` si la cuenta existía; si no, el rechazo.
      */
     private suspend fun trasElRechazo(fila: PayLaterRow, rechazo: DesenlacePagarDespues.Rechazada): DesenlacePagarDespues {
-        val motivo = rechazo.mensaje
+        val motivo = aQuienRechazaron(fila)?.let { ServerErrorText.paraQuienRevisa(rechazo.mensaje, it) } ?: rechazo.mensaje
         val venta = fila.venta
         val cierre = if (venta == null) CierreDeLlave.NoSeSabe else cerrarLlave(fila)
         when {
@@ -492,6 +493,14 @@ class PayLaterQueue @Inject constructor(
         ) else rechazo
     }
 
+    /** De quién era la sesión con que salió: a esa persona le falta el permiso, y puede no ser quien hizo la cuenta. */
+    private suspend fun aQuienRechazaron(fila: PayLaterRow): String? = when (selloDeLaPasadaEnCurso()) {
+        null -> null
+        secureStorage.generacion -> secureStorage.userFirstName
+        secureStorage.selloDe(fila.operadorId, siNo = -1, en = fila.venueId) -> fila.operadorNombre
+        else -> null
+    }?.takeIf { it.isNotBlank() }
+
     private suspend fun cerrarLlave(fila: PayLaterRow): CierreDeLlave = try {
         val r = orderRepository.cerrarLlaveDePagarDespues(fila.venueId, fila.id, fila.customerId)
         OrderRepository.leerCierreDeLlave(r.code, r.contentType, r.ngrokError, r.body)
@@ -517,17 +526,19 @@ class PayLaterQueue @Inject constructor(
     suspend fun drenar() {
         if (!drenando.tryLock()) return
         try {
-            pasada()
+            // Al cerrar sesión, [stop] cancela a quien llama: la que ya va en camino espera su respuesta y la anota.
+            withContext(NonCancellable) { pasada() }
         } finally {
             drenando.unlock()
         }
     }
 
-    private suspend fun pasada() {
+    private suspend fun pasada(primeroDe: String? = null) {
         mantenimientoLocal()
         val venue = secureStorage.venueId ?: return
         val sinContestar = mutableSetOf<Long>()
-        for (foto in filas.value.filter { it.porSubir && it.venueId == venue }) {
+        val porSubir = filas.value.filter { it.porSubir && it.venueId == venue }
+        for (foto in if (primeroDe == null) porSubir else porSubir.sortedBy { it.operadorId != primeroDe }) {
             if (secureStorage.venueId != venue) return
             if (selloPara(foto) in sinContestar || !marcarEnCurso(foto.id)) continue
             try {
@@ -558,19 +569,20 @@ class PayLaterQueue @Inject constructor(
      */
     suspend fun vaciarAntesDeSoltar(staffId: String?, plazoMs: Long = PLAZO_AL_SOLTAR_MS) {
         if (staffId == null || !faltaSubirDe(staffId)) return
-        val suya = CoroutineScope(SupervisorJob() + io).launch { drenando.withLock { pasada() } }
+        val suya = CoroutineScope(SupervisorJob() + io).launch { drenando.withLock { pasada(primeroDe = staffId) } }
         withTimeoutOrNull(plazoMs) { suya.join() }
     }
 
     /**
      * «Reintentar» de la cuarentena: la misma llave. null si ya se está mandando, ya no existe, es de otra sucursal (A-8) o no
-     * se puede mandar (REVISAR ya existe; RECUPERAR nunca se manda).
+     * se puede mandar (REVISAR ya existe; RECUPERAR nunca se manda). Sale entero con la sesión de quien lo toca, aunque entre otra persona
+     * a la mitad (hz:5e806e4b:D10).
      */
     suspend fun reintentar(id: String): DesenlacePagarDespues? {
         if (!marcarEnCurso(id)) return null
         return try {
             leer(id)?.takeIf { (it.porSubir || it.estado == PayLaterRow.Estado.RECHAZADA) && it.venueId == secureStorage.venueId }
-                ?.let { procesar(it) }
+                ?.let { withContext(PasadaConSello(secureStorage.generacion)) { procesar(it) } }
         } finally {
             soltar(id)
         }
