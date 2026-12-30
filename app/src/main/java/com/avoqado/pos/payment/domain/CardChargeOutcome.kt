@@ -299,6 +299,8 @@ object CardChargeDecision {
     /** El título de los dos avisos de ese caso: qué hacer, no «no sabemos». */
     const val NADIE_CONTESTO_TITULO = "Revisa la terminal"
     const val NADIE_CONTESTO_MENSAJE = "Este cobro quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez."
+    /** Lo mismo del cobro que se fue a «Revisar». Sin punto final: quien lo enseña se lo pone. */
+    const val ANTERIOR_SIN_CONFIRMAR = "El cobro anterior quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez"
 
     /** H8: el respaldo cuando la terminal no dijo su motivo. «No inició» no es «rechazado». */
     const val NO_INICIADO_RESPALDO = "La terminal no inició el cobro. No se cobró la tarjeta."

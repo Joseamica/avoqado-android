@@ -2946,7 +2946,13 @@ class CartViewModel @Inject constructor(
     fun quitarPorElCajero(itemId: String): Boolean {
         if (cobroLoImpide()) return false
         if (loQueFaltaLoImpide(itemId)) return false
+        // Un vale no cuenta: lo quita el SERVIDOR, y su «Deshacer» lo regresa a esta misma venta.
+        val suelto = _cartState.value.items.any { it.id == itemId && it.areaTicketId == null }
         removeItem(itemId)
+        // hz:15ec4b14:D11: quitarlo todo es otra venta, como «Vaciar»: ni la tarjeta en duda ni las llaves de ésta se le pegan al siguiente cliente.
+        if (suelto && _cartState.value.isEmpty) _cartState.update {
+            it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, llavePagarDespues = null, creacionIncierta = null, intentoConTarjeta = false)
+        }
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()
@@ -4677,24 +4683,14 @@ class CartViewModel @Inject constructor(
     /** hz:83064746:D5: la tarjeta de esta venta sigue sin respuesta: antes de abrir otro cobro se pregunta ([revisarCobroEnDuda]). */
     fun tieneCobroEnDuda(): Boolean = terminalPaymentService?.hayDudaDe(_cartState.value.llaveParaLaMaquina) == true
 
-    /** hz:15ec4b14:D11: las tarjetas por las que ya se tocó «Cobrar de todas formas»: el saldo de esa venta no vuelve a preguntar. */
-    private val tarjetasYaAvisadas = mutableSetOf<String>()
-
-    private fun tarjetasSinAvisar() = terminalPaymentService?.porConfirmarDe(_cartState.value.llaveParaLaMaquina).orEmpty()
-        .filter { it.requestId !in tarjetasYaAvisadas }
-
     /**
      * hz:15ec4b14:D11: lo que se le dice a la cajera antes de cobrar OTRA VEZ una venta con una tarjeta de la que nadie sabe si pasó; null = no
-     * hay ninguna. No frena: ella decide (founder, 2-nov: «se deja cobrar y sólo se avisa»).
+     * hay ninguna. No frena: ella decide (founder, 2-nov: «se deja cobrar y sólo se avisa»). Se dice en cada «Cobrar» mientras no se sepa:
+     * quien aceptó y canceló antes de recibir el dinero lo vuelve a leer.
      */
-    fun avisoDeTarjetaSinConfirmar(): String? = tarjetasSinAvisar().lastOrNull()?.let { tarjeta ->
+    fun avisoDeTarjetaSinConfirmar(): String? = terminalPaymentService?.porConfirmarDe(_cartState.value.llaveParaLaMaquina)?.lastOrNull()?.let { tarjeta ->
         val importe = tarjeta.amountCents?.let { " de ${com.avoqado.pos.core.util.formatMoneyFromCents(it + (tarjeta.tipCents ?: 0))}" }.orEmpty()
         "La tarjeta$importe de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez."
-    }
-
-    /** «Cobrar de todas formas». La ✕ no pasa por aquí: la siguiente vez vuelve a preguntar. */
-    fun cobrarAunSinConfirmar() {
-        tarjetasYaAvisadas += tarjetasSinAvisar().map { it.requestId }
     }
 
     /**

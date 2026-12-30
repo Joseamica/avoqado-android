@@ -540,9 +540,9 @@ class TerminalPaymentService @Inject constructor(
         nadieContesto.values.filter { PendientesDeTarjeta.ventaDe(it.contexto) == venta }.map { it.requestId }
     }
 
-    /** Las tarjetas de esa [venta] de las que nadie sabe si pasaron: las que siguen en duda y las de [nadieContesto]. */
+    /** Las tarjetas de esa [venta] de las que nadie sabe si pasaron: las que siguen en duda y las de [nadieContesto]. La última, la más nueva. */
     fun porConfirmarDe(venta: String): List<ContextoDeCobro> = synchronized(attemptLock) {
-        (dudasDe(setOf(venta)) + nadieContestoDe(venta)).distinct().mapNotNull(::contextoDe)
+        (dudasDe(setOf(venta)) + nadieContestoDe(venta)).distinct().mapNotNull(::contextoDe).sortedBy { it.desdeMillis ?: 0 }
     }
 
     /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */

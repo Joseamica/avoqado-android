@@ -651,6 +651,21 @@ class H2H3TenderCaptureTest {
         }
     }
 
+    /** Codex caja r1 #6: la tarjeta se aclaró entre guardar el cobro y mandarlo; los dos llevan la misma o nadie avisa del cobro doble. */
+    @Test fun `D11 lo que se manda lleva la tarjeta que se guardo aunque ya se sepa que paso`() = runTest {
+        conTarjetaPorConfirmar()
+        every { terminalPaymentService.porConfirmarDe(any()) } answers {
+            if (rows.isEmpty()) listOf(com.avoqado.pos.payment.data.ContextoDeCobro("req-tarjeta", venueId = "venue-1", terminalId = "t1", orderId = null))
+            else emptyList()
+        }
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertEquals("req-tarjeta", tarjetaEnLaCola(esDeOrden = true))
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), tarjetaPorConfirmar = "req-tarjeta")
+        }
+    }
+
     @Test fun `D11 la venta rapida en efectivo con su tarjeta sin confirmar dice cual, en linea y en la cola`() = runTest {
         conTarjetaPorConfirmar()
         val enLinea = mutableListOf<String?>()

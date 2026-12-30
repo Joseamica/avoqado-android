@@ -719,7 +719,12 @@ fun CheckoutScreen(
      * siguiente recomposición: se cobraría sin el producto aceptado y `clearCart()`
      * lo borraría después — el negocio regala el producto y la orden ni lo registra.
      */
-    fun proceedToPayment(cart: CartState = cartViewModel.cartState.value, dudaRevisada: Boolean = false) {
+    fun proceedToPayment(
+        cart: CartState = cartViewModel.cartState.value,
+        dudaRevisada: Boolean = false,
+        /** «Cobrar de todas formas»: la cajera ya leyó que nadie sabe si la tarjeta pasó. Vale para este toque, no para el siguiente. */
+        aunSinConfirmar: Boolean = false,
+    ) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
         // hz:f240839f:D15: F12 puede entrar antes de que corra el efecto que suelta la mesa pegada; este cobro se la llevaría.
@@ -764,8 +769,8 @@ fun CheckoutScreen(
             savedCartError = it
             return
         }
-        // hz:15ec4b14:D11: nadie supo decir si pasó. Se dice y decide la cajera; al decidir se vuelve a preguntar al SERVIDOR (pudo ir a ver la terminal).
-        cartViewModel.avisoDeTarjetaSinConfirmar()?.let { tarjetaSinConfirmar = it; return }
+        // hz:15ec4b14:D11: nadie supo decir si pasó. Se dice y decide la cajera.
+        if (!aunSinConfirmar) cartViewModel.avisoDeTarjetaSinConfirmar()?.let { tarjetaSinConfirmar = it; return }
         // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
         // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
         cartViewModel.bloqueoPorMembresia()?.let {
@@ -2335,7 +2340,7 @@ fun CheckoutScreen(
     // se queda hasta que lo descarte a conciencia.
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
-            title = "Cobro anterior resuelto",
+            title = "Cobro anterior",
             description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
@@ -3019,7 +3024,7 @@ fun CheckoutScreen(
             dismissOnClickOutside = false,
             onDismiss = { tarjetaSinConfirmar = null },
             actionButton = {
-                PrimaryButton(text = "Cobrar de todas formas", onClick = { tarjetaSinConfirmar = null; cartViewModel.cobrarAunSinConfirmar(); proceedToPayment() }, fullWidth = true)
+                PrimaryButton(text = "Cobrar de todas formas", onClick = { tarjetaSinConfirmar = null; proceedToPayment(dudaRevisada = true, aunSinConfirmar = true) }, fullWidth = true)
             },
         ) {}
     }

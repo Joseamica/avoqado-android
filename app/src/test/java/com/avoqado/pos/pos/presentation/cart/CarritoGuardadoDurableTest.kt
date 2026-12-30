@@ -676,12 +676,32 @@ class CarritoGuardadoDurableTest {
             "La tarjeta de $36.00 de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez.",
             vm.avisoDeTarjetaSinConfirmar(),
         )
-        // «Cobrar de todas formas»: el saldo de esta venta ya no pregunta por ésa, pero otra tarjeta que quede igual sí.
-        vm.cobrarAunSinConfirmar()
-        assertNull(vm.avisoDeTarjetaSinConfirmar())
-        io.mockk.every { terminal.porConfirmarDe(vm.venta()) } returns listOf("r1", "r2").map {
-            com.avoqado.pos.payment.data.ContextoDeCobro(it, venueId = "v1", terminalId = "t1", orderId = null, amountCents = 1000, tipCents = 0)
-        }
-        assertTrue(vm.avisoDeTarjetaSinConfirmar()!!.startsWith("La tarjeta de $10.00"))
+    }
+
+    /** Codex caja r1 #4: se quitó el único renglón y llegó otro cliente; la tarjeta en duda del anterior no es de su venta. */
+    @Test
+    fun `D11 quitar el ultimo renglon a mano es otra venta, y quitar uno de dos es la misma`() {
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context))
+        vm.addCustomAmount(name = "Agua", amountCents = 3000)
+        vm.addCustomAmount(name = "Pan", amountCents = 2000)
+        val venta = vm.venta()
+        vm.marcarIntentoConTarjeta(venta)
+        assertTrue(vm.quitarPorElCajero(vm.cartState.value.items.first().id))
+        assertEquals(venta, vm.venta())
+        assertTrue(vm.cartState.value.intentoConTarjeta)
+        assertTrue(vm.quitarPorElCajero(vm.cartState.value.items.single().id))
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue("la siguiente venta estrena llave", venta != vm.venta())
+        assertFalse("y no carga la tarjeta de la otra", vm.cartState.value.intentoConTarjeta)
+    }
+
+    /** Codex caja r1 #3, estática como las de arriba: aceptar vale para ESE toque; quien cancela antes de cobrar lo vuelve a leer. */
+    @Test
+    fun `D11 Cobrar de todas formas vale para ese toque y no espera otra vez al servidor`() {
+        val fuente = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
+        assertTrue(fuente.contains("if (!aunSinConfirmar) cartViewModel.avisoDeTarjetaSinConfirmar()"))
+        val boton = fuente.substringAfter("text = \"Cobrar de todas formas\"").substringBefore("fullWidth")
+        assertTrue(boton, boton.contains("proceedToPayment(dudaRevisada = true, aunSinConfirmar = true)"))
+        assertEquals("nadie más lo salta", 1, Regex("aunSinConfirmar = true").findAll(fuente).count())
     }
 }

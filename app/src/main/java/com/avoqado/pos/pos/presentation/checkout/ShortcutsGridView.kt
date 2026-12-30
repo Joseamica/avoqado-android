@@ -236,6 +236,7 @@ fun ShortcutsGridView(
             cartState = cartState,
             selectedCustomerName = payLaterEnCurso?.cliente ?: selectedPayLaterCustomerName,
             enCurso = payLaterEnCurso,
+            tarjetaSinConfirmar = remember(cartState) { cartViewModel.avisoDeTarjetaSinConfirmar() },
             onDismiss = {
                 if (payLaterEnCurso == null) showPayLaterModal = false
             },
@@ -1443,6 +1444,8 @@ private fun PayLaterFullScreenModal(
     selectedCustomerName: String?,
     onConfirmPayLater: () -> Unit,
     enCurso: com.avoqado.pos.pos.presentation.cart.EnvioPagarDespues?,
+    /** hz:15ec4b14:D11: aquí es donde todavía se puede ir a ver la terminal; quien cobre la cuenta después ya no sabrá de esa tarjeta. */
+    tarjetaSinConfirmar: String?,
 ) {
     // Mientras se manda, Atrás y la X llegan a `onDismiss`, que no cierra (R2-4).
     val isConfirmingPayLater = enCurso != null
@@ -1508,10 +1511,13 @@ private fun PayLaterFullScreenModal(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            if (cartState.premioEsCombo && enCurso == null) {
+            if (enCurso == null) listOfNotNull(
+                tarjetaSinConfirmar,
+                com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR.takeIf { cartState.premioEsCombo },
+            ).forEach { aviso ->
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
-                    text = com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR,
+                    text = aviso,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,

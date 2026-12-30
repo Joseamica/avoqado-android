@@ -1544,7 +1544,7 @@ fun TableOrderScreen(
         // El MISMO ViewModel del cobro (mismo dueño de navegación); se pide aquí para no crearlo antes de cobrar.
         val paymentFlowViewModel: com.avoqado.pos.payment.presentation.PaymentFlowViewModel = hiltViewModel()
         AvoqadoDialog(
-            title = "Cobro anterior resuelto",
+            title = "Cobro anterior",
             description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             onDismiss = {
                 previousChargeNotice = null

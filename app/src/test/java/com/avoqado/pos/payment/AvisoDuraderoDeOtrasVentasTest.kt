@@ -1043,6 +1043,58 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertEquals("y la venta la sigue recordando", postsEnviados, servicio.porConfirmarDe(venta.llaveParaLaMaquina).map { it.requestId })
     }
 
+    /** Codex caja r1 #1: la terminal subió su aprobado mientras la cajera la iba a ver; «Reintentar» ofrecía cobrar otra vez. */
+    @Test
+    fun `D11 Reintentar pregunta otra vez y, si la tarjeta ya paso, la aplica en vez de ofrecer otra terminal`() = runTest {
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(cuenta())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        estados[postsEnviados.single()] = sinEvidencia
+        vm.recheckCardCharge()
+        advanceUntilIdle()
+        assertEquals("Revisa la terminal", (vm.state.value as PaymentFlowState.Error).titulo)
+
+        estados[postsEnviados.single()] = cobrado("pay-tarde")
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.Success)
+        assertEquals("no se mandó otra tarjeta", 1, postsEnviados.size)
+    }
+
+    /** Codex caja r1 #2: «Revisar» decía «no se realizó» de un cobro que nadie sabe cómo terminó. */
+    @Test
+    fun `D11 Revisar un cobro que nadie contesto no dice que no se realizo`() = runTest {
+        val venta = cuenta()
+        servicio.ventaDelProximoEnvio = venta.llaveParaLaMaquina
+        servicio.sendPaymentToTerminal("t1", 1500)
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.revisarCobroDeOtraVenta(id)
+        val revisando = vm.state.value as PaymentFlowState.Undetermined
+        assertTrue(revisando.message, revisando.message.startsWith("Quedó un cobro sin confirmar de esta venta."))
+        advanceUntilIdle()
+        assertEquals("El cobro anterior quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez", vm.previousChargeResolved.value)
+    }
+
+    /** Codex caja r1 #5: la cajera lee el aviso de la segunda tarjeta y el efectivo salía con la primera. */
+    @Test
+    fun `D11 con dos tarjetas sin confirmar la que cuenta es la mas nueva`() = runTest {
+        servicio.mandar()
+        val primera = postsEnviados.last()
+        estados[primera] = sinEvidencia
+        servicio.resolveOutcome(primera)
+        Thread.sleep(5)
+        servicio.mandar()
+        val segunda = postsEnviados.last()
+        assertEquals(listOf(primera, segunda), servicio.porConfirmarDe("venta-1").map { it.requestId })
+    }
+
     @Test
     fun `D11 el aviso del selector dice de esta venta solo si es el mismo carrito`() {
         assertEquals("Quedó un cobro de $36.00 de esta venta sin confirmar hace 1 min. Si la terminal dice que se aprobó, no la cobres otra vez.",
