@@ -473,6 +473,9 @@ fun MoreMenuScreen(
                                 text = venueName,
                                 style = MaterialTheme.typography.titleSmall,
                             )
+                            viewModel.porQueNoCambiaDeSucursal?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         if (isSwitching) {
                             CircularProgressIndicator(
@@ -563,7 +566,7 @@ fun MoreMenuScreen(
                 icon = Icons.Outlined.Business,
                 label = "Sucursal",
                 value = venueName,
-                hint = if (viewModel.hasMultipleVenues) "Toca para cambiar" else null,
+                hint = if (viewModel.hasMultipleVenues) "Toca para cambiar" else viewModel.porQueNoCambiaDeSucursal,
                 dense = denseMenu,
                 enabled = viewModel.hasMultipleVenues && !isSwitching,
                 onClick = { showVenueSwitcher = true },

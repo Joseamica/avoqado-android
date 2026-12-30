@@ -3,6 +3,7 @@ package com.avoqado.pos.orders.data.model
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.hora12
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -133,6 +134,11 @@ data class OrderSummary(
     val saldoConTarjetasCents: Long? = null,
     /** hz:be9ff982:D1, aditivo: como en [OrderDetail]; la copia sin red lo guarda para no ofrecer «Reimprimir comanda» de uno que no ha llegado. */
     val retenidaHastaLlegada: Boolean? = null,
+    /** hz:15ec4b14:D20, aditivos: la hora de la cita que abrió la cuenta, y si es el lugar de una clase. Null: no es de una cita o SERVIDOR anterior. */
+    val citaAt: String? = null,
+    val citaDeClase: Boolean? = null,
+    /** hz:15ec4b14:D22, aditivo: la cita que su paquete ya pagó: no hay nada que cobrar ni que cerrar. */
+    val pagadaConPaquete: Boolean? = null,
 ) {
     @Transient
     val orderStatus: OrderStatus = when (status.uppercase()) {
@@ -173,6 +179,10 @@ data class OrderSummary(
     /** 🔴 Una cuenta devuelta ya no se cobra: el reembolso no reabre el saldo. */
     @Transient
     val allowsCollection: Boolean = refund == RefundState.NONE
+
+    /** hz:15ec4b14:D12: un pedido aceptado que nadie ha pagado (completo). */
+    val confirmadaSinPagar: Boolean
+        get() = orderStatus == OrderStatus.CONFIRMED && (orderPaymentStatus == PaymentStatus.PENDING || orderPaymentStatus == PaymentStatus.PARTIAL)
 
     @Transient
     val formattedTotal: String = formatMoney(total)
@@ -216,8 +226,18 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     subtotal = subtotal, taxAmount = taxAmount, discountAmount = discountAmount, total = total, itemCount = itemCount,
     staffName = staffName, customerName = customerName, createdAt = createdAt, items = null, payments = null,
     refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true, payLater = payLater,
-    saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada,
+    saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada, pagadaConPaquete = pagadaConPaquete,
 )
+
+/** hz:15ec4b14:D20: de quién es la cuenta y, si nació de una cita, de qué hora: «Ana López · Cita 4:30 p. m.». [cosa]: cita o reserva, según el giro. */
+fun OrderSummary.deQuienEs(cosa: String): String? {
+    val cita = VenueDateTimeFormatter.parseIso(citaAt)?.let { VenueTimeZone.at(it) }?.let { hora ->
+        val otroDia = VenueDateTimeFormatter.parseIso(createdAt)?.let { VenueTimeZone.at(it).toLocalDate() } != hora.toLocalDate()
+        val dia = if (otroDia) hora.format(DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("es", "MX"))) + ", " else ""
+        "${if (citaDeClase == true) "Reserva" else cosa.replaceFirstChar { it.uppercase() }} $dia${hora.hora12()}"
+    }
+    return listOfNotNull(customerName?.trim()?.ifEmpty { null }, cita).joinToString(" · ").ifEmpty { null }
+}
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
 fun OrderDetail.comoEvidencia(): com.avoqado.pos.orders.data.EvidenciaDelDetalle.Vigente =
@@ -258,6 +278,8 @@ data class OrderDetail(
     val pagadoEnLineaEtiqueta: String? = null,
     /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
     val aceptaProductos: Boolean? = null,
+    /** hz:15ec4b14:D22: el mismo de [OrderSummary]. */
+    val pagadaConPaquete: Boolean? = null,
     /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */
     val version: Int? = null,
     /** hz:2eb4740a:D15: los descuentos puestos, para enseñar bajo su producto el que entró solo y poder quitarlo. null = la copia sin red. */
@@ -276,6 +298,8 @@ data class OrderDetail(
     val itemCount: Int = 0,
     val staffName: String? = null,
     val customerName: String? = null,
+    /** El nombre de la ficha ligada, aparte de lo escrito en la cuenta. */
+    val customerDisplayName: String? = null,
     val createdAt: String = "",
     val specialRequests: String? = null,
     /** D39, aditivo: «Pagar después» a propósito (`Order.payLater`). Lo trae el detalle y la fila de la copia sin red. */

@@ -730,7 +730,9 @@ class TerminalPaymentService @Inject constructor(
         } catch (e: Exception) {
             Log.e("💳", "Error fetching terminals: ${e.message}")
             // B7b-5: sin red NO es un error: el flujo lo dice como estado normal y ofrece «Reintentar».
-            TerminalListResult.Error("Error de conexión", sinRed = com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e))
+            // hz:15ec4b14:D12: toda IOException de aquí es de antes de la respuesta (el cuerpo cortado se atrapa arriba): también el corte
+            // sin contestar («unexpected end of stream»), que [ServerErrorText.isOffline] no reconoce.
+            TerminalListResult.Error("Error de conexión", sinRed = e is java.io.IOException)
         }
     }
 

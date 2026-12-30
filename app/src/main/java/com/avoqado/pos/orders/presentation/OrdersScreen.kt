@@ -538,6 +538,7 @@ internal fun OrderListView(
 
                             OrderRow(
                                 order = order,
+                                cosa = viewModel.cosa,
                                 isSelected = isSelected,
                                 lecturaDelServidorEn = lecturaDelServidorEn,
                                 onClick = { viewModel.selectOrder(order.id) },
@@ -779,8 +780,11 @@ private fun OrderStatusSection(order: OrderDetail) {
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OrderStatusBadge(status = order.orderStatus)
-            PaymentStatusBadge(status = order.orderPaymentStatus)
+            if (order.pagadaConPaquete == true) PagadaConPaquete()
+            else {
+                OrderStatusBadge(status = order.orderStatus)
+                PaymentStatusBadge(status = order.orderPaymentStatus)
+            }
             // 🔴 La marca del reembolso va JUNTO al estado de pago, no en su lugar:
             // la cuenta sigue PAGADA (el reembolso no reescribe el total) y ocultar
             // eso convertiría la pantalla en una mentira distinta.
@@ -1314,8 +1318,8 @@ private fun OrderInfoSection(order: OrderDetail) {
                 if (!order.staffName.isNullOrBlank()) {
                     InfoRow(label = "Atendido por", value = order.staffName)
                 }
-                if (!order.customerName.isNullOrBlank()) {
-                    InfoRow(label = "Cliente", value = order.customerName)
+                (order.customerName?.ifBlank { null } ?: order.customerDisplayName)?.let {
+                    InfoRow(label = "Cliente", value = it)
                 }
                 val formattedDate = formatDetailDate(order.createdAt)
                 if (formattedDate.isNotEmpty()) {
@@ -1362,6 +1366,7 @@ private fun DetailSectionHeader(title: String) {
 @Composable
 private fun OrderRow(
     order: OrderSummary,
+    cosa: String,
     isSelected: Boolean = false,
     /** Frescura: a qué hora se leyó del SERVIDOR esta fila (null = la copia sin red). */
     lecturaDelServidorEn: Long?,
@@ -1399,10 +1404,11 @@ private fun OrderRow(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            val (icon, iconTint) = when (order.orderStatus) {
-                OrderStatus.COMPLETED, OrderStatus.CONFIRMED -> Icons.Filled.CheckCircle to Success
-                OrderStatus.PENDING, OrderStatus.PREPARING, OrderStatus.READY -> Icons.Filled.Schedule to Warning
-                OrderStatus.CANCELLED, OrderStatus.DELETED -> Icons.Filled.Cancel to Error
+            val (icon, iconTint) = when {
+                order.orderStatus == OrderStatus.CANCELLED || order.orderStatus == OrderStatus.DELETED -> Icons.Filled.Cancel to Error
+                order.pagadaConPaquete == true || order.orderStatus == OrderStatus.COMPLETED ||
+                    order.orderStatus == OrderStatus.CONFIRMED && !order.confirmadaSinPagar -> Icons.Filled.CheckCircle to Success
+                else -> Icons.Filled.Schedule to Warning
             }
             Icon(
                 imageVector = icon,
@@ -1433,11 +1439,21 @@ private fun OrderRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            // hz:15ec4b14:D20: con varias cuentas abiertas, el folio no dice cuál es de quién.
+            order.deQuienEs(cosa)?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OrderStatusBadge(status = order.orderStatus)
+                EstadoEnLaLista(order)
                 order.refundBadgeLabel?.let { label ->
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
                     // `fill = false`: la etiqueta cede el espacio sobrante en vez de
@@ -1468,6 +1484,28 @@ private fun OrderRow(
 
 // MARK: - Status Badges
 
+/** hz:15ec4b14:D12: un pedido aceptado y sin pagar decía «Confirmado» con palomita verde, como si ya estuviera cobrado. */
+@Composable
+internal fun EstadoEnLaLista(order: OrderSummary) = when {
+    order.pagadaConPaquete == true -> PagadaConPaquete()
+    order.confirmadaSinPagar -> PaymentStatusBadge(status = order.orderPaymentStatus)
+    else -> OrderStatusBadge(status = order.orderStatus)
+}
+
+/** hz:15ec4b14:D22: su paquete ya la pagó; «Pendiente» y «Sin pagar» pedían cobrarla otra vez. */
+@Composable
+private fun PagadaConPaquete() = Pildora("Pagada con paquete", PaymentPaidBg, Success)
+
+@Composable
+private fun Pildora(texto: String, fondo: Color, color: Color) = Box(
+    modifier = Modifier
+        .clip(RoundedCornerShape(50))
+        .background(fondo)
+        .padding(horizontal = 8.dp, vertical = 3.dp),
+) {
+    Text(text = texto, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Medium)
+}
+
 @Composable
 private fun OrderStatusBadge(status: OrderStatus) {
     val (bgColor, textColor) = when (status) {
@@ -1476,20 +1514,7 @@ private fun OrderStatusBadge(status: OrderStatus) {
         OrderStatus.CONFIRMED, OrderStatus.READY -> OrderConfirmedBg to Info
         OrderStatus.CANCELLED, OrderStatus.DELETED -> OrderCancelledBg to Error
     }
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = status.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = textColor,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    Pildora(status.label, bgColor, textColor)
 }
 
 @Composable
@@ -1500,20 +1525,7 @@ private fun PaymentStatusBadge(status: PaymentStatus) {
         PaymentStatus.PAID -> PaymentPaidBg to Success
         PaymentStatus.REFUNDED -> OrderCancelledBg to Error
     }
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = status.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = textColor,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    Pildora(status.label, bgColor, textColor)
 }
 
 /**

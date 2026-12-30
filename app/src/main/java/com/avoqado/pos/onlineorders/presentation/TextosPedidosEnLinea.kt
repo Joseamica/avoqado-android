@@ -28,6 +28,7 @@ object TextosPedidosEnLinea {
     const val CONFIRMANDO_PAGO = "Confirmando el pago…"
     const val PAGADO_CON_TARJETA = "Pagado con tarjeta"
     const val TARJETA_COBRADA_DEVUELVELA = "Tarjeta cobrada: devuélvela desde el panel"
+    const val NO_SE_COBRO = "No se cobró"
     const val NO_SE_COBRO_LA_TARJETA = "No se cobró la tarjeta"
     const val LIBERANDO_LA_TARJETA = "Liberando la tarjeta…"
     const val COMANDA_PAGADO_CON_TARJETA = "PAGADO CON TARJETA"
@@ -114,7 +115,6 @@ object TextosPedidosEnLinea {
     const val TARJETA_CAMBIO = "El cobro con tarjeta de este pedido acaba de cambiar. Intenta de nuevo."
     // Los mismos textos que el aviso de las mesas (`TableOrderScreen`): un cobro con tarjeta de OTRA venta que sí pasó.
     const val COBRO_ANTERIOR_TITULO = "Cobro anterior resuelto"
-    fun cobroAnteriorResuelto(mensaje: String) = "$mensaje. Búscala en Ventas si necesitas dar el ticket."
     const val NO_SE_PUDO_LEER = "No se pudo leer la bandeja. Reintentando…"
     const val SIN_PEDIDOS = "No hay pedidos por ahora"
     const val PAUSAR_TIENDA = "Pausar pedidos"

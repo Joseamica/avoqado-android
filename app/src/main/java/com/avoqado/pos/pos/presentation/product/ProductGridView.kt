@@ -196,7 +196,7 @@ internal fun CuadriculaDeProductos(
                 val uncategorized = remember(allProducts) { allProducts.filter { it.categoryId == null && it.category == null } }
                 val sueltos = remember(uncategorized, familias) { agruparCatalogo(uncategorized, familias) }
 
-                if (categories.isEmpty() && uncategorized.isEmpty()) {
+                if (categories.isEmpty() && uncategorized.isEmpty() && packs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(

@@ -110,6 +110,29 @@ class CobroDeLaCuentaPantallaTest {
         rule.onNodeWithText("La cuenta cambió: antes faltaban $1,300.00.").assertExists()
     }
 
+    // hz:15ec4b14:D22: la cita que su paquete ya pagó ofrecía «Cerrar cuenta ($0.00)», con propina y forma de pago por cero pesos.
+    @Test fun `la que su paquete ya pago no pide cerrarla, y si le agregan algo se cobra`() {
+        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", pagadaConPaquete = true)
+        val enCero = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0),
+            items = listOf(com.avoqado.pos.tables.data.OrderDetailItem("i1", productName = "Masaje", quantity = 1, unitPrice = 0.0, total = 0.0)))
+        detalle.value = enCero
+        every { vm.solicitudes } returns MutableStateFlow(emptyList())
+        coEvery { vm.noConfirmoEnLinea(any()) } returns null
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        rule.setContent { Column { AccionesDeCuentaAbierta(order, {}, {}, {}, viewModel = vm, agregar = agregar) } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Cerrar cuenta ($0.00)").assertDoesNotExist()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
+
+        detalle.value = enCero.copy(preBillBalance = PreBillBalance(5_000, 0, 5_000))
+        rule.waitForIdle()
+        rule.onNode(hasText("Cobrar $50.00") and hasClickAction()).assertIsEnabled()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
+    }
+
     // Codex botones r2 #3: otra caja la terminó de pagar mientras se leía «La cuenta cambió…».
     @Test fun `el aviso del importe viejo no tapa que ya no se debe nada`() {
         coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { detalle.value = null; mensaje.value = SIN_SALDO_PENDIENTE; OfertaDeLaCuenta.NADA }

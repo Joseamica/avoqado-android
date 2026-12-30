@@ -754,11 +754,11 @@ sealed interface Restauracion {
 
 /** hz:83064746:D5: el cobro con tarjeta de este carrito, que salió a las [en], sí pasó (aprobado tarde). */
 fun textoYaCobrado(en: Long): String =
-    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala desde Pedidos."
+    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala en Más › Cuentas."
 
 /** hz:83064746:D5: lo mismo, con la venta en pantalla: la salida para lo que se agregó después es vaciar y empezar otra venta. */
 fun textoVentaYaCobrada(en: Long): String = "Esta venta ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscala en Ventas y, si falta " +
-    "una parte, cóbrala desde Pedidos. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
+    "una parte, cóbrala en Más › Cuentas. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
 
 fun horaDelCobro(en: Long): String = java.text.SimpleDateFormat("d 'de' MMMM 'a las' HH:mm", java.util.Locale("es", "MX")).format(java.util.Date(en))
 
@@ -2947,6 +2947,9 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return false
         if (loQueFaltaLoImpide(itemId)) return false
         removeItem(itemId)
+        // hz:15ec4b14:D12: quitar uno por uno todo lo de una venta que SÍ se cobró es «Vaciar»: sin otra llave, la venta siguiente se
+        // volvía a frenar con «Esta venta ya se cobró». Con la tarjeta en duda no: esa venta sigue preguntando por ella.
+        if (_cartState.value.isEmpty && yaCobradoConTarjeta() != null) vaciar()
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()
