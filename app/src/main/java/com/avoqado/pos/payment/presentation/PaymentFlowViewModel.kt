@@ -6636,8 +6636,20 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     /** «Revisar» en el aviso: la pantalla de siempre sobre ESE cobro de otra venta. Confirmarlo nunca paga ésta. */
-    fun revisarCobroDeOtraVenta(requestId: String) =
+    fun revisarCobroDeOtraVenta(requestId: String) {
+        cancelarEstaVentaSiNuncaSeMando()
         reconcileThenOffer(requestId, currentBaseAmount() + currentTipCents, encabezado = PREVIOUS_CHARGE_PREFIX)
+    }
+
+    /**
+     * hz:afea9bc6:D5: de «Revisar» no se regresa a esta venta. Si ya nació (el aviso del total nuevo, «Terminal ocupada») y ninguna terminal
+     * recibió su cobro, nadie más la cancelaría: la limpieza del SERVIDOR sólo mira las que sí llegaron a una.
+     */
+    private fun cancelarEstaVentaSiNuncaSeMando() {
+        if (!ordenCreadaPorEsteFlujo || esCobroDeVales() || ultimoIntento?.noSeCreo == false) return
+        borrarSuOrdenDeFondo()
+        ordenCreadaPorEsteFlujo = false
+    }
 
     /**
      * C1 (fix round 4, m1 de la re-revisión): ¿ese cobro lo mandó ESTA tablet? Está en su lista durable (una duda
@@ -6659,6 +6671,7 @@ class PaymentFlowViewModel @Inject constructor(
     fun revisarCobroQueOcupa() {
         val id = (_state.value as? PaymentFlowState.Error)?.revisarCobroId ?: return
         val deEstaVenta = bloqueadorEnPantalla?.let { it.requestId == id && it.scope == CardChargeDecision.SCOPE_ORDER } == true
+        if (!deEstaVenta) cancelarEstaVentaSiNuncaSeMando()
         reconcileThenOffer(
             id,
             currentBaseAmount() + currentTipCents,
@@ -10154,9 +10167,13 @@ class PaymentFlowViewModel @Inject constructor(
     private fun borrarLaVentaConservada() {
         cobroConservado ?: return
         cobroConservado = null
+        borrarSuOrdenDeFondo()
+    }
+
+    private fun borrarSuOrdenDeFondo() {
         val intencion = intencionSoloDeOrden(createdOrderId ?: return)
         if (cancelacionDeCobro.registrar(intencion)) cancelacionDeCobro.procesarAhora(intencion.id)
-        else Log.e("PaymentFlow", "⚠️ No se pudo guardar el borrado de la venta conservada ${intencion.orderId}")
+        else Log.e("PaymentFlow", "⚠️ No se pudo guardar el borrado de la venta ${intencion.orderId}")
     }
 
     private fun terminarLaCancelacion(requestId: String? = null) {
