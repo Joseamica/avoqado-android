@@ -1872,6 +1872,45 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals("Un precio de la cuenta cambió. El total es $95.00. No se cobró nada.", viewModel.avisoDePrecio.value)
     }
 
+    /** hz:afea9bc6:D8 (Codex r3 #1): el SERVIDOR no compara el total de una venta con premio si trae un paquete. La pantalla dice $90 + $5. */
+    @Test
+    fun `P1 D8 - el paquete termino y hay un premio - tampoco va a la terminal sin volver a elegir`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        elServidorRegistra(115.0)
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.success(
+            CreateOrderResponse(
+                success = true,
+                data = OrderData(
+                    id = "order-1", orderNumber = "77", total = 115.0,
+                    items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op1", total = 120.0)),
+                    promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op1", instanceId = "inst-1")),
+                    stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = true, discountAmount = 10.0),
+                ),
+            ),
+        )
+        val cart = cartConPaquete().copy(
+            orderDiscount = null,
+            pendingStampReward = com.avoqado.pos.loyalty.data.PremioPorAplicar(id = "rw1", etiqueta = "Diez", tipo = "FIXED_AMOUNT", valor = 10.0),
+        )
+        assertEquals("montaje: la pantalla dice 90", 9_000, cart.totalCents)
+        viewModel.startPaymentFlow(cart)
+        viewModel.submitTip(500)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("a la terminal no le llega un importe que nadie vio", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        assertEquals("Un precio de la cuenta cambió. El total es $115.00. No se cobró nada.", viewModel.avisoDePrecio.value)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(11_500), viewModel.state.value)
+
+        viewModel.descartarAvisoDePrecio()
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals("una sola vez, sobre la misma venta", listOf<Pair<Int, String?>>(11_000 to "order-1"), cobradoEnLaTerminal)
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+    }
+
     @Test
     fun `P1 D5 - la propina ya elegida va en el total que se dice y se cobra aparte`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)

@@ -7071,8 +7071,9 @@ class PaymentFlowViewModel @Inject constructor(
                                 val adoptado = adoptarTotalDelServer(orderRequest, response, estimado)
                                 if (cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                 // 🔴 hz:afea9bc6:D5: el paquete terminó o el cupón cambió a media venta. Nada va a la terminal por más de lo
-                                // que se veía (un centavo es redondeo). Con premio no: ese total ya lo compara el SERVIDOR (409, D7).
-                                if (!conBilleteEnMano && adoptado > total + 1 && response.data?.stampReward == null) {
+                                // que se veía (un centavo es redondeo). Con premio, sólo si subió el paquete: si el SERVIDOR comparó el total
+                                // (409, D7) eso no pasa, y con un paquete en la cuenta no lo compara (hz:afea9bc6:D8, Codex r3 #1).
+                                if (!conBilleteEnMano && adoptado > total + 1 && (response.data?.stampReward == null || cambioDeLosCombosCents > 1)) {
                                     volverAElegirConElTotalNuevo(adoptado, antes = _avisoDePrecio.value.takeIf { cambios.isNotEmpty() })
                                     return@fold
                                 }
