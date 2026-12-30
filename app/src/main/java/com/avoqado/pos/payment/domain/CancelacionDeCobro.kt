@@ -106,6 +106,8 @@ object CancelacionDeCobro {
 
     const val BOTON_VOLVER_A_CONSULTAR = "Volver a consultar"
     const val BOTON_SALIR_PENDIENTE = "Salir (queda pendiente)"
+    /** hz:afea9bc6:D10: de revisar el cobro de otra venta se regresa a la que se estaba cobrando. */
+    const val BOTON_VOLVER_A_ESTA_VENTA = "Volver a esta venta"
     const val BOTON_CANCELAR_VENTA = "Cancelar la venta"
 
     // D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel y la venta se conservó.

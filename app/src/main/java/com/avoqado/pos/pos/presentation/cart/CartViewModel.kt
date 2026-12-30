@@ -2714,6 +2714,7 @@ class CartViewModel @Inject constructor(
         if (times.isNotEmpty() && elegidas.any { times[it.grupo.id] == null }) return false
         val importes = importesDePromocion(promotion, elegidas)
         val instanceId = UUID.randomUUID().toString()
+        val agregadoEn = java.time.Instant.now().toString()
         val nuevas = elegidas.mapIndexed { index, elegida ->
             CartItem(
                 type = CartItemType.ProductItem(elegida.opcion.productId),
@@ -2732,6 +2733,7 @@ class CartViewModel @Inject constructor(
                 promotionId = promotion.id,
                 promotionGroupId = elegida.grupo.id,
                 promotionOptionId = elegida.opcion.id,
+                promotionAddedAt = agregadoEn,
                 serviceCourse = times[elegida.grupo.id],
             )
         }
@@ -2983,9 +2985,20 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.locked }) return
         if (parteCobradaLoImpide(avisar = discount != _cartState.value.orderDiscount)) return
+        if (cuponConPremioLoImpide(discount, _cartState.value.pendingStampReward)) return
         // D6: sin «Aplicar descuentos», el descuento se pone con el PIN de un gerente (como Square); sin red o sin PIN, se dice.
         if (discount != null && pedirPinDelDescuentoDeCuenta(discount, motivo)) return
         ponerDescuentoDeCuenta(discount, motivo, autorizacion = null)
+    }
+
+    /**
+     * 🔴 DINERO (hz:0af4f25d:D1). El SERVIDOR rechaza la venta con un cupón y un premio juntos: sin esto la cajera se enteraba al cobrar, con el
+     * dinero ya en la mano. El que llega segundo no se pone y se dice; el que estaba se queda. true = no se puede.
+     */
+    private fun cuponConPremioLoImpide(descuento: Discount?, premio: com.avoqado.pos.loyalty.data.PremioPorAplicar?): Boolean {
+        if (descuento?.couponCode.isNullOrBlank() || premio == null) return false
+        _avisoDeDescuento.value = com.avoqado.pos.pos.data.CUPON_NO_SE_COMBINA_CON_PREMIO // no el del premio: su cotización lo pisaría
+        return true
     }
 
     /** Pone (o quita) el descuento de cuenta. [autorizacion]: el PIN del gerente para ESTE descuento (D6), o null. */
@@ -3302,6 +3315,7 @@ class CartViewModel @Inject constructor(
                     promotionId = item.promotionId,
                     promotionGroupId = item.promotionGroupId,
                     promotionOptionId = item.promotionOptionId,
+                    promotionAddedAt = item.promotionAddedAt,
                     importeDelCombo = item.importeDelCombo,
                     comboConExtras = item.comboConExtras,
                     serviceCourse = item.serviceCourse,
@@ -3943,6 +3957,7 @@ class CartViewModel @Inject constructor(
         // canjearse (hallazgo P1 de Codex, ronda 2).
         if (!puedeCambiarPremio()) return false
         val nuevo = premio?.takeIf { p -> p.id.isNotBlank() }
+        if (nuevo != null && cuponConPremioLoImpide(_cartState.value.orderDiscount, nuevo)) return false
         // D2: el premio y el descuento del cliente nunca suman: el premio que llega después lo quita.
         if (nuevo != null) quitarElDelClientePorOtro()
         _cartState.update { it.copy(pendingStampReward = nuevo) }
@@ -4770,6 +4785,7 @@ class CartViewModel @Inject constructor(
                 promotionId = savedItem.promotionId,
                 promotionGroupId = savedItem.promotionGroupId,
                 promotionOptionId = savedItem.promotionOptionId,
+                promotionAddedAt = savedItem.promotionAddedAt,
                 importeDelCombo = savedItem.importeDelCombo,
                 comboConExtras = savedItem.comboConExtras,
                 serviceCourse = savedItem.serviceCourse,

@@ -137,6 +137,7 @@ internal fun promotionRefDe(items: List<CartItem>, instanceId: String): Promotio
         promotionId = promotionId,
         promotionInstanceId = instanceId,
         selections = selections,
+        addedAt = lineas.firstNotNullOfOrNull { it.promotionAddedAt },
     )
 }
 
