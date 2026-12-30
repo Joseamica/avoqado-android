@@ -1771,7 +1771,7 @@ class PaymentFlowViewModelTest {
             every { areaTicketRepository.session.current() } answers { copia }
             coEvery { areaTicketRepository.cancel(any()) } throws
                 com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "La venta ya tiene abonos", false)
-            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "3.00")).also { copia = it } }
+            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "3.00"), debe = "1.00").also { copia = it } }
             abrirCobroDeVales(orden, renglones)
             assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (viewModel.state.value as PaymentFlowState.Error).message)
         }
