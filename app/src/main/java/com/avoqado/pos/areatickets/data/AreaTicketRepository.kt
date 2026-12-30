@@ -23,7 +23,13 @@ class AreaTicketException(
     val retryable: Boolean,
     /** El status HTTP, si vino del servidor (Codex r8: la lectura de «Guardar» distingue el 403). */
     val status: Int? = null,
-) : Exception(message)
+) : Exception(message) {
+    /**
+     * Al armar la venta: el SERVIDOR la revisó y dijo que no (un descuento que no se comprueba, un renglón mal, sin permiso para rebajar o
+     * regalar). No nació ninguna cuenta y repetir da el mismo «no»: se corrige en el carrito, con los vales todavía en él.
+     */
+    val ventaRechazada: Boolean get() = code == DESCUENTO_SIN_COMPROBAR || status == 400 || status == 403
+}
 
 private val areaTicketErrorJson = Json { ignoreUnknownKeys = true }
 
@@ -55,6 +61,13 @@ internal fun isAreaTicketCheckoutUsable(
 /** Una venta de vales que ya recibió un abono: el servidor no la deja cancelar (409 `CHECKOUT_HAS_PAYMENT`). */
 internal fun AreaTicketCheckout.tieneAbono(): Boolean =
     status == "PARTIALLY_PAID" || (order?.paidAmount?.moneyToCents() ?: 0) > 0
+
+/**
+ * La cuenta de estos vales ya la armó un cobro (o la pidió y se perdió la respuesta) y nadie la ha pagado. Sólo sirve dentro de ESE cobro
+ * ([AreaTicketSession.cobroQueLaArmo], regla 4): otro cobro, completo o dividido, la suelta y se vuelve a escanear.
+ */
+internal fun AreaTicketCheckout.armadaSinAbono(cobroQueLaArmo: String?): Boolean =
+    (order != null || cobroQueLaArmo != null) && !tieneAbono() && status in setOf("OPEN", "MATERIALIZED")
 
 /** La sesión cambió debajo de esta respuesta (se soltó y se abrió otra): no se aplica a la nueva (regla 3). */
 private fun sesionReemplazada() = AreaTicketException(
@@ -652,10 +665,7 @@ class AreaTicketRepository @Inject constructor(
         // el cajero salió sin red (no se pudo soltar) y luego cambió el carrito, reusarla cobraba la orden vieja y lo nuevo se
         // quedaba fuera. Otro cobro, o desconocido (tras reiniciar) ⇒ se suelta y se vuelve a escanear. Con abono no: la venta
         // sigue por su saldo (quien llama exige que el carrito continúe esa orden). Con un pago en confirmación tampoco.
-        val armadaOPedida = checkout.order != null || cobroQueLaArmo != null
-        if (armadaOPedida && cobroQueLaArmo != cobroId && !checkout.tieneAbono() &&
-            checkout.status in setOf("OPEN", "MATERIALIZED")
-        ) {
+        if (cobroQueLaArmo != cobroId && checkout.armadaSinAbono(cobroQueLaArmo)) {
             cancel(soloSi = checkout.id)
             throw AreaTicketException(
                 "CHECKOUT_CART_CHANGED",
@@ -681,7 +691,7 @@ class AreaTicketRepository @Inject constructor(
                 )
             }.checkout
         } catch (error: AreaTicketException) {
-            if (error.code == VALES_CAMBIARON || error.code == DESCUENTO_SIN_COMPROBAR) session.noSeArmo(checkout.id)
+            if (error.code == VALES_CAMBIARON || error.ventaRechazada) session.noSeArmo(checkout.id)
             throw error
         }
         session.updateIf(checkout.id, venueId, updated)

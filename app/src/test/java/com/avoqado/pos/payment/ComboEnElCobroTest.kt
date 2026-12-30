@@ -1380,6 +1380,30 @@ class ComboEnElCobroTest {
         assertEquals("sin los precios de extras: la cotización tampoco los mandó", listOf(false, false), pedidos.map { it.preciosDeExtras })
     }
 
+    /** hz:afea9bc6:D4 (Codex r5 #3): la cotización del premio ya trae el paquete a su precio nuevo; el cambio no se suma dos veces. */
+    @Test
+    fun `P1 un paquete que cambio de precio con el premio ya cotizado no inventa un descuento`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(
+            id = "order-1", total = 120.0, stampReward = comboCanjeado(debe = 12000),
+            promotions = listOf(com.avoqado.pos.payment.data.model.OrderPromotionData(id = "op-1", instanceId = "pi-1")),
+            items = listOf(com.avoqado.pos.payment.data.model.CreatedOrderItemData(orderPromotionId = "op-1", total = 70.0)),
+        )))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        val paquete = base.copy(id = "l-promo", type = CartItemType.ProductItem("p-cafe"), unitPrice = 5000,
+            promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g", promotionOptionId = "o")
+        // El paquete se vio a $50 y el SERVIDOR lo cotizó a $70: 215 + 70 = 285 − 115 de premio − 50 de cupón = 120.
+        cobrarConTarjeta(CartState(items = cuentaDelCombo + paquete, pendingStampReward = gelYLimonada, identidadDeVenta = "a")
+            .cotizado(11500, com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(28500, 5000, 11500, 12000))))
+        advanceUntilIdle()
+
+        val desglose = paymentViewModel.buildPaymentContext()
+        assertEquals(Triple(28500, 16500, 12000), Triple(desglose.subtotalCents, desglose.discountCents, desglose.totalCents))
+    }
+
     /**
      * Codex rumbo A r2 #1: con el combo cotizado se garantiza el TOTAL, no cada renglón. Si el alta manda lo que vio cada renglón, un
      * extra con su precio viejo (que sin los precios de extras el SERVIDOR no reconoce) lo rechaza por renglón con el total igual, y cada

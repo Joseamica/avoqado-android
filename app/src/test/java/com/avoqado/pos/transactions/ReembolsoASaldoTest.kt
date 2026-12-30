@@ -1510,6 +1510,25 @@ class ReembolsoASaldoTest {
         assertEquals("beatriz", saldo.cliente.value?.id)
     }
 
+    // hz:e255fb63:D1
+    @Test fun `P1 en el Reembolso el teléfono recién guardado que vuelve oculto no se vuelve a pedir, salvo que el servidor lo pida`() = runBlocking {
+        val lucia = com.avoqado.pos.customers.data.model.Customer("lucia", firstName = "Lucía")
+        val customers = mockk<com.avoqado.pos.customers.data.CustomersRepository>()
+        coEvery { customers.updateCustomer(lucia, any()) } returns Result.success(
+            lucia.copy(contactoOculto = com.avoqado.pos.customers.data.model.ContactoOculto(telefono = true)))
+        val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
+        val saldo = apagarAlFinal(com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel(customers,
+            mockk(relaxed = true), mockk(relaxed = true), online))
+        saldo.abrir(Transaction("payment"))
+        saldo.escoger(lucia)
+        assertTrue(saldo.cliente.value!!.leFaltaTelefono)
+        saldo.guardarTelefono("5511112222")
+        withTimeout(5_000) { while (saldo.guardando.value) yield() }
+        assertFalse(saldo.cliente.value!!.leFaltaTelefono)
+        saldo.pedirTelefono()
+        assertTrue(saldo.cliente.value!!.leFaltaTelefono)
+    }
+
     @Test fun `una respuesta tardía de guardar el teléfono no cambia a la destinataria de la hoja reabierta`() = runBlocking {
         val respuesta = CompletableDeferred<Unit>()
         val customers = mockk<com.avoqado.pos.customers.data.CustomersRepository>()

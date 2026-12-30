@@ -240,7 +240,7 @@ class GuardaDeLaVentaTest {
             AreaTicketCheckout(
                 id = "sesion", status = "OPEN", version = 1, expiresAt = "x", createdAt = "x",
                 tickets = sesionConVale("sesion", "a1").tickets,
-                order = AreaTicketCheckoutOrder(id = "orden-vales-A", orderNumber = "77", paymentStatus = "PENDING", status = "PENDING", total = "100.00"),
+                order = AreaTicketCheckoutOrder(id = "orden-vales-A", orderNumber = "77", paymentStatus = "PENDING", status = "PENDING", total = "100.00", remainingBalance = "100.00"),
                 totals = AreaTicketCheckoutTotals("100.00", "0.00", "100.00"),
             ),
         )
@@ -248,7 +248,7 @@ class GuardaDeLaVentaTest {
 
         assertNull("la orden de A no es la de B", campo("createdOrderId"))
         assertEquals(deB, vm.state.value)
-        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-vales-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-vales-A", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
     }
 
     // MARK: - La venta B no lleva datos de A (folio de la comanda)
@@ -661,6 +661,31 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         assertNull("B no dice «Sin conexión» por el de A", vm.emailResult.value)
+    }
+
+    // hz:e255fb63:D1: «Enviar al correo del cliente» sin verlo manda la ficha de ESTA venta, nunca la de la anterior.
+    @Test
+    fun `P1 el recibo al del cliente va a la ficha de la venta en pantalla`() = runTest {
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns pagado()
+        coEvery { orderRepository.sendReceiptEmail(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any(), any()) } returns Result.success(Unit)
+        for (id in listOf("ana", "beatriz")) {
+            vm.startPaymentFlow(otroImporte(), customerId = id, customerName = id)
+            vm.confirmCashCustom(10_000)
+            advanceUntilIdle()
+            vm.sendReceiptEmailAlCliente()
+            vm.sendReceiptWhatsAppAlCliente()
+            advanceUntilIdle()
+            coVerify(exactly = 1) { orderRepository.sendReceiptEmail(any(), null, any(), id) }
+            coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(any(), null, any(), id) }
+            assertEquals("Ticket enviado por correo", vm.emailResult.value)
+        }
+        vm.startPaymentFlow(otroImporte())
+        vm.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        vm.sendReceiptEmailAlCliente()
+        advanceUntilIdle()
+        coVerify(exactly = 2) { orderRepository.sendReceiptEmail(any(), any(), any(), any()) }
     }
 
     // MARK: - Codex r14 B1: la continuación de «Cancelar» (y del borrado pendiente) después del disco

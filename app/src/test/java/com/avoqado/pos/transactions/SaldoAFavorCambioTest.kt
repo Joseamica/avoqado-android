@@ -56,6 +56,16 @@ class SaldoAFavorCambioTest {
         assertNull(reason(true, ana))
     }
 
+    // hz:e255fb63:D1
+    @Test fun `P1 un teléfono oculto no es un teléfono que falta, en el Cambio ni en el Reembolso`() {
+        val oculta = ana.copy(phone = null, telefonoOculto = true)
+        assertFalse(oculta.leFaltaTelefono)
+        assertNull(ExchangeSettlement.storeCreditBlock(true, oculta))
+        assertEquals("Saldo a favor para: Ana López · Teléfono oculto", ExchangeSettlement.storeCreditCustomerLabel(oculta))
+        assertTrue(ana.copy(phone = null).leFaltaTelefono)
+        assertFalse("sin revisar su ficha no se pide", ana.copy(phone = null, phoneChecked = false).leFaltaTelefono)
+    }
+
     @Test fun `sin el dato del servidor el saldo a favor no aparece, en falso sale en gris y en verdadero se ofrece`() {
         fun options(available: Boolean?, offeredByServer: Boolean) = ExchangeSettlement.payoutOptions(
             if (offeredByServer) offered else offered.take(2), 20000, true, false, storeCreditAvailable = available, customer = ana)

@@ -174,6 +174,23 @@ class DesgloseParaElClienteTest {
         )
     }
 
+    /** hz:afea9bc6:D4: el combo de $100 se cobró a $120 y el cupón del 10 % lo recalculó el servidor ($12): el cliente lee los $108 que paga. */
+    @Test
+    fun `P1 con el total del servidor el cliente ve el cambio de precio, el cupon recalculado y lo que se cobra`() {
+        val cart = CartState(
+            items = listOf(producto("Combo", 10_000)),
+            orderDiscount = Discount(id = "c", name = "BIENVENIDA", value = 10.0, type = "PERCENTAGE", couponCode = "BIENVENIDA"),
+        )
+        val pantalla = desgloseDelCobro(
+            cart = cart, tipCents = 500, premioCents = 0, esPagoCompleto = true, montoACobrarCents = 10_800, cambioDePrecioCents = 2_000,
+            brutoCents = 12_000,
+        )
+        assertEquals(11_300, pantalla.totalCents)
+        assertEquals("Cambio de precio" to 2_000, pantalla.renglones.last().let { it.nombre to it.precioCents })
+        assertEquals(12_000, pantalla.subtotalCents)
+        assertEquals(listOf(DescuentoCliente("Descuento (BIENVENIDA)", 1_200)), pantalla.descuentos)
+    }
+
     @Test
     fun `P2 monto sin productos - total en grande`() {
         val pantalla = desgloseDelCobro(

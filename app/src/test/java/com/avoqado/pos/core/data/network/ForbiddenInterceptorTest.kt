@@ -286,6 +286,21 @@ class ForbiddenInterceptorTest {
         assertEquals(ErrorNotifier.VENTAS_APAGADAS, errorNotifier.forbiddenError.value?.mensaje)
     }
 
+    // hz:e255fb63:D1: el formulario ya dice «Este cliente ya tiene un teléfono guardado…»; un «No tienes permiso» encima lo contradice.
+    @Test
+    fun `403 de contacto oculto lo dice el formulario, sin la ventana de permisos`() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"message":"Este cliente ya tiene un teléfono guardado. Pídele a un gerente que lo cambie.","code":"CONTACTO_OCULTO"}"""),
+        )
+
+        val respuesta = client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(403, respuesta.code)
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
     @Test
     fun `un 403 de permiso despues del de ventas apagadas recupera su titulo`() {
         errorNotifier.notify("x", ErrorNotifier.TITULO_VENTAS_APAGADAS)

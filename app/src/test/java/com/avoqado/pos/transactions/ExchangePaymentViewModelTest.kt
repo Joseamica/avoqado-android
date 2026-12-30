@@ -588,6 +588,35 @@ class ExchangePaymentViewModelTest {
             .getValue("customerId").jsonPrimitive.content)
     }
 
+    // hz:e255fb63:D1: la cajera no ve contactos. Lo que acaba de guardar vuelve oculto.
+    @Test fun `P1 en el Cambio el teléfono recién guardado que vuelve oculto no se vuelve a pedir`() {
+        val bodies = mutableListOf<String>()
+        coEvery { repo.create(any(), "venue") } coAnswers { bodies += firstArg<String>(); completed() }
+        coEvery { customers.updateCustomer(mama, any()) } returns Result.success(mama.copy(phone = null,
+            contactoOculto = com.avoqado.pos.customers.data.model.ContactoOculto(telefono = true)))
+        val vm = abierto()
+        assertEquals(sinTelefono(), vm.options(draft()).single().disabledReason)
+        vm.saveStoreCreditPhone("55 1234 5678")
+        assertFalse(vm.storeCreditCustomer.value!!.leFaltaTelefono)
+        assertNull(vm.options(draft()).single().disabledReason)
+        vm.choose(vm.options(draft()).single())
+        assertEquals(1, bodies.size)
+    }
+
+    @Test fun `P1 con el teléfono oculto el Cambio manda, y sólo lo pide si el servidor dice que de verdad falta`() {
+        coEvery { store.load(any(), any()) } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } throws ExchangeApiException(400, "STORE_CREDIT_CUSTOMER_PHONE_REQUIRED", "Falta su teléfono")
+        val vm = vm()
+        vm.open(Transaction("payment", payoutOptions = listOf(saldo))); vm.begin(draft())
+        vm.chooseCustomer(mama.copy(contactoOculto = com.avoqado.pos.customers.data.model.ContactoOculto(telefono = true)))
+        assertNull(vm.options(draft()).single().disabledReason)
+        vm.choose(vm.options(draft()).single())
+        assertTrue(vm.storeCreditCustomer.value!!.leFaltaTelefono)
+        assertEquals(sinTelefono(), vm.options(draft()).single().disabledReason)
+    }
+
     @Test fun `si guardar el teléfono falla se queda con el motivo y no se pierde lo capturado`() {
         coEvery { customers.updateCustomer(any(), any()) } returns
             Result.failure(com.avoqado.pos.customers.data.RechazoAlEditarCliente(403, "No tienes permiso para editar clientes."))
