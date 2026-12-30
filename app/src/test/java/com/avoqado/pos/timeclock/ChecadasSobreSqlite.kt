@@ -1,5 +1,6 @@
 package com.avoqado.pos.timeclock
 
+import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.timeclock.data.ChecadaPendienteEntity
 import com.avoqado.pos.timeclock.data.ChecadasPendientesDao
 import com.avoqado.pos.timeclock.data.ChecadasPendientesSql
@@ -102,13 +103,25 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         actualizar(ChecadasPendientesSql.MARCAR_EN_REVISION, "llave" to llave, "codigo" to codigo, "mensaje" to mensaje)
     override suspend fun soltarEntrada(llave: String) = actualizar(ChecadasPendientesSql.SOLTAR_ENTRADA, "llave" to llave)
     override suspend fun yaEstaSuEntrada(llave: String) = actualizar(ChecadasPendientesSql.YA_ESTA_SU_ENTRADA, "llave" to llave)
-    override suspend fun yaAcabo(llave: String, timeEntryId: String) = actualizar(ChecadasPendientesSql.YA_ACABO, "llave" to llave, "timeEntryId" to timeEntryId)
     override suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String) = actualizar(
         ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON, "llave" to llave, "venueId" to venueId, "staffId" to staffId, "timeEntryId" to timeEntryId,
     )
+    override suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String) =
+        leer(ChecadasPendientesSql.ENTRADAS_SIN_CONFIRMAR, "llave" to llave, "venueId" to venueId, "staffId" to staffId) { it.getString(1) }
     override suspend fun soltarEsperas() = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS)
     override suspend fun soltarEsperasDe(staffId: String) = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS_DE, "staffId" to staffId)
     override suspend fun reintentar(llave: String) = actualizar(ChecadasPendientesSql.REINTENTAR, "llave" to llave)
     override fun enRevision(venueId: String): Flow<List<ChecadaPendienteEntity>> =
         version.map { leer(ChecadasPendientesSql.EN_REVISION, "venueId" to venueId, fila = ::aFila) }
+}
+
+/** Como `registrar-juntas`: contesta en orden, y se detiene en la primera que no se sabe cómo quedó. */
+internal suspend fun contestaJuntas(filas: List<ChecadaPendienteEntity>, contesta: suspend (ChecadaPendienteEntity) -> RespuestaHttp): RespuestaHttp {
+    val dichas = mutableListOf<String>()
+    for (f in filas) {
+        val r = contesta(f)
+        if (r.code !in 200..499) { if (dichas.isEmpty()) return r else break }
+        dichas += """{"llave":"${f.llave}","status":${r.code},"cuerpo":${r.body}}"""
+    }
+    return RespuestaHttp(200, """{"success":true,"checadas":[${dichas.joinToString(",")}]}""")
 }

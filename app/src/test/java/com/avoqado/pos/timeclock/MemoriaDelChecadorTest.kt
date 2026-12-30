@@ -116,6 +116,26 @@ class MemoriaDelChecadorTest {
         assertNull("Su PIN de antes", buscar(VENUE, "9753"))
     }
 
+    /** Lo que contestó a su PIN no contaba algo que ella tocó aquí: de esa respuesta vale todo menos el turno. */
+    @Test fun `una respuesta que no cuenta todo lo de aqui no cambia su turno, y hasta que toque se sabe viaja con el (hz 47a60776 D7)`() {
+        val deAntes = TurnoRecordado(clockInTime = "2026-12-25T15:00:00Z", timeEntryId = "te-1")
+        val otro = TurnoRecordado(clockInTime = "2026-12-25T16:00:00Z", timeEntryId = "te-2")
+        fun contesta(turno: TurnoRecordado?, leidoEn: Long, completo: Boolean) =
+            memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca(), leidoEn = leidoEn, completo = completo).run { this.turno to hasta }
+
+        assertEquals("Si no sabía nada de ella, vale lo que dijo", deAntes to 0L, contesta(deAntes, 10, completo = false))
+        assertEquals(deAntes to 0L, contesta(otro, 11, completo = false))
+        memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 12, hasta = 7))
+        assertEquals(null to 7L, contesta(otro, 13, completo = false))
+        assertEquals("La leyó antes de lo que contestó al subir", null to 7L, contesta(otro, 9, completo = true))
+        assertEquals(otro to 7L, contesta(otro, 14, completo = true))
+        assertEquals("Al reabrir la app", otro to 7L, MemoriaDelChecador(almacen).apply { ahora = { DIA_0 } }.de(VENUE, "ana")?.run { turno to hasta })
+        memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 13, hasta = 8))
+        assertEquals("Una atrasada no cambia el turno; el que hay ya cuenta ese toque", otro to 8L, memoria.de(VENUE, "ana")?.run { turno to hasta })
+        assertEquals(8L, memoria.hasta(VENUE, "ana"))
+        assertEquals("Las demás van aparte", 0L, memoria.hasta("venue-2", "ana"))
+    }
+
     @Test fun `la respuesta atrasada de quien tenia ese PIN no se lo quita a quien lo tiene ahora (Codex r4 #3)`() {
         val pregunta = memoria.momento()
         recordar("2468", persona("beto"))

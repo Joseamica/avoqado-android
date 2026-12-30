@@ -21,12 +21,15 @@ import com.avoqado.pos.timeclock.data.TipoDeChecada.ENTRADA
 import com.avoqado.pos.timeclock.data.TipoDeChecada.FIN_DESCANSO
 import com.avoqado.pos.timeclock.data.TipoDeChecada.INICIO_DESCANSO
 import com.avoqado.pos.timeclock.data.TipoDeChecada.SALIDA
+import com.avoqado.pos.timeclock.data.PorSubir
 import com.avoqado.pos.timeclock.data.TransporteDeChecadas
 import com.avoqado.pos.timeclock.data.TurnoRecordado
 import com.avoqado.pos.timeclock.data.edadDeLaChecada
 import com.avoqado.pos.timeclock.data.leerRespuestaDeChecada
+import com.avoqado.pos.timeclock.data.leerRespuestas
 import com.avoqado.pos.timeclock.data.motivoDeChecada
-import com.avoqado.pos.timeclock.data.siguienteEnSubir
+import com.avoqado.pos.timeclock.data.lasQueSuben
+import com.avoqado.pos.timeclock.data.tras
 import com.avoqado.pos.timeclock.data.tituloDeChecada
 import com.avoqado.pos.timeclock.data.turnoConLoGuardado
 import io.mockk.every
@@ -42,6 +45,10 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -66,12 +73,24 @@ class ColaDeChecadasTest {
         val fotos = mutableListOf<ByteArray?>()
         val edades = mutableListOf<Long?>()
         val enDiscoAlMandar = mutableListOf<Boolean>()
-        override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean): RespuestaHttp {
+        val sinConfirmar = mutableListOf<List<String>>()
+        /** El turno de cada quien, para las respuestas que no dicen cómo quedó. */
+        val abierto = mutableMapOf<String, TurnoRecordado?>()
+        override suspend fun enviar(checadas: List<PorSubir>, conPrisa: Boolean) = contestaJuntas(checadas.map { it.fila }) { fila ->
+            val p = checadas.single { it.fila === fila }
             mandadas += fila
-            fotos += foto
-            edades += edadMs
+            sinConfirmar += p.sinConfirmar
+            fotos += p.foto
+            edades += p.edadMs
             enDiscoAlMandar += dao.todas().any { it.llave == fila.llave }
-            return contesta(fila)
+            conSuAhora(fila, contesta(fila))
+        }
+        private fun conSuAhora(f: ChecadaPendienteEntity, r: RespuestaHttp): RespuestaHttp {
+            val cuerpo = runCatching { Json.parseToJsonElement(r.body).jsonObject }.getOrNull()?.takeIf { "leidoEn" !in r.body } ?: return r
+            val subio = r.code in 200..299
+            if (subio) abierto[f.staffId] = abierto[f.staffId].tras(f, cuerpo["timeEntryId"]?.jsonPrimitive?.content ?: f.timeEntryId)
+            val ahora = "ahora" to Json.parseToJsonElement("""{"turno":${enJson(abierto[f.staffId])},"leidoEn":${leidas.incrementAndGet()}}""")
+            return RespuestaHttp(r.code, JsonObject(cuerpo + if (subio) ahora else "details" to JsonObject((cuerpo["details"] as? JsonObject).orEmpty() + ahora)).toString())
         }
         fun llaves() = mandadas.map { it.llave }
     }
@@ -98,8 +117,14 @@ class ColaDeChecadasTest {
             timeEntryId = turno, llaveEntrada = llaveEntrada,
         )
 
-    private fun recordar(turno: TurnoRecordado? = null) =
+    private fun recordar(turno: TurnoRecordado? = null) {
+        servidor.abierto["ana"] = turno
         memoria.recordar(VENUE, PIN, PersonaRecordada("ana", "Ana", firma = "f", turno = turno, vistoEn = 0), memoria.epoca())
+    }
+
+    /** Lo que ve en la hoja si [turno] es lo último que se supo de ella. */
+    private suspend fun ColaDeChecadas.enLaHoja(turno: TurnoRecordado?, venue: String = VENUE) =
+        turnoAhora(venue, PersonaRecordada("ana", "Ana", firma = "f", turno = turno, vistoEn = 0, hasta = memoria.hasta(venue, "ana")))
 
     private fun turnoRecordado() = (memoria.buscar(VENUE, PIN) as? Reconocido.Es)?.quien?.turno
 
@@ -360,7 +385,7 @@ class ColaDeChecadasTest {
         advanceTimeBy(5 * 60_000)
         assertEquals(true, cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1)).getOrThrow().guardadaAqui)
         assertEquals("Salió, no se quedó detrás de la entrada", "s1", servidor.llaves().last())
-        assertNull(cola.turnoAhora(VENUE, "ana", turnoRecordado()))
+        assertNull(cola.enLaHoja(turnoRecordado()))
 
         servidor.contesta = { comoElServidor(it) }
         advanceTimeBy(20 * 60_000)
@@ -460,7 +485,7 @@ class ColaDeChecadasTest {
         dao.guardar(checada("e1").copy(ocurrioAt = NUEVE, primerChoqueEn = NUEVE))   // lo que dejó la app antes de cerrarse
         servidor.contesta = { comoElServidor(it) }
         val cola = cola()
-        cola.alDia("ana")
+        cola.alDia(VENUE, "ana")
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
 
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
@@ -508,23 +533,11 @@ class ColaDeChecadasTest {
         }
     }
 
-    @Test fun `una entrada que el SERVIDOR ya dio por terminada no la nombra la siguiente salida (Codex r5 #2)`() = runTest {
-        servidor.contesta = { RespuestaHttp(0, "") }
-        val cola = cola()
-        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
-        cola.yaAcabo("e1", "te-1")
-        for (turno in listOf(null, "te-2")) {
-            cola.checar(checada("s-$turno", SALIDA, turno = turno).copy(ocurrioAt = NUEVE + 1))
-            assertNull(dao.todas().last().llaveEntrada)
-            dao.borrar("s-$turno")
-        }
-    }
-
     @Test fun `la salida que se adelanto ya cuenta aunque el SERVIDOR enseñe abierta su entrada (Codex r3 #3)`() = runTest {
         val cola = conLaEntradaChocada()
         servidor.contesta = { if (it.llave == "e1") RespuestaHttp(503, "") else noEsta() }
         cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
-        assertNull(cola.turnoAhora(VENUE, "ana", TurnoRecordado("2026-12-25T15:00:00Z", timeEntryId = "te-1", llaveEntrada = "e1")))
+        assertNull(cola.enLaHoja(TurnoRecordado("2026-12-25T15:00:00Z", timeEntryId = "te-1", llaveEntrada = "e1")))
     }
 
     @Test fun `la salida que un gerente saca de revision tambien espera a su entrada, y no dice que sube sola si no es cierto (Codex r3 #8)`() = runTest {
@@ -550,33 +563,65 @@ class ColaDeChecadasTest {
         assertEquals(EstadoDeChecada.REVISION to "te-manana", dao.todas().last().let { it.estado to it.timeEntryId })
     }
 
-    // MARK: - Subir y preguntar, en ese orden
+    // MARK: - Todas juntas, y hasta qué toque cuenta lo que contestó (hz:47a60776:D7)
 
-    @Test fun `primero sube lo suyo, y mientras pregunta no sube nada mas de esa persona`() = runTest {
+    @Test fun `lo que tenia por subir va en una sola peticion, y al poner el PIN no se espera mas de 12 segundos`() = runTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         val cola = cola()
         cola.checar(checada("e1"))
-        servidor.contesta = { subio() }
-        val mandadas = cola.trasSubirLoDe("ana") {
-            assertEquals("Ya subió", emptyList<ChecadaPendienteEntity>(), dao.todas())
-            launch { cola.checar(checada("s1", SALIDA, turno = "te-1")) }
-            delay(5_000)
-            servidor.llaves()
-        }
-        assertEquals(listOf("e1", "e1"), mandadas)
-        runCurrent()
-        assertEquals("Y luego sí", "s1", servidor.llaves().last())
+        cola.checar(checada("i1", INICIO_DESCANSO))
+        cola.checar(checada("f1", FIN_DESCANSO))
+        servidor.mandadas.clear()
+        servidor.contesta = { delay(5_000); subio() }
+
+        val antes = currentTime
+        cola.alDia(VENUE, "ana")
+        assertEquals(PLAZO_ENFRENTE_MS, currentTime - antes)
+        assertEquals("Lo que tarda en contestar no se da por hecho", true, cola.leFalta(VENUE, "ana"))
+        advanceTimeBy(5_000)
+        assertEquals("Una petición, en orden", listOf("e1", "i1", "f1"), servidor.llaves())
+        assertEquals(false to 0, cola.leFalta(VENUE, "ana") to dao.todas().size)
     }
 
-    @Test fun `subir y preguntar no hacen esperar mas de 12 segundos entre los dos (Codex r2 #7)`() = runTest {
+    /** El SERVIDOR se detuvo en la segunda: la primera ya quedó, y de la segunda en adelante nadie sabe. */
+    @Test fun `si no contesta a todas, la hoja es lo que dijo mas lo que falta`() = runTest {
+        recordar()
+        servidor.contesta = { RespuestaHttp(0, "") }
+        val cola = cola()
+        cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
+        cola.checar(checada("i1", INICIO_DESCANSO).copy(ocurrioAt = NUEVE + 1))
+        servidor.contesta = { if (it.llave == "e1") quedo("te-1") else RespuestaHttp(503, "") }
+        cola.alDia(VENUE, "ana")
+
+        assertEquals(listOf("i1"), dao.todas().map { it.llave })
+        assertEquals(true, cola.leFalta(VENUE, "ana"))
+        val recuerda = memoria.de(VENUE, "ana")!!
+        assertEquals("te-1" to 1L, recuerda.turno?.timeEntryId to recuerda.hasta)
+        assertEquals("te-1" to "i1", cola.turnoAhora(VENUE, recuerda)?.run { timeEntryId to descanso })
+    }
+
+    @Test fun `las fotos que no caben van en la siguiente peticion`() = runTest {
+        servidor.contesta = { RespuestaHttp(0, "") }
+        val cola = cola()
+        for (i in 1..3) cola.checar(checada("e$i").copy(foto = ByteArray(350 * 1024)))
+        val salieron = mutableListOf<Int>()
+        servidor.contesta = { salieron += servidor.mandadas.size; if (salieron.size == 2) RespuestaHttp(0, "") else subio() }
+        servidor.mandadas.clear()
+        cola.alDia(VENUE, "ana")
+        assertEquals("Una por petición: la segunda no contesta, y la tercera ni sale", listOf("e1", "e2"), servidor.llaves())
+    }
+
+    /** Su Entrada y su Salida subieron juntas, y a la Entrada la rechazaron: la Salida la nombraba. */
+    @Test fun `la salida de una entrada que se rechaza en la misma peticion sube otra vez sin nombrarla`() = runTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         val cola = cola()
         cola.checar(checada("e1"))
-        servidor.contesta = { delay(8_000); subio() }
-        val antes = currentTime
-        assertNull(cola.trasSubirLoDe("ana") { delay(6_000); "contestó" })
-        assertEquals(PLAZO_ENFRENTE_MS, currentTime - antes)
-        assertEquals("Lo que ya subió no se pierde", emptyList<ChecadaPendienteEntity>(), dao.todas())
+        cola.checar(checada("s1", SALIDA))
+        servidor.mandadas.clear()
+        servidor.contesta = { if (it.llave == "e1") rechazo(422, "HORA_FUERA_DE_RANGO", "Fuera de rango.") else if (it.llaveEntrada != null) noEsta() else subio() }
+        cola.alDia(VENUE, "ana")
+        assertEquals(listOf("e1" to null, "s1" to "e1", "s1" to null), servidor.mandadas.map { it.llave to it.llaveEntrada })
+        assertEquals(listOf("e1" to EstadoDeChecada.REVISION), dao.todas().map { it.llave to it.estado })
     }
 
     @Test fun `con el reloj de la caja adelantado, lo que confirma el SERVIDOR no borra el turno que empezo despues (Codex r11 #4 de la terminal)`() = runTest {
@@ -621,11 +666,6 @@ class ColaDeChecadasTest {
         servidor.contesta = { yaTieneSalida(null) }
         cola.checar(checada("s2", SALIDA).copy(ocurrioAt = NUEVE))
         assertNull(turnoRecordado())
-
-        recordar(deHoy)
-        servidor.contesta = { rechazo(409, "YA_TIENE_SALIDA", "Esta entrada ya tiene salida.") }
-        cola.checar(checada("s3", SALIDA).copy(ocurrioAt = NUEVE))
-        assertEquals("Un SERVIDOR que no dice cómo quedó: no se adivina", deHoy, turnoRecordado())
     }
 
     @Test fun `la confirmacion tardia de una entrada no termina el descanso que empezo despues (Codex r5 #1)`() = runTest {
@@ -649,7 +689,7 @@ class ColaDeChecadasTest {
         val enElSegundo = TurnoRecordado("2026-12-26T15:00:00Z", timeEntryId = "te-1", enDescanso = true, descanso = "d2")
         recordar(enElSegundo)   // lo empezó en otra tablet y aquí se identificó
 
-        servidor.contesta = { subio("te-1") }
+        servidor.contesta = { quedo("te-1", "2026-12-26T15:00:00Z", descanso = "d2") }
         advanceTimeBy(5 * 60_000)
 
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
@@ -662,7 +702,8 @@ class ColaDeChecadasTest {
         cola.checar(checada("e1"))
         servidor.contesta = { subio() }
 
-        cola.alDia("ana")
+        assertEquals("Tenía algo", true, cola.alDia(VENUE, "ana"))
+        assertEquals("Ya no", false, cola.alDia(VENUE, "ana"))
 
         assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
     }
@@ -671,13 +712,13 @@ class ColaDeChecadasTest {
         servidor.contesta = { RespuestaHttp(0, "") }
         val cola = cola()
         cola.checar(checada("e1"))
-        assertEquals("e1", cola.turnoAhora(VENUE, "ana", null)?.llaveEntrada)
-        assertNull("En otra sucursal no", cola.turnoAhora("venue-2", "ana", null))
+        assertEquals("e1", cola.enLaHoja(null)?.llaveEntrada)
+        assertNull("En otra sucursal no", cola.enLaHoja(null, "venue-2"))
 
         servidor.contesta = { rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada.") }
-        cola.alDia("ana")
+        cola.alDia(VENUE, "ana")
         val deOtraCaja = TurnoRecordado("2026-12-25T14:00:00Z", timeEntryId = "te-pax")
-        assertEquals(deOtraCaja, cola.turnoAhora(VENUE, "ana", deOtraCaja))
+        assertEquals(deOtraCaja, cola.enLaHoja(deOtraCaja))
     }
 
     @Test fun `en revision, Reintentar la vuelve a mandar y Descartar la quita`() = runTest {
@@ -747,37 +788,76 @@ class ColaDeChecadasTest {
 
     // MARK: - La entrada repetida, después de su salida
 
-    /** Ya tenía un turno de otra tablet y tocó «Entrada» dos veces. Reintentar la primera después de la salida abría otro turno (Codex r7 #3). */
-    @Test fun `tras su salida, la entrada que chocaba ya no se reintenta y queda para el gerente`() = runTest {
-        val cola = conLaEntradaChocada()
-        servidor.contesta = { if (it.tipo == SALIDA.name) subio("te-manana") else yaTieneEntrada() }
-        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
-        servidor.contesta = { subio("otro") }
-        advanceTimeBy(60 * 60_000)
+    /** El turno de la mañana sigue abierto en otra tablet: choca toda Entrada, y la Salida que no nombra una que falte lo cierra. */
+    private fun conElTurnoAbierto(yaExisten: Set<String> = emptySet()): suspend (ChecadaPendienteEntity) -> RespuestaHttp {
+        var cerrado = false
+        val repetidas = mutableSetOf<String>()
+        return { f ->
+            when {
+                f.tipo == ENTRADA.name && f.llave in repetidas -> rechazo(409, "ENTRADA_REPETIDA", "Ya tenías una entrada abierta.")
+                f.tipo == ENTRADA.name && cerrado && f.llave in yaExisten ->
+                    RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""")
+                f.tipo == ENTRADA.name -> if (cerrado) subio("te-de-mas") else yaTieneEntrada()
+                cerrado || (f.timeEntryId == null && f.llaveEntrada != null) -> noEsta()
+                else -> subio("te-manana").also { cerrado = true; repetidas += servidor.sinConfirmar.last() - yaExisten }
+            }
+        }
+    }
 
-        assertEquals("s1", servidor.llaves().last())
-        assertEquals(Triple("e1", EstadoDeChecada.REVISION, "YA_TIENE_ENTRADA"), dao.todas().single().let { Triple(it.llave, it.estado, it.ultimoCodigo) })
+    /** Reintentarla después de la Salida abría otro turno (Codex r7 #3): sale en ese momento y el SERVIDOR dice que era repetida. */
+    @Test fun `tras su salida, la entrada que chocaba queda para el gerente`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = conElTurnoAbierto()
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        runCurrent()
+
+        assertEquals(listOf("s1", "e1"), servidor.llaves().takeLast(2))
+        assertEquals(listOf(Triple("e1", EstadoDeChecada.REVISION, "ENTRADA_REPETIDA")), comoQuedaron())
         assertNull(turnoRecordado())
     }
 
-    @Test fun `la que tiene su propia salida por subir, o de la que no contestaron, si se reintenta`() = runTest {
-        val cola = conLaEntradaChocada()
-        servidor.contesta = { if (it.tipo == ENTRADA.name) yaTieneEntrada() else subio("te-tarde") }
-        cola.checar(checada("s1", SALIDA).copy(ocurrioAt = NUEVE + 1))
-        cola.checar(checada("s2", SALIDA, turno = "te-tarde").copy(ocurrioAt = NUEVE + 2))
-        assertEquals("«s1» es de «e1»", listOf("e1", "s1"), dao.todas().filter { it.estado == EstadoDeChecada.PENDIENTE }.map { it.llave })
+    @Test fun `con dos entradas y dos salidas sin internet, la que cierra el turno nombra las dos y ninguna abre otro (Codex r8 #2)`() = runTest {
+        contestan.value = false
+        servidor.contesta = { RespuestaHttp(0, "") }
+        val cola = cola(arrancada = true)
+        listOf(checada("e1"), checada("e2"), checada("s1", SALIDA), checada("s2", SALIDA)).forEachIndexed { i, c -> cola.checar(c.copy(ocurrioAt = NUEVE + i)) }
+        servidor.contesta = conElTurnoAbierto()
+        contestan.value = true
+        runCurrent()
 
-        dao.borrar("s1")
-        dao.aplazar("e1", HOY + currentTime + 60_000, 1, null, null)   // la última vez no contestó: pudo haber entrado
-        cola.checar(checada("s3", SALIDA, turno = "te-tarde").copy(ocurrioAt = NUEVE + 3))
-        assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
+        val revisadas = listOf("e1", "e2").map { Triple(it, EstadoDeChecada.REVISION, "ENTRADA_REPETIDA") }
+        assertEquals(revisadas + Triple("s1", EstadoDeChecada.PENDIENTE, "ENTRADA_NO_ENCONTRADA"), comoQuedaron())
+        cola.reintentar("e1") // el gerente, en «Operaciones por revisar»
+        assertEquals(revisadas, comoQuedaron().dropLast(1))
     }
+
+    @Test fun `la que si entro, porque su primera peticion llego tarde, se confirma sola (Codex r8 #1)`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = conElTurnoAbierto(yaExisten = setOf("e1"))
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        runCurrent()
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+    }
+
+    /** «s1» sólo la nombra a ella, así que la espera hasta que pasa a revisión: el SERVIDOR lo sabe aunque ya no salga sola. */
+    @Test fun `la que se quedo en revision tambien va en la primera salida que sube, y solo en esa`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.tipo == ENTRADA.name) yaTieneEntrada() else subio("te-manana") }
+        cola.checar(checada("s1", SALIDA).copy(ocurrioAt = NUEVE + 1))
+        advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 16 * 60_000)
+        assertEquals(listOf(Triple("e1", EstadoDeChecada.REVISION, "YA_TIENE_ENTRADA")), comoQuedaron())
+        cola.checar(checada("s2", SALIDA, turno = "te-hoy"))
+        assertEquals(listOf(listOf("e1"), emptyList()), servidor.sinConfirmar.takeLast(2))
+    }
+
+    private fun comoQuedaron() = dao.todas().map { Triple(it.llave, it.estado, it.ultimoCodigo) }
 
     @Test fun `lo que lee quien revisa`() {
         assertEquals("Entrada de Persona ana", tituloDeChecada(checada("e1")))
         assertEquals("Inicio de descanso de Persona ana", tituloDeChecada(checada("d1", INICIO_DESCANSO)))
         assertEquals("Fin de descanso de Persona ana", tituloDeChecada(checada("d2", FIN_DESCANSO)))
         assertEquals("Ya tenía una entrada abierta.", motivoDeChecada("YA_TIENE_ENTRADA", "Ya tienes entrada registrada."))
+        assertEquals("Ya tenía una entrada abierta.", motivoDeChecada("ENTRADA_REPETIDA", "Ya tenías una entrada abierta."))
         assertEquals("Ya tiene otro turno a esa hora o después: revisa sus checadas en Asistencia.", motivoDeChecada("ENTRADA_SE_ENCIMA", "No"))
         assertEquals("No pudimos saber a qué hora se hizo esta checada.",
             motivoDeChecada("HORA_FUERA_DE_RANGO", "No pudimos saber a qué hora se hizo esta checada."))
@@ -799,14 +879,13 @@ class ColaDeChecadasTest {
 
     // MARK: - Piezas puras
 
-    /** Lo que contestó él a algo que salió a las 9:00 de esta caja. */
-    private fun lee(r: RespuestaHttp, tipo: TipoDeChecada) = leerRespuestaDeChecada(r, tipo, mandadaEn = NUEVE)
+    private fun lee(r: RespuestaHttp, tipo: TipoDeChecada) = leerRespuestaDeChecada(r, tipo)
 
     @Test fun `que significa cada respuesta`() {
         val definitivos = listOf(
             "HORA_FUERA_DE_RANGO" to 422, "PERSONA_DADA_DE_BAJA" to 409, "FIRMA_INVALIDA" to 422, "ATTENDANCE_DISABLED" to 403,
             "SALIDA_ANTES_DE_ENTRADA" to 422, "LLAVE_REUSADA" to 409, "YA_TIENE_SALIDA" to 409, "SALIDA_SE_ENCIMA" to 409,
-            "DESCANSO_POR_REVISAR" to 409,
+            "DESCANSO_POR_REVISAR" to 409, "ENTRADA_REPETIDA" to 409,
         )
         for ((codigo, status) in definitivos) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", true, status), lee(rechazo(status, codigo, "No"), ENTRADA))
@@ -837,10 +916,6 @@ class ColaDeChecadasTest {
         )
         assertEquals(TurnoRecordado("2026-12-25T15:00:00.000Z", "te-1"),
             ahoraEn(""""ahora":{"turno":{"timeEntryId":"te-1","clockInTime":"2026-12-25T15:00:00.000Z","llaveEntrada":null,"descanso":null},"leidoEn":1}""")?.turno)
-        // El reloj de él dice las 10:05 y el de esta caja las 9:00: su última marca, de las 9:50, aquí fue a las 8:45.
-        val corrido = """"ahora":{"turno":{"timeEntryId":"te-1","clockInTime":"2026-12-25T15:00:00.000Z","descanso":null,"marcaDeDescanso":"MARCA"},"leidoEn":LEIDO}"""
-            .replace("MARCA", Instant.ofEpochMilli(NUEVE + 50 * 60_000).toString()).replace("LEIDO", "${(NUEVE + 65 * 60_000) * 1_000 + 7}")
-        assertEquals(NUEVE - 15 * 60_000, ahoraEn(corrido)?.turno?.marcaDeDescanso)
         assertEquals(ComoQuedo(null, 1), ahoraEn(""""ahora":{"turno":null,"leidoEn":1}"""))
         for (sinDecirlo in listOf(""""x":1""", """"ahora":null""", """"ahora":{"leidoEn":1}""", """"ahora":{"turno":null}""")) assertNull(sinDecirlo, ahoraEn(sinDecirlo))
 
@@ -857,120 +932,73 @@ class ColaDeChecadasTest {
         for (tipo in listOf(ENTRADA, SALIDA)) assertTrue("Ésas siempre traen su turno", lee(sinSuTurno, tipo) is RespuestaDeChecada.SinSaber)
     }
 
-    @Test fun `la siguiente en subir`() {
+    @Test fun `la lista de lo que contesto, una por una`() {
+        val filas = listOf(checada("e1"), checada("s1", SALIDA), checada("e2"))
+        val parcial = RespuestaHttp(200, """{"success":true,"checadas":[{"llave":"e1","status":201,"cuerpo":{"timeEntryId":"te-1"}},
+            {"llave":"s1","status":409,"cuerpo":{"message":"Ya","code":"YA_TIENE_SALIDA"}}]}""")
+        val (e1, s1, e2) = leerRespuestas(parcial, filas)
+        assertEquals(RespuestaDeChecada.Subio("te-1") to RespuestaDeChecada.Rechazada("YA_TIENE_SALIDA", "Ya", true, 409), e1 to s1)
+        assertEquals("Se detuvo antes de ella", RespuestaDeChecada.SinSaber("SIN_CONFIRMACION"), e2)
+        for (r in listOf(RespuestaHttp(0, ""), RespuestaHttp(503, ""), RespuestaHttp(200, "<html>portal"), RespuestaHttp(200, "{}"), RespuestaHttp(404, """{"message":"No existe"}"""))) {
+            assertTrue("$r", leerRespuestas(r, filas).all { it is RespuestaDeChecada.SinSaber })
+        }
+    }
+
+    @Test fun `las que suben juntas`() {
         val e1 = checada("e1")
         val s1 = checada("s1", SALIDA, llaveEntrada = "e1")
         val e2 = checada("e2")
-        assertEquals("e1", siguienteEnSubir(listOf(e1, s1, e2), 0)?.llave)
-        assertNull("La que espera respuesta detiene a las suyas", siguienteEnSubir(listOf(e1.copy(proximoIntentoEn = 50), s1, e2), 10))
+        fun suben(vararg filas: ChecadaPendienteEntity, ahora: Long = 10) = lasQueSuben(filas.toList(), ahora).map { it.llave }
+        assertEquals("Todas, en orden", listOf("e1", "s1", "e2"), suben(e1, s1, e2))
+        assertEquals("La que espera respuesta detiene a las suyas", emptyList<String>(), suben(e1.copy(proximoIntentoEn = 50), s1, e2))
+        assertEquals("y a las que van detrás", listOf("e1"), suben(e1, s1.copy(proximoIntentoEn = 50), e2))
         val chocada = e1.copy(proximoIntentoEn = 50, primerChoqueEn = 5)
-        assertEquals("La que ya chocó sólo detiene a las que no saben de otro turno", "e2", siguienteEnSubir(listOf(chocada, s1, e2), 10)?.llave)
-        assertEquals("Ni a la salida que además nombra otro turno", "s1", siguienteEnSubir(listOf(chocada, s1.copy(timeEntryId = "te-0"), e2), 10)?.llave)
-        assertEquals("Y a su hora se reintenta", "e1", siguienteEnSubir(listOf(chocada, s1, e2), 50)?.llave)
-        assertNull(siguienteEnSubir(emptyList(), 0))
+        assertEquals("La que ya chocó sólo detiene a las que no saben de otro turno", listOf("e2"), suben(chocada, s1, e2))
+        assertEquals("Ni a la salida que además nombra otro turno", listOf("s1", "e2"), suben(chocada, s1.copy(timeEntryId = "te-0"), e2))
+        assertEquals("ni a un descanso, que no la espera", listOf("i1"), suben(chocada, checada("i1", INICIO_DESCANSO, llaveEntrada = "e1")))
+        assertEquals("Y a su hora se reintenta", listOf("e1", "e2"), suben(chocada, s1, e2, ahora = 50))
+        assertEquals("Las de otra sucursal van aparte", listOf("e1"), suben(e1, checada("x").copy(venueId = "venue-2"), e2))
+        assertEquals("De a 50", 50, suben(*Array(60) { checada("k$it") }).size)
+        assertEquals(emptyList<String>(), suben())
     }
 
-    @Test fun `el turno con lo guardado encima`() {
+    @Test fun `el turno con lo guardado encima, en el orden en que lo toco`() {
+        /** Nada de esto lo ha contestado el SERVIDOR. */
+        fun con(turno: TurnoRecordado?, vararg filas: ChecadaPendienteEntity) = turnoConLoGuardado(turno, hasta = 0, filas.mapIndexed { i, f -> f.copy(orden = i + 1L) })
         val deAyer = TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-1")
         val e1 = checada("e1").copy(ocurrioAt = 1_798_200_000_000)
-        assertEquals(TurnoRecordado("2026-12-25T12:00:00Z", llaveEntrada = "e1"), turnoConLoGuardado(deAyer, listOf(e1)))
         val s1 = checada("s1", SALIDA).copy(ocurrioAt = 1_798_232_400_000)   // el 25, a las 21:00Z
-        assertNull("Sin nombrar ninguno, el que ya había empezado", turnoConLoGuardado(deAyer, listOf(s1)))
+        assertEquals(TurnoRecordado("2026-12-25T12:00:00Z", llaveEntrada = "e1"), con(deAyer, e1))
+        assertNull("Sin nombrar ninguno, el que ya había empezado", con(deAyer, s1))
         val deManana = TurnoRecordado("2026-12-26T15:00:00Z", timeEntryId = "te-3")
-        assertEquals("La salida de ayer que sigue por subir no saca a quien hoy ya entró en otro aparato", deManana, turnoConLoGuardado(deManana, listOf(e1, s1)))
-        assertEquals("Ni la que nombra otro turno", deManana, turnoConLoGuardado(deManana, listOf(s1.copy(timeEntryId = "te-1", ocurrioAt = 1_798_300_000_000))))
-        val enElSegundo = deAyer.copy(enDescanso = true, descanso = "d2")
-        val fin1 = checada("f1", FIN_DESCANSO).copy(descanso = "d1")
-        assertEquals("El SERVIDOR ya dice que está en OTRO descanso: el regreso del anterior, que se quedó sin respuesta, no lo termina",
-            enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1)))
-        assertEquals("El suyo sí", deAyer, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("f2", FIN_DESCANSO).copy(descanso = "d2"))))
-        val sinSaberDeCual = listOf(checada("f3", FIN_DESCANSO))
-        assertEquals("«Terminar descanso» cuando la caja no sabía que estaba en uno", deAyer, turnoConLoGuardado(deAyer, sinSaberDeCual))
-        assertEquals("Ése no tapa el descanso que el SERVIDOR confirma: puede ser uno que empezó después (Codex c6 #5)",
-            enElSegundo, turnoConLoGuardado(enElSegundo, sinSaberDeCual))
-        assertNull("Un regreso sin turno no inventa uno", turnoConLoGuardado(null, listOf(fin1)))
-        assertNull("La que el SERVIDOR ya dijo que terminó no lo pone a trabajar", turnoConLoGuardado(null, listOf(e1.copy(timeEntryId = "te-1"))))
-        val chocada = e1.copy(primerChoqueEn = 5)
-        assertEquals("Una entrada que chocó puede no existir", deAyer, turnoConLoGuardado(deAyer, listOf(chocada)))
-        assertNull("Pero quien ya marcó su salida ya salió, aunque su entrada repetida haya chocado (Codex r2 #1)",
-            turnoConLoGuardado(deAyer, listOf(chocada, s1.copy(llaveEntrada = "e1"))))
+        assertEquals("La salida de ayer que sigue por subir no saca a quien hoy ya entró en otro aparato", deManana, con(deManana, e1, s1))
+        assertEquals("Ni la que nombra otro turno", deManana, con(deManana, s1.copy(timeEntryId = "te-1", ocurrioAt = 1_798_300_000_000)))
+
+        fun inicio(llave: String, ms: Long = NUEVE) = checada(llave, INICIO_DESCANSO).copy(ocurrioAt = ms)
+        fun regreso(ms: Long = NUEVE) = checada("f$ms", FIN_DESCANSO).copy(ocurrioAt = ms)
+        fun enDescanso(cual: String) = deAyer.copy(enDescanso = true, descanso = cual)
+        assertEquals(enDescanso("i1"), con(deAyer, inicio("i1")))
+        assertEquals(deAyer, con(deAyer, inicio("i1"), regreso()))
+        assertEquals("Lo nombre o no", deAyer, con(enDescanso("d2"), regreso().copy(descanso = "d1")))
+        assertEquals("Regresó del primero y salió al segundo", enDescanso("i2"), con(enDescanso("i1"), regreso(), inicio("i2")))
+        assertEquals("Dos seguidos sin regreso: está en el último", enDescanso("i2"), con(deAyer, inicio("i1"), inicio("i2")))
+        assertEquals("Van como los tocó, aunque le hayan atrasado el reloj entre uno y otro", enDescanso("i2"), con(deAyer, inicio("i1"), regreso(NUEVE + 1), inicio("i2", NUEVE - 1)))
+        assertNull("Sin turno no hay descanso que enseñar", con(null, inicio("i1")))
+        assertNull("ni un regreso inventa uno", con(null, regreso()))
+        assertEquals("El de ayer, que sigue por subir, no la saca a descanso hoy", deManana, con(deManana, inicio("i1")))
+        assertEquals("Aunque el reloj vaya atrás, si nombra su turno es de ése", "i1", con(deManana, inicio("i1").copy(timeEntryId = "te-3"))?.descanso)
+        assertEquals("o su entrada", "i1", con(deManana.copy(llaveEntrada = "e3"), inicio("i1").copy(llaveEntrada = "e3"))?.descanso)
+        assertNull("Entró, salió a descanso y se fue", con(null, e1, inicio("i1"), s1))
     }
 
-    @Test fun `el turno con los descansos guardados encima, en el orden en que los toco (hz 47a60776 D7)`() {
-        fun inicio(llave: String, ms: Long) = checada(llave, INICIO_DESCANSO).copy(ocurrioAt = ms)
-        fun regreso(de: String?, ms: Long) = checada("f$ms", FIN_DESCANSO).copy(ocurrioAt = ms, descanso = de)
-        val trabajando = TurnoRecordado("2026-12-25T14:00:00Z", timeEntryId = "te-1")
-        fun enDescanso(cual: String, desde: Long = NUEVE) = trabajando.copy(enDescanso = true, descanso = cual, marcaDeDescanso = desde)
-
-        assertEquals(enDescanso("i1"), turnoConLoGuardado(trabajando, listOf(inicio("i1", NUEVE))))
-        assertEquals(false, turnoConLoGuardado(trabajando, listOf(inicio("i1", NUEVE), regreso("i1", NUEVE + 1)))?.enDescanso)
-        assertEquals("Regresó del primero y salió al segundo", enDescanso("i2", NUEVE + 1),
-            turnoConLoGuardado(enDescanso("i1"), listOf(regreso("i1", NUEVE), inicio("i2", NUEVE + 1))))
-        assertEquals("Dos seguidos sin regreso: está en el último", enDescanso("i2", NUEVE + 1),
-            turnoConLoGuardado(trabajando, listOf(inicio("i1", NUEVE), inicio("i2", NUEVE + 1))))
-
-        assertEquals("Los de aquí van como los tocó, aunque le hayan atrasado el reloj entre uno y otro", "i2",
-            turnoConLoGuardado(trabajando, listOf(inicio("i1", NUEVE), regreso("i1", NUEVE + 1), inicio("i2", NUEVE - 1)))?.descanso)
-        assertNull("Sin turno no hay descanso que enseñar", turnoConLoGuardado(null, listOf(inicio("i1", NUEVE))))
-        val deHoy = TurnoRecordado("2026-12-26T14:00:00Z", timeEntryId = "te-2")
-        assertEquals("El de ayer, que sigue por subir, no la saca a descanso hoy", deHoy, turnoConLoGuardado(deHoy, listOf(inicio("i1", NUEVE))))
-
-        // Sin internet la hoja enseñaba el de la mañana; al volver la red el SERVIDOR dice que ya va en el segundo. Es de éste, por su hora.
-        val deLaMannana = inicio("i1", java.time.Instant.parse("2026-12-26T18:00:00Z").toEpochMilli()).copy(timeEntryId = "te-1")
-        assertEquals("El turno que enseñaba la hoja pudo ser uno viejo: no basta con que sea otro (Codex, codigo r3 #3)", deHoy.copy(enDescanso = true, descanso = "i1", marcaDeDescanso = deLaMannana.ocurrioAt),
-            turnoConLoGuardado(deHoy, listOf(deLaMannana)))
-
-        val e1 = checada("e1").copy(ocurrioAt = NUEVE)
-        assertEquals("Entró y salió a descanso sin internet", true to "i1",
-            turnoConLoGuardado(null, listOf(e1, inicio("i1", NUEVE + 1)))?.run { enDescanso to descanso })
-        val suyo = inicio("i1", NUEVE + 1).copy(llaveEntrada = "e1")
-        val yaConfirmada = TurnoRecordado("2026-12-25T15:45:00Z", timeEntryId = "te-9", llaveEntrada = "e1")
-        assertEquals("El que nombra su entrada es de ella, diga lo que diga el reloj (Codex, codigo r2 #5)", true to "i1",
-            turnoConLoGuardado(yaConfirmada, listOf(suyo))?.run { enDescanso to descanso })
-        val repetida = e1.copy(primerChoqueEn = 5, proximoIntentoEn = 1_000)
-        assertEquals("Pero no la espera: sube aunque ésa haya chocado", "i1", siguienteEnSubir(listOf(repetida, suyo), 10)?.llave)
-        assertEquals("y cuenta en el turno que ya tenía", enDescanso("i1", NUEVE + 1), turnoConLoGuardado(trabajando, listOf(repetida, suyo)))
-        assertNull("Y con su salida ya no está en ninguno",
-            turnoConLoGuardado(null, listOf(e1, inicio("i1", NUEVE + 1), checada("s1", SALIDA, llaveEntrada = "e1").copy(ocurrioAt = NUEVE + 2))))
-        assertEquals("Uno que el SERVIDOR rechazó no cuenta", trabajando,
-            turnoConLoGuardado(trabajando, listOf(inicio("i1", NUEVE).copy(primerChoqueEn = 5))))
-    }
-
-    /**
-     * La familia completa de la hoja con dos tablets (Codex, código r1 a r5): cada reparto de cuatro marcas entre lo que él ya tiene y lo que sigue por
-     * subir aquí. La hoja tiene que decir lo mismo que diría él con todas: manda la última, por su hora.
-     */
-    @Test fun `la hoja dice lo que diria el SERVIDOR con todo lo que saben entre los dos (hz 47a60776 D7)`() {
-        class Marca(val hora: Long, val llave: String, val inicia: Boolean, val nombra: String?, val laTiene: Boolean, val aqui: Boolean)
-        val donde = listOf(true to false, false to true, true to true)   // subida (de esta caja o de otra), por subir, y subida sin que llegara su respuesta
-        var probados = 0
-        fun probar(antes: List<Marca>, cuantas: Int) {
-            for (deOtroTurno in 0..antes.size) {
-                val desde = NUEVE + deOtroTurno * 60_000 - 1
-                fun ultima(de: List<Marca>) = de.lastOrNull { it.hora > desde }
-                val suya = ultima(antes.filter { it.laTiene })
-                val dice = TurnoRecordado(Instant.ofEpochMilli(desde).toString(), "te-2", null, suya?.inicia == true, suya?.takeIf { it.inicia }?.llave, suya?.hora)
-                val porSubir = antes.filter { it.aqui }.map {
-                    checada(it.llave, if (it.inicia) INICIO_DESCANSO else FIN_DESCANSO, turno = if (it.hora > desde) "te-2" else "te-1").copy(ocurrioAt = it.hora, descanso = it.nombra)
-                }
-                val esperado = ultima(antes)?.takeIf { it.inicia }?.llave
-                val hoja = turnoConLoGuardado(dice, porSubir)
-                val caso = antes.joinToString { "${if (it.inicia) "INICIO" else "REGRESO(${it.nombra})"} ${it.llave}${if (it.laTiene) " él" else ""}${if (it.aqui) " aquí" else ""}" }
-                assertEquals("$caso · turno desde la $deOtroTurno", esperado, hoja?.descanso)
-                assertEquals(caso, esperado != null, hoja?.enDescanso)
-                probados++
-            }
-            if (cuantas == 0) return
-            val hora = NUEVE + antes.size * 60_000
-            for ((laTiene, aqui) in donde) {
-                probar(antes + Marca(hora, "m${antes.size}", inicia = true, nombra = null, laTiene, aqui), cuantas - 1)
-                for (cual in antes.filter { it.inicia }.map { it.llave } + null) {
-                    probar(antes + Marca(hora, "m${antes.size}", inicia = false, nombra = cual, laTiene, aqui), cuantas - 1)
-                }
-            }
-        }
-        probar(emptyList(), 4)
-        assertTrue("$probados", probados > 20_000)
+    @Test fun `lo que el SERVIDOR ya conto no se cuenta otra vez, menos una salida (hz 5930cb52 D2)`() {
+        val dice = TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-1")
+        val chocada = checada("e1").copy(orden = 1, ocurrioAt = NUEVE, primerChoqueEn = 5)
+        val inicio = checada("i1", INICIO_DESCANSO).copy(orden = 2, ocurrioAt = NUEVE)
+        assertEquals(dice, turnoConLoGuardado(dice, hasta = 2, listOf(chocada, inicio)))
+        assertEquals("i1", turnoConLoGuardado(dice, hasta = 1, listOf(chocada, inicio))?.descanso)
+        assertNull("Quien ya marcó su salida ya salió, aunque su entrada repetida haya chocado (Codex r2 #1)",
+            turnoConLoGuardado(dice, hasta = 2, listOf(chocada, checada("s1", SALIDA, llaveEntrada = "e1").copy(orden = 2, ocurrioAt = NUEVE + 1))))
     }
 
     @Test fun `cuanto espero una checada`() {
@@ -996,10 +1024,14 @@ class ColaDeChecadasTest {
             201, """{"success":true,"timeEntryId":"$turno","repetida":false,"hora":"2026-12-25T15:02:00.000Z"${horas?.let { ""","totalHours":$it""" }.orEmpty()}}""",
         )
         private val leidas = java.util.concurrent.atomic.AtomicLong()
-        /** Subió, y el SERVIDOR dice cómo quedó: en ese turno, o fuera. [subio] es la de uno que no lo dice. */
-        fun quedo(turno: String?, desde: String = "2026-12-25T14:00:00Z"): RespuestaHttp {
-            val suyo = turno?.let { """{"timeEntryId":"$it","clockInTime":"$desde","llaveEntrada":null,"descanso":null}""" }
+        /** Subió, y el SERVIDOR dice cómo quedó: en ese turno, o fuera. Con [subio], lo que se sigue de lo que ya había ([Red.abierto]). */
+        fun quedo(turno: String?, desde: String = "2026-12-25T14:00:00Z", descanso: String? = null): RespuestaHttp {
+            val suyo = enJson(turno?.let { TurnoRecordado(desde, it, enDescanso = descanso != null, descanso = descanso) })
             return RespuestaHttp(200, """{"timeEntryId":"te-1","ahora":{"turno":$suyo,"leidoEn":${leidas.incrementAndGet()}}}""")
+        }
+        private fun enJson(t: TurnoRecordado?): String {
+            fun texto(x: String?) = x?.let { "\"$it\"" }
+            return t?.run { """{"timeEntryId":${texto(timeEntryId)},"clockInTime":"$clockInTime","llaveEntrada":${texto(llaveEntrada)},"descanso":${texto(descanso)}}""" }.toString()
         }
         fun rechazo(status: Int, codigo: String, mensaje: String) =
             RespuestaHttp(status, """{"success":false,"message":"$mensaje","code":"$codigo"}""")

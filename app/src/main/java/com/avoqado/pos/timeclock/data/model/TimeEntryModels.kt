@@ -68,8 +68,6 @@ data class CurrentEntryPayload(
     val activeBreak: ActiveBreakPayload? = null,
     /** La llave del toque que lo abrió, en este aparato o en otro (hz:5930cb52:D2). Un SERVIDOR viejo no la manda. */
     val llaveEntrada: String? = null,
-    /** A qué hora fue su última marca de descanso en este turno: el inicio del abierto o el último regreso (hz:47a60776:D7). */
-    val marcaDeDescanso: String? = null,
 )
 
 @Serializable
