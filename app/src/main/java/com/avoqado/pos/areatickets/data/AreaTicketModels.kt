@@ -173,7 +173,12 @@ data class AreaTicket(
     val settlementRoute: String = "AVOQADO",
     /** D5: vencimiento (ISO); nulo si el negocio no usa duración fija. Un vale ISSUED con la fecha pasada ya no sirve. */
     val expiresAt: String? = null,
+    /** Sólo en la ruta EXTERNAL: ahí el vale sigue ISSUED aunque la otra caja ya lo haya cobrado (`CONFIRMED`). */
+    val externalSettlement: AreaTicketExternalSettlement? = null,
 )
+
+@Serializable
+data class AreaTicketExternalSettlement(val status: String? = null)
 
 @Serializable
 data class AreaTicketCheckoutOrder(

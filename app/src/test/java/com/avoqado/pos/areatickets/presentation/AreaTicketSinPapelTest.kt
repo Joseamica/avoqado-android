@@ -5,6 +5,7 @@ import com.avoqado.pos.areatickets.data.AreaTicket
 import com.avoqado.pos.areatickets.data.AreaTicketArea
 import com.avoqado.pos.areatickets.data.AreaTicketLine
 import com.avoqado.pos.areatickets.data.AreaTicketModuleSettings
+import com.avoqado.pos.areatickets.data.AreaTicketExternalSettlement
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.AreaTicketScanData
 import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
@@ -238,16 +239,59 @@ class AreaTicketSinPapelTest {
     }
 
     @Test
-    fun `P1 r1-2 un reloj adelantado no quita un vale que el SERVIDOR da por vigente`() = runTest {
+    fun `P1 r2-2 un vale que ya vencio no se imprime aunque el SERVIDOR todavia diga ISSUED`() = runTest {
         val vm = abrirCobrar()
         emitirYCerrarElAviso(vm)
-        vence = java.time.Instant.now().minusSeconds(120).toString() // para el aparato venció hace 2 min
+        hayImpresora = true
+        vence = java.time.Instant.now().minusSeconds(600).toString()
+
+        vm.reimprimirValeSinPapel()
+
+        assertEquals("El vale V1 ya está vencido: no se imprime.", vm.state.value.error)
+        coVerify(exactly = 0) { printerService.printAreaTicket(any(), any(), any()) }
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r2-3 si el papel salio y el disco no lo guardo la franja no lo vuelve a ofrecer`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        hayImpresora = true
+        disco.acepta = false
+
+        vm.reimprimirValeSinPapel()
+        assertTrue(vm.state.value.message.orEmpty().contains("No lo reimprimas"))
+        disco.acepta = true
+
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+        vm.reimprimirValeSinPapel()
+        coVerify(exactly = 1) { printerService.printAreaTicket(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 r2-5 el PDF de un vale ya cobrado no se prepara`() = runTest {
+        val vm = abrirCobrar()
+        vm.issue(carrito()) {}
+        coEvery { repository.resolveCheckoutScan("V1") } answers { escaneo("V1", "PAID") }
+
+        vm.preparePendingPdf()
+
+        assertNull(vm.state.value.pdfExport)
+        assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+        assertNull(vm.state.value.pendingReprintCode)
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r2-6 un vale que la otra caja ya cobro sale de la franja`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        coEvery { repository.resolveCheckoutScan("V1") } answers {
+            escaneo("V1").let { it.copy(ticket = it.ticket?.copy(externalSettlement = AreaTicketExternalSettlement("CONFIRMED"))) }
+        }
 
         vm.revisarValesSinPapel()
-        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
 
-        vence = java.time.Instant.now().minusSeconds(4_000).toString() // más de una hora: ese sí
-        vm.revisarValesSinPapel()
         assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
     }
 

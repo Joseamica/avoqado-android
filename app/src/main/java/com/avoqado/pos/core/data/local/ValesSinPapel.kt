@@ -15,10 +15,10 @@ internal object ValesSinPapel {
     private fun clave(venueId: String) = "valesSinPapel_$venueId"
 
     fun leer(prefs: SharedPreferences, venueId: String): List<String> =
-        (listOfNotNull(viejo(prefs, venueId)) + prefs.getString(clave(venueId), null).orEmpty().split(","))
+        (prefs.getString(clave(venueId), null).orEmpty().split(",") + listOfNotNull(viejo(prefs, venueId)))
             .filter { it.isNotBlank() }.distinct()
 
-    /** Sin sucursal anotada es de la actual, como lo ofrecía la versión que lo guardó. */
+    /** Sin sucursal anotada no se sabe de cuál es: se ofrece en todas, como lo hacía la versión que lo guardó. */
     private fun viejo(prefs: SharedPreferences, venueId: String): String? = prefs.getString(CODIGO_VIEJO, null)
         ?.takeIf { prefs.getString(SUCURSAL_VIEJA, null).let { suya -> suya.isNullOrBlank() || suya == venueId } }
 
@@ -41,7 +41,10 @@ internal object ValesSinPapel {
         editor.escribir(prefs, venueId, leer(prefs, venueId) - codigo)
 
     private fun SharedPreferences.Editor.escribir(prefs: SharedPreferences, venueId: String, codigos: List<String>): SharedPreferences.Editor {
-        if (viejo(prefs, venueId) != null) remove(CODIGO_VIEJO).remove(SUCURSAL_VIEJA) // ya va en la lista
-        return if (codigos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), codigos.joinToString(","))
+        // El viejo sin sucursal se queda donde está hasta que salga: la lista de ésta podría no ser la suya (Codex r2 #4).
+        val sinSucursal = viejo(prefs, venueId)?.takeIf { it in codigos && prefs.getString(SUCURSAL_VIEJA, null).isNullOrBlank() }
+        if (viejo(prefs, venueId) != null && sinSucursal == null) remove(CODIGO_VIEJO).remove(SUCURSAL_VIEJA) // ya va en la lista
+        val suyos = codigos - setOfNotNull(sinSucursal)
+        return if (suyos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), suyos.joinToString(","))
     }
 }

@@ -61,10 +61,40 @@ class ValesSinPapelTest {
         assertEquals("Emitir en otra sucursal no lo pisa", listOf("VIEJO"), almacen.valesSinPapel("v1"))
 
         almacen.valeEmitido("v1", "k", "A")
-        assertEquals(listOf("VIEJO", "A"), almacen.valesSinPapel("v1"))
+        assertEquals(listOf("A", "VIEJO"), almacen.valesSinPapel("v1").sorted())
         almacen.olvidarValeSinPapel("v1", "VIEJO")
         assertEquals(listOf("A"), almacen.valesSinPapel("v1"))
         assertNull(disco.valores["pendingAreaTicketPrintCode"])
+    }
+
+    @Test
+    fun `P1 r2-4 el pendiente viejo sin sucursal no se queda en la equivocada`() {
+        disco.valores["pendingAreaTicketPrintCode"] = "VIEJO" // en WINDOWS pudo fallar sólo el guardado de su sucursal
+        almacen.valeEmitido("v2", "k", "B")
+        almacen.dejarAlFinalValeSinPapel("v2", "VIEJO")
+
+        assertEquals("Se ofrece en su sucursal", listOf("VIEJO"), almacen.valesSinPapel("v1"))
+        assertEquals("Y no tapa al de la otra", listOf("B", "VIEJO"), almacen.valesSinPapel("v2"))
+
+        almacen.commitAreaTicketPrintRecords("[1]", "v1", "VIEJO")
+        assertEquals(emptyList<String>(), almacen.valesSinPapel("v1"))
+        assertEquals("Al salir se va de todas", listOf("B"), almacen.valesSinPapel("v2"))
+    }
+
+    @Test
+    fun `P1 r2-1 si al reabrir falla la primera escritura no se pierden la llave y lo pedido`() {
+        val intento = com.avoqado.pos.areatickets.data.IntentoDeVale(
+            lineas = listOf(com.avoqado.pos.areatickets.data.IssueAreaTicketLineRequest("l1", "helado", "1")),
+        )
+        almacen.guardarIntentoDeVale("v1", "k1", intento)
+        disco.fallanLosProximos = 1
+
+        almacen.revisarValeAMedias("v1")
+
+        assertEquals("Con la llave o sin confirmar, pero no se pierde", "k1", almacen.llaveDeEmisionDeVales("v1") ?: almacen.valeSinConfirmar("v1")?.llave)
+        almacen.revisarValeAMedias("v1") // la siguiente vez que abre
+        assertEquals("k1", almacen.valeSinConfirmar("v1")?.llave)
+        assertNull("Nunca en los dos lados", almacen.llaveDeEmisionDeVales("v1"))
     }
 
     @Test
@@ -110,6 +140,8 @@ class ValesSinPapelTest {
 internal class DiscoDePrueba(val valores: MutableMap<String, Any?> = mutableMapOf()) {
     var acepta = true
     var comoAndroid = false
+    /** Los próximos N `commit()` contestan que no; después vuelve a aceptar. */
+    var fallanLosProximos = 0
 
     /** La app se cerró y se volvió a abrir: otro [SecureStorage] sobre el mismo disco. */
     fun almacen(): SecureStorage {
@@ -122,7 +154,12 @@ internal class DiscoDePrueba(val valores: MutableMap<String, Any?> = mutableMapO
             every { editor.putString(any(), any()) } answers { cambios[firstArg()] = secondArg<String?>(); editor }
             every { editor.putBoolean(any(), any()) } answers { cambios[firstArg()] = secondArg<Boolean>(); editor }
             every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
-            every { editor.commit() } answers { if (acepta || comoAndroid) valores.putAll(cambios); acepta }
+            every { editor.commit() } answers {
+                val ok = acepta && fallanLosProximos == 0
+                if (fallanLosProximos > 0) fallanLosProximos--
+                if (ok || comoAndroid) valores.putAll(cambios)
+                ok
+            }
             every { editor.apply() } answers { valores.putAll(cambios) }
             editor
         }

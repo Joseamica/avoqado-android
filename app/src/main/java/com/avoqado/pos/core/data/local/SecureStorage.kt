@@ -1998,9 +1998,13 @@ internal object LlaveDeEmisionDeVales {
      */
     fun soltar(prefs: SharedPreferences, venueId: String, siEs: String? = null) {
         if (siEs != null && leer(prefs, venueId) != siEs) return
-        if (siEs == null) apartarSinConfirmar(prefs, venueId)
-        prefs.edit().remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true).commit()
+        val editor = prefs.edit()
+        if (siEs == null) editor.apartarSinConfirmar(prefs, venueId)
+        editor.sinLlave(venueId).commit()
     }
+
+    private fun SharedPreferences.Editor.sinLlave(venueId: String): SharedPreferences.Editor =
+        remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true)
 
     // ── 🔴 D5 (vales-ciclo): el vale a medias. Lo que se mandó vive y muere con su llave. ──────────────────────────────────
 
@@ -2037,22 +2041,22 @@ internal object LlaveDeEmisionDeVales {
      * confirmar», con SU llave, y el negocio queda sin llave viva (lo siguiente sale con otra). `true` si hay uno.
      */
     fun alArrancar(prefs: SharedPreferences, venueId: String): Boolean {
-        if (apartarSinConfirmar(prefs, venueId)) {
-            prefs.edit().remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true).commit()
-        }
+        val editor = prefs.edit()
+        if (editor.apartarSinConfirmar(prefs, venueId)) editor.sinLlave(venueId).commit()
         return valeSinConfirmar(prefs, venueId) != null
     }
 
-    /** Lo pedido con la llave viva de [venueId] y sin respuesta pasa a «sin confirmar» con SU llave. `true` si había. */
-    private fun apartarSinConfirmar(prefs: SharedPreferences, venueId: String): Boolean {
+    /**
+     * Lo pedido con la llave viva de [venueId] y sin respuesta pasa a «sin confirmar» con SU llave, en el MISMO `commit()` que suelta la
+     * llave (hz:fb957f68:D2, Codex r2 #1: en dos, WINDOWS podía perder las dos cosas y salía otro vale). `true` si había.
+     */
+    private fun SharedPreferences.Editor.apartarSinConfirmar(prefs: SharedPreferences, venueId: String): Boolean {
         val llave = prefs.getString(clave(venueId), null)
         val pedidos = leerIntentos(prefs, venueId)
         if (llave == null || pedidos.isEmpty()) return false
         // ponytail: ya hay uno sin confirmar ⇒ no se pisa; mientras exista, «Emitir vale» no deja pedir otro (④).
         if (prefs.getString(sinConfirmar(venueId), null) == null) {
-            prefs.edit()
-                .putString(sinConfirmar(venueId), json.encodeToString(ValeSinConfirmar.serializer(), ValeSinConfirmar(llave, pedidos)))
-                .commit()
+            putString(sinConfirmar(venueId), json.encodeToString(ValeSinConfirmar.serializer(), ValeSinConfirmar(llave, pedidos)))
         }
         return true
     }
@@ -2083,7 +2087,7 @@ internal object LlaveDeEmisionDeVales {
     fun confirmado(prefs: SharedPreferences, venueId: String, llave: String, codigo: String): Boolean {
         val esEsa = leer(prefs, venueId) == llave
         return ValesSinPapel.agregar(prefs, venueId, codigo, listOf(clave(venueId), intentos(venueId))) {
-            if (esEsa) remove(clave(venueId)).remove(intentos(venueId)).putBoolean(yaNoHereda(venueId), true)
+            if (esEsa) sinLlave(venueId)
         }
     }
 

@@ -66,4 +66,12 @@ class AreaTicketOperatorMessageTest {
         assertTrue(pendiente.contains("Reimprímelo"))
         assertTrue(valePendienteDeImpresionMessage("9069942672", conPdf = true).contains("guárdalo como PDF"))
     }
+
+    @Test
+    fun `P2 en WINDOWS el aviso dice que el papel pudo salir y no manda a revisar la red`() {
+        val motivo = "No se pudo cancelar el trabajo en Windows; revisa la cola de la impresora antes de volver a imprimir."
+        val error = com.avoqado.pos.printing.data.model.PrinterException.PrintFailed(motivo)
+        assertEquals("El vale 9069942672 ya quedó creado y sigue pendiente de impresión. $motivo", areaTicketPrintFailureMessage("9069942672", error, conPdf = false))
+        assertFalse("En ANDROID el motivo técnico no llega a la pantalla", areaTicketPrintFailureMessage("9069942672", error, conPdf = true).contains(motivo))
+    }
 }
