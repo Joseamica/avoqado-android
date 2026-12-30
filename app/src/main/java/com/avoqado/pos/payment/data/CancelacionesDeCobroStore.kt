@@ -3,6 +3,8 @@ package com.avoqado.pos.payment.data
 import android.content.Context
 import android.util.Log
 import com.avoqado.pos.core.data.local.firmes
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.printing.data.AlmacenDeTexto
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -91,9 +93,19 @@ data class IntencionDeCancelarCobro(
     val faseActual: FaseDeCancelacion get() = FaseDeCancelacion.de(fase)
 }
 
-fun textosDeLaCancelacion(fila: IntencionDeCancelarCobro): List<String> = emptyList()
+/** Lo que dice una cancelación en «Operaciones por revisar», renglón por renglón: qué falta, por qué no pasó y quién la canceló. */
+fun textosDeLaCancelacion(fila: IntencionDeCancelarCobro): List<String> = listOfNotNull(
+    when {
+        fila.faseActual == FaseDeCancelacion.SE_COBRO -> null
+        !fila.sinRed && fila.faseActual == FaseDeCancelacion.BORRAR_ORDEN -> CancelacionDeCobro.CUERPO_FALTA_LA_VENTA
+        else -> CancelacionDeCobro.cuerpoDeLaFila(fila.sinRed, fila.terminalLibre)
+    },
+    fila.motivo?.takeIf { it.isNotBlank() }?.let { ServerErrorText.paraQuienRevisa(it) },
+    fila.operadorNombre?.takeIf { it.isNotBlank() }?.let { "La canceló $it" },
+)
 
-fun botonDeLaCancelacion(fila: IntencionDeCancelarCobro): String = ""
+fun botonDeLaCancelacion(fila: IntencionDeCancelarCobro): String =
+    if (fila.faseActual == FaseDeCancelacion.BORRAR_ORDEN) CancelacionDeCobro.BOTON_CANCELAR_VENTA else CancelacionDeCobro.BOTON_VOLVER_A_CONSULTAR
 
 /** Dónde viven las intenciones de cancelar entre arranques de la app. */
 interface CancelacionesDeCobroStore {

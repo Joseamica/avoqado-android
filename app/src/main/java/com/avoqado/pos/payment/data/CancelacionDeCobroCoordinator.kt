@@ -1,6 +1,8 @@
 package com.avoqado.pos.payment.data
 
 import android.util.Log
+import com.avoqado.pos.core.data.network.CargaDeFondo
+import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.ChargeStatusProbe
@@ -24,9 +26,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** El transporte de la cancelación durable. Inyectable para poder probar el ORDEN sin red. */
 interface CancelacionDeCobroTransport {
@@ -186,21 +191,34 @@ class CancelacionDeCobroCoordinator internal constructor(
         scope.launch { procesar(id, ignorarEspera = true) }
     }
 
-    /** «Volver a consultar» en «Operaciones por revisar»: lo pide quien está en la pantalla y sale con SU sesión, no con la de quien canceló. */
-    fun procesarPorToque(id: String) = procesarAhora(id)
+    /** hz:7f6c365e:D1: el sello de quien está en la pantalla. Se toma al tocar: tras esperar a la red puede haber entrado otra persona. */
+    fun selloDeQuienToca(): Long = sesiones?.generacion ?: 0L
 
-    /** hz:7f6c365e:D1: ¿todavía va a salir sola alguna cancelación de [staffId]? Entonces su sesión se queda en la caja. */
-    fun faltaSubirDe(staffId: String): Boolean = false
+    /** Como [procesarAhora], pero lo pide una persona («Volver a consultar», «Cancelar la venta»): sale con SU sesión, no con la de quien canceló. */
+    fun procesarPorToque(id: String) {
+        val sello = selloDeQuienToca()
+        scope.launch { procesar(id, ignorarEspera = true, selloDeQuienToca = sello) }
+    }
 
-    /** D19 (Codex r2 #1): intenciones que DEBEN volver a consultarse aunque una corrida en vuelo se coma el `procesarAhora`. */
-    private val repreguntar: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /**
+     * hz:7f6c365e:D1: ¿todavía va a salir sola alguna cancelación de [staffId]? Entonces su sesión se queda en la caja; nunca frena una salida.
+     * El aviso de un cobro que sí pasó ya no manda nada.
+     */
+    fun faltaSubirDe(staffId: String): Boolean =
+        _pendientes.value.any { it.operadorId == staffId && it.faseActual != FaseDeCancelacion.SE_COBRO }
+
+    /**
+     * D19 (Codex r2 #1): intenciones que DEBEN volver a consultarse aunque una corrida en vuelo se coma el `procesarAhora`, con el sello
+     * de quien declaró: la corrida que se lleve la marca sale con la sesión de esa persona.
+     */
+    private val repreguntar = ConcurrentHashMap<String, Long>()
 
     /**
      * D19: tras una declaración aceptada por el servidor. Si ya había una corrida en vuelo (con la respuesta de ANTES de declarar), su
      * `procesarAhora` se perdía en el `tryLock` y la venta esperaba al siguiente reloj. Ahora queda anotado y corre al soltar el candado.
      */
-    fun procesarTrasDeclarar(id: String) {
-        repreguntar.add(id)
+    fun procesarTrasDeclarar(id: String, selloDeQuienDeclaro: Long = selloDeQuienToca()) {
+        repreguntar[id] = selloDeQuienDeclaro
         procesarAhora(id)
     }
 
@@ -259,23 +277,36 @@ class CancelacionDeCobroCoordinator internal constructor(
      * Una sola a la vez por intención (`tryLock`): un «Volver a consultar» encima de una corrida en
      * vuelo no dispara otra — duplicaría el cancel y, peor, el borrado.
      */
-    internal suspend fun procesar(id: String, ignorarEspera: Boolean = true) {
+    internal suspend fun procesar(id: String, ignorarEspera: Boolean = true, selloDeQuienToca: Long? = null) {
         val candado = candadoDe(id)
         if (!candado.tryLock()) return
         // Esta corrida empieza DESPUÉS de la declaración: ella misma cumple lo anotado. Lo que se anote mientras corre, sigue.
         // Codex r3 #1: si quien se lleva la marca es el reloj, consulta YA aunque su espera no haya vencido; si no, se perdía.
-        val pedidaTrasDeclarar = repreguntar.remove(id)
+        val deQuienDeclaro = repreguntar.remove(id)
         try {
             var intencion = store.leer(id) ?: return
-            if (!ignorarEspera && !pedidaTrasDeclarar && intencion.proximoIntentoEn > reloj()) return
+            if (!ignorarEspera && deQuienDeclaro == null && intencion.proximoIntentoEn > reloj()) return
             marcarEnCurso(id, true)
             publicar(id, EstadoDeCancelacion.EnCurso)
-            publicar(id, correr(intencion))
+            publicar(id, withContext(conLaSesionDe(intencion, deQuienDeclaro ?: selloDeQuienToca)) { correr(intencion) })
         } finally {
             marcarEnCurso(id, false)
             candado.unlock()
-            if (id in repreguntar) procesarAhora(id)
+            if (repreguntar.containsKey(id)) procesarAhora(id)
         }
+    }
+
+    /**
+     * hz:7f6c365e:D1: los tres pasos salen con el MISMO sello, el de quien canceló (founder, 21-nov: si la caja ya no tiene su sesión, el de quien
+     * está), aunque entre otra persona a la mitad. Si es de alguien que no está en la pantalla va de fondo: su «no» no le abre una ventana a otro.
+     * Con [selloDeQuienToca] lo pidió una persona y sale con el suyo: así la termina quien sí tiene el permiso.
+     */
+    private fun conLaSesionDe(intencion: IntencionDeCancelarCobro, selloDeQuienToca: Long?): CoroutineContext {
+        val caja = sesiones ?: return EmptyCoroutineContext
+        if (selloDeQuienToca != null) return PasadaConSello(selloDeQuienToca)
+        val sello = PasadaConSello(caja.selloDe(intencion.operadorId, caja.generacion, en = intencion.venueId))
+        val deOtraPersona = intencion.operadorId != null && intencion.operadorId != caja.userId
+        return if (deOtraPersona) sello + CargaDeFondo.enElContexto else sello
     }
 
     private suspend fun correr(inicial: IntencionDeCancelarCobro): EstadoDeCancelacion {
