@@ -57,7 +57,8 @@ fun TerminalSelectionScreen(
     onCancel: () -> Unit,
     /** Un cobro sin confirmar (o que SÍ pasó) de OTRA venta: se avisa y NO frena este cobro (founder, 25-sep). */
     avisoDeOtroCobro: AvisoDeOtroCobro?,
-    onRevisarAviso: (requestId: String) -> Unit,
+    /** null = aquí no se puede ir a revisarlo: el aviso se lee, sin «Revisar» (hz:afea9bc6:D5). */
+    onRevisarAviso: ((requestId: String) -> Unit)?,
     onEntendidoAviso: (requestId: String) -> Unit,
     /** I-2: la duda vigente más nueva de otra venta, debajo de un «SÍ pasó» — nunca la tapa. */
     segundoAviso: AvisoDeOtroCobro? = null,
@@ -117,7 +118,7 @@ fun TerminalSelectionScreen(
             AvisoDeOtroCobroLinea(
                 aviso = aviso,
                 enabled = aviso.yaCobrado || enLinea,
-                onClick = { if (aviso.yaCobrado) onEntendidoAviso(aviso.requestId) else onRevisarAviso(aviso.requestId) },
+                onClick = (if (aviso.yaCobrado) onEntendidoAviso else onRevisarAviso)?.let { accion -> { accion(aviso.requestId) } },
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
         }
@@ -186,13 +187,13 @@ fun TerminalSelectionScreen(
  * «Revisar» abre la pantalla de siempre sobre ese cobro; «Entendido» cierra el de un cobro que SÍ pasó.
  */
 @Composable
-private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, enabled: Boolean, onClick: () -> Unit) {
+private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, enabled: Boolean, onClick: (() -> Unit)?) {
     Surface(
-        onClick = onClick,
-        enabled = enabled,
+        onClick = onClick ?: {},
+        enabled = enabled && onClick != null,
         // Mismo ancho que la lista de terminales, para que se lea como parte de ella. Y se anuncia como BOTÓN: el
         // lector de pantalla tiene que saber que tocarla hace algo.
-        modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().semantics { role = Role.Button },
+        modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().semantics { if (onClick != null) role = Role.Button },
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
         color = Warning.copy(alpha = 0.12f),
     ) {
@@ -213,7 +214,7 @@ private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, enabled: Boolean, onC
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            if (onClick != null) Text(
                 text = if (aviso.yaCobrado) "Entendido" else "Revisar",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,

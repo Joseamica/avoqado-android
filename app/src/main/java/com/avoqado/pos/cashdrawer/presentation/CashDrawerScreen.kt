@@ -862,14 +862,6 @@ private fun CurrentDrawerContent(
         )
     }
 
-    // 🔴 Y si la caja SÓLO existe en este aparato, también se dice (P2 #4). Ámbar, no rojo:
-    // offline es un estado NORMAL de operación —el cajero puede seguir cobrando— y lo único que
-    // hay que decirle es que todavía no llegó. Cuando el servidor la RECHAZA, esto se calla: de
-    // eso ya habla el aviso rojo de arriba, que además ofrece «Reintentar».
-    if (estadoDeLaApertura == EstadoDeLaApertura.PENDIENTE) {
-        AvisoDeCajaSinConexion()
-    }
-
     if (session == null && !abriendoCaja && (!cajaLeida || preguntandoPorLaCaja)) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
@@ -886,6 +878,7 @@ private fun CurrentDrawerContent(
         // Open drawer view
         OpenDrawerContent(
             session = session!!,
+            porSincronizar = estadoDeLaApertura == EstadoDeLaApertura.PENDIENTE,
             events = events,
             expectedCents = expectedCents,
             cashSalesCents = viewModel.cashSalesTotal(),
@@ -988,6 +981,7 @@ private fun FilaDeCuatro(content: @Composable FlowRowScope.(enDosFilas: Boolean)
 @Composable
 private fun OpenDrawerContent(
     session: CashDrawerSessionEntity,
+    porSincronizar: Boolean,
     events: List<CashDrawerEventEntity>,
     expectedCents: Int,
     cashSalesCents: Int,
@@ -1007,6 +1001,13 @@ private fun OpenDrawerContent(
     // En orden del más nuevo al más viejo por la hora que enseña cada renglón (hz:ddb06eb6:D2), sin la apertura.
     val displayEvents = remember(events) {
         events.filter { it.type != CashDrawerEventType.OPEN.name }.reversed().sortedByDescending { it.horaQueSeEnsena }
+    }
+
+    // Lo normal es que confirme en un instante: se dice sólo si tarda, para que no parpadee (hz:8095744c:D10).
+    // Cuenta desde que se abrió: al volver a Caja no empieza otra vez.
+    val yaTardo by produceState(initialValue = faltaParaDecirPorSincronizar(session.openedAt) == 0L, session.openedAt) {
+        delay(faltaParaDecirPorSincronizar(session.openedAt))
+        value = true
     }
 
     // hz:14c40593:D16: sólo existen las filas que caben. Con todas en una columna, miles de ventas congelaban la tableta.
@@ -1057,7 +1058,7 @@ private fun OpenDrawerContent(
                         }
                 }
                 Text(
-                    text = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName),
+                    text = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName, porSincronizar && yaTardo),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1591,6 +1592,12 @@ fun formatCurrency(cents: Int): String = com.avoqado.pos.core.util.formatMoneyFr
  * que nace sin conexión. `deviceName` puede llegar `null` o en blanco desde un server viejo: se
  * degrada mostrando sólo el nombre, nunca "· null" ni un punto medio suelto.
  */
+private const val MS_PARA_DECIR_POR_SINCRONIZAR = 3_000L
+
+/** Si le atrasaron la hora al aparato, la caja «abrió en el futuro»: se dice de inmediato, en vez de volver a esperar en cada regreso. */
+internal fun faltaParaDecirPorSincronizar(abiertaEn: Long, ahora: Long = System.currentTimeMillis()): Long =
+    if (ahora < abiertaEn) 0 else (abiertaEn + MS_PARA_DECIR_POR_SINCRONIZAR - ahora).coerceAtLeast(0)
+
 /**
  * 🔴 La línea completa, para que «por» no quede colgando (P3 #11 de la auditoría de apps).
  *
@@ -1598,14 +1605,19 @@ fun formatCurrency(cents: Int): String = com.avoqado.pos.core.util.formatMoneyFr
  * por {resultado}» pasara lo que pasara: con el nombre vacío quedaba «Abierta … por SM-X133» (el
  * aparato haciéndose pasar por persona) y con los dos vacíos, «Abierta … por » a secas. Armar la
  * línea entera aquí es lo que permite omitir el «por» cuando no hay a quién nombrar.
+ *
+ * [porSincronizar] (hz:8095744c:D10): la cola sabe que el SERVIDOR no ha confirmado la apertura, no si hay internet. Antes una banda decía
+ * «Caja abierta sin conexión» y salía con internet, con la apertura en camino. Lo demás lo dice la banda de arriba: «Sin conexión» si no
+ * hay red y [com.avoqado.pos.cashdrawer.data.textoDeCobrosRetenidos] si con red no llegó.
  */
-internal fun lineaDeApertura(fecha: String, openedByName: String, deviceName: String?): String {
+internal fun lineaDeApertura(fecha: String, openedByName: String, deviceName: String?, porSincronizar: Boolean): String {
     val quien = formatOpenedBy(openedByName, deviceName)
-    return when {
+    val linea = when {
         quien.isEmpty() -> "Abierta $fecha"
         openedByName.isBlank() -> "Abierta $fecha · $quien"
         else -> "Abierta $fecha por $quien"
     }
+    return if (porSincronizar) "$linea · Por sincronizar" else linea
 }
 
 internal fun formatOpenedBy(openedByName: String, deviceName: String?): String =
@@ -1761,33 +1773,6 @@ internal fun explicacionDeRechazos(kinds: List<String>): String = when {
     kinds.all { it == "PAY_IN" || it == "PAY_OUT" } ->
         "El servidor no los aceptó, así que no cuentan en el corte. Si ya moviste ese dinero en el cajón, en ese corte te va a sobrar o a faltar: anótalo."
     else -> "El dinero ya se movió en el cajón, pero el servidor no lo aceptó. Anótalo antes de cerrar la caja."
-}
-
-/**
- * 🔴 «ESTA CAJA TODAVÍA NO LLEGÓ AL SERVIDOR» (P2 #4 de la auditoría de apps).
- *
- * Una apertura cuyo `OPEN` sigue en la cola —sin red, 5xx, reintentos— se veía IDÉNTICA a una
- * caja sana. La regla del workspace es explícita: offline es un estado NORMAL y se DICE con todas
- * sus letras, nunca en rojo de error. Mismo tono ámbar y misma forma que el aviso de la caja
- * adoptada; el texto es el de la banda que ya usa el resto de la app para lo encolado.
- */
-@Composable
-private fun AvisoDeCajaSinConexion() {
-    Text(
-        text = "Caja abierta sin conexión: se sincronizará al recuperar la red",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onTertiaryContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = AvoqadoTheme.spacing.lg,
-                end = AvoqadoTheme.spacing.lg,
-                top = AvoqadoTheme.spacing.lg,
-            )
-            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
-            .background(MaterialTheme.colorScheme.tertiaryContainer)
-            .padding(AvoqadoTheme.spacing.lg),
-    )
 }
 
 /**

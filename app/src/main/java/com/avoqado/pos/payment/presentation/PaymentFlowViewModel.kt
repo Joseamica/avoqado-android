@@ -249,6 +249,9 @@ const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su sal
 /** hz:afea9bc6:D2: por qué «Dividir importe» va en gris con la cuenta de los vales ya armada ([PaymentFlowViewModel.motivoSinDividir]). */
 const val VALES_YA_ARMADOS = "Para dividir, cierra el cobro y vuelve a escanear el vale"
 
+/** hz:afea9bc6:D5: lo mismo con la venta de Cobrar ya creada: dividir abriría otra y ésta quedaría por cobrar. */
+const val VENTA_YA_CREADA = "Para dividir, cierra el cobro y vuelve a tocar «Cobrar»"
+
 internal const val VALES_CAMBIARON_SIN_RELEER =
     "Los vales cambiaron y no se cobró nada. No pudimos leer cómo quedaron: inténtalo otra vez con conexión."
 
@@ -1274,6 +1277,13 @@ class PaymentFlowViewModel @Inject constructor(
         _state.value = PaymentFlowState.SelectingPaymentMethod(nuevo)
     }
 
+    /** Con tarjeta, la venta ya creada debe más de lo que se veía: no se cobró nada; se dice y el siguiente toque cobra ESA venta. */
+    private fun volverAElegirConElTotalNuevo(totalCents: Int, antes: String? = null) {
+        _avisoDePrecio.value = listOfNotNull(antes, avisoDeTotalNuevoDeLaCuenta(totalCents)).joinToString("\n")
+        isProcessingPayment = false
+        _state.value = PaymentFlowState.SelectingPaymentMethod(totalCents)
+    }
+
     /**
      * 🔴 DINERO. D7 (hz:ca384958:D7): el SERVIDOR no creó la venta con premio porque su total no era el que vio el cliente (409
      * `ORDER_TOTAL_CHANGED`; nada se cobró ni se canjeó). La corrección, con lo que esta venta ya corrigió antes, espera al CARRITO, y el
@@ -2135,8 +2145,20 @@ class PaymentFlowViewModel @Inject constructor(
     fun motivoSinDividir(): String? = when {
         unSoloPagoPorCombo() -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
         esCobroDeVales() && areaTicketRepository.session.let { it.current()?.armadaSinAbono(it.cobroQueLaArmo) } == true -> VALES_YA_ARMADOS
+        ventaCreadaSinCobrar() -> VENTA_YA_CREADA
         else -> null
     }
+
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D5). Este cobro ya creó su venta y sigue eligiendo cómo pagarla (salió más cara de lo que se veía, o el
+     * efectivo no alcanzó). Salir la cancela ([cancelarVenta], como tras un error de la terminal): si no, quedaba una cuenta por cobrar
+     * que nadie abrió, y el siguiente «Cobrar» crea otra.
+     */
+    fun ventaCreadaSinCobrar(): Boolean = ordenCreadaPorEsteFlujo && createdOrderId != null && !esCobroDeVales() &&
+        _state.value.let {
+            it is PaymentFlowState.SelectingPaymentMethod || it is PaymentFlowState.CollectingCashAmount ||
+                it is PaymentFlowState.SelectingTerminal // la ✕ de la pantalla anterior, con el selector de terminal abriéndose
+        }
 
     /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
     private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
@@ -5037,7 +5059,7 @@ class PaymentFlowViewModel @Inject constructor(
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
         if (sigueElToque != null && (_state.value !is PaymentFlowState.SelectingPaymentMethod || !sigueElToque())) return false
         actualizarFilaDeSaldo()
-        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false && mio == generacionDeToques
+        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false && mio == generacionDeToques && !cancelandoEstaVenta()
     }
 
     suspend fun cobrarConSaldo(
@@ -5049,7 +5071,8 @@ class PaymentFlowViewModel @Inject constructor(
         // D7 (r12 #5): la apertura también sin cobro mixto: un toque que esperó al disco no cobra en el cobro siguiente ni en el cerrado.
         val apertura = ventaEnCurso
         val mio = generacionDeToques // D7 v17: también sin cobro mixto, una salida lo anula
-        fun puedeEnviar(): Boolean = mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && sigueLaHoja?.invoke() != false &&
+        fun puedeEnviar(): Boolean = mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && !cancelandoEstaVenta() &&
+            sigueLaHoja?.invoke() != false &&
             (sigueElToque == null || _state.value is PaymentFlowState.SelectingPaymentMethod && sigueElToque())
 
         val sinEnviar = DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
@@ -5881,7 +5904,9 @@ class PaymentFlowViewModel @Inject constructor(
      * transferencia) y la venta no nació; qué hacer con él lo dice el motivo («cóbrala ahí», «no se cobra otra vez»).
      */
     private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
-        val texto = error.message ?: "Error al crear la orden"
+        val sinTexto = "Error al crear la orden"
+        // hz:afea9bc6:D9: el corte de la conexión trae un texto en inglés con la dirección del servidor.
+        val texto = if (error is java.io.IOException) com.avoqado.pos.core.data.network.ServerErrorText.humanize(error, sinTexto) else error.message ?: sinTexto
         val codigo = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo
         // hz:3d4be3d8:D3: la firma del descuento no se reconoce: repetir da el mismo «no». Se quita en el carrito y se vuelve a cobrar.
         if (codigo == DESCUENTO_SIN_COMPROBAR) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.RECHAZADO)
@@ -6244,6 +6269,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?, montoEfectivoTecleado: Boolean) {
+        if (cancelandoEstaVenta()) return
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
         // D5 · B1: la mesa cobrada por la cola de mesas nunca va a la terminal, aunque vuelva la red ([motivoSinTarjeta]).
         if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || vaPorLaColaDeMesas(mesaDelCobro?.orderId))) return
@@ -6652,9 +6678,18 @@ class PaymentFlowViewModel @Inject constructor(
             null
         }
 
+    /**
+     * hz:afea9bc6:D5: de «Revisar» no se regresa a esta venta. Si ya nació (el aviso del total nuevo, un error de la terminal) quedaría por
+     * cobrar sin que nadie la cancele: ahí el aviso va sin botón, y la cajera la cobra o la cierra con la ✕. En el siguiente «Cobrar» está.
+     * Tampoco mientras nace: la respuesta del otro cobro cerraría éste. Con la venta conservada sí: al salir se borra sola.
+     */
+    fun puedeRevisarOtroCobro(): Boolean =
+        !isProcessingPayment && (!ordenCreadaPorEsteFlujo || cobroConservado != null || esCobroDeVales())
+
     /** «Revisar» en el aviso: la pantalla de siempre sobre ESE cobro de otra venta. Confirmarlo nunca paga ésta. */
-    fun revisarCobroDeOtraVenta(requestId: String) =
-        reconcileThenOffer(requestId, currentBaseAmount() + currentTipCents, encabezado = PREVIOUS_CHARGE_PREFIX)
+    fun revisarCobroDeOtraVenta(requestId: String) {
+        if (puedeRevisarOtroCobro()) reconcileThenOffer(requestId, currentBaseAmount() + currentTipCents, encabezado = PREVIOUS_CHARGE_PREFIX)
+    }
 
     /**
      * C1 (fix round 4, m1 de la re-revisión): ¿ese cobro lo mandó ESTA tablet? Está en su lista durable (una duda
@@ -6715,6 +6750,8 @@ class PaymentFlowViewModel @Inject constructor(
     fun selectTerminalAndPay(terminalId: String) {
         if (cerradoPorElTotal) return // D7
         if (bloquearSinVentas()) return
+        // hz:afea9bc6:D5: un toque de esta pantalla que llega cuando ya se volvió a elegir (otro total) o se revisa otro cobro no manda nada.
+        if (_state.value.let { it is PaymentFlowState.SelectingPaymentMethod || (it as? PaymentFlowState.Undetermined)?.fromPreviousSale == true }) return
         if (aperturaMixta != null) {
             if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
@@ -6726,6 +6763,13 @@ class PaymentFlowViewModel @Inject constructor(
         pagarEnTerminalElegida(terminalId)
     }
 
+    /**
+     * La cajera ya eligió cancelar y la venta se está borrando: un toque de la pantalla anterior (Esc y F4 juntos, hz:afea9bc6:D5) no
+     * cobra ni quita la cancelación de la pantalla. Lo miran los puntos por donde pasa todo cobro: tarjeta, efectivo, saldo y elegir forma.
+     */
+    private fun cancelandoEstaVenta(): Boolean =
+        _state.value is PaymentFlowState.CancelandoCobro || _state.value is PaymentFlowState.CancelacionPendiente
+
     private fun pagarEnTerminalElegida(terminalId: String) {
         selectedTerminalId = terminalId
         _canPrintOnTerminal.value = true
@@ -6734,6 +6778,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun confirmPayment() {
         if (cerradoPorElTotal) return // D7
+        if (cancelandoEstaVenta()) return
         if ((_state.value as? PaymentFlowState.Error)?.sinReintentar == true) return // fase 2, fix round 1 #1
         if (bloquearSinVentas()) return
         // D12: un cobro sólo de efectivo puro nunca manda nada a la terminal (su efectivo va por `processCashPayment`).
@@ -6855,9 +6900,7 @@ class PaymentFlowViewModel @Inject constructor(
                     val cobrar = importeDeLosVales(ordenDeLosVales, total, tipCapturado, pagoCompletoCapturado, cobradoPorFuera(manualCapturado, tenderCapturado), enPantalla)
                     if (enPantalla && !conBilleteEnMano && cobrar > total) {
                         // Codex r3 #2: nada va a la terminal por más de lo que se veía. Se dice y se vuelve a elegir, como en Cobrar.
-                        _avisoDePrecio.value = avisoDeTotalNuevoDeLaCuenta(cobrar)
-                        isProcessingPayment = false
-                        _state.value = PaymentFlowState.SelectingPaymentMethod(cobrar)
+                        volverAElegirConElTotalNuevo(cobrar)
                         return@launch
                     }
                     if (enPantalla && (conBilleteEnMano || cobrar != total)) {
@@ -6979,6 +7022,12 @@ class PaymentFlowViewModel @Inject constructor(
                                 // estimado del carrito. Ver `totalACobrarCents`.
                                 val adoptado = adoptarTotalDelServer(orderRequest, response, estimado)
                                 if (cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null) publicarAvisoDePrecio(totalNuevoCents = adoptado)
+                                // 🔴 hz:afea9bc6:D5: el paquete terminó o el cupón cambió a media venta. Nada va a la terminal por más de lo
+                                // que se veía (un centavo es redondeo). Con premio no: ese total ya lo compara el SERVIDOR (409, D7).
+                                if (!conBilleteEnMano && adoptado > total + 1 && response.data?.stampReward == null) {
+                                    volverAElegirConElTotalNuevo(adoptado, antes = _avisoDePrecio.value.takeIf { cambios.isNotEmpty() })
+                                    return@fold
+                                }
                                 // D1: el papel se vuelve a tomar: sigue siendo ESTA venta, y el servidor pudo corregir sus precios.
                                 processPaymentMethod(adoptado, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelDeLaParte(), cajaDelAparato = cajaDelAparatoCapturada)
                             },
@@ -7579,6 +7628,7 @@ class PaymentFlowViewModel @Inject constructor(
         toqueDeEfectivo: EfectivoEnRevision? = null,
     ) {
         if (cerradoPorElTotal) return // D7: una continuación que esperó al disco ya pasó la guarda pública
+        if (cancelandoEstaVenta()) return
         if (descartandoApartados) return
         if (comboSinCotizarSale(cartState)) return
         val toqueDelAlta = generacionDeToques // D7 v19 (r20 #2): la continuación conserva el número de su toque
@@ -8936,7 +8986,7 @@ class PaymentFlowViewModel @Inject constructor(
     fun retry() {
         if (cerradoPorElTotal) return // D7: tras el 409 de total, «Reintentar» no vuelve a crear; la X sale al carrito
         // D1 (Codex r5 #2): un toque viejo de «Reintentar tarjeta» con «Cancelar venta» ya en curso no abre el selector.
-        if (_state.value is PaymentFlowState.CancelandoCobro || _state.value is PaymentFlowState.CancelacionPendiente) return
+        if (cancelandoEstaVenta()) return
         // Fase 2 (fix round 1 #1, #8): la venta que no se cobra con este cuerpo no reintenta; la que no se pudo leer, se relee.
         val enError = _state.value as? PaymentFlowState.Error
         if (enError?.sinReintentar == true) return
