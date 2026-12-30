@@ -261,8 +261,9 @@ class AreaTicketSession @Inject constructor(
 
     /**
      * 🔴 DINERO (hz:afea9bc6:D7). El apartado al que se le pidió un cambio (escanear, quitar, bajar piezas) que se quedó sin respuesta: el
-     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro lo relee antes de ofrecer cómo pagar, y sólo esa lectura lo borra: un
-     * latido u otro cambio pudieron salir antes que él. Sólo en memoria: tras reiniciar, la copia se lee del SERVIDOR.
+     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro la relee antes de ofrecer cómo pagar, y sólo esa lectura lo borra: un latido u otro
+     * cambio pudieron salir antes que él. No se repite ni se arma la cuenta antes: repetirlo revivía cambios que la cajera ya había corregido, y
+     * armarla la dejaba cobrable en otra caja (Codex r3 y r4). Sólo en memoria: tras reiniciar, la copia se lee del SERVIDOR.
      */
     @Volatile
     var cambioSinRespuesta: String? = null
@@ -598,6 +599,18 @@ class AreaTicketRepository @Inject constructor(
         throw error
     }
 
+    /** hz:afea9bc6:D7: relee la cuenta con un cambio sin respuesta. La vencida se lee todavía «OPEN»: el latido la revive, o dice que ya murió. */
+    suspend fun comprobarCambioSinRespuesta(checkout: AreaTicketCheckout) {
+        session.cambioSinRespuesta = null // antes de leer: un cambio que se pierda mientras tanto vuelve a anotarse
+        try {
+            val leida = refresh(objetivo = checkout)
+            if (leida != null && !isAreaTicketCheckoutUsable(leida.status, leida.expiresAt)) heartbeat()
+        } catch (error: Throwable) {
+            session.cambioSinRespuesta = checkout.id
+            throw error
+        }
+    }
+
     suspend fun removeTicket(ticketId: String): AreaTicketCheckout {
         val llave = IdempotentRequest(UUID.randomUUID().toString())
         return cambiarLosVales { venueId, checkoutId -> api.removeAreaTicketFromCheckout(venueId, checkoutId, ticketId, llave) }
@@ -621,7 +634,7 @@ class AreaTicketRepository @Inject constructor(
             ?: throw AreaTicketException("CHECKOUT_NOT_FOUND", "No hay una sesión de vales abierta.", false)
         suspend fun intento(): AreaTicketCheckout? = kotlinx.coroutines.withTimeoutOrNull(PLAZO_POR_INTENTO_MS) {
             try {
-                request { pedir(venueId, checkout.id) }.checkout
+                cambiando(checkout.id) { request { pedir(venueId, checkout.id) }.checkout }
             } catch (error: AreaTicketException) {
                 when (error.code) {
                     SIN_CONEXION -> null
@@ -635,9 +648,7 @@ class AreaTicketRepository @Inject constructor(
                 }
             }
         }
-        val updated = cambiando(checkout.id) {
-            intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
-        }
+        val updated = intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
         if (session.updateIf(checkout.id, venueId, updated)) return updated
         // Un latido ya trajo algo más nuevo de ESTA sesión: vale esa copia. Si es otra sesión, no.
         return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()

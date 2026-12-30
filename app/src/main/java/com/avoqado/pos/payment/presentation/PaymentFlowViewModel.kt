@@ -5768,10 +5768,9 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = PaymentFlowState.Loading
             lecturaDeLosVales = viewModelScope.launch {
                 val lectura = kotlinx.coroutines.withTimeoutOrNull(RELEER_VALES_TRAS_CAMBIO_MS) {
-                    runCatching { areaTicketRepository.refresh(objetivo = apartado) }
+                    runCatching { areaTicketRepository.comprobarCambioSinRespuesta(apartado) }
                 }
                 if (otraVenta(venta)) return@launch
-                if (lectura?.isSuccess == true) sesion.cambioSinRespuesta = null
                 when {
                     lectura?.isSuccess != true -> noSeCobra(
                         (lectura?.exceptionOrNull() as? com.avoqado.pos.areatickets.data.AreaTicketException)
@@ -5862,8 +5861,10 @@ class PaymentFlowViewModel @Inject constructor(
             val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
             val (motivo, codigo) = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
             val estado = _state.value
-            val sinElegir = estado is PaymentFlowState.CollectingTip || estado is PaymentFlowState.SelectingPaymentMethod
+            val sinElegir = estado is PaymentFlowState.CollectingTip || estado is PaymentFlowState.SelectingPaymentMethod ||
+                lecturaDeLosVales?.isActive == true
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
+            lecturaDeLosVales?.cancel() // el aviso de la cita manda: comprobar los vales ya no abre el cobro
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
             if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
