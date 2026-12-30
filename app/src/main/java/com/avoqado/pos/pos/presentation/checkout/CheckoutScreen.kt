@@ -72,7 +72,9 @@ import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.tituloDelPremio
+import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsState
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
+import com.avoqado.pos.areatickets.presentation.textoDeValesSinPapel
 import com.avoqado.pos.areatickets.presentation.valePendienteDeImpresionMessage
 import com.avoqado.pos.core.util.formatMoney
 
@@ -222,6 +224,7 @@ fun CheckoutScreen(
     // pantalla se reintentan los registros de impresión de vales que salieron sin poder avisarse a Avoqado.
     LifecycleResumeEffect(Unit) {
         areaTicketOperations.retryPendingPrintRecords()
+        areaTicketOperations.revisarValesSinPapel()
         onPauseOrDispose { }
     }
     // Regla 10 (vales, r7): la venta con abono que el carrito no trae, para el aviso fijo «Cobrar saldo».
@@ -1131,6 +1134,7 @@ fun CheckoutScreen(
                         .fillMaxHeight(),
                 ) {
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    AvisoValesSinPapel(areaOperationsState, onReimprimir = areaTicketOperations::reimprimirValeSinPapel)
                     saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
                     Box(modifier = Modifier.weight(1f)) {
@@ -1347,6 +1351,7 @@ fun CheckoutScreen(
                     }
 
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    AvisoValesSinPapel(areaOperationsState, onReimprimir = areaTicketOperations::reimprimirValeSinPapel)
                     saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
 
@@ -3911,6 +3916,28 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
         )
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
         PrimaryButton(text = "Cobrar saldo", onClick = onCobrar)
+    }
+}
+
+/** hz:fb957f68:D2: el aviso de un vale que no salió en papel se cerró con la X. Fija hasta que salga o el vale ya no sirva. */
+@Composable
+private fun AvisoValesSinPapel(estado: AreaTicketOperationsState, onReimprimir: () -> Unit) {
+    val texto = textoDeValesSinPapel(estado.valesSinPapel) ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(com.avoqado.pos.designsystem.theme.Warning.copy(alpha = 0.15f))
+            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        PrimaryButton(text = "Reimprimir", onClick = onReimprimir, enabled = !estado.submitting && !estado.preparingPdf)
     }
 }
 

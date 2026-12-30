@@ -285,6 +285,17 @@ class SecureStorage @Inject constructor(
         get() = prefs.getString(KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID, null)
         set(value) = prefs.edit().putString(KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID, value).apply()
 
+    /** hz:fb957f68:D2: ver [ValesSinPapel]. */
+    fun valesSinPapel(venueId: String): List<String> = ValesSinPapel.leer(prefs, venueId)
+
+    /** El que se estaba imprimiendo pasa a la lista de su sucursal: al cerrar su aviso con la X, o antes de poner otro. */
+    fun apartarValeSinPapel(): Boolean = ValesSinPapel.mover(prefs, venueId.orEmpty(), abrir = null)
+
+    /** «Reimprimir» en la franja: [codigo] sale de la lista y vuelve a ser el que se está imprimiendo. */
+    fun abrirValeSinPapel(venueId: String, codigo: String): Boolean = ValesSinPapel.mover(prefs, venueId, abrir = codigo)
+
+    fun olvidarValeSinPapel(venueId: String, codigo: String): Boolean = ValesSinPapel.olvidar(prefs, venueId, codigo)
+
     /** D12: registros de impresión pendientes (JSON de una lista). Sólo lectura: se escribe con [commitAreaTicketPrintRecords]. */
     val pendingAreaTicketPrintRecords: String?
         get() = prefs.getString(KEY_PENDING_AREA_TICKET_PRINT_RECORDS, null)
@@ -305,18 +316,14 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * Contextos de vales que no deben quedar huérfanos por logout/cambio de
-     * venue. `venueId == null` consulta todos (logout); con venue filtra el
-     * contexto actual (cambio de establecimiento).
+     * El cobro de vales abierto: no debe quedar huérfano por logout/cambio de venue. `venueId == null` consulta todos
+     * (logout); con venue filtra el contexto actual (cambio de establecimiento).
+     *
+     * hz:fb957f68:D2: un papel que no salió NO cuenta. El vale ya está en el SERVIDOR, el papel no se sincroniza solo («Espera a
+     * que se sincronice» no acababa nunca con la impresora descompuesta) y su código se queda en el aparato, en su sucursal.
      */
-    fun areaTicketRecoveryCount(venueId: String? = null): Int {
-        val checkoutMatches = areaTicketCheckoutId != null &&
-            (venueId == null || areaTicketCheckoutVenueId == venueId)
-        val printVenue = pendingAreaTicketPrintVenueId
-        val printMatches = pendingAreaTicketPrintCode != null &&
-            (venueId == null || printVenue == null || printVenue == venueId)
-        return listOf(checkoutMatches, printMatches).count { it }
-    }
+    fun areaTicketRecoveryCount(venueId: String? = null): Int =
+        if (areaTicketCheckoutId != null && (venueId == null || areaTicketCheckoutVenueId == venueId)) 1 else 0
 
     /**
      * Plan tier for the active venue ("FREE"|"PRO"|"PREMIUM"|"ENTERPRISE"),
@@ -1812,8 +1819,8 @@ class SecureStorage @Inject constructor(
         private const val KEY_AREA_TICKET_CHECKOUT_VENUE_ID = "areaTicketCheckoutVenueId"
         private const val KEY_AREA_TICKET_CREATE_KEY = "areaTicketCreateKey"
         private const val KEY_AREA_TICKET_MATERIALIZE_KEY = "areaTicketMaterializeKey"
-        private const val KEY_PENDING_AREA_TICKET_PRINT_CODE = "pendingAreaTicketPrintCode"
-        private const val KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID = "pendingAreaTicketPrintVenueId"
+        private const val KEY_PENDING_AREA_TICKET_PRINT_CODE = ValesSinPapel.CODIGO
+        private const val KEY_PENDING_AREA_TICKET_PRINT_VENUE_ID = ValesSinPapel.SUCURSAL
         private const val KEY_PENDING_AREA_TICKET_PRINT_RECORDS = "pendingAreaTicketPrintRecords"
         private const val KEY_PLAN_TIER = "planTier"
         private const val KEY_PLAN_EXEMPT = "planExempt"

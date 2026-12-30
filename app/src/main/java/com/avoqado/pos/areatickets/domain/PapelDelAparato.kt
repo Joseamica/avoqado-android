@@ -56,7 +56,7 @@ fun motivoParaNoGuardar(puedeConfigurar: Boolean, hayRed: Boolean, ventaAMedias:
 /**
  * 🔴 Cambiar el papel con algo a medio vender lo dejaría en una pantalla que ya no lo atiende. En la app, las cinco
  * señales son `ActiveCartState.hasItems`, `AreaTicketSession.checkout.value != null`, `areaTicketCheckoutId != null`,
- * `pendingAreaTicketPrintCode != null` y `valeSinConfirmar(venueId) != null`.
+ * `pendingAreaTicketPrintCode != null` (con su aviso abierto; tras la X ya no estorba: «Cobrar» lo ofrece con cualquier papel) y `valeSinConfirmar(venueId) != null`.
  */
 fun ventaAMedias(
     carritoConProductos: Boolean,
