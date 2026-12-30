@@ -21,6 +21,7 @@ import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.pos.data.ActiveCartState
+import com.avoqado.pos.pos.data.CUPON_NO_SE_COMBINA_CON_PREMIO
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.DiscountsRepository
 import com.avoqado.pos.pos.data.ProductsRepository
@@ -331,6 +332,36 @@ class CartViewModelDescuentoDelClienteTest {
 
         assertEquals("HOLA10", vm.cartState.value.couponCode)
         assertTrue("c-cecilia" in vm.cartState.value.descuentosDeClienteQuitados)
+    }
+
+    @Test
+    fun `P1 D1 - con un cupon puesto el premio no se aplica y se dice - al reves tampoco`() = runTest {
+        val cupon = manual.copy(id = "cupon", couponCode = "HOLA10")
+
+        val conCupon = carrito().apply { addProduct(playera); applyOrderDiscount(cupon) }
+        val antes = conCupon.cartState.value.totalCents
+        assertFalse(conCupon.setPendingStampReward(premio))
+        assertNull(conCupon.cartState.value.pendingStampReward)
+        assertEquals("HOLA10", conCupon.cartState.value.couponCode)
+        assertEquals(antes, conCupon.cartState.value.totalCents)
+        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conCupon.avisoDelPremio.value)
+        // Quita el cupón: el premio ya entra.
+        conCupon.applyOrderDiscount(null)
+        assertTrue(conCupon.setPendingStampReward(premio))
+
+        // El cupón se validó antes de escanear la tarjeta y se aplica después.
+        val conPremio = carrito().apply { addProduct(playera); setPendingStampReward(premio) }
+        conPremio.applyOrderDiscount(cupon)
+        assertNull(conPremio.cartState.value.orderDiscount)
+        assertEquals(premio, conPremio.cartState.value.pendingStampReward)
+        assertEquals(CUPON_NO_SE_COMBINA_CON_PREMIO, conPremio.avisoDelPremio.value)
+
+        // Un descuento que no es cupón sigue conviviendo con el premio, y quitar el premio no pasa por este freno.
+        conPremio.descartarAvisoDelPremio()
+        conPremio.applyOrderDiscount(manual)
+        assertEquals(manual, conPremio.cartState.value.orderDiscount)
+        assertTrue(conPremio.setPendingStampReward(null))
+        assertNull(conPremio.avisoDelPremio.value)
     }
 
     @Test
