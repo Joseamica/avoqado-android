@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment.presentation
 
+import androidx.compose.foundation.layout.heightIn
 import com.avoqado.pos.core.util.telefonoCompleto
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.BorderStroke
@@ -727,7 +728,14 @@ internal const val TEXTO_AL_TELEFONO_DEL_CLIENTE = "Enviar al teléfono del clie
 @Composable
 internal fun BotonAlContactoDelCliente(texto: String, onClick: (() -> Unit)?, enabled: Boolean) {
     if (onClick == null) return
-    OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) { Text(texto) }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        // El borde de siempre no se distingue sobre la ventana en oscuro, y parecía un letrero.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+    ) { Text(texto, style = MaterialTheme.typography.titleMedium) }
     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 }
 

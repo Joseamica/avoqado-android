@@ -126,6 +126,18 @@ fun EditCustomerView(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+        // Fuera de lo que se desliza: con el teclado abierto quedaba arriba, escondido, y «Guardar» parecía no hacer nada.
+        errorDeEdicion?.let { aviso ->
+            Column(modifier = Modifier.padding(start = AvoqadoTheme.spacing.xl, end = AvoqadoTheme.spacing.xl, top = AvoqadoTheme.spacing.md)) {
+                if (aviso == AVISO_SIN_RED_EDITAR_CLIENTE) {
+                    // Sin red es un estado, no un error en rojo (regla todo-funciona-sin-red).
+                    AvisoSinRedDeClientes(texto = aviso)
+                } else {
+                    Text(text = aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -134,16 +146,6 @@ fun EditCustomerView(
                 .padding(horizontal = AvoqadoTheme.spacing.xl),
         ) {
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-
-            errorDeEdicion?.let { aviso ->
-                if (aviso == AVISO_SIN_RED_EDITAR_CLIENTE) {
-                    // Sin red es un estado, no un error en rojo (regla todo-funciona-sin-red).
-                    AvisoSinRedDeClientes(texto = aviso)
-                } else {
-                    Text(text = aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                }
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-            }
 
             Row(modifier = Modifier.fillMaxWidth()) {
                 CampoDeEdicion(
