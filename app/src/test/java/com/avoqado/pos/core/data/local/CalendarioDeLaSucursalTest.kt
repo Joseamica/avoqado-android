@@ -40,7 +40,7 @@ class CalendarioDeLaSucursalTest {
     @Test fun `se queda al cerrar sesion y no se le pega a otra sucursal`() {
         val s = SecureStorage(app)
         s.venueId = "spa"
-        s.reservationsEnabled = true
+        s.guardarCalendario("spa", true)
 
         s.clearSession()
         assertFalse("sin sesión no hay sucursal", s.reservationsEnabled)
@@ -62,7 +62,16 @@ class CalendarioDeLaSucursalTest {
         app.getSharedPreferences("avoqado_secure_prefs", Context.MODE_PRIVATE).edit().putBoolean("reservationsEnabled", true).commit()
         assertTrue(s.reservationsEnabled)
 
-        s.reservationsEnabled = false
+        s.guardarCalendario("spa", false)
         assertFalse(s.reservationsEnabled)
+    }
+
+    @Test fun `lo que contesto una sucursal se guarda en ella aunque la caja ya este en otra`() {
+        val s = SecureStorage(app)
+        s.venueId = "tienda"
+        s.guardarCalendario("spa", true)
+        assertFalse(s.reservationsEnabled)
+        s.venueId = "spa"
+        assertTrue(s.reservationsEnabled)
     }
 }

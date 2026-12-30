@@ -430,8 +430,8 @@ class TpvSettingsRepository internal constructor(
     /** Motivo obligatorio en los descuentos (encargo f998c8): el switch y la lista del negocio, también sin red (guardados). */
     val motivosDeDescuento: StateFlow<com.avoqado.pos.pos.domain.MotivosDeDescuento> = _motivosDeDescuento.asStateFlow()
 
-    /** hz:d3f49dab:D1: «Calendario» cambió con los ajustes de la sucursal y ya quedó guardado ([SecureStorage.reservationsEnabled]). Lo pone `AppState`. */
-    @Volatile var alCambiarElCalendario: (() -> Unit)? = null
+    /** hz:d3f49dab:D1: llegaron ajustes de la sucursal y ya están guardados: «Calendario» o el plan que lo incluye pudieron cambiar. Lo pone `AppState`. */
+    @Volatile var alGuardarLosAjustes: (() -> Unit)? = null
 
     /**
      * «Activar reservas» en esta caja ya quedó en el SERVIDOR (hz:d3f49dab:D1). Vence los ajustes que venían en camino y olvida la huella:
@@ -443,10 +443,10 @@ class TpvSettingsRepository internal constructor(
             if (secureStorage.venueId != venueId) return false
             refreshTicket.incrementAndGet()
             _isLoading.value = false
-            secureStorage.reservationsEnabled = true
+            secureStorage.guardarCalendario(venueId, true)
             appliedFingerprints.remove(venueId)
         }
-        alCambiarElCalendario?.invoke()
+        alGuardarLosAjustes?.invoke()
         return true
     }
 
@@ -751,13 +751,10 @@ class TpvSettingsRepository internal constructor(
 
             var resolvedSettings = TpvSettings.DEFAULT
             var redondeoSinDisco = false
-            var cambioElCalendario = false
             val applied = whileCurrent {
                 // hz:d3f49dab:D1: fuera de `panelFailed`: si el SERVIDOR no lo pudo leer, el campo no viaja.
-                result.data?.calendarInPos?.let {
-                    cambioElCalendario = it != secureStorage.reservationsEnabled
-                    secureStorage.reservationsEnabled = it // también si es igual: el de antes, del aparato, se borra al cerrar sesión
-                }
+                // También se guarda si es igual: el de antes, del aparato, se borra al cerrar sesión.
+                result.data?.calendarInPos?.let { secureStorage.guardarCalendario(venueId, it) }
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
                 // D5 · B2b: con el piloto apagado en el plan guardado, sus fotos de mesas se borran (mejor esfuerzo; nunca frena nada).
@@ -822,7 +819,7 @@ class TpvSettingsRepository internal constructor(
                 }
             }
             if (!applied) return
-            if (cambioElCalendario) alCambiarElCalendario?.invoke()
+            alGuardarLosAjustes?.invoke()
             persistTpvSettings(venueId, resolvedSettings)
             Log.d("📦", "✅ Settings loaded (terminal: ${result.data?.activeTerminalId})")
         } catch (e: kotlinx.coroutines.CancellationException) {

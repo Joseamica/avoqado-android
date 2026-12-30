@@ -210,9 +210,11 @@ class SecureStorage @Inject constructor(
      * que se supo, para arrancar sin red. No se borra al cerrar sesión. Mientras la sucursal no diga nada vale lo que esta caja ya tenía
      * activado antes, cuando el interruptor era del aparato ([KEY_RESERVATIONS_ENABLED] a secas).
      */
-    var reservationsEnabled: Boolean
+    val reservationsEnabled: Boolean
         get() = venueId?.let { prefs.getBoolean("$KEY_RESERVATIONS_ENABLED.$it", prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)) } ?: false
-        set(value) { venueId?.let { prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$it", value).apply() } }
+
+    /** Con la sucursal que lo dijo, no la activa: en medio pudo cambiar (Codex código r1 #5). */
+    fun guardarCalendario(venueId: String, sale: Boolean) = prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$venueId", sale).apply()
 
     /**
      * Vales por área (AREA_TICKETS) — opt-in POR VENUE, apagado por defecto.

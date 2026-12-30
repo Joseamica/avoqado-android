@@ -375,7 +375,7 @@ class AppStateVenueRecoveryTest {
         var prendido = false
         var avisar: (() -> Unit)? = null
         val ajustes = AjustesQueTardan()
-        every { ajustes.repo.alCambiarElCalendario = any() } answers { avisar = firstArg() }
+        every { ajustes.repo.alGuardarLosAjustes = any() } answers { avisar = firstArg() }
         val appState = recienIniciada(ajustes, configurarSesion = { every { reservationsEnabled } answers { prendido } })
         ajustes.alContestar = { prendido = true; avisar!!() } // también con los ajustes que llegan al entrar
         val llave = appState.mainNavigation.value.contentKey
@@ -387,6 +387,13 @@ class AppStateVenueRecoveryTest {
         assertEquals(llave, appState.mainNavigation.value.contentKey)
 
         prendido = false; avisar!!(); advanceUntilIdle()
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
+
+        // El plan perdió Reservas con el interruptor igual: también se quita, sin reabrir la app (Codex código r1 #4).
+        prendido = true; avisar!!(); advanceUntilIdle()
+        assertTrue(calendario in appState.visibleTabs.value)
+        ajustes.plan = null; avisar!!(); advanceUntilIdle()
         org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
         assertEquals(llave, appState.mainNavigation.value.contentKey)
     }

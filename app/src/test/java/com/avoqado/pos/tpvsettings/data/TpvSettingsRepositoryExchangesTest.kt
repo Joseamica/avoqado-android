@@ -74,27 +74,26 @@ class TpvSettingsRepositoryExchangesTest {
     }
 
     /** hz:d3f49dab:D1 */
-    @Test fun `el Calendario lo dice la sucursal, si no lo dice se queda el de la caja, y sólo avisa cuando cambia`() = runTest {
+    @Test fun `el Calendario lo dice la sucursal, si no lo dice se queda el de la caja, y avisa ya guardado`() = runTest {
         val fixture = Fixture()
         val repo = fixture.repository()
         var avisos = 0
-        repo.alCambiarElCalendario = { avisos++ }
+        repo.alGuardarLosAjustes = { avisos++ }
         suspend fun llega(ajustes: String) { fixture.body = """{"data":$ajustes}"""; repo.refreshSettingsForVenue("venue-a") }
 
         llega("""{"calendarInPos":true}""")
         assertTrue(fixture.calendario); assertEquals(1, avisos)
         llega("""{"calendarInPos":true}""")
-        assertEquals("lo mismo no rearma la barra", 1, avisos)
-        assertEquals("pero sí se guarda en la sucursal", 2, fixture.guardadas)
+        assertEquals("aunque sea igual se guarda en la sucursal", 2, fixture.guardadas)
         // Nadie decidió, un SERVIDOR anterior o una lectura caída: el campo no viaja.
         llega("{}")
-        assertTrue(fixture.calendario); assertEquals(1, avisos)
+        assertTrue(fixture.calendario); assertEquals("el plan pudo cambiar", 3, avisos)
         llega("""{"calendarInPos":false}""")
-        assertFalse(fixture.calendario); assertEquals(2, avisos)
+        assertFalse(fixture.calendario); assertEquals(4, avisos)
         // Sin red se queda lo último.
         fixture.failure = IOException("offline"); fixture.body = """{"data":{"calendarInPos":true}}"""
         repo.refreshSettingsForVenue("venue-a")
-        assertFalse(fixture.calendario); assertEquals(2, avisos)
+        assertFalse(fixture.calendario); assertEquals(4, avisos)
     }
 
     @Test fun `quien activa las reservas aqui vuelve a preguntar aunque la huella sea la de antes`() = runTest {
@@ -131,7 +130,7 @@ class TpvSettingsRepositoryExchangesTest {
         val fixture = Fixture()
         val repo = fixture.repository()
         var avisos = 0
-        repo.alCambiarElCalendario = { avisos++ }
+        repo.alGuardarLosAjustes = { avisos++ }
         fixture.body = """{"data":{"calendarInPos":true}}"""
         fixture.beforeResponse = { fixture.venue = "venue-b" }
         repo.refreshSettingsForVenue("venue-a")
@@ -201,7 +200,7 @@ class TpvSettingsRepositoryExchangesTest {
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
             every { s.reservationsEnabled } answers { calendario }
-            every { s.reservationsEnabled = any() } answers { calendario = firstArg(); guardadas++ }
+            every { s.guardarCalendario("venue-a", any()) } answers { calendario = secondArg(); guardadas++ }
             every { s.exchangesEnabled } answers { stored }
             every { s.exchangesEnabled = any() } answers { stored = firstArg() }
             every { s.storeCreditAvailable } answers { storedAvailable }

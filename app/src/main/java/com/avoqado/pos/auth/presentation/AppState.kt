@@ -289,10 +289,7 @@ class AppState @Inject constructor(
                 // o con error, la venta empezada en esos segundos se queda. Si cambió se rehace también con venta a medias, que queda
                 // en «Carritos guardados» (hz:d4b40380:D1); no rehacer ahí no basta, ver
                 // docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md.
-                if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else {
-                    _reservationsEnabled.value = secureStorage.reservationsEnabled
-                    _accessVersion.value += 1
-                }
+                if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else releerLasPestanas()
                 pedirConsultaDelPapel(sesionNueva)
             }
         }
@@ -385,10 +382,7 @@ class AppState @Inject constructor(
     init {
         // hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron después de la ventana: sólo las pestañas.
         authRepository.alLlegarAjustesDeLaSucursal = {
-            if (_isLoggedIn.value) {
-                _reservationsEnabled.value = secureStorage.reservationsEnabled
-                _accessVersion.value += 1
-            }
+            if (_isLoggedIn.value) releerLasPestanas()
         }
         // Reactive logout: a wiped session (failed refresh) now routes the user
         // to Landing instead of leaving a zombie session behind.
@@ -619,15 +613,21 @@ class AppState @Inject constructor(
 
     private val _reservationsEnabled = MutableStateFlow(secureStorage.reservationsEnabled)
 
-    init {
-        // hz:d3f49dab:D1: el dueño puso o quitó «Calendario» en el panel, o lo activaron en otra caja: sólo la barra, sin rehacer la pantalla.
-        tpvSettingsRepository.alCambiarElCalendario = { _reservationsEnabled.value = secureStorage.reservationsEnabled }
-    }
-
     // Bumped on login/logout/venue-switch so the visibleTabs combine re-emits
     // even when reservations/venueMode didn't change but the role did.
     private val _roleVersion = MutableStateFlow(0)
     private val _accessVersion = MutableStateFlow(0)
+
+    init {
+        // hz:d3f49dab:D1: el dueño puso o quitó «Calendario», lo activaron en otra caja o cambió el plan: sólo la barra, sin rehacer la pantalla.
+        tpvSettingsRepository.alGuardarLosAjustes = ::releerLasPestanas
+    }
+
+    /** Las pestañas se calculan otra vez con lo guardado; si salen las mismas, nadie se entera. */
+    private fun releerLasPestanas() {
+        _reservationsEnabled.value = secureStorage.reservationsEnabled
+        _accessVersion.update { it + 1 }
+    }
 
     val visibleTabs: StateFlow<List<MainTab>> = combine(
         _reservationsEnabled,

@@ -71,6 +71,8 @@ internal fun NavGraphBuilder.pestana(
     navController: NavController,
     ruta: String,
     cobrando: () -> Boolean = { false },
+    /** A cuál vuelve «atrás». El grafo pasa la primera a la vista si quitaron la de inicio de la barra (hz:d3f49dab:D1). */
+    regreso: () -> String? = { navController.graph.findStartDestination().route },
     /** Cómo se vuelve a la de inicio. El grafo pasa la que además la marca en la barra (hz:94a235df:D6). */
     volver: (String) -> Unit = navController::irAPestana,
     contenido: @Composable () -> Unit,
@@ -78,20 +80,21 @@ internal fun NavGraphBuilder.pestana(
     val inicio = navController.graph.findStartDestination().route
     BackHandler(enabled = cobrando() || ruta != inicio) {
         // Se vuelve a preguntar al tocar: entre abrir el cobro y repintar, lo de arriba todavía es lo viejo (Codex r1 #1).
-        if (!cobrando() && inicio != null) volver(inicio)
+        if (!cobrando()) regreso()?.takeIf { it != ruta }?.let(volver)
     }
     contenido()
 }
 
 /**
- * La pestaña de inicio que recibe Navigation. Si cambia (el plan ganó Reservas, llegó otro permiso), la librería vacía la pila: con una
- * venta en «Cobrar» se conserva la que había y la nueva entra cuando ya no hay venta (hz:d4b40380:D1). También al girar la tablet, que
- * vuelve a armar la pantalla con la venta viva (auditoría r2 #1).
+ * La pestaña de inicio que recibe Navigation. Si cambia, la librería vacía la pila y salta a la nueva: mientras la que había siga
+ * [permitida] se queda, aunque pongan o quiten «Calendario» en la barra; mover a la cajera le borraba el importe que estaba tecleando
+ * (hz:d3f49dab:D1). La nueva entra al abrir otra vez la app. Si le quitaron el permiso sí cambia, y con una venta en «Cobrar» espera a que
+ * ya no haya (hz:d4b40380:D1). También al girar la tablet, que vuelve a armar la pantalla con la venta viva (auditoría r2 #1).
  */
 @Composable
-internal fun inicioSinBorrarLaVenta(inicio: MainTab, hayVenta: () -> Boolean): MainTab {
+internal fun inicioSinBorrarLaVenta(inicio: MainTab, permitida: (MainTab) -> Boolean, hayVenta: () -> Boolean): MainTab {
     val vigente = rememberSaveable { mutableStateOf(inicio) }
     // Después de pintar, no antes: al volver a armarse, Navigation restaura su pila guardada y tiene que recibir el inicio de esa pila.
-    SideEffect { if (vigente.value != inicio && !hayVenta()) vigente.value = inicio }
+    SideEffect { if (vigente.value != inicio && !permitida(vigente.value) && !hayVenta()) vigente.value = inicio }
     return vigente.value
 }

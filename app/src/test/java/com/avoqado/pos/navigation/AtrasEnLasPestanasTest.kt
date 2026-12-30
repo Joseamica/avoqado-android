@@ -44,6 +44,7 @@ class AtrasEnLasPestanasTest {
     private lateinit var carrito: Carrito
     private var cobrando by mutableStateOf(false)
     private var ventanaAbierta by mutableStateOf(false)
+    private var primeraALaVista by mutableStateOf<String?>(null)
     private val vueltas = mutableListOf<String>()
 
     private fun montar(inicio: String = "mesas") {
@@ -52,11 +53,12 @@ class AtrasEnLasPestanasTest {
             nav = rememberNavController()
             NavHostDelPos(navController = nav, startDestination = inicio, modifier = Modifier) {
                 pestana(nav, "mesas") { Text("Plano") }
-                pestana(nav, "cobrar", cobrando = { cobrando }, volver = { vueltas += it; nav.irAPestana(it) }) {
+                pestana(nav, "cobrar", cobrando = { cobrando }, regreso = { primeraALaVista ?: "mesas" }, volver = { vueltas += it; nav.irAPestana(it) }) {
                     carrito = viewModel()
                     Text("Piezas: ${carrito.piezas}")
                     if (ventanaAbierta) BackHandler { ventanaAbierta = false }
                 }
+                pestana(nav, "ventas", regreso = { primeraALaVista ?: "mesas" }) { Text("Ventas") }
                 composable("detalle") { Text("Detalle") }
                 composable("table-order") { Text("Mesa 5") }
             }
@@ -100,6 +102,23 @@ class AtrasEnLasPestanasTest {
         rule.onNodeWithText("Plano").assertExists()
 
         ir("cobrar")
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    // hz:d3f49dab:D1: quitaron «Calendario» (la de inicio) de la barra con la app abierta: «atrás» no vuelve a una pestaña que ya no se ve.
+    @Test
+    fun `si quitaron de la barra la de inicio atras va a la primera a la vista y ahi se queda sin borrar la venta`() {
+        montar()
+        ventaAMedias()
+        rule.runOnIdle { primeraALaVista = "cobrar" }
+
+        atras()
+        assertEquals("cobrar", ruta())
+        rule.onNodeWithText("Piezas: 3").assertExists()
+
+        ir("ventas")
+        atras()
+        assertEquals("cobrar", ruta())
         rule.onNodeWithText("Piezas: 3").assertExists()
     }
 
