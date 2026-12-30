@@ -7,6 +7,7 @@ import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.timeclock.data.ColaDeChecadas
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
+import com.avoqado.pos.timeclock.data.PLAZO_ENFRENTE_MS
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.TipoDeChecada
 import com.avoqado.pos.timeclock.data.TransporteHttpDeChecadas
@@ -16,10 +17,14 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -52,7 +57,8 @@ import org.junit.Test
  * WINDOWS: no sabe en qué arranque va. Tras poner el PIN, la hoja dice una de dos cosas:
  *
  * 1. El SERVIDOR contestó con todo lo que esa caja tenía de ella: lo que él dice, tal cual.
- * 2. No contestó: lo último que le dijo a esa caja, más lo que se tocó en ella después, en ese orden.
+ * 2. No contestó: lo último que le dijo a esa caja, más lo que se tocó en ella después, en ese orden. «Lo último» es lo que él leyó al último, aunque
+ *    haya llegado antes que otra respuesta. Y el turno acaba a la hora de verdad en que él lo da por olvidado, diga lo que diga el reloj de la caja.
  */
 class ChecadorAlAzarTest {
     /** [vigente]: cuándo lo dará el SERVIDOR por olvidado; null: nunca, o todavía no lo conoce. */
@@ -89,14 +95,18 @@ class ChecadorAlAzarTest {
 
         val turnos = mutableListOf<Turno>()
         private val marcas = LinkedHashMap<String, Marca>()
-        private val repetidas = HashSet<String>()
-        private var lecturas = 0L
+        /** Con qué turno salió quien había tocado esa Entrada repetida. */
+        private val repetidas = HashMap<String, Turno>()
+        var lecturas = 0L
+            private set
+        /** Le falla la lectura de hasta cuándo sigue el turno: contesta sin decirlo. */
+        var sinCorte = false
 
         fun abierto() = turnos.singleOrNull { it.salida == null }
         private fun enOrden(t: Turno): List<Pair<Marca, Long>> = marcas.values.map { m ->
             val suyo = m.nombra?.let { marcas[it] }?.takeIf { !m.inicio && it.inicio }?.hora
             Triple(m, maxOf(m.hora, suyo ?: 0), if (m.inicio) 1 else if (suyo != null && suyo >= m.hora) 2 else 0)
-        }.filter { it.second >= t.entrada && it.second < (t.salida ?: Long.MAX_VALUE) }
+        }.filter { it.second >= t.entrada && it.second < (if (t.auto) t.limite!! else t.salida ?: Long.MAX_VALUE) }
             .sortedWith(compareBy({ it.second }, { it.third }, { it.first.llave })).map { it.first to it.second }
         fun descanso(t: Turno): Marca? = enOrden(t).lastOrNull()?.first?.takeIf { it.inicio && it.cuenta }
         fun estado(): Estado? = abierto()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave, it.limite) }
@@ -111,7 +121,7 @@ class ChecadorAlAzarTest {
             val t = abierto()
             if (t == null) put("turno", JsonNull) else putJsonObject("turno") {
                 put("timeEntryId", t.id); put("clockInTime", iso(t.entrada)); put("llaveEntrada", t.llave)
-                put("descanso", descanso(t)?.llave); put("vigenteHasta", t.limite?.let(::iso))
+                put("descanso", descanso(t)?.llave); if (!sinCorte) put("vigenteHasta", t.limite?.let(::iso))
             }
             put("leidoEn", leidoEn())
         }
@@ -134,7 +144,7 @@ class ChecadorAlAzarTest {
             when (texto("tipo")) {
                 "ENTRADA" -> {
                     turnos.find { it.llave == llave }?.let { return queda(200, it) }
-                    if (llave in repetidas) return rechaza(409, "ENTRADA_REPETIDA")
+                    if (repetidas[llave]?.let { it.entrada <= hora } == true) return rechaza(409, "ENTRADA_REPETIDA")
                     if (abierto() != null) return rechaza(409, "YA_TIENE_ENTRADA")
                     val encimada = turnos.filter { it.salida!! > hora }.maxByOrNull { it.salida!! }
                     val anterior = turnos.filter { it.entrada <= hora }.maxByOrNull { it.entrada }
@@ -166,11 +176,17 @@ class ChecadorAlAzarTest {
                     if (turnos.any { it.entrada > t.entrada && it.entrada < sale }) return rechaza(409, "SALIDA_SE_ENCIMA")
                     t.salida = sale; t.auto = false; t.salioEn = caja.first
                     t.llaveSalida = llave
-                    repetidas += sinConfirmar.filter { k -> turnos.none { it.llave == k } }
+                    sinConfirmar.filter { k -> turnos.none { it.llave == k } }.forEach { repetidas[it] = t }
                     return queda(201, t)
                 }
                 else -> {
-                    val marca = marcas.getOrPut(llave) { Marca(llave, texto("tipo") == "INICIO_DESCANSO", hora, texto("descanso")) }
+                    val nombra = texto("descanso")
+                    if (texto("tipo") == "FIN_DESCANSO" && llave !in marcas) {   // regresó después de que el sistema cerró ese turno
+                        val cuando = maxOf(hora, marcas[nombra]?.takeIf { it.inicio }?.hora ?: 0)
+                        val t = turnos.filter { it.entrada <= cuando }.maxByOrNull { it.entrada }
+                        if (t?.auto == true && cuando >= t.limite!! && nombra != null && descanso(t)?.llave == nombra) return rechaza(409, "YA_TIENE_SALIDA")
+                    }
+                    val marca = marcas.getOrPut(llave) { Marca(llave, texto("tipo") == "INICIO_DESCANSO", hora, nombra) }
                     return queda(201, turnos.lastOrNull { it.entrada <= marca.hora && marca.hora < (it.salida ?: Long.MAX_VALUE) })
                 }
             }
@@ -196,7 +212,7 @@ class ChecadorAlAzarTest {
                 if (t != null) putJsonObject("currentEntry") {
                     val d = descanso(t)
                     put("id", t.id); put("status", if (d != null) "ON_BREAK" else "CLOCKED_IN"); put("isOnBreak", d != null); put("clockInTime", iso(t.entrada))
-                    put("llaveEntrada", t.llave); put("vigenteHasta", t.limite?.let(::iso))
+                    put("llaveEntrada", t.llave); if (!sinCorte) put("vigenteHasta", t.limite?.let(::iso))
                     if (d != null) putJsonObject("activeBreak") { put("id", "b-${d.llave}"); put("llaveInicio", d.llave) }
                 } else turnos.maxByOrNull { it.salida!! }?.let { u ->
                     putJsonObject("lastEntry") { put("id", u.id); put("clockInTime", iso(u.entrada)); put("clockOutTime", iso(u.salida!!)); put("llaveEntrada", u.llave) }
@@ -218,8 +234,13 @@ class ChecadorAlAzarTest {
         private lateinit var repo: TimeEntryRepository
         val historia = StringBuilder()
 
+        /** Lo que leyó el SERVIDOR en su lectura [n]. [corte]: cuándo acaba ese turno, en el reloj de esta caja cuando llegó; null: nunca, o no lo ha dicho. */
+        private inner class Dicho(val n: Long, val estado: Estado?, val corte: Long?)
+
         // Lo que esta caja sabe: lo último que le dijo el SERVIDOR y lo que se tocó aquí y él no le ha contestado.
-        private var base: Estado? = null
+        private var base = Dicho(0, null, null)
+        /** Lo más nuevo que él leyó y ya le llegó, aunque todavía no cuente todo lo de aquí. */
+        private var masNuevo = base
         private val sinContestar = LinkedHashMap<String, Toque>()
         /** El SERVIDOR contestó la última pregunta con todo lo de esta caja. */
         private var contesto = false
@@ -236,8 +257,12 @@ class ChecadorAlAzarTest {
             servidor.ahora += demora()
             if (red == Red.NO_HAY || suerte == 0) throw IOException("no llegó")
             if (suerte == 1) return@Interceptor respuesta(chain, 503, """{"message":"Mantenimiento"}""")
+            servidor.sinCorte = azar.nextInt(6) == 0
+            val sinCorte = servidor.sinCorte
             val dicho = if (esPin) servidor.identificar() else servidor.registrarJuntas(cuerpo, deLaCaja, if (suerte == 3) azar.nextInt(3) else Int.MAX_VALUE)
             val quedo = servidor.estado()
+            val leida = servidor.lecturas
+            if (!esPin) enCamino?.let { it.salio.complete(Unit); it.vuelve.await() }
             servidor.ahora += demora()
             if (suerte == 2) throw IOException("no regresó")
             val contestadas = dicho["checadas"]?.jsonArray.orEmpty().map { it.jsonObject }
@@ -248,7 +273,10 @@ class ChecadorAlAzarTest {
             if (esPin) laConoce = true
             if (esPin || contestadas.isNotEmpty()) {
                 contesto = sinContestar.values.none { !it.choco }
-                if (!esPin || contesto) base = quedo
+                val deEse = masNuevo.takeIf { quedo != null && it.estado?.id == quedo.id }?.corte
+                val nuevo = Dicho(leida, quedo, if (sinCorte) deEse else quedo?.vigente?.plus(desfase))
+                masNuevo = if (nuevo.n > masNuevo.n) nuevo else if (deEse == null && nuevo.estado?.id == masNuevo.estado?.id) Dicho(masNuevo.n, masNuevo.estado, nuevo.corte) else masNuevo
+                if (!esPin || contesto) base = masNuevo
             }
             respuesta(chain, 200, dicho.toString())
         }).build()
@@ -272,6 +300,7 @@ class ChecadorAlAzarTest {
         fun abrirLaApp() {
             val reloj = { servidor.ahora + desfase }
             if (esWindows) arranque++
+            masNuevo = base   // lo demás vivía en el proceso
             val memoria = MemoriaDelChecador(almacen).apply { ahora = reloj }
             cola = ColaDeChecadas(
                 dao, TransporteHttpDeChecadas(cliente), memoria,
@@ -293,19 +322,43 @@ class ChecadorAlAzarTest {
 
         suspend fun subeSola() { cola.alDia("ana"); acabaLoQueSube() }
 
+        /** Una subida que él ya procesó y cuya respuesta no ha llegado. */
+        private inner class EnCamino { val salio = CompletableDeferred<Unit>(); val vuelve = CountDownLatch(1) }
+        private var enCamino: EnCamino? = null
+        val esperaRespuesta get() = enCamino != null
+
+        /** Sube lo guardado y la respuesta se queda en camino. No hay nada que esperar si no había qué subir o no llegó. */
+        suspend fun subeYNoVuelve() {
+            val e = EnCamino().also { enCamino = it }
+            val subida = cola.alcance.launch { cola.alDia("ana") }
+            select { e.salio.onAwait {}; subida.onJoin {} }
+            if (!e.salio.isCompleted) { enCamino = null; acabaLoQueSube() }
+        }
+
+        /** Llega por fin, cuando la hoja ya no la esperaba. */
+        suspend fun vuelve() {
+            val e = enCamino ?: return
+            enCamino = null
+            e.vuelve.countDown()
+            acabaLoQueSube()
+        }
+
         /** Pone su PIN y mira la hoja. null: esta caja no la conoce y no hay internet. */
         suspend fun ponSuPin(): StaffData? {
-            val alTocar = servidor.ahora + desfase
-            val hoja = repo.identifyStaff(PIN).getOrNull().also { acabaLoQueSube() }
+            cola.plazoEnfrente = if (esperaRespuesta) 20 else PLAZO_ENFRENTE_MS   // sólo aquí se acaba: lo demás contesta en el momento
+            val hoja = repo.identifyStaff(PIN).getOrNull()
+            cola.plazoEnfrente = PLAZO_ENFRENTE_MS
+            if (!esperaRespuesta) acabaLoQueSube()
             if (hoja == null) assertTrue("No la reconoce\n$historia", !laConoce)
             if (hoja == null) return null
             // Una Salida que choca se reintenta 48 h, y mientras cuenta: quien ya la marcó no la marca otra vez, más tarde (hz:5930cb52:D2).
             val falta = sinContestar.values.filter { !contesto || it.tipo == TipoDeChecada.SALIDA }
-            val sabe = falta.fold(base) { e, t -> e.tras(t) }
-            // Sin respuesta, su turno acaba cuando dijo el SERVIDOR, por el reloj de la caja.
-            val alVer = servidor.ahora + desfase
-            if (!contesto && sabe?.vigente != null && sabe.vigente in alTocar + 1..alVer) return hoja   // acabó mientras preguntaba: puede decir las dos
-            val debe = sabe?.takeUnless { !contesto && it.vigente != null && alVer >= it.vigente }
+            val sabe = falta.fold(base.estado) { e, t -> e.tras(t) }
+            // Sin respuesta, su turno acaba cuando él lo da por olvidado. Si le mueven el reloj a la caja sin internet, se corre lo mismo que se movió.
+            val seAcabaEn = if (contesto || sabe == null || sabe.id != base.estado?.id) null else base.corte?.minus(desfase)
+            // Lo que tarda en regresar una respuesta se le suma al turno: en ese rato puede decir las dos.
+            if (seAcabaEn != null && servidor.ahora in seAcabaEn - 40_000..seAcabaEn + 60_000) return hoja
+            val debe = sabe?.takeUnless { seAcabaEn != null && servidor.ahora >= seAcabaEn }
             anota("$nombre PIN ${if (contesto) "contestó" else "sin respuesta"} → ${enPalabras(hoja.clockedIn, hoja.onBreak)}")
             assertEquals(
                 "${if (contesto) "CON RESPUESTA" else "SIN RESPUESTA"}\n$historia",
@@ -337,28 +390,46 @@ class ChecadorAlAzarTest {
         val servidor = Servidor(Instant.parse("2026-12-25T14:00:00Z").toEpochMilli(), dura)
         val cajas = listOf(Caja("A", servidor, azar), Caja("B", servidor, azar, esWindows = true))
         fun todas(que: String) = cajas.forEach { it.anota(que) }
-        repeat(14) {
-            servidor.ahora += if (azar.nextInt(3) == 0) azar.nextLong(1_000, 15_000) else azar.nextLong(30_000, 45 * 60_000)
-            if (azar.nextInt(12) == 0) { servidor.quitaElDescanso(); todas("GERENTE quita el descanso abierto") }
-            if (azar.nextInt(25) == 0) { servidor.cierraElTurno(); todas("GERENTE cierra el turno") }
-            val caja = cajas[if (azar.nextInt(5) < 3) 0 else 1]
-            if (azar.nextInt(15) == 0) { caja.desfase = listOf(0L, 40_000, -40_000, 600_000, -600_000, 3_600_000, -3_600_000).random(azar); caja.anota("${caja.nombre} con el reloj corrido ${caja.desfase / 1000} s") }
-            if (azar.nextInt(10) == 0) { caja.abrirLaApp(); caja.anota("${caja.nombre} se cierra y se abre la app") }
-            if (azar.nextInt(20) == 0) { caja.reinicia(); caja.anota("${caja.nombre} se reinicia") }
-            caja.red = Red.entries[azar.nextInt(3)]
-            caja.anota("${caja.nombre} con la red ${caja.red}")
-            if (azar.nextInt(12) == 0) { caja.muereSubiendo(); caja.anota("${caja.nombre} se cierra a media subida") }
-            if (azar.nextInt(4) == 0) { caja.subeSola(); caja.anota("${caja.nombre} sube sola lo guardado") }
-            val hoja = caja.ponSuPin() ?: return@repeat
-            if (azar.nextInt(4) == 0) return@repeat   // sólo miró
-            servidor.ahora += azar.nextLong(2_000, 40_000)
-            if (azar.nextInt(4) == 0) caja.red = Red.entries[azar.nextInt(3)]
-            val puede = when {
-                hoja.onBreak -> listOf(TipoDeChecada.FIN_DESCANSO, TipoDeChecada.FIN_DESCANSO, TipoDeChecada.SALIDA)
-                hoja.clockedIn -> listOf(TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.SALIDA)
-                else -> listOf(TipoDeChecada.ENTRADA)
-            } + if (ofreceRegreso(hoja) && azar.nextInt(4) == 0) listOf(TipoDeChecada.FIN_DESCANSO) else emptyList()
-            caja.toca(hoja, puede.random(azar))
+        try {
+            repeat(14) {
+                // Una respuesta no viene en camino más de 30 s: mientras, sólo pasan segundos.
+                servidor.ahora += if (cajas.any { it.esperaRespuesta }) azar.nextLong(500, 4_000) else if (azar.nextInt(3) == 0) azar.nextLong(1_000, 15_000) else azar.nextLong(30_000, 45 * 60_000)
+                if (azar.nextInt(12) == 0) { servidor.quitaElDescanso(); todas("GERENTE quita el descanso abierto") }
+                if (azar.nextInt(25) == 0) { servidor.cierraElTurno(); todas("GERENTE cierra el turno") }
+                // La respuesta que venía en camino llega después de que puso su PIN en esa caja, y lo que ella recuerda se mira sin internet.
+                cajas.firstOrNull { it.esperaRespuesta && azar.nextInt(2) == 0 }?.let {
+                    it.red = Red.BIEN
+                    it.ponSuPin()
+                    it.vuelve(); it.anota("${it.nombre} recibe la respuesta que venía en camino")
+                    it.red = Red.NO_HAY
+                    it.ponSuPin()
+                }
+                val caja = cajas[if (azar.nextInt(5) < 3) 0 else 1]
+                if (caja.esperaRespuesta) { caja.vuelve(); caja.anota("${caja.nombre} recibe la respuesta que venía en camino") }
+                if (azar.nextInt(15) == 0) { caja.desfase = listOf(0L, 40_000, -40_000, 600_000, -600_000, 3_600_000, -3_600_000).random(azar); caja.anota("${caja.nombre} con el reloj corrido ${caja.desfase / 1000} s") }
+                if (azar.nextInt(10) == 0) { caja.abrirLaApp(); caja.anota("${caja.nombre} se cierra y se abre la app") }
+                if (azar.nextInt(20) == 0) { caja.reinicia(); caja.anota("${caja.nombre} se reinicia") }
+                caja.red = Red.entries[azar.nextInt(3)]
+                caja.anota("${caja.nombre} con la red ${caja.red}")
+                if (azar.nextInt(12) == 0) { caja.muereSubiendo(); caja.anota("${caja.nombre} se cierra a media subida") }
+                if (azar.nextInt(4) == 0) { caja.subeSola(); caja.anota("${caja.nombre} sube sola lo guardado") }
+                if (azar.nextInt(4) == 0) {
+                    caja.subeYNoVuelve(); caja.anota("${caja.nombre} sube sola lo guardado${if (caja.esperaRespuesta) " y la respuesta viene en camino" else ""}")
+                    if (caja.esperaRespuesta) return@repeat
+                }
+                val hoja = caja.ponSuPin() ?: return@repeat
+                if (azar.nextInt(4) == 0) return@repeat   // sólo miró
+                servidor.ahora += azar.nextLong(2_000, 40_000)
+                if (azar.nextInt(4) == 0) caja.red = Red.entries[azar.nextInt(3)]
+                val puede = when {
+                    hoja.onBreak -> listOf(TipoDeChecada.FIN_DESCANSO, TipoDeChecada.FIN_DESCANSO, TipoDeChecada.SALIDA)
+                    hoja.clockedIn -> listOf(TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.SALIDA)
+                    else -> listOf(TipoDeChecada.ENTRADA)
+                } + if (ofreceRegreso(hoja) && azar.nextInt(4) == 0) listOf(TipoDeChecada.FIN_DESCANSO) else emptyList()
+                caja.toca(hoja, puede.random(azar))
+            }
+        } finally {
+            cajas.forEach { it.vuelve() }   // que ninguna subida se quede esperando
         }
     }
 

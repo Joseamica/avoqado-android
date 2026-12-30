@@ -26,11 +26,19 @@ data class TurnoRecordado(
     val enDescanso: Boolean = false,
     /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
-    /** Cuándo lo dará el SERVIDOR por olvidado (ms); [SIN_LIMITE] si el negocio apagó esa regla. null: no lo dijo ([yaAcabo]). */
+    /** Cuándo lo dará el SERVIDOR por olvidado, en ms del reloj de la caja ([enElRelojDeLaCaja]); [SIN_LIMITE] si el negocio apagó esa regla. null: no lo dijo. */
     val vigenteHasta: Long? = null,
 )
 
 internal const val SIN_LIMITE = Long.MAX_VALUE
+
+/** Él dice el corte con SU reloj y la caja lo mira con el de ella, que puede ir corrido: se guarda lo que falta para que llegue (Codex r9 #2). */
+internal fun TurnoRecordado.enElRelojDeLaCaja(leidoEn: Long, ahora: Long) =
+    if (vigenteHasta == null || vigenteHasta == SIN_LIMITE) this else copy(vigenteHasta = ahora + vigenteHasta - leidoEn / 1_000)
+
+/** Si esta respuesta no trae el corte (le pudo fallar sólo esa lectura), sigue el que ya había dicho de este mismo turno (Codex r9 #1). */
+private fun TurnoRecordado.conElCorteDe(antes: TurnoRecordado?) =
+    if (vigenteHasta == null && timeEntryId != null && timeEntryId == antes?.timeEntryId) copy(vigenteHasta = antes.vigenteHasta) else this
 
 /**
  * Cómo quedó una persona según el SERVIDOR, que cuenta lo de todos los aparatos. La caja lo copia, no lo deduce de sus toques (hz:47a60776:D7).
@@ -119,7 +127,9 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
             val suya = r.personas.entries.firstOrNull { it.value.staffId == persona.staffId }
             val sabia = suya?.value?.run { ComoQuedo(turno, 0, hasta, salidas) } ?: masNuevo[quien]
             val dicho = ComoQuedo(persona.turno, leidoEn ?: 0, sabia?.hasta ?: 0, sabia?.salidas.orEmpty())
-            val vale = if (!completo && sabia != null) sabia else if (leidoEn == null) dicho else elMasNuevo(quien, dicho)
+            // Se anota aunque no lo cuente todo: si después llega lo que contestó antes a esos toques, ésta ya los contaba (Codex r9 #3).
+            val masNueva = if (leidoEn == null) dicho else elMasNuevo(quien, dicho)
+            val vale = if (!completo && sabia != null) sabia else masNueva
             // A una pregunta más nueva ya le contestaron, o ese PIN ya es de otra persona o de nadie: de ésta sólo sirve su turno.
             if ((suya != null && (preguntado[quien] ?: 0) > preguntadoEn) || (delPin[llave] ?: 0) > preguntadoEn) {
                 if (suya != null && leidoEn != null) {
@@ -216,10 +226,10 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     // MARK: - El turno
 
     private fun elMasNuevo(quien: Pair<String, String>, nuevo: ComoQuedo): ComoQuedo {
-        val antes = masNuevo[quien]
+        val antes = masNuevo[quien] ?: de(quien.first, quien.second)?.run { ComoQuedo(turno, 0, hasta, salidas) }
+        val (gana, otra) = if (antes != null && antes.leidoEn > nuevo.leidoEn) antes to nuevo else nuevo to antes
         // Lo leyó después de guardar lo de la otra respuesta: también lo cuenta.
-        val hasta = maxOf(antes?.hasta ?: 0, nuevo.hasta)
-        return (if (antes != null && antes.leidoEn > nuevo.leidoEn) antes else nuevo).copy(hasta = hasta, salidas = nuevo.salidas).also { masNuevo[quien] = it }
+        return ComoQuedo(gana.turno?.conElCorteDe(otra?.turno), gana.leidoEn, maxOf(antes?.hasta ?: 0, nuevo.hasta), nuevo.salidas).also { masNuevo[quien] = it }
     }
 
     /** El último toque de [staffId] en esta caja al que el SERVIDOR ya contestó, y con el que ya se sabe cómo quedó. */
@@ -232,7 +242,7 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     /** El SERVIDOR contestó a lo que se tocó aquí cómo quedó [staffId]: se copia, sin saber su PIN, si no se sabe algo más nuevo. */
     fun quedo(venueId: String, staffId: String, como: ComoQuedo) = synchronized(candado) {
         val vale = elMasNuevo(venueId to staffId, como)   // aunque la caja no la conozca: una respuesta a su PIN puede venir en camino
-        cambiar(venueId, staffId) { it.quedo(vale.copy(hasta = maxOf(it.hasta, vale.hasta))) }
+        cambiar(venueId, staffId) { it.quedo(vale) }
     }
 
     /** Cambia lo que se recuerda de [staffId] sin saber su PIN. */

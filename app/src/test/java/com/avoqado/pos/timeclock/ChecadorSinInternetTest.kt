@@ -72,7 +72,9 @@ class ChecadorSinInternetTest {
     }
     /** Cuándo «leyó» el SERVIDOR cada respuesta: su reloj, y se numeran al contestar, en las dos rutas. */
     private val leidas = java.util.concurrent.atomic.AtomicLong()
-    private fun leidoEn() = ahora.toEpochMilli() * 1_000 + leidas.incrementAndGet()
+    private fun leidoEn() = (ahora.toEpochMilli() - adelanto) * 1_000 + leidas.incrementAndGet()
+    /** Cuánto va adelantado el reloj de la caja ([ahora]) al del SERVIDOR. */
+    private var adelanto = 0L
     private fun MockResponse.leidaAhora(): MockResponse {
         val cuerpo = getBody()?.readUtf8() ?: return this
         return if (""""firma":""" in cuerpo) clone().setBody(cuerpo.replaceFirst("{", """{"leidoEn":${leidoEn()},""")) else this
@@ -81,7 +83,7 @@ class ChecadorSinInternetTest {
     /** Cómo quedó la persona, como lo manda el SERVIDOR con cada checada (hz:47a60776:D7). Sin [turno]: ya no está adentro. */
     private fun quedo(turno: String? = null, llave: String? = null, descanso: String? = null, desde: String = "2026-12-25T15:00:00.000Z"): String {
         fun texto(x: String?) = x?.let { "\"$it\"" }
-        val suyo = turno?.let { """{"timeEntryId":"$it","clockInTime":"$desde","llaveEntrada":${texto(llave)},"descanso":${texto(descanso)}}""" }
+        val suyo = turno?.let { """{"timeEntryId":"$it","clockInTime":"$desde","llaveEntrada":${texto(llave)},"descanso":${texto(descanso)}$masDelTurno}""" }
         return """"ahora":{"turno":$suyo,"leidoEn":${leidoEn()}}"""
     }
     private fun subio(quedo: String, turno: String? = "te-1") =
@@ -538,6 +540,61 @@ class ChecadorSinInternetTest {
         assertEquals("k-9", identificada().descanso)
         assertTrue(alas("2026-12-26T13:59:00Z"))
         assertFalse(alas("2026-12-26T14:00:00Z"))
+    }
+
+    /** A él le falló sólo esa lectura: su inicio de descanso quedó confirmado, y el turno es el mismo. */
+    @Test fun `una respuesta que no dice cuando acaba el turno no borra lo que ya habia dicho (Codex r9 #1)`() = runBlocking {
+        val desde = "2026-12-26T00:00:00.000Z"
+        ahora = Instant.parse("2026-12-26T12:03:00Z")
+        masDelTurno = ""","vigenteHasta":"2026-12-26T14:00:00.000Z""""
+        contestaIdentify(turno = "te-1", desde = desde)
+        val ana = identificada()
+        masDelTurno = ""
+        contesta = { subio(quedo("te-1", descanso = it.llave, desde = desde)) }
+        repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        assertEquals(0, dao.todas().size)
+
+        hayRed = false
+        ahora = Instant.parse("2026-12-26T12:20:00Z")
+        assertEquals("k-9", identificada().descanso)
+        ahora = Instant.parse("2026-12-26T14:00:00Z")
+        assertFalse(identificada().clockedIn)
+    }
+
+    /** Corte a las 2:00. La caja va una hora adelantada todo el tiempo: a la 1:20 de verdad dice 2:20. */
+    @Test fun `el turno acaba a la hora del SERVIDOR aunque el reloj de la caja vaya corrido (Codex r9 #2)`() = runBlocking {
+        adelanto = 3_600_000
+        suspend fun alas(deVerdad: String) = run { ahora = Instant.parse(deVerdad).plusMillis(adelanto); identificada().clockedIn }
+        masDelTurno = ""","vigenteHasta":"2026-12-26T08:00:00.000Z""""
+        ahora = Instant.parse("2026-12-26T07:10:00Z").plusMillis(adelanto)
+        contestaIdentify(turno = "te-1", desde = "2026-12-26T00:00:00.000Z")
+        val ana = identificada()
+        hayRed = false
+        assertTrue(alas("2026-12-26T07:20:00Z"))
+        contesta = { subio(quedo("te-1", descanso = it.llave, desde = "2026-12-26T00:00:00.000Z")) }   // también lo que contesta a una checada
+        repo.checar(ana, TipoDeChecada.INICIO_DESCANSO, PIN)
+        assertTrue(alas("2026-12-26T07:59:00Z"))
+        assertFalse(alas("2026-12-26T08:00:00Z"))
+    }
+
+    /** Sus dos respuestas llegaron, pero la de sus checadas venía de antes y tardó más de lo que espera la hoja. */
+    @Test fun `lo que dijo su PIN no se pierde si la subida de antes acaba cuando ya nadie la espera (Codex r9 #3)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // la guardó, y la respuesta se perdió
+        val salio = CountDownLatch(1)
+        val vuelve = CountDownLatch(1)
+        contesta = { subio(quedo("te-1", it.llave)).also { salio.countDown(); vuelve.await() } }
+        val subida = launch(Dispatchers.IO) { cola.alDia("ana") }
+        withContext(Dispatchers.IO) { salio.await() }
+        contestaIdentify(turno = "te-1", descanso = true)   // mientras, salió a su descanso en otra tablet
+        cola.plazoEnfrente = 100
+        identificada()
+        vuelve.countDown()
+        subida.join()
+        assertEquals(0, dao.todas().size)
+
+        hayRed = false
+        assertTrue(identificada().onBreak)
     }
 
     @Test fun `cuando se acaba un turno que nadie cerro`() {

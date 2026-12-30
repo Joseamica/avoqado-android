@@ -114,7 +114,7 @@ class TimeEntryRepository @Inject constructor(
         val turno = if (!staff.clockedIn) null else TurnoRecordado(
             staff.clockInTime.orEmpty(), staff.entryId, staff.llaveEntrada, enDescanso = staff.onBreak, descanso = staff.descanso,
             vigenteHasta = r.currentEntry?.run { if (vigenteHasta == null) SIN_LIMITE else enMs(vigenteHasta) },
-        )
+        ).run { r.leidoEn?.let { enElRelojDeLaCaja(it, reloj()) } ?: this }
         val conFirma = staff.copy(firma = firma)
         val persona = PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj())
         suspend fun hoja() = cola.deUnaVez {

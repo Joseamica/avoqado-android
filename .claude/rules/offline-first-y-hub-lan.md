@@ -441,6 +441,8 @@ por hora ni con listas de llaves (se intentaron las dos). La excepción es `sali
 cuida `ChecadorAlAzarTest`.
 🔴 El reloj de la caja no se compara con el del SERVIDOR (Codex r7 y r8; tampoco sirvió el monotónico: WINDOWS, un reinicio o una respuesta lenta lo rompen).
 Lo dice él: `details.hora` es a qué hora se tocó lo que rechaza, y `vigenteHasta` cuándo dará el turno abierto por olvidado (`null`: nunca).
+De ese corte se guarda lo que FALTA, contado con dos horas suyas (`vigenteHasta − leidoEn`); si una respuesta del mismo turno no lo trae, sigue el que ya
+había dicho. Y una respuesta al PIN que todavía no cuenta todo lo de aquí se anota igual: otra leída antes puede llegar después (Codex r9).
 
 ---
 

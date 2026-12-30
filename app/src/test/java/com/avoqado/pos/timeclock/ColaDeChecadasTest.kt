@@ -689,9 +689,10 @@ class ColaDeChecadasTest {
         cola.alDia("ana")
         dao.borra = true
         advanceTimeBy(60 * MINUTO)
-        servidor.contesta = { estaEn("te-c", "2026-12-25T16:00:00Z", "ec", descanso = "i1") }
+        servidor.contesta = { estaEn("te-c", "2026-12-25T16:00:00Z", "ec", descanso = "i1".takeIf { _ -> it.llave == "i1" }, codigo = "YA_TIENE_ENTRADA".takeIf { _ -> it.llave == "e1" }) }
         val reabierta = cola()
         toca(reabierta, "i1", INICIO_DESCANSO, 2 * HORA, entrada = "ec")
+        assertEquals("Su entrada sigue chocando y ella espera detrás", listOf("e1", "s1"), dao.todas().map { it.llave })
 
         assertEquals("te-c" to "i1", reabierta.turnoAhora(VENUE, MemoriaDelChecador(almacen).de(VENUE, "ana")!!)?.run { timeEntryId to descanso })
     }

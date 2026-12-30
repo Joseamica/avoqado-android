@@ -311,6 +311,7 @@ class ColaDeChecadas @Inject constructor(
 ) {
     internal var reloj: () -> Long = System::currentTimeMillis
     internal var instante: () -> InstanteMonotonico = ::instanteDeLaChecada
+    internal var plazoEnfrente = PLAZO_ENFRENTE_MS
 
     /** Más larga que la hoja del checador: cerrarla no detiene lo que va en camino. */
     internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -387,7 +388,7 @@ class ColaDeChecadas @Inject constructor(
     suspend fun alDia(staffId: String) {
         dao.soltarEsperasDe(staffId)
         val subida = alcance.launch { seguro { subirLoDe(staffId, conPrisa = true) } }
-        withTimeoutOrNull(PLAZO_ENFRENTE_MS) { subida.join() }
+        withTimeoutOrNull(plazoEnfrente) { subida.join() }
     }
 
     suspend fun tieneAlgo(venueId: String, staffId: String): Boolean = suyas(venueId, staffId).isNotEmpty()
@@ -442,7 +443,7 @@ class ColaDeChecadas @Inject constructor(
                     espera.complete(null)   // no le tocó: espera detrás de otra suya
                 }
             }
-            return withTimeoutOrNull(PLAZO_ENFRENTE_MS) { espera.await() }
+            return withTimeoutOrNull(plazoEnfrente) { espera.await() }
         } finally {
             esperando.remove(llave)
         }
@@ -466,7 +467,10 @@ class ColaDeChecadas @Inject constructor(
                 // Primero cómo quedó y hasta qué toque lo cuenta, en una sola escritura; luego las filas. Si la app muere en medio, ninguno se cuenta dos veces.
                 val contestadas = dichas.takeWhile { it.second !is RespuestaDeChecada.SinSaber }
                 contestadas.lastOrNull { it.second.ahora != null }?.second?.ahora
-                    ?.let { memoria.quedo(filas[0].venueId, staffId, it.copy(hasta = contestadas.last().first.orden, salidas = salidasSinAceptar(pendientes, contestadas))) }
+                    ?.let {
+                        val turno = it.turno?.enElRelojDeLaCaja(it.leidoEn, reloj())
+                        memoria.quedo(filas[0].venueId, staffId, ComoQuedo(turno, it.leidoEn, contestadas.last().first.orden, salidasSinAceptar(pendientes, contestadas)))
+                    }
                 for ((f, r) in dichas) anotar(f, r)?.let { esperando[f.llave]?.complete(it) }   // siempre, aunque ya nadie espere
             }
         }
