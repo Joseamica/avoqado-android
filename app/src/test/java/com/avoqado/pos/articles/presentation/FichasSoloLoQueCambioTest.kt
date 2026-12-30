@@ -1,0 +1,347 @@
+package com.avoqado.pos.articles.presentation
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.AdminCoupon
+import com.avoqado.pos.articles.data.model.AdminDiscount
+import com.avoqado.pos.articles.data.model.ArticleCategory
+import com.avoqado.pos.articles.data.model.ArticleModifier
+import com.avoqado.pos.articles.data.model.ArticleProduct
+import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.data.model.CreditPackItem
+import com.avoqado.pos.articles.data.model.ModifierGroup
+import com.avoqado.pos.articles.data.model.RawMaterial
+import com.avoqado.pos.articles.presentation.categories.CategoryFormSheet
+import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
+import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
+import com.avoqado.pos.articles.presentation.discounts.DiscountFormSheet
+import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
+import com.avoqado.pos.articles.presentation.modifiers.ModifierGroupFormSheet
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * hz:212e7ce1:D2: las hojas de categoría, grupo, extra, cupón, descuento y paquete mandaban la ficha entera; una hoja abierta con datos
+ * viejos regresaba lo que otra persona acababa de cambiar en el panel. Lo que no se toca no viaja (como el artículo, hz:e8fc64b1:D7).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h2400dp-port")
+class FichasSoloLoQueCambioTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /** «quién {lo que se mandó}», en orden. */
+    private val enviados = mutableListOf<String>()
+    private var cierres = 0
+
+    /** Lo que contesta el SERVIDOR, en orden; al acabarse, todo entra. */
+    private val respuestas = ArrayDeque<Boolean>()
+
+    private fun manda(quien: String, datos: String): Boolean {
+        enviados += "$quien $datos"
+        return respuestas.removeFirstOrNull() ?: true
+    }
+
+    private val repository = mockk<ArticlesRepository>(relaxed = true) {
+        every { products } returns MutableStateFlow(listOf(ArticleProduct("lagree", "Lagree"), ArticleProduct("shake", "Shake")))
+        every { categories } returns MutableStateFlow(listOf(ArticleCategory("c1", "Bebidas"), ArticleCategory("c2", "Postres")))
+        every { modifierGroups } returns MutableStateFlow(emptyList())
+        every { discounts } returns MutableStateFlow(emptyList())
+        every { errorMessage } returns MutableStateFlow(null)
+        every { isLoading } returns MutableStateFlow(false)
+        every { lecturas } returns MutableStateFlow(emptyMap())
+        every { listasNegadas } returns MutableStateFlow(emptySet())
+        coEvery { updateCategory("c1", any()) } answers { manda("categoria", secondArg()) }
+        coEvery { updateModifierGroup("g1", any()) } answers { manda("grupo", secondArg()) }
+        coEvery { updateModifier("g1", any(), any()) } answers { manda(secondArg(), thirdArg()) }
+        coEvery { updateDiscount("d1", any()) } answers { manda("descuento", secondArg()) }
+        coEvery { updateCoupon("k1", any()) } answers { manda("cupon", secondArg()) }
+        coEvery { updateCreditPack("p1", any()) } answers { manda("paquete", secondArg()) }
+    }
+
+    private val vm by lazy {
+        ArticlesViewModel(
+            repository,
+            mockk<PlanManager>(relaxed = true),
+            mockk<RefreshGateFactory>(relaxed = true),
+            mockk<RoleManager>(relaxed = true) {
+                every { puedeEnArticulos(any()) } returns true
+                every { canReadMenu } returns true
+            },
+        )
+    }
+
+    private fun abrir(hoja: @Composable (ArticlesViewModel, () -> Unit) -> Unit) {
+        rule.setContent { AvoqadoTheme { hoja(vm) { cierres++ } } }
+    }
+
+    private fun guardar() {
+        rule.onNodeWithText("Guardar").performClick()
+        rule.waitForIdle()
+    }
+
+    /** «Guardar» y, como falló, «Entendido»: la hoja sigue abierta. */
+    private fun guardarYFalla() {
+        guardar()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.waitForIdle()
+    }
+
+    private fun escribir(etiqueta: String, texto: String, cual: Int = 0) {
+        rule.onAllNodes(hasSetTextAction() and hasText(etiqueta))[cual].performTextReplacement(texto)
+        rule.waitForIdle()
+    }
+
+    private fun tocar(texto: String) {
+        rule.onNodeWithText(texto).performClick()
+        rule.waitForIdle()
+    }
+
+    private fun interruptor(cual: Int) {
+        rule.onAllNodes(isToggleable())[cual].performClick()
+        rule.waitForIdle()
+    }
+
+    /** Lo mandado, sin que importe el orden de las llaves. */
+    private fun seMando(vararg esperado: String) = assertEquals(esperado.map(::leido), enviados.map(::leido))
+
+    private fun leido(renglon: String) = renglon.substringBefore(' ') to Json.parseToJsonElement(renglon.substringAfter(' '))
+
+    // MARK: - Categoría
+
+    private val bebidas = ArticleCategory("c1", "Bebidas", color = "#EF4444", description = "Frías")
+
+    @Test fun `categoria - cambiar la descripcion manda solo la descripcion`() {
+        abrir { vm, cerrar -> CategoryFormSheet(bebidas, vm, cerrar) }
+        escribir("Descripción (opcional)", "Calientes")
+        guardar()
+        seMando("""categoria {"description":"Calientes"}""")
+    }
+
+    @Test fun `categoria - sin tocar nada cierra y no manda nada`() {
+        abrir { vm, cerrar -> CategoryFormSheet(bebidas, vm, cerrar) }
+        guardar()
+        seMando()
+        assertEquals(1, cierres)
+    }
+
+    // MARK: - Cupón
+
+    private val verano = AdminCoupon("k1", discountId = "d1", code = "VERANO", maxUses = 100, maxUsesPerCustomer = 1, active = true)
+
+    @Test fun `cupon - cambiar el codigo no regresa el tope que otra persona cambio`() {
+        abrir { vm, cerrar -> CouponFormSheet(verano, vm, cerrar) }
+        escribir("Código", "verano27")
+        guardar()
+        seMando("""cupon {"code":"VERANO27"}""")
+    }
+
+    @Test fun `cupon - vaciar un limite lo quita y no toca el otro`() {
+        abrir { vm, cerrar -> CouponFormSheet(verano, vm, cerrar) }
+        escribir("Usos totales", "")
+        guardar()
+        seMando("""cupon {"maxUses":null}""")
+    }
+
+    @Test fun `cupon - lo que viajo en un guardado que fallo se vuelve a mandar como se ve, y se relee la lista`() {
+        respuestas += false
+        abrir { vm, cerrar -> CouponFormSheet(verano, vm, cerrar) }
+        escribir("Usos totales", "200")
+        guardarYFalla()
+        coVerify(exactly = 1) { repository.fetchCoupons() }
+        escribir("Usos totales", "100")
+        interruptor(0)
+        guardar()
+        seMando("""cupon {"maxUses":200}""", """cupon {"maxUses":100,"active":false}""")
+        assertEquals(1, cierres)
+    }
+
+    // MARK: - Descuento
+
+    private val buenFin = AdminDiscount("d1", name = "Buen Fin", type = "PERCENTAGE", value = 10.0, scope = "ORDER", active = true, requiresApproval = false)
+
+    @Test fun `descuento - corregir el nombre no regresa el porcentaje`() {
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin, vm, cerrar) }
+        escribir("Nombre del descuento", "Buen Fin 2027")
+        guardar()
+        seMando("""descuento {"name":"Buen Fin 2027"}""")
+    }
+
+    /** 15 no dice si es % o pesos: si otra persona lo pasó a monto fijo, sólo el número lo volvería $15 (como el panel, hz:ca356e9f:D1). */
+    @Test fun `descuento - el numero viaja con su tipo, y el tipo con su numero`() {
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin, vm, cerrar) }
+        escribir("Porcentaje", "15")
+        guardar()
+        seMando("""descuento {"type":"PERCENTAGE","value":15.0}""")
+    }
+
+    @Test fun `descuento - una cortesia guardada con otro numero no lo manda si nadie lo toco`() {
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(type = "COMP", value = 50.0), vm, cerrar) }
+        escribir("Nombre del descuento", "Casa")
+        guardar()
+        seMando("""descuento {"name":"Casa"}""")
+    }
+
+    @Test fun `descuento - el alcance que viajo en un guardado que fallo se vuelve a mandar como se ve`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }
+        tocar("Postres")
+        guardarYFalla()
+        tocar("Postres")
+        guardar()
+        seMando(
+            """descuento {"scope":"CATEGORY","targetCategoryIds":["c1","c2"]}""",
+            """descuento {"scope":"CATEGORY","targetCategoryIds":["c1"]}""",
+        )
+    }
+
+    // MARK: - Paquete
+
+    private val diezClases = CreditPack(
+        "p1", name = "10 clases", description = "Sólo mañanas", price = 1500.0, validityDays = 30, maxPerCustomer = 1, active = true,
+        items = listOf(CreditPackItem(id = "i1", productId = "lagree", quantity = 10)),
+    )
+
+    @Test fun `paquete - corregir el nombre no regresa el precio`() {
+        abrir { vm, cerrar -> CreditPackFormSheet(diezClases, vm, cerrar) }
+        escribir("Nombre", "Diez clases")
+        guardar()
+        seMando("""paquete {"name":"Diez clases"}""")
+    }
+
+    @Test fun `paquete - vaciar los dias manda solo eso`() {
+        abrir { vm, cerrar -> CreditPackFormSheet(diezClases, vm, cerrar) }
+        escribir("Días de validez", "")
+        guardar()
+        seMando("""paquete {"validityDays":null}""")
+    }
+
+    @Test fun `paquete - los productos que viajaron en un guardado que fallo se vuelven a mandar como se ven`() {
+        respuestas += false
+        abrir { vm, cerrar -> CreditPackFormSheet(diezClases, vm, cerrar) }
+        escribir("10", "12")
+        guardarYFalla()
+        escribir("12", "10")
+        guardar()
+        seMando(
+            """paquete {"items":[{"productId":"lagree","quantity":12,"unlimited":false}]}""",
+            """paquete {"items":[{"productId":"lagree","quantity":10,"unlimited":false}]}""",
+        )
+    }
+
+    // MARK: - Grupo de modificadores
+
+    private val leche = ArticleModifier("m1", "Almendra", price = 10.0, active = true)
+    private val avena = ArticleModifier("m2", "Avena", price = 12.0, active = true)
+    private val leches = ModifierGroup(
+        "g1", "Leches", required = false, allowMultiple = true, minSelections = 0, maxSelections = 2, active = true, modifiers = listOf(leche, avena),
+    )
+
+    private fun abrirGrupo(grupo: ModifierGroup = leches) = abrir { vm, cerrar -> ModifierGroupFormSheet(grupo, vm, cerrar) }
+
+    @Test fun `grupo - corregir el nombre no regresa el minimo ni el precio de sus opciones`() {
+        abrirGrupo()
+        escribir("Nombre del grupo (ej: Tamaño)", "Tipo de leche")
+        guardar()
+        seMando("""grupo {"name":"Tipo de leche"}""")
+    }
+
+    @Test fun `grupo - cambiar el precio de una opcion manda solo ese precio`() {
+        abrirGrupo()
+        escribir("$", "15", cual = 1)
+        guardar()
+        seMando("""m2 {"price":15.0}""")
+    }
+
+    @Test fun `grupo - el minimo viaja solo, y vaciar el maximo lo quita`() {
+        abrirGrupo()
+        escribir("Mín", "1")
+        escribir("Máx", "")
+        guardar()
+        seMando("""grupo {"minSelections":1,"maxSelections":null}""")
+    }
+
+    /** Apagarlo deja que el SERVIDOR ajuste el mínimo; prenderlo otra vez manda el mín y el máx que se ven, no los que él dejó. */
+    @Test fun `grupo - permitir multiples manda tambien el minimo y el maximo que se ven`() {
+        respuestas += false
+        abrirGrupo(leches.copy(minSelections = 2))
+        interruptor(1)
+        guardarYFalla()
+        interruptor(1)
+        guardar()
+        seMando("""grupo {"allowMultiple":false}""", """grupo {"allowMultiple":true,"minSelections":2,"maxSelections":2}""")
+    }
+
+    /** El precio sí entró y falló el paso siguiente: regresarlo a como estaba tiene que viajar. */
+    @Test fun `grupo - lo que ya entro y se regresa se vuelve a mandar`() {
+        respuestas += listOf(true, false)
+        abrirGrupo()
+        escribir("$", "15", cual = 1)
+        escribir("Nombre del grupo (ej: Tamaño)", "Tipo de leche")
+        guardarYFalla()
+        escribir("$", "12", cual = 1)
+        guardar()
+        seMando("""m2 {"price":15.0}""", """grupo {"name":"Tipo de leche"}""", """m2 {"price":12.0}""", """grupo {"name":"Tipo de leche"}""")
+    }
+
+    /** El grupo nunca salió (falló la opción): regresar su nombre no manda el nombre viejo encima del que otra persona puso. */
+    @Test fun `grupo - lo que no llego a salir no queda en duda`() {
+        respuestas += false
+        abrirGrupo()
+        escribir("$", "15", cual = 1)
+        escribir("Nombre del grupo (ej: Tamaño)", "Tipo de leche")
+        guardarYFalla()
+        escribir("Nombre del grupo (ej: Tamaño)", "Leches")
+        guardar()
+        seMando("""m2 {"price":15.0}""", """m2 {"price":15.0}""")
+    }
+
+    // MARK: - Un extra
+
+    @Test fun `extra - corregir el nombre no regresa el precio ni lo vuelve a activar`() {
+        abrir { vm, cerrar -> ModifierDetailSheet("g1", leche, vm, cerrar) }
+        escribir("Nombre", "Leche de almendra")
+        guardar()
+        seMando("""m1 {"name":"Leche de almendra"}""")
+    }
+
+    private val conInsumo = leche.copy(
+        rawMaterialId = "r1", quantityPerUnit = 30.0, unit = "GRAM", inventoryMode = "ADDITION",
+        rawMaterial = RawMaterial("r1", name = "Leche de almendra", unit = "GRAM"),
+    )
+
+    @Test fun `extra - el inventario que viajo en un guardado que fallo se vuelve a mandar como se ve`() {
+        respuestas += false
+        abrir { vm, cerrar -> ModifierDetailSheet("g1", conInsumo, vm, cerrar) }
+        interruptor(1)
+        guardarYFalla()
+        interruptor(1)
+        guardar()
+        seMando(
+            """m1 {"rawMaterialId":null,"inventoryMode":null,"quantityPerUnit":null,"unit":null}""",
+            """m1 {"rawMaterialId":"r1","inventoryMode":"ADDITION","quantityPerUnit":30.0,"unit":"GRAM"}""",
+        )
+    }
+}

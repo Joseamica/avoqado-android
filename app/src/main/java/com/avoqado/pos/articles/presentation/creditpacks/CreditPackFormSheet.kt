@@ -2,8 +2,6 @@ package com.avoqado.pos.articles.presentation.creditpacks
 
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
@@ -49,6 +47,7 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
@@ -171,6 +170,7 @@ fun CreditPackFormSheet(
     // MARK: - Form state
     var name by remember { mutableStateOf(pack?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var description by remember { mutableStateOf(pack?.description ?: "") }
     var price by remember { mutableStateOf(pack?.price?.let {
         if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
@@ -196,17 +196,7 @@ fun CreditPackFormSheet(
         }
     }
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar paquete" else "Nuevo paquete",
@@ -239,8 +229,10 @@ fun CreditPackFormSheet(
                     validityDays = validityDays.toIntOrNull(),
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
-                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems),
+                    // Los que ya viajaron en un guardado que falló van otra vez, aunque la persona los haya regresado.
+                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems) ?: packItems.takeIf { puedeLeerElMenu && "items" in enDuda },
                     abiertoCon = pack,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {

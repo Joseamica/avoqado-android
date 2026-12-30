@@ -3,6 +3,7 @@ package com.avoqado.pos.articles
 import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.SIN_SABER
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -109,6 +110,30 @@ class ArticulosMotivoDelRechazoRepositorioTest {
 
             assertFalse(respaldo, guardar(repository))
             assertEquals(respaldo, "Sin conexión. Revisa la red e inténtalo de nuevo.", repository.errorMessage.value)
+        }
+    }
+
+    /** hz:212e7ce1:D2: la petición salió y no hubo respuesta: pudo quedar guardado, así que nunca dice «error» ni «sin conexión». */
+    @Test
+    fun `si se corta a media peticion dice que no sabemos si quedo`() = runTest {
+        val cortes = listOf(
+            java.io.IOException("unexpected end of stream on http://127.0.0.1:3079/..."),
+            java.net.SocketException("Connection reset"),
+            java.net.SocketTimeoutException("timeout"),
+        )
+        for (corte in cortes) {
+            guardados.forEach { (respaldo, guardar) ->
+                val call = mockk<Call>()
+                every { call.timeout() } returns okio.Timeout()
+                every { call.execute() } throws corte
+                val repository = repositorio(mockk { every { newCall(any()) } returns call })
+
+                assertFalse(respaldo, guardar(repository))
+                val aviso = repository.errorMessage.value.orEmpty()
+                if ("eliminar" in respaldo) return@forEach
+                assertEquals("$respaldo · $corte · $aviso", true, aviso in SIN_SABER)
+                assertEquals("$respaldo · $aviso", "actualizar" in respaldo, "Toca «Guardar» otra vez" in aviso)
+            }
         }
     }
 

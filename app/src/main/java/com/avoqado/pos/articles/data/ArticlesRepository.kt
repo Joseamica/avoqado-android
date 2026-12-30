@@ -24,7 +24,9 @@ import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -46,11 +48,23 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "📦 ArticlesRepo"
 private val JSON_MEDIA = "application/json".toMediaType()
+
+/** hz:212e7ce1:D2: la petición salió y no hubo respuesta. Al editar, «Guardar» otra vez manda lo mismo y no daña; una alta repetida sí crearía otra. */
+internal const val NO_SABEMOS_SI_SE_GUARDO =
+    "No sabemos si se guardó: se cortó la conexión o el servidor tardó en contestar. Toca «Guardar» otra vez para confirmarlo."
+internal const val NO_SABEMOS_SI_SE_CREO =
+    "No sabemos si se creó: se cortó la conexión o el servidor tardó en contestar. Búscalo en la lista antes de crearlo otra vez."
+private const val NO_SABEMOS_SI_SE_AGREGO =
+    "No pudimos confirmar si se agregó el modificador. Cierra y vuelve a abrir el grupo para revisarlo antes de guardar de nuevo."
+
+/** Los avisos de «no sabemos»: la hoja no les pone el título «No se pudo guardar». */
+internal val SIN_SABER = setOf(NO_SABEMOS_SI_SE_GUARDO, NO_SABEMOS_SI_SE_CREO, NO_SABEMOS_SI_SE_AGREGO, ProductoSinConfirmar.message)
 
 /**
  * Mobile endpoints return either a bare array `[...]` OR an envelope `{success, data}`.
@@ -492,7 +506,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateProduct exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar producto")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar producto", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -583,7 +597,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createCategory exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear categoría")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear categoría", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }
@@ -609,7 +623,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateCategory exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar categoría")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar categoría", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -704,7 +718,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createModifierGroup exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear grupo de modificadores")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear grupo de modificadores", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }
@@ -730,7 +744,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateModifierGroup exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar grupo de modificadores")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar grupo de modificadores", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -784,8 +798,7 @@ class ArticlesRepository @Inject constructor(
                 if (idCreado == null) {
                     // Un 2xx sin id casi siempre es un portal de WiFi o un proxy, no nuestra API. Si fuera nuestra, ya se
                     // creó: la persona tiene que revisarlo antes de reintentar, y no se sigue con los demás pasos.
-                    _errorMessage.value =
-                        "No pudimos confirmar si se agregó el modificador. Cierra y vuelve a abrir el grupo para revisarlo antes de guardar de nuevo."
+                    _errorMessage.value = NO_SABEMOS_SI_SE_AGREGO
                 }
                 idCreado != null
             } else {
@@ -795,7 +808,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ addModifierToGroup exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al agregar modificador")
+            _errorMessage.value = motivoDelFallo(e, "Error al agregar modificador", NO_SABEMOS_SI_SE_AGREGO)
             false
         }
         return idCreado.takeIf { aceptado }
@@ -826,7 +839,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateModifier exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar modificador")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar modificador", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -892,7 +905,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createDiscount exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear descuento")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear descuento", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }
@@ -918,7 +931,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateDiscount exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar descuento")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar descuento", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -1009,7 +1022,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createCoupon exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear cupón")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear cupón", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }
@@ -1035,7 +1048,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateCoupon exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar cupón")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar cupón", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -1134,7 +1147,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createCreditPack exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear paquete de crédito")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear paquete de crédito", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }
@@ -1160,7 +1173,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ updateCreditPack exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al actualizar paquete de crédito")
+            _errorMessage.value = motivoDelFallo(e, "Error al actualizar paquete de crédito", NO_SABEMOS_SI_SE_GUARDO)
             false
         }
     }
@@ -1284,9 +1297,15 @@ class ArticlesRepository @Inject constructor(
         }
     }
 
-    /** Lo que dice la hoja si el guardado no llegó a tener respuesta: un fallo de red se dice como tal, y lo demás nunca enseña el texto técnico de la excepción. */
-    private fun motivoDelFallo(e: Exception, respaldo: String): String =
-        if (ServerErrorText.isOffline(e)) ServerErrorText.humanize(e, respaldo) else respaldo
+    /**
+     * Lo que dice la hoja si el guardado no llegó a tener respuesta. Sin red se dice como tal, y nunca se enseña el texto técnico de la excepción.
+     * hz:212e7ce1:D2: si se cortó o se agotó el tiempo ya con la petición afuera, pudo quedar guardado: se dice [siNoSabemos], nunca que falló.
+     */
+    private fun motivoDelFallo(e: Exception, respaldo: String, siNoSabemos: String? = null): String = when {
+        siNoSabemos != null && e is IOException && e !is SesionCambiada && e !is SesionSinRenovar && !nuncaSalio(e) -> siNoSabemos
+        ServerErrorText.isOffline(e) -> ServerErrorText.humanize(e, respaldo)
+        else -> respaldo
+    }
 
     private fun mensajeDelServidor(body: String): String? = runCatching {
         (json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject)?.get("message")
@@ -1431,7 +1450,7 @@ class ArticlesRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createProductOption exception: ${e.message}", e)
-            _errorMessage.value = motivoDelFallo(e, "Error al crear opción de producto")
+            _errorMessage.value = motivoDelFallo(e, "Error al crear opción de producto", NO_SABEMOS_SI_SE_CREO)
             false
         }
     }

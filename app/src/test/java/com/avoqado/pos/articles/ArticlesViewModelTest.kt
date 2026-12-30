@@ -75,7 +75,7 @@ class ArticlesViewModelTest {
         val alcance = com.avoqado.pos.articles.data.model.DiscountScope.ORDER
 
         viewModel.createCoupon(code = "A1", discountId = "d", active = true)
-        viewModel.updateCoupon(couponId = "c", code = "A1", discountId = "d", active = true)
+        viewModel.updateCoupon(couponId = "c", code = "A1", active = true)
         viewModel.createDiscount("D", tipo, 10.0, alcance, active = true, requiresApproval = false)
         viewModel.updateDiscount("d", "D", tipo, 10.0, alcance, active = true, requiresApproval = false)
         advanceUntilIdle()
@@ -460,7 +460,10 @@ class ArticlesViewModelTest {
     private suspend fun kotlinx.coroutines.test.TestScope.limitesAlEditar(maxUses: Int?, maxUsesPerCustomer: Int?) =
         slot<String>().let { payload ->
             coEvery { repository.updateCoupon("coup-1", capture(payload)) } returns true
-            createViewModel().updateCoupon("coup-1", "VERANO", "desc-1", maxUses, maxUsesPerCustomer, active = true)
+            createViewModel().updateCoupon(
+                "coup-1", "VERANO", maxUses, maxUsesPerCustomer, active = true,
+                abiertoCon = com.avoqado.pos.articles.data.model.AdminCoupon("coup-1", code = "VERANO", maxUses = 100, maxUsesPerCustomer = 1),
+            )
             advanceUntilIdle()
             Json.parseToJsonElement(payload.captured).jsonObject
         }

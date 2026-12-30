@@ -2,6 +2,7 @@ package com.avoqado.pos.articles
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -90,8 +91,9 @@ class ModificadoresFalloParcialTest {
         return true
     }
 
-    private fun nombreDe(payload: String) = Json.parseToJsonElement(payload).jsonObject["name"]!!.jsonPrimitive.content
-    private fun precioDe(payload: String) = Json.parseToJsonElement(payload).jsonObject["price"]!!.jsonPrimitive.double
+    /** `null` si no viajó: de una opción sólo sale lo que cambió (hz:212e7ce1:D2). */
+    private fun nombreDe(payload: String) = Json.parseToJsonElement(payload).jsonObject["name"]?.jsonPrimitive?.content
+    private fun precioDe(payload: String) = Json.parseToJsonElement(payload).jsonObject["price"]?.jsonPrimitive?.double
     private fun archivaPayload(payload: String) = Json.parseToJsonElement(payload).jsonObject["active"]?.jsonPrimitive?.booleanOrNull == false
     private fun activos() = enServidor.filter { it.active != false }
 
@@ -120,7 +122,11 @@ class ModificadoresFalloParcialTest {
             responde(if (archiva) "ARCHIVA $id" else "PATCH $id") {
                 val i = enServidor.indexOfFirst { it.id == id }
                 if (i >= 0) {
-                    enServidor[i] = if (archiva) enServidor[i].copy(active = false) else enServidor[i].copy(name = nombreDe(payload), price = precioDe(payload))
+                    enServidor[i] = if (archiva) {
+                        enServidor[i].copy(active = false)
+                    } else {
+                        enServidor[i].copy(name = nombreDe(payload) ?: enServidor[i].name, price = precioDe(payload) ?: enServidor[i].price)
+                    }
                 }
                 i >= 0
             }
@@ -130,7 +136,7 @@ class ModificadoresFalloParcialTest {
             var idNuevo: String? = null
             val aceptado = responde("POST ${nombreDe(payload)}") {
                 idNuevo = "creado-${siguienteId++}"
-                enServidor += ArticleModifier(id = idNuevo!!, name = nombreDe(payload), price = precioDe(payload))
+                enServidor += ArticleModifier(id = idNuevo!!, name = nombreDe(payload)!!, price = precioDe(payload))
                 true
             }
             idNuevo.takeIf { aceptado }
@@ -419,6 +425,25 @@ class ModificadoresFalloParcialTest {
         assertEquals(listOf("m-viejo"), siguenEnLaHoja)
     }
 
+    /** hz:212e7ce1:D2: «sigue activa: no sabemos si se guardó» se contradice, y «Guardar» otra vez sólo la archiva si la hoja la sigue dando por quitada. */
+    @Test
+    fun `se corto al quitar una opcion y no se pudo releer, la hoja no la regresa y Guardar otra vez la archiva`() = runTest {
+        val originales = abreLaHojaCon(viejo, uno)
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 1.0))
+        falla = { it == "ARCHIVA m-viejo" }
+        motivoDelRechazo = NO_SABEMOS_SI_SE_GUARDO
+        val vm = viewModel()
+        coEvery { repository.fetchModifierGroups() } returns Result.failure(Exception("sin red"))
+
+        assertEquals(false, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertEquals(NO_SABEMOS_SI_SE_GUARDO, repositoryError.value)
+        assertTrue(siguenEnLaHoja.isEmpty())
+
+        reintentoSinFallas()
+        assertEquals(true, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertEquals(listOf("m-uno"), activos().map { it.id })
+    }
+
     // hz:5fad4f26:D10 (Codex r3 #6): una consulta que ya iba en camino alcanzó a verlo archivado (y otro GERENTE pudo reactivarlo
     // después), pero la ÚLTIMA relectura falló: la copia en memoria no confirma nada, sigue «No se pudo guardar».
     @Test
@@ -472,7 +497,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         assertEquals(listOf("m-viejo" to false, "m-uno" to null), enServidor.map { it.id to it.active })
     }
 

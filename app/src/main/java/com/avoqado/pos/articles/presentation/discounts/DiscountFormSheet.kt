@@ -1,8 +1,6 @@
 package com.avoqado.pos.articles.presentation.discounts
 
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +35,7 @@ import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
@@ -65,6 +64,7 @@ fun DiscountFormSheet(
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var type by remember { mutableStateOf(discount?.discountType ?: DiscountType.PERCENTAGE) }
     var value by remember {
         mutableStateOf(
@@ -106,17 +106,7 @@ fun DiscountFormSheet(
     }
     val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar descuento" else "Nuevo descuento",
@@ -156,6 +146,8 @@ fun DiscountFormSheet(
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
                     // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían.
                     enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds),
+                    abiertoCon = discount,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {
