@@ -412,8 +412,9 @@ private fun MainScaffold(
     // el inicio espera a que «Cobrar» quede sin venta: con otro número de rutas u otro inicio, Navigation vacía la pila y borra el carrito.
     val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab, hayVentaEnCobrar)
 
-    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
-    val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
+    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que se puede abrir, también la que acaba de salir de
+    // la barra con ella abierta: el dueño quitó «Calendario» en el panel y la agenda seguía a la vista sin pedir el PIN (hz:d3f49dab:D1).
+    val enRaizDePestana = allowedTabs.any { it.route == currentDestination?.route }
     // El destino ya está compuesto (con lo que se restauró dentro) cuando `currentDestination` deja de ser null: hasta entonces la ruta
     // del arranque en frío no se conoce (Codex bloqueo r1 #3).
     val rutaConocida = currentDestination != null

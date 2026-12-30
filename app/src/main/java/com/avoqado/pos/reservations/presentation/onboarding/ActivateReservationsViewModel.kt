@@ -9,6 +9,7 @@ import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,7 @@ class ActivateReservationsViewModel @Inject constructor(
     private val posModeManager: com.avoqado.pos.settings.domain.PosModeManager,
     private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo,
     private val reservationApi: ReservationApi,
+    private val tpvSettingsRepository: TpvSettingsRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ActivateReservationsUiState())
@@ -79,12 +81,11 @@ class ActivateReservationsViewModel @Inject constructor(
         }
         _state.value = _state.value.copy(isActivating = true, error = null)
         viewModelScope.launch {
-            val sucursal = secureStorage.venueId
+            val sucursal = secureStorage.venueId.orEmpty()
             val rechazo = reservationApi.ponerCalendarioEnLasCajas().exceptionOrNull()
-            // Cambió de sucursal mientras contestaba: a la nueva no se le prende nada.
-            if (secureStorage.venueId != sucursal) { _state.value = ActivateReservationsUiState(); return@launch }
             if (rechazo != null) { _state.value = ActivateReservationsUiState(error = porQueNoSeActivo(rechazo)); return@launch }
-            secureStorage.reservationsEnabled = true
+            // Cambió de sucursal mientras contestaba: a la nueva no se le prende nada ni se le cambia el modo.
+            if (!tpvSettingsRepository.calendarioActivado(sucursal)) { _state.value = ActivateReservationsUiState(); return@launch }
             // 🔴 Un restaurante que activa citas SIGUE siendo restaurante.
             //
             // Antes esto movía el dispositivo a modo Reservas SIEMPRE, y como

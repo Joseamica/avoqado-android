@@ -433,6 +433,23 @@ class TpvSettingsRepository internal constructor(
     /** hz:d3f49dab:D1: «Calendario» cambió con los ajustes de la sucursal y ya quedó guardado ([SecureStorage.reservationsEnabled]). Lo pone `AppState`. */
     @Volatile var alCambiarElCalendario: (() -> Unit)? = null
 
+    /**
+     * «Activar reservas» en esta caja ya quedó en el SERVIDOR (hz:d3f49dab:D1). Vence los ajustes que venían en camino y olvida la huella:
+     * si el dueño lo apaga en ese momento, la huella vuelve a ser la de antes y la caja creería que ya la tiene. `false` = ya es otra
+     * sucursal: no se toca nada.
+     */
+    fun calendarioActivado(venueId: String): Boolean {
+        synchronized(ticketLock) {
+            if (secureStorage.venueId != venueId) return false
+            refreshTicket.incrementAndGet()
+            _isLoading.value = false
+            secureStorage.reservationsEnabled = true
+            appliedFingerprints.remove(venueId)
+        }
+        alCambiarElCalendario?.invoke()
+        return true
+    }
+
     private val _exchangesEnabled = MutableStateFlow(secureStorage.exchangesEnabled)
     val exchangesEnabled: StateFlow<Boolean> = _exchangesEnabled.asStateFlow()
 

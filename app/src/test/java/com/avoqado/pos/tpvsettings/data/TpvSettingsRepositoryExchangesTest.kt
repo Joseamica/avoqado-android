@@ -97,6 +97,36 @@ class TpvSettingsRepositoryExchangesTest {
         assertFalse(fixture.calendario); assertEquals(2, avisos)
     }
 
+    @Test fun `quien activa las reservas aqui vuelve a preguntar aunque la huella sea la de antes`() = runTest {
+        val fixture = Fixture()
+        val repo = fixture.repository()
+        fixture.body = """{"data":{"calendarInPos":false,"fingerprints":{"settings":"apagado"}}}"""
+        repo.refreshSettingsForVenue("venue-a")
+
+        assertTrue(repo.calendarioActivado("venue-a"))
+        assertTrue(fixture.calendario)
+        // El dueño lo apagó en ese momento: la huella vuelve a ser la misma.
+        repo.refreshIfFingerprintChanged("venue-a", "apagado")
+        assertFalse(fixture.calendario)
+
+        fixture.venue = "venue-b"
+        assertFalse("ya es otra sucursal", repo.calendarioActivado("venue-a"))
+        assertFalse(fixture.calendario)
+    }
+
+    @Test fun `si el SERVIDOR no pudo leer el Calendario se queda como estaba y vuelve a preguntar`() = runTest {
+        val fixture = Fixture()
+        val repo = fixture.repository()
+        fixture.calendario = true
+        fixture.body = """{"data":{"fingerprints":{"settings":"h2"},"componentsStatus":{"calendar":"failed"}}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        assertTrue(fixture.calendario)
+
+        fixture.body = """{"data":{"calendarInPos":false,"fingerprints":{"settings":"h2"}}}"""
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        assertFalse(fixture.calendario)
+    }
+
     @Test fun `el Calendario de la sucursal anterior no llega a la nueva`() = runTest {
         val fixture = Fixture()
         val repo = fixture.repository()
