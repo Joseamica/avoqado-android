@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.core.util.aCentavos
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +99,7 @@ import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.orders.data.model.OrderStatus
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.data.model.PaymentStatus
+import com.avoqado.pos.payment.presentation.automaticoDe
 import androidx.compose.runtime.remember
 import java.util.Locale
 
@@ -735,6 +737,7 @@ fun OrderDetailView(
             }
             // hz:97e5caff:D4: la cuenta de una cita (lo dice el SERVIDOR). Sigue montada aunque otra caja la cobre con la ventana abierta.
             if (order.aceptaProductos != null) com.avoqado.pos.payment.presentation.CancelarProductoEncima(order, alCerrar = onSalioSinCobrar)
+            if (order.aceptaProductos != null) com.avoqado.pos.payment.presentation.QuitarDescuentoEncima(order, alCerrar = onSalioSinCobrar)
 
             // Totals section
             OrderTotalsSection(order = order)
@@ -825,6 +828,8 @@ internal fun OrderItemsSection(
     order: OrderDetail,
     /** null = el de la pantalla; sólo se pide si hay algo que se pueda cancelar. */
     cancelar: com.avoqado.pos.payment.presentation.CancelarProductoViewModel? = null,
+    /** null = el de la pantalla; sólo se pide si un producto trae un descuento que entró solo. */
+    quitar: com.avoqado.pos.payment.presentation.QuitarDescuentoViewModel? = null,
 ) {
     val items = order.items.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -925,6 +930,14 @@ internal fun OrderItemsSection(
                                     fontStyle = FontStyle.Italic,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        // hz:2eb4740a:D15: como en el carrito de «Cobrar», con su nombre y su importe, y se puede quitar.
+                        order.automaticoDe(item.id)?.let { descuento ->
+                            com.avoqado.pos.pos.presentation.cart.LineaDeRebaja(descuento.nombreParaElCliente, descuento.amount.aCentavos(),
+                                Modifier.fillMaxWidth().padding(start = 30.dp, top = 2.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                com.avoqado.pos.payment.presentation.BotonQuitarDescuento(order, descuento, quitar ?: hiltViewModel())
                             }
                         }
                         if (item.sePuedeCancelar == true) com.avoqado.pos.payment.presentation.BotonCancelarProducto(

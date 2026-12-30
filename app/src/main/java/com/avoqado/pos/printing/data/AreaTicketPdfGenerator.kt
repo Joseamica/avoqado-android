@@ -19,6 +19,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 
+/** Este aparato sabe hacer el PDF del vale. El reemplazo de WINDOWS dice que no, y ahí ni se ofrece. */
+internal const val PDF_DEL_VALE_DISPONIBLE = true
+
 /**
  * Respaldo digital del vale de área.
  *
@@ -73,7 +76,7 @@ class AreaTicketPdfGenerator @Inject constructor() {
         }
         val pageHeight = maxOf(
             420,
-            286 + itemsHeight + (if (ticket.showPrices) 30 else 0) + extraExterno,
+            286 + itemsHeight + (if (ticket.showPrices) 30 else 0) + (if (ticket.formattedDiscount != null) 14 else 0) + extraExterno,
         )
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, pageHeight, 1).create()
@@ -183,6 +186,10 @@ class AreaTicketPdfGenerator @Inject constructor() {
 
         if (ticket.showPrices) {
             canvas.drawDivider(y)
+            ticket.formattedDiscount?.let { descuento ->
+                y += 14f
+                canvas.drawTwoColumns("Descuento:", descuento, y)
+            }
             y += 18f
             // Caja externa: Avoqado no cobra; su total es sólo una referencia.
             canvas.drawText(
@@ -385,11 +392,12 @@ class AreaTicketPdfGenerator @Inject constructor() {
         if (double) drawLine(MARGIN, y + 3f, PAGE_WIDTH - MARGIN, y + 3f, linePaint)
     }
 
-    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+    /** Por palabras; la que sola no cabe (una referencia sin espacios) se parte por letras, para no invadir el importe. */
+    internal fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
         if (paint.measureText(text) <= maxWidth) return listOf(text)
         val lines = mutableListOf<String>()
         var current = ""
-        text.split(Regex("\\s+")).forEach { word ->
+        text.split(Regex("\\s+")).flatMap { partirPalabra(it, paint, maxWidth) }.forEach { word ->
             val candidate = if (current.isEmpty()) word else "$current $word"
             if (paint.measureText(candidate) <= maxWidth || current.isEmpty()) {
                 current = candidate
@@ -400,6 +408,17 @@ class AreaTicketPdfGenerator @Inject constructor() {
         }
         if (current.isNotEmpty()) lines += current
         return lines.ifEmpty { listOf(text) }
+    }
+
+    private fun partirPalabra(palabra: String, paint: Paint, maxWidth: Float): List<String> {
+        val pedazos = mutableListOf<String>()
+        var resto = palabra
+        while (resto.isNotEmpty()) {
+            val caben = paint.breakText(resto, true, maxWidth, null).coerceAtLeast(1)
+            pedazos += resto.take(caben)
+            resto = resto.drop(caben)
+        }
+        return pedazos
     }
 
     private fun paint(
