@@ -303,6 +303,21 @@ class AreaTicketValeSinConfirmarTest {
     }
 
     @Test
+    fun `r5 si el disco no olvida el cobrado afuera, al recuperarlo otra vez la cocina recibe una sola comanda`() = runTest {
+        pierdeLaRespuesta = true
+        abrirLaApp().issue(carrito()) {}
+        pierdeLaRespuesta = false
+        cobroAfuera = "CONFIRMED"
+        fallaElDisco = true
+        abrirLaApp().recuperarValeSinConfirmar()
+        fallaElDisco = false
+
+        abrirLaApp().recuperarValeSinConfirmar()
+
+        coVerify(exactly = 1) { comandaDispatcher.dispatchAreaComanda(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `D5 Descartar lo olvida y lo siguiente sale como vale nuevo`() = runTest {
         pierdeLaRespuesta = true
         abrirLaApp().issue(carrito()) {}

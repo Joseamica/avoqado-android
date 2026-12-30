@@ -195,6 +195,7 @@ class AreaTicketIssueGuardTest {
         every { secureStorage.soltarLlaveDeEmisionDeVales(any(), any()) } answers {
             val siEs = secondArg<String?>()
             if (siEs == null || llavesGuardadas[firstArg()] == siEs) llavesGuardadas.remove(firstArg<String>())
+            true
         }
         coEvery { repository.issue(any(), any()) } coAnswers {
             val contenido = firstArg<List<IssueAreaTicketLineRequest>>().joinToString { "${it.clientLineId}×${it.quantity}" }

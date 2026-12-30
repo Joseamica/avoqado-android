@@ -352,10 +352,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 // La llave ya se usó: se suelta; el carrito se queda y el siguiente intento sale como vale nuevo. Si ya se cobró, esa
                 // venta terminó: el carrito se va, o el siguiente intento emitiría otra vez la misma mercancía (hz:fb957f68:D2, r3).
                 valeQueYaNoSirve(ticket)?.let { motivo ->
-                    secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
+                    val soltada = secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
                     if (valeYaCobrado(ticket)) {
                         onIssued(cart.identidadDeVenta)
-                        comandaDelCobradoAfuera(ticket, intento, venueId)
+                        if (soltada) comandaDelCobradoAfuera(ticket, intento, venueId)
                     }
                     throw IllegalStateException(motivo)
                 }
@@ -622,10 +622,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
                     fallaDelValeSinConfirmar(NO_SE_RETIRO_LA_COPIA)
                     return@launch
                 }
-                secureStorage.olvidarValeSinConfirmar(venueId.orEmpty(), vale.llave)
+                val olvidado = secureStorage.olvidarValeSinConfirmar(venueId.orEmpty(), vale.llave)
                 _state.value = _state.value.copy(valeSinConfirmar = null, mostrarValeSinConfirmar = false)
                 fallaDelValeSinConfirmar(motivo)
-                comandaDelCobradoAfuera(ticket, intento, venueId)
+                if (olvidado) comandaDelCobradoAfuera(ticket, intento, venueId)
                 return@launch
             }
             // Codex r3 #2: la copia guardada (D1) se retira ANTES de olvidar el registro, que es lo único que la liga al vale; si
@@ -839,6 +839,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
     /**
      * La otra caja lo cobró antes de que este aparato supiera que existía (respuesta perdida): su papel ya no hace falta, pero su comanda
      * nunca salió y la cocina todavía tiene que prepararlo (Codex r4 #2). `PRINTED` = este aparato sí llegó a sacarlos.
+     * Sólo si el disco ya olvidó el intento: si no, el siguiente «Recuperar» la mandaría otra vez (r5).
      */
     private fun comandaDelCobradoAfuera(ticket: AreaTicket, intento: IntentoDeVale, venueId: String?) {
         if (valeYaCobrado(ticket) && ticket.status == "ISSUED" && ticket.printStatus != "PRINTED") despacharComanda(ticket, intento.comanda, venueId)

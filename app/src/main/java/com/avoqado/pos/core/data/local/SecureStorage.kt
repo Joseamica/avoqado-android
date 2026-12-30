@@ -253,9 +253,7 @@ class SecureStorage @Inject constructor(
     fun guardarLlaveDeEmisionDeVales(venueId: String, llave: String): Boolean = LlaveDeEmisionDeVales.guardar(prefs, venueId, llave)
 
     /** Suelta la llave de [venueId] (y lo que se mandó con ella); con [siEs], sólo si sigue siendo ésa. */
-    fun soltarLlaveDeEmisionDeVales(venueId: String, siEs: String? = null) {
-        LlaveDeEmisionDeVales.soltar(prefs, venueId, siEs)
-    }
+    fun soltarLlaveDeEmisionDeVales(venueId: String, siEs: String? = null): Boolean = LlaveDeEmisionDeVales.soltar(prefs, venueId, siEs)
 
     /** 🔴 D5: llave + lo que se manda, juntos en disco ANTES del POST. Ver [LlaveDeEmisionDeVales.guardar]. */
     internal fun guardarIntentoDeVale(venueId: String, llave: String, intento: IntentoDeVale) =
@@ -1999,11 +1997,12 @@ internal object LlaveDeEmisionDeVales {
      * la de otra emisión (r7 #4), y lo que se mandó con ella se borra. Sin [siEs] («Vaciar»), D5: lo pedido sin respuesta NO se
      * tira en silencio; pasa a «sin confirmar» y sólo «Descartar» lo olvida (si no, el vale que sí salió quedaba ISSUED).
      */
-    fun soltar(prefs: SharedPreferences, venueId: String, siEs: String? = null) {
-        if (siEs != null && leer(prefs, venueId) != siEs) return
+    /** `true` = la soltó ESTA llamada y el disco lo guardó. */
+    fun soltar(prefs: SharedPreferences, venueId: String, siEs: String? = null): Boolean {
+        if (siEs != null && leer(prefs, venueId) != siEs) return false
         val editor = prefs.edit()
         if (siEs == null) editor.apartarSinConfirmar(prefs, venueId)
-        editor.sinLlave(venueId).commit()
+        return editor.sinLlave(venueId).commit()
     }
 
     private fun SharedPreferences.Editor.sinLlave(venueId: String): SharedPreferences.Editor =
@@ -2095,9 +2094,9 @@ internal object LlaveDeEmisionDeVales {
     }
 
     /** Recuperado o descartado: se olvida, sólo si sigue siendo el de [llave]. */
-    fun olvidarSinConfirmar(prefs: SharedPreferences, venueId: String, llave: String) {
-        if (valeSinConfirmar(prefs, venueId)?.llave != llave) return
-        prefs.edit().remove(sinConfirmar(venueId)).commit()
+    fun olvidarSinConfirmar(prefs: SharedPreferences, venueId: String, llave: String): Boolean {
+        if (valeSinConfirmar(prefs, venueId)?.llave != llave) return false
+        return prefs.edit().remove(sinConfirmar(venueId)).commit()
     }
 }
 

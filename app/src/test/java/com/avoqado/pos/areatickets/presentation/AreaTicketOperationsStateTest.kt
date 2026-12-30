@@ -247,7 +247,7 @@ class AreaTicketOperationsStateTest {
         var llaveGuardada: String? = null
         every { secureStorage.llaveDeEmisionDeVales(any()) } answers { llaveGuardada }
         every { secureStorage.guardarIntentoDeVale(any(), any(), any()) } answers { llaveGuardada = secondArg(); LlaveDeEmisionDeVales.Guardado.SI }
-        every { secureStorage.soltarLlaveDeEmisionDeVales(any(), any()) } answers { llaveGuardada = null }
+        every { secureStorage.soltarLlaveDeEmisionDeVales(any(), any()) } answers { llaveGuardada = null; true }
         val issuedKeys = mutableListOf<String>()
         coEvery { repository.settings() } returns settings(defaultWorkspace = "AREA_OPERATIONS")
         coEvery { repository.issue(any(), any()) } coAnswers {
