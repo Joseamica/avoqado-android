@@ -93,7 +93,8 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         confirmado.removeAll { c -> enCamino.none { it < c.momento } }
     }
 
-    private fun siguiente(): Long = synchronized(enCamino) { ++orden }
+    /** El número de una pregunta de la que sólo importa si rechaza el PIN («Cambiar usuario»). Se toma antes de hacerla y se pasa a [olvidar]. */
+    fun siguiente(): Long = synchronized(enCamino) { ++orden }
 
     /**
      * Lo que contestó el SERVIDOR a lo que se le preguntó en [preguntadoEn], más lo que confirmaron sus checadas desde entonces: no se sabe si él
@@ -153,8 +154,8 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
-    /** El SERVIDOR rechazó ese PIN. [preguntadoEn]: si alguien se identificó con él en una pregunta más nueva, ya es suyo; sin él, la más nueva es ésta. */
-    fun olvidar(venueId: String, pin: String, preguntadoEn: Long = siguiente()) = seguro(Unit) {
+    /** El SERVIDOR rechazó ese PIN en la pregunta de [preguntadoEn]. Si alguien se identificó con él en una más nueva, ya es suyo. */
+    fun olvidar(venueId: String, pin: String, preguntadoEn: Long) = seguro(Unit) {
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)
