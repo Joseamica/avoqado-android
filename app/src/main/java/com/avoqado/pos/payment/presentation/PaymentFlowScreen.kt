@@ -468,8 +468,10 @@ fun PaymentFlowScreen(
     // 🔴 D2 v7: «Cancelar» (la X, Esc) es la decisión de la cajera sobre esta venta. Primero se borran —y se espera— sus
     // apartados de efectivo (p. ej. el del 409 de precio); si no se pudo, el aviso lo dice y la pantalla no se cierra. Sin
     // apartados sale en el mismo toque, como siempre.
+    // hz:afea9bc6:D5: con la venta ya creada y sin cobrar, la cancela y espera a que conste, como «Cancelar» tras un error.
     val cancelarElCobro: () -> Unit = {
-        alcanceDelCancelar.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (viewModel.ventaCreadaSinCobrar()) viewModel.cancelarVenta()
+        else alcanceDelCancelar.launch(start = CoroutineStart.UNDISPATCHED) {
             if (viewModel.descartarApartadosDeEstaVenta()) salirSinCobrar()
         }
     }

@@ -1814,6 +1814,180 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
     }
 
+    // MARK: - hz:afea9bc6:D5 · con tarjeta, la venta salió más cara de lo que enseñaba la pantalla
+
+    /** «3 por $100» con $10 de descuento: la pantalla dice $90. Sin el paquete, a precio de lista son $110. */
+    private fun cartConPaquete(cupon: String? = null) = CartState(
+        items = listOf(
+            CartItem(
+                id = "line-1", type = CartItemType.ProductItem("prod-1"), name = "Pan", unitPrice = 10_000,
+                promotionInstanceId = "inst-1", promotionName = "3 por $100", promotionId = "promo-1", promotionGroupId = "g1", promotionOptionId = "o1",
+            ),
+        ),
+        orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d1", name = "Diez pesos", type = "FIXED", value = 10.0, couponCode = cupon),
+    )
+
+    private val cobradoEnLaTerminal = mutableListOf<Pair<Int, String?>>()
+
+    private fun elServidorRegistra(pesos: Double) {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", orderNumber = "77", total = pesos)))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } answers {
+            cobradoEnLaTerminal += secondArg<Int>() to args.firstOrNull { it == "order-1" } as String?
+            TerminalPaymentResult.Error("Terminal offline")
+        }
+    }
+
+    private val seDetuvo = "Un precio de la cuenta cambió. El total es $110.00. No se cobró nada."
+
+    @Test
+    fun `P1 D5 - el paquete termino a media venta - no va a la terminal, se dice el total y el segundo toque cobra ESA venta`() = runTest {
+        elServidorRegistra(110.0)
+        assertEquals("montaje: la pantalla dice 90", 9_000, cartConPaquete().totalCents)
+
+        cobrarConTarjeta(cartConPaquete())
+        advanceUntilIdle()
+
+        assertEquals("a la terminal no le llega un importe que nadie vio", emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        assertEquals(seDetuvo, viewModel.avisoDePrecio.value)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(11_000), viewModel.state.value)
+
+        viewModel.descartarAvisoDePrecio()
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("una sola vez, sobre la misma venta", listOf<Pair<Int, String?>>(11_000 to "order-1"), cobradoEnLaTerminal)
+        assertNull("el total ya se vio: no se vuelve a detener", viewModel.avisoDePrecio.value)
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+    }
+
+    @Test
+    fun `P1 D5 - lo mismo si el cupon cambio de valor`() = runTest {
+        elServidorRegistra(95.0)
+        cobrarConTarjeta(cartConPaquete(cupon = "BIENVENIDA"))
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Pair<Int, String?>>(), cobradoEnLaTerminal)
+        assertEquals("Un precio de la cuenta cambió. El total es $95.00. No se cobró nada.", viewModel.avisoDePrecio.value)
+    }
+
+    @Test
+    fun `P1 D5 - la propina ya elegida va en el total que se dice y se cobra aparte`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        elServidorRegistra(115.0) // el SERVIDOR devuelve el total con la propina que se le mandó
+        viewModel.startPaymentFlow(cartConPaquete())
+        viewModel.submitTip(500)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(11_500), viewModel.state.value)
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<Int, String?>>(11_000 to "order-1"), cobradoEnLaTerminal)
+    }
+
+    @Test
+    fun `D5 - si sale igual, mas barata o por un centavo de redondeo va directo, como hoy`() = runTest {
+        for ((pesos, cobra) in listOf(90.0 to 9_000, 80.0 to 8_000, 90.01 to 9_001)) {
+            cobradoEnLaTerminal.clear()
+            elServidorRegistra(pesos)
+            cobrarConTarjeta(cartConPaquete())
+            advanceUntilIdle()
+            assertEquals("$pesos", listOf<Pair<Int, String?>>(cobra to "order-1"), cobradoEnLaTerminal)
+            assertNull("$pesos", viewModel.avisoDePrecio.value)
+        }
+    }
+
+    @Test
+    fun `P1 D5 - salir con la X tras el aviso cancela esa venta, sin cuenta por cobrar, y suelta el PIN que gasto`() = runTest {
+        elServidorRegistra(110.0)
+        // El 10 % del catálogo con el PIN del gerente: de $100 a $90, como el fijo.
+        val cart = cartConPinDeCuenta().let { it.copy(items = cartConPaquete().items) }
+        assertEquals("montaje", "tok-cuenta" to 9_000, cart.autorizacionQueViaja to cart.totalCents)
+        cobrarConTarjeta(cart)
+        advanceUntilIdle()
+
+        assertTrue("la venta ya existe y nadie la ha cobrado", viewModel.ventaCreadaSinCobrar())
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals("el SERVIDOR ya gastó ese PIN: el siguiente «Cobrar» pide otro", "tok-cuenta", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D5 - un descuento que se puso solo no dispara el aviso - el SERVIDOR respeta el que vio el cliente`() = runTest {
+        elServidorRegistra(125.0)
+        val limonada = CartItem(
+            id = "line-2", type = CartItemType.ProductItem("prod-2"), name = "Limonada", unitPrice = 5_000,
+            automatico = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 30.0, "firma-1", "2026-12-29T00:30:00Z"),
+        )
+        val cart = cartConPaquete().let { it.copy(items = it.items + limonada) }
+        assertEquals("montaje: 100 + 35 − 10", 12_500, cart.totalCents)
+        cobrarConTarjeta(cart)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Pair<Int, String?>>(12_500 to "order-1"), cobradoEnLaTerminal)
+        assertNull(viewModel.avisoDePrecio.value)
+    }
+
+    /** El mismo hueco, en el camino hermano: el efectivo no alcanzó, la venta ya existe y la cajera sale con la X. */
+    @Test
+    fun `P1 D5 - efectivo que no alcanzo con el cupon - la X tambien cancela esa venta`() = runTest {
+        elServidorRegistra(95.0)
+        viewModel.startPaymentFlow(cartConPaquete(cupon = "BIENVENIDA"))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        assertFalse("todavía no se crea nada", viewModel.ventaCreadaSinCobrar())
+        viewModel.processCashPayment(9_000)
+        advanceUntilIdle()
+
+        assertEquals("montaje: vuelve a elegir", PaymentFlowState.SelectingPaymentMethod(9_500), viewModel.state.value)
+        assertTrue(viewModel.ventaCreadaSinCobrar())
+    }
+
+    @Test
+    fun `P1 D5 - con la venta ya creada no se divide - abriria otra`() = runTest {
+        elServidorRegistra(110.0)
+        viewModel.startPaymentFlow(cartConPaquete())
+        assertNull("antes de crearla, como hoy", viewModel.motivoSinDividir())
+        assertFalse(viewModel.ventaCreadaSinCobrar())
+        viewModel.selectPaymentMethod(PaymentMethod.CARD)
+        viewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals("Para dividir, cierra el cobro y vuelve a tocar «Cobrar»", viewModel.motivoSinDividir())
+
+        viewModel.startPaymentFlow(cartConPaquete())
+        assertNull("la venta siguiente no lo hereda", viewModel.motivoSinDividir())
+        assertFalse(viewModel.ventaCreadaSinCobrar())
+    }
+
+    @Test
+    fun `P1 D5 - si despues del aviso paga en efectivo, se registra sobre la misma venta por el total nuevo`() = runTest {
+        elServidorRegistra(110.0)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers { CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>()) }
+        val registrado = mutableListOf<Pair<Any?, Any?>>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any())
+        } answers { registrado += args[0] to args[1]; Result.success(OrderRepository.CashPayResult(paymentId = "pago-1", receiptAccessKey = null)) }
+        cobrarConTarjeta(cartConPaquete())
+        advanceUntilIdle()
+
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        assertTrue("la X desde el efectivo también la cancela", viewModel.ventaCreadaSinCobrar())
+        viewModel.processCashPayment(20_000)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Pair<Any?, Any?>>("order-1" to 11_000), registrado)
+        assertEquals(9_000, (viewModel.state.value as PaymentFlowState.Success).changeAmount)
+        assertFalse("ya cobrada: nada que cancelar", viewModel.ventaCreadaSinCobrar())
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+    }
+
     private companion object {
         const val CardChargeDecisionMessage = "Estamos confirmando el cobro. No vuelvas a pasar la tarjeta."
     }

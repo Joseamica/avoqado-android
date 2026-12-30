@@ -249,6 +249,9 @@ const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su sal
 /** hz:afea9bc6:D2: por qué «Dividir importe» va en gris con la cuenta de los vales ya armada ([PaymentFlowViewModel.motivoSinDividir]). */
 const val VALES_YA_ARMADOS = "Para dividir, cierra el cobro y vuelve a escanear el vale"
 
+/** hz:afea9bc6:D5: lo mismo con la venta de Cobrar ya creada: dividir abriría otra y ésta quedaría por cobrar. */
+const val VENTA_YA_CREADA = "Para dividir, cierra el cobro y vuelve a tocar «Cobrar»"
+
 internal const val VALES_CAMBIARON_SIN_RELEER =
     "Los vales cambiaron y no se cobró nada. No pudimos leer cómo quedaron: inténtalo otra vez con conexión."
 
@@ -1274,6 +1277,13 @@ class PaymentFlowViewModel @Inject constructor(
         _state.value = PaymentFlowState.SelectingPaymentMethod(nuevo)
     }
 
+    /** Con tarjeta, la venta ya creada debe más de lo que se veía: no se cobró nada; se dice y el siguiente toque cobra ESA venta. */
+    private fun volverAElegirConElTotalNuevo(totalCents: Int, antes: String? = null) {
+        _avisoDePrecio.value = listOfNotNull(antes, avisoDeTotalNuevoDeLaCuenta(totalCents)).joinToString("\n")
+        isProcessingPayment = false
+        _state.value = PaymentFlowState.SelectingPaymentMethod(totalCents)
+    }
+
     /**
      * 🔴 DINERO. D7 (hz:ca384958:D7): el SERVIDOR no creó la venta con premio porque su total no era el que vio el cliente (409
      * `ORDER_TOTAL_CHANGED`; nada se cobró ni se canjeó). La corrección, con lo que esta venta ya corrigió antes, espera al CARRITO, y el
@@ -2133,8 +2143,17 @@ class PaymentFlowViewModel @Inject constructor(
     fun motivoSinDividir(): String? = when {
         unSoloPagoPorCombo() -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
         esCobroDeVales() && areaTicketRepository.session.let { it.current()?.armadaSinAbono(it.cobroQueLaArmo) } == true -> VALES_YA_ARMADOS
+        ventaCreadaSinCobrar() -> VENTA_YA_CREADA
         else -> null
     }
+
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D5). Este cobro ya creó su venta y sigue eligiendo cómo pagarla (salió más cara de lo que se veía, o el
+     * efectivo no alcanzó). Salir la cancela ([cancelarVenta], como tras un error de la terminal): si no, quedaba una cuenta por cobrar
+     * que nadie abrió, y el siguiente «Cobrar» crea otra.
+     */
+    fun ventaCreadaSinCobrar(): Boolean = ordenCreadaPorEsteFlujo && createdOrderId != null && !esCobroDeVales() &&
+        _state.value.let { it is PaymentFlowState.SelectingPaymentMethod || it is PaymentFlowState.CollectingCashAmount }
 
     /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
     private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
@@ -6819,9 +6838,7 @@ class PaymentFlowViewModel @Inject constructor(
                     val cobrar = importeDeLosVales(ordenDeLosVales, total, tipCapturado, pagoCompletoCapturado, cobradoPorFuera(manualCapturado, tenderCapturado), enPantalla)
                     if (enPantalla && !conBilleteEnMano && cobrar > total) {
                         // Codex r3 #2: nada va a la terminal por más de lo que se veía. Se dice y se vuelve a elegir, como en Cobrar.
-                        _avisoDePrecio.value = avisoDeTotalNuevoDeLaCuenta(cobrar)
-                        isProcessingPayment = false
-                        _state.value = PaymentFlowState.SelectingPaymentMethod(cobrar)
+                        volverAElegirConElTotalNuevo(cobrar)
                         return@launch
                     }
                     if (enPantalla && (conBilleteEnMano || cobrar != total)) {
@@ -6943,6 +6960,12 @@ class PaymentFlowViewModel @Inject constructor(
                                 // estimado del carrito. Ver `totalACobrarCents`.
                                 val adoptado = adoptarTotalDelServer(orderRequest, response, estimado)
                                 if (cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null) publicarAvisoDePrecio(totalNuevoCents = adoptado)
+                                // 🔴 hz:afea9bc6:D5: el paquete terminó o el cupón cambió a media venta. Nada va a la terminal por más de lo
+                                // que se veía (un centavo es redondeo). Con premio no: ese total ya lo compara el SERVIDOR (409, D7).
+                                if (!conBilleteEnMano && adoptado > total + 1 && response.data?.stampReward == null) {
+                                    volverAElegirConElTotalNuevo(adoptado, antes = _avisoDePrecio.value.takeIf { cambios.isNotEmpty() })
+                                    return@fold
+                                }
                                 // D1: el papel se vuelve a tomar: sigue siendo ESTA venta, y el servidor pudo corregir sus precios.
                                 processPaymentMethod(adoptado, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelDeLaParte(), cajaDelAparato = cajaDelAparatoCapturada)
                             },
