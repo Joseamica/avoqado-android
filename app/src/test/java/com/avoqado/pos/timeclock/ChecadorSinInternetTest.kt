@@ -25,8 +25,13 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -200,39 +205,77 @@ class ChecadorSinInternetTest {
         assertTrue("Tampoco si pasó la noche sin subir (Codex r8 #2 de la terminal)", identificada().onBreak)
     }
 
-    @Test fun `una entrada que el SERVIDOR ya tiene, y ya terminada en otra tablet, no la pone a trabajar`() = runBlocking {
+    /** La respuesta de su entrada se perdió, y en otra tablet la terminó: aquí la fila la contaba como abierta. */
+    @Test fun `con internet primero sube lo suyo y luego pregunta, para no decir que sigue trabajando quien ya salio`() = runBlocking {
         contestaIdentify()
-        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
-        val suya = dao.todas().single().llave
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
 
         ahora = ahora.plusSeconds(3_600)
+        contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true,"yaTerminada":true}""") }
+        repeat(2) { contestaIdentify() }
+        assertFalse(identificada().clockedIn)
+        assertEquals("Vuelve a preguntar: lo que supo antes de subir ya es viejo", 3, server.requestCount)
+        assertEquals(0, dao.todas().size)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+    }
+
+    @Test fun `lo que sube al poner el PIN cambia el turno que se enseña`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+
+        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contestaIdentify()
+        contestaIdentify(turno = "te-1", descanso = true)   // y ya salió a descanso en otra tablet
+        assertEquals("te-1" to true, identificada().run { entryId to onBreak })
+    }
+
+    @Test fun `si lo suyo no sube, o la segunda pregunta falla, se queda con la primera respuesta`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+        val suya = dao.todas().single().llave
+
+        contestaIdentify()
+        assertEquals("Nada subió: no pregunta otra vez", suya, identificada().llaveEntrada)
+        assertEquals(2, server.requestCount)
+
+        contesta = { RespuestaHttp(201, """{"timeEntryId":"te-1"}""") }
+        contestaIdentify()
+        rechazaIdentify(429, mensaje = "Demasiados intentos")
+        assertEquals(suya, identificada().llaveEntrada)
+    }
+
+    @Test fun `si lo suyo no sube pero el SERVIDOR dice que ese turno ya termino, no sale trabajando y su checada no se pierde (Codex r1 #4)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN, foto = byteArrayOf(1))
+        val suya = dao.todas().single().llave
+
         contestaIdentify(yaAcabo = suya)
         assertFalse(identificada().clockedIn)
         hayRed = false
         assertFalse(identificada().clockedIn)
-        assertEquals("Ya está en el SERVIDOR", 0, dao.todas().size)
+        assertEquals("Sigue por subir, con su foto", suya to 1, dao.todas().single().llave to dao.foto(suya)?.size)
     }
 
     @Test fun `la respuesta atrasada de su entrada no revive un turno que ya termino en otra tablet (Codex r9 #1 de la terminal)`() = runBlocking {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
-        val suya = dao.todas().single().llave
-
-        contesta = {   // el reintento la encontró abierta; mientras volvía la respuesta, salió en otra tablet y se identificó aquí
-            contestaIdentify(yaAcabo = suya)
-            runBlocking { assertFalse(identificada().clockedIn) }
+        val salio = CountDownLatch(1)
+        val vuelve = CountDownLatch(1)
+        contesta = {   // el reintento la encontró abierta; mientras vuelve la respuesta, sale en otra tablet y se identifica aquí
+            salio.countDown()
+            vuelve.await()
             RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""")
         }
-        cola.alDia("ana")
-        assertEquals("El reintento sí salió", 0, dao.todas().size)
-        hayRed = false
-        assertFalse(identificada().clockedIn)
-    }
+        launch(Dispatchers.IO) { cola.alDia("ana") }
+        withContext(Dispatchers.IO) { salio.await() }
+        repeat(2) { contestaIdentify() }
+        val ella = async(Dispatchers.IO) { identificada() }
+        withContext(Dispatchers.IO) { repeat(2) { server.takeRequest() } }
+        vuelve.countDown()
 
-    @Test fun `si la Salida cerro otro turno que el que nombraba, no sigue trabajando en el de la mañana (Codex r10 #2 de la terminal)`() = runBlocking {
-        contestaIdentify(turno = "de-la-manana")
-        contesta = { RespuestaHttp(201, """{"timeEntryId":"de-la-tarde"}""") }
-        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+        assertFalse(ella.await().clockedIn)
+        assertEquals("El reintento sí salió", 0, dao.todas().size)
         hayRed = false
         assertFalse(identificada().clockedIn)
     }
