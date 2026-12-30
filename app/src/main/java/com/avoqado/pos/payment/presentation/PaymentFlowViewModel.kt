@@ -6646,8 +6646,9 @@ class PaymentFlowViewModel @Inject constructor(
         val turno = ++revisionDeOtrasVentas
         val otras = terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso())
         publicarAviso(otras)
-        // D10 (Codex r4 #5): una consulta que este turno deja sin publicar pudo ya guardar que el revisado SÍ pasó: lo guardado manda sobre la duda.
-        _avisoDeLoRevisado.value?.takeIf { r -> !r.yaCobrado && otras.any { it.requestId == r.requestId && it.cobrado } }
+        // D10 (Codex r4 y r5): una consulta que este turno deja sin publicar pudo ya guardar que el revisado SÍ pasó: lo guardado manda sobre la duda.
+        // Sale del cobro mismo, no de `otras`: a los 10 min de hecho ya no viene en esa lista.
+        _avisoDeLoRevisado.value?.takeIf { !it.yaCobrado && terminalPaymentService.contextoDe(it.requestId)?.cobrado == true }
             ?.let { _avisoDeLoRevisado.value = comoQuedo(it.requestId, siPaso = true) }
         val aConsultar = terminalPaymentService.loteDeRevision(otras.filterNot { it.cobrado })
         if (aConsultar.isEmpty()) return
@@ -7070,9 +7071,10 @@ class PaymentFlowViewModel @Inject constructor(
                                 val adoptado = adoptarTotalDelServer(orderRequest, response, estimado)
                                 if (cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                 // 🔴 hz:afea9bc6:D5: el paquete terminó o el cupón cambió a media venta. Nada va a la terminal por más de lo
-                                // que se veía (un centavo es redondeo). Con premio, sólo si subió el paquete: si el SERVIDOR comparó el total
-                                // (409, D7) eso no pasa, y con un paquete en la cuenta no lo compara (hz:afea9bc6:D8, Codex r3 #1).
-                                if (!conBilleteEnMano && adoptado > total + 1 && (response.data?.stampReward == null || cambioDeLosCombosCents > 0)) {
+                                // que se veía (un centavo es redondeo). Sólo el premio lo compara el SERVIDOR (409, D7), y no si hay un paquete:
+                                // ahí se detiene la caja, haya subido el paquete o se haya caído el premio (hz:afea9bc6:D8, Codex r3, r4 y r5 #1).
+                                val nadieLoComparo = response.data?.stampReward == null || orderRequest.items.any { it.promotionRef != null }
+                                if (!conBilleteEnMano && adoptado > total + 1 && nadieLoComparo) {
                                     volverAElegirConElTotalNuevo(adoptado, antes = _avisoDePrecio.value.takeIf { cambios.isNotEmpty() })
                                     return@fold
                                 }
