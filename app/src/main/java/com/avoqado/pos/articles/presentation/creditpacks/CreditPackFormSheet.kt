@@ -121,6 +121,10 @@ internal fun marcarRenglonNoDisponible(editando: Boolean, productId: String, dis
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
     "Tu puesto no puede ver el menú: los cambios a los productos no se pueden guardar con este puesto; quedaron como estaban."
 
+/** hz:212e7ce1:D2 (Codex r8): los productos ya viajaron y no se sabe si entraron: no se puede decir que «quedaron como estaban». */
+internal const val AVISO_PAQUETE_PRODUCTOS_EN_DUDA =
+    "Tu puesto no puede ver el menú: ya no puedes cambiar los productos. Toca «Guardar» para dejarlos como se ven aquí."
+
 // MARK: - Local state class for an item row
 
 private data class CreditPackItemState(
@@ -382,7 +386,11 @@ fun CreditPackFormSheet(
                     }
                 } else {
                     Text(
-                        text = if (cambiosDescartados) AVISO_PAQUETE_CAMBIOS_DESCARTADOS else avisoPaqueteSinMenu(editando = isEditing),
+                        text = when {
+                            "items" in enDuda -> AVISO_PAQUETE_PRODUCTOS_EN_DUDA
+                            cambiosDescartados -> AVISO_PAQUETE_CAMBIOS_DESCARTADOS
+                            else -> avisoPaqueteSinMenu(editando = isEditing)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -27,6 +27,7 @@ import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.articles.presentation.categories.CategoryFormSheet
 import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
+import com.avoqado.pos.articles.presentation.creditpacks.AVISO_PAQUETE_PRODUCTOS_EN_DUDA
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
 import com.avoqado.pos.articles.presentation.discounts.DiscountFormSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
@@ -426,6 +427,7 @@ class FichasSoloLoQueCambioTest {
         negadas.value = setOf(ArticleSection.PRODUCTS)
         rule.waitForIdle()
         rule.onNodeWithText("Cantidad: 10").assertExists()
+        rule.onNodeWithText(AVISO_PAQUETE_PRODUCTOS_EN_DUDA).assertExists() // Codex r8 #1: no «quedaron como estaban»
         guardar()
         seMando(
             """paquete {"items":[{"productId":"lagree","quantity":12,"unlimited":false}]}""",
