@@ -181,6 +181,20 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         assertTrue("la entrada es de su caja: ${cuerpos("pay-in")}", cuerpos("pay-in").single().contains(cEnElServidor))
     }
 
+    /** Visto en la CPAD: tras «Ya lo vi» nadie pedía la pasada y la venta en efectivo del turno siguiente esperaba el reloj de cobros (15 min). */
+    @Test fun `P1 al resolver el rechazo se pide subir lo que esperaba`() = runBlocking {
+        enElAparato(abrirA, retiro(), cerrarB, abrirC)
+        rutas = rutas + sinPermiso
+        repo.reproducirPendientes()
+        var pasadas = 0
+        repo.alSoltarUnaEntrada = { pasadas++; assertTrue("se pidió antes de soltar el rechazo", repo.operacionesRechazadas().isEmpty()) }
+
+        repo.descartarRechazada("una que ya no está")
+        assertEquals("no soltó nada", 0, pasadas)
+        repo.descartarRechazada(repo.operacionesRechazadas().single().localKey)
+        assertEquals(1, pasadas)
+    }
+
     /** Lo mismo con una sola tableta y su propia caja (ya pasaba antes de D2). */
     @Test fun `P1 con una sola tableta la caja siguiente tambien espera al cierre`() = runBlocking {
         enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC)

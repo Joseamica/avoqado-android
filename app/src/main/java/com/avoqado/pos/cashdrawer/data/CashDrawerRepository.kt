@@ -2917,7 +2917,7 @@ class CashDrawerRepository @Inject constructor(
     private fun claveDeLaEntrada(sucursal: String, op: PendingDrawerOp) = "$sucursal|${op.localId}"
     /** Un replay se detuvo en una entrada en vuelo; al soltarla se avisa para que la cola siga ([alSoltarUnaEntrada]). */
     @Volatile private var colaDetenidaPorUnaEntrada = false
-    /** hz:fa9f0001:D2: una entrada soltó la cola que la esperaba; lo escucha `PaymentSyncService`, que pide la pasada. */
+    /** hz:fa9f0001:D2: algo soltó la cola que lo esperaba (una entrada en vuelo, o «Ya lo vi»); lo escucha `PaymentSyncService`, que pide la pasada. */
     @Volatile var alSoltarUnaEntrada: (() -> Unit)? = null
     /** hz:fa9f0001:D4: cambió la cola del cajón (p. ej. la hora de la apertura); lo escucha `PaymentSyncService`. */
     @Volatile var alCambiarLaCola: (() -> Unit)? = null
@@ -3906,6 +3906,9 @@ class CashDrawerRepository @Inject constructor(
         synchronized(candadoDeLaCola) {
             guardarPendientes(pendientes().filter { it.kind == "OPEN" || it.rechazadaEn == null || llaveDe(it) != localKey })
         }
+        // hz:29f1cd57:D2: el cierre, el turno siguiente y sus ventas en efectivo esperaban este toque: se pide la pasada que los sube
+        // (sin ella, las ventas esperaban el reloj de cobros, hasta 15 min).
+        if (rechazada != null) alSoltarUnaEntrada?.invoke()
     }
 
     /**
