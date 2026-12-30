@@ -1845,6 +1845,8 @@ class PaymentFlowViewModel @Inject constructor(
             // D7 v17-v18 (r18 #4, r19 #3): la pantalla del cobro se fue (p. ej. a «Más» desde un aviso), no sólo giró: ningún toque
             // pendiente sigue, y la tarjeta que todavía crea la venta se detiene como con «Cancelar» en ese momento.
             anularToquesPendientes()
+            // hz:afea9bc6:D7 (Codex r5 #5): se fue mientras se comprobaban los vales. Nada se abre a sus espaldas; al volver, está en el carrito.
+            if (lecturaDeLosVales?.isActive == true) salirDelFlujo()
             // v21 (r22 #5): sólo el «Procesando…» de la tarjeta que crea la venta; el del borrado local (`efectivoEnVuelo`) lo corta su espera.
             val fase = _state.value
             if (fase is PaymentFlowState.Processing && !fase.efectivoEnVuelo && createdOrderId == null && isProcessingPayment &&
@@ -5761,8 +5763,33 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
         motivoParaNoCobrarLosVales(apartado, createdOrderId)?.let { noSeCobra(it); return true }
-        if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) return false
         val venta = ventaEnCurso
+        if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) {
+            // hz:afea9bc6:D7: un vale escaneado o quitado sin respuesta. Antes se ofrecía cobrar lo que decía la pantalla y el SERVIDOR lo
+            // rechazaba al armar la cuenta, con la transferencia ya recibida. Se lee cómo quedó; si es lo de la pantalla, se cobra normal.
+            if (sesion.cambioSinRespuesta != apartado.id) return false
+            cerradoPorElTotal = true
+            _state.value = PaymentFlowState.Loading
+            lecturaDeLosVales = viewModelScope.launch {
+                val lectura = kotlinx.coroutines.withTimeoutOrNull(RELEER_VALES_TRAS_CAMBIO_MS) {
+                    runCatching { areaTicketRepository.comprobarCambioSinRespuesta(apartado.id) }
+                }
+                if (otraVenta(venta)) return@launch
+                when {
+                    lectura?.isSuccess != true -> noSeCobra(
+                        (lectura?.exceptionOrNull() as? com.avoqado.pos.areatickets.data.AreaTicketException)
+                            ?.takeIf { it.code != com.avoqado.pos.areatickets.data.SIN_CONEXION }?.message
+                            ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR,
+                    )
+                    sesion.current()?.let { cobraLosValesDeLaSesion(cartState?.items.orEmpty(), it) } != true -> volverALaCuentaConSusVales()
+                    !detenerCobroDeLosVales() -> {
+                        cerradoPorElTotal = false
+                        abrirSinLeer(currentBaseAmount())
+                    }
+                }
+            }
+            return true
+        }
         cerradoPorElTotal = true
         _state.value = PaymentFlowState.Loading
         viewModelScope.launch {
@@ -5793,6 +5820,9 @@ class PaymentFlowViewModel @Inject constructor(
         else -> null
     }
 
+    /** hz:afea9bc6:D7: la lectura de los vales con que abre el cobro. Se suelta al salir o al empezar otra venta: ya no abre nada. */
+    private var lecturaDeLosVales: kotlinx.coroutines.Job? = null
+
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
 
     /**
@@ -5811,6 +5841,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun soltarLaRevisionDeLaCita() {
         revisionDeLaCita?.cancel()
         revisionDeLaCita = null
+        lecturaDeLosVales?.cancel()
+        lecturaDeLosVales = null
     }
 
     /**
@@ -5832,8 +5864,10 @@ class PaymentFlowViewModel @Inject constructor(
             val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
             val (motivo, codigo) = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
             val estado = _state.value
-            val sinElegir = estado is PaymentFlowState.CollectingTip || estado is PaymentFlowState.SelectingPaymentMethod
+            val sinElegir = estado is PaymentFlowState.CollectingTip || estado is PaymentFlowState.SelectingPaymentMethod ||
+                lecturaDeLosVales?.isActive == true
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
+            lecturaDeLosVales?.cancel() // el aviso de la cita manda: comprobar los vales ya no abre el cobro
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
             if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
