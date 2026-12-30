@@ -1858,8 +1858,11 @@ data class RespuestaDeCancelacion(
      * Un 401 entra aquí a propósito (token vencido: transitorio, se resuelve al refrescar la
      * sesión), igual que los 5xx y los plazos agotados. Un 4xx de negocio NO: ahí el servidor
      * contestó, y quien decide es el estado durable del cobro.
+     *
+     * hz:7f6c365e:D1: un 403 también. A quien lo mandó le falta el permiso, así que la terminal NO recibió el alto y sigue esperando la
+     * tarjeta: falta mandarlo con la sesión de quien canceló.
      */
-    val esTransitoria: Boolean get() = http == null || http >= 500 || http == 408 || http == 429 || http == 401
+    val esTransitoria: Boolean get() = http == null || http >= 500 || http in setOf(401, 403, 408, 429)
 }
 
 /**
