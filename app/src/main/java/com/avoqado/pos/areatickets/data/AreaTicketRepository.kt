@@ -86,7 +86,7 @@ internal const val VALE_FUERA_DE_LA_VENTA = "AREA_TICKET_NOT_IN_CHECKOUT"
 internal const val VALE_EN_OTRA_VENTA = "AREA_TICKET_ALREADY_CLAIMED"
 internal const val SIN_CONEXION = "AREA_TICKETS_REQUIRE_CONNECTION"
 
-/** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, la caja se pone al día sola antes de cobrar. */
+/** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, el cobro lo relee antes de ofrecer cómo pagar (hz:afea9bc6:D7). */
 const val CAMBIO_DE_VALES_SIN_CONFIRMAR =
     "No hay conexión con Avoqado y no pudimos confirmar el cambio. Revisa la cuenta e inténtalo otra vez."
 
@@ -258,6 +258,14 @@ class AreaTicketSession @Inject constructor(
         private set
 
     fun anotarCobroQueLaArmo(cobroId: String) { cobroQueLaArmo = cobroId }
+
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D7). El apartado al que se le pidió un cambio (escanear, quitar, bajar piezas) que se quedó sin respuesta: el
+     * SERVIDOR pudo hacerlo y esta copia no lo sabe. El cobro lo relee antes de ofrecer cómo pagar, y sólo esa lectura lo borra: un
+     * latido u otro cambio pudieron salir antes que él. Sólo en memoria: tras reiniciar, la copia se lee del SERVIDOR.
+     */
+    @Volatile
+    var cambioSinRespuesta: String? = null
 
     /** hz:310453f8:D2: el SERVIDOR dijo que NO la armó (`CHECKOUT_TICKETS_CHANGED`): el siguiente cobro la arma sin volver a escanear. */
     fun noSeArmo(checkoutId: String) { if (_checkout.value?.id == checkoutId) cobroQueLaArmo = null }
@@ -574,15 +582,20 @@ class AreaTicketRepository @Inject constructor(
             }
             throw AreaTicketException("CHECKOUT_SESSION_FROZEN", mensaje, false)
         }
-        val updated = request {
-            api.addAreaTicketToCheckout(
-                venueId,
-                checkout.id,
-                AddTicketRequest(code.trim(), UUID.randomUUID().toString()),
-            )
-        }.checkout
+        val updated = cambiando(checkout.id) {
+            request { api.addAreaTicketToCheckout(venueId, checkout.id, AddTicketRequest(code.trim(), UUID.randomUUID().toString())) }.checkout
+        }
         if (!session.updateIf(checkout.id, venueId, updated)) throw sesionReemplazada()
         return updated
+    }
+
+    /** hz:afea9bc6:D7: anota el cambio que falló sin que el SERVIDOR dijera que no (sin red, respuesta perdida, un 5xx, la pantalla que se fue). */
+    private suspend fun cambiando(checkoutId: String, pedir: suspend () -> AreaTicketCheckout): AreaTicketCheckout = try {
+        pedir()
+    } catch (error: Throwable) {
+        val dijoQueNo = error is AreaTicketException && error.code != SIN_CONEXION && (error.status ?: 0) < 500
+        if (!dijoQueNo) session.cambioSinRespuesta = checkoutId
+        throw error
     }
 
     suspend fun removeTicket(ticketId: String): AreaTicketCheckout {
@@ -622,7 +635,9 @@ class AreaTicketRepository @Inject constructor(
                 }
             }
         }
-        val updated = intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
+        val updated = cambiando(checkout.id) {
+            intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
+        }
         if (session.updateIf(checkout.id, venueId, updated)) return updated
         // Un latido ya trajo algo más nuevo de ESTA sesión: vale esa copia. Si es otra sesión, no.
         return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()

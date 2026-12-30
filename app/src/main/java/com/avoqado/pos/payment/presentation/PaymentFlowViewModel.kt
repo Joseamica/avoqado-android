@@ -5759,8 +5759,35 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
         motivoParaNoCobrarLosVales(apartado, createdOrderId)?.let { noSeCobra(it); return true }
-        if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) return false
         val venta = ventaEnCurso
+        if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) {
+            // hz:afea9bc6:D7: un vale escaneado o quitado sin respuesta. Antes se ofrecía cobrar lo que decía la pantalla y el SERVIDOR lo
+            // rechazaba al armar la cuenta, con la transferencia ya recibida. Se lee cómo quedó; si es lo de la pantalla, se cobra normal.
+            if (sesion.cambioSinRespuesta != apartado.id) return false
+            cerradoPorElTotal = true
+            _state.value = PaymentFlowState.Loading
+            lecturaDeLosVales = viewModelScope.launch {
+                val lectura = kotlinx.coroutines.withTimeoutOrNull(RELEER_VALES_TRAS_CAMBIO_MS) {
+                    runCatching { areaTicketRepository.refresh(objetivo = apartado) }
+                }
+                if (otraVenta(venta)) return@launch
+                if (lectura?.isSuccess == true) sesion.cambioSinRespuesta = null
+                when {
+                    lectura?.isSuccess != true -> noSeCobra(
+                        (lectura?.exceptionOrNull() as? com.avoqado.pos.areatickets.data.AreaTicketException)
+                            ?.takeIf { it.code != com.avoqado.pos.areatickets.data.SIN_CONEXION }?.message
+                            ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR,
+                    )
+                    // La sesión y no la lectura: si ya venció, la lectura la olvidó y sus vales no están apartados.
+                    sesion.current()?.let { cobraLosValesDeLaSesion(cartState?.items.orEmpty(), it) } != true -> volverALaCuentaConSusVales()
+                    !detenerCobroDeLosVales() -> {
+                        cerradoPorElTotal = false
+                        abrirSinLeer(currentBaseAmount())
+                    }
+                }
+            }
+            return true
+        }
         cerradoPorElTotal = true
         _state.value = PaymentFlowState.Loading
         viewModelScope.launch {
@@ -5791,6 +5818,9 @@ class PaymentFlowViewModel @Inject constructor(
         else -> null
     }
 
+    /** hz:afea9bc6:D7: la lectura de los vales con que abre el cobro. Se suelta al salir o al empezar otra venta: ya no abre nada. */
+    private var lecturaDeLosVales: kotlinx.coroutines.Job? = null
+
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
 
     /**
@@ -5809,6 +5839,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun soltarLaRevisionDeLaCita() {
         revisionDeLaCita?.cancel()
         revisionDeLaCita = null
+        lecturaDeLosVales?.cancel()
+        lecturaDeLosVales = null
     }
 
     /**
