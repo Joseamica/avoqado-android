@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.pos.data.model.UpsellRule
 import com.avoqado.pos.pos.data.model.UpsellRulesPayload
 import com.avoqado.pos.pos.data.model.UpsellRulesResponse
@@ -54,14 +55,18 @@ class UpsellRepository @Inject constructor(
     val surfaces: UpsellSurfaces get() = _payload.value.surfaces
     val holdoutPercent: Int get() = _payload.value.holdoutPercent
 
+    /** Nadie la pide a mano (sale al abrir «Cobrar», con ⟳ y cada 5 min): va marcada de fondo y su 403 no abre el aviso de permisos ni el PIN. */
     suspend fun fetchRules(venueId: String? = null) {
         val venue = venueId ?: secureStorage.venueId ?: return
         val token = secureStorage.accessToken ?: return
+        // La respuesta de antes de un cambio de sucursal o de persona se descarta, igual que en [PromotionsRepository].
+        val sello = secureStorage.generacion
 
         try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/upsell-rules")
                 .header("Authorization", "Bearer $token")
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -71,14 +76,14 @@ class UpsellRepository @Inject constructor(
             when {
                 code in 200..299 -> {
                     val result = json.decodeFromString<UpsellRulesResponse>(body)
-                    _payload.value = result.data
+                    if (!secureStorage.siSigueLaGeneracion(sello) { _payload.value = result.data }) return
                     payloadCache.save(TYPE, venue, body)
                     Log.d(TAG, "✅ ${result.data.rules.size} reglas de upsell")
                 }
 
                 // 🔴 El ÚNICO caso en que se borra el cache. Ver isPlanLock.
                 code == 403 && isPlanLock(body) -> {
-                    _payload.value = UpsellRulesPayload(rules = emptyList())
+                    if (!secureStorage.siSigueLaGeneracion(sello) { _payload.value = UpsellRulesPayload(rules = emptyList()) }) return
                     payloadCache.clear(TYPE, venue)
                     Log.w(TAG, "🔒 El local ya no tiene el plan del upsell — tabla borrada")
                 }
