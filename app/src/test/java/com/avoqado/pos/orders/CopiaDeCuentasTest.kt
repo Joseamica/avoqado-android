@@ -145,28 +145,36 @@ class CopiaDeCuentasTest {
     }
 
     /**
-     * hz:15ec4b14:D22 (Codex r1 #1, r2 #1 y #2): la cita que su paquete pagó sigue guardada aunque «Abiertas» no la traiga (a propósito) y
-     * aunque se abra su detalle; si otra caja le agrega $280, cualquiera de los dos detalles (el de «Cuentas» y el del cobro) la destapa.
+     * hz:15ec4b14:D22: la cita que su paquete pagó no espera nada: la copia la trata como cerrada, la diga una lista o cualquiera de los dos
+     * detalles (el de «Cuentas» y el del cobro). $0 no basta: con un producto gratis también es $0 y falta cerrarla.
      */
-    @Test fun `la cita pagada con paquete lo sigue estando hasta que un detalle diga que ya debe algo`() = runTest {
-        val deCuentas = { total: Double, saldo: Int -> OrderDetail("A", total = total, status = "PENDING", paymentStatus = "PENDING",
-            preBillBalance = com.avoqado.pos.orders.data.model.PreBillBalance(orderTotalCents = saldo, totalPaidCents = 0, remainingBalanceCents = saldo)).comoEvidencia() }
-        val delCobro = { total: Double, saldo: Int -> com.avoqado.pos.tables.data.OrderDetail("A", total = total, status = "PENDING", paymentStatus = "PENDING",
-            preBillBalance = com.avoqado.pos.tables.data.PreBillBalance(orderTotalCents = saldo, totalPaidCents = 0, remainingBalanceCents = saldo)).comoEvidencia() }
-        listOf(deCuentas, delCobro).forEach { detalle ->
-            disco.clear()
-            copia.alLeer("v1", listOf(c("A").copy(total = 0.0, saldoPendienteCents = 0, pagadaConPaquete = true), c("B")), Lectura.LISTA_COMPLETA)
-            copia.alLeerDetalle("v1", "A", detalle(0.0, 0))
-            copia.alLeer("v1", listOf(c("B")), Lectura.LISTA_COMPLETA) // «Abiertas»
-            assertEquals(true, copia.cuenta("v1", "A")?.cuenta?.pagadaConPaquete)
-
-            copia.alLeerDetalle("v1", "A", detalle(280.0, 28000))
-            val a = copia.cuenta("v1", "A")!!.cuenta
-            assertNull(a.pagadaConPaquete)
-            assertEquals(280.0, a.total, 0.0)
-            copia.alLeer("v1", listOf(c("B")), Lectura.LISTA_COMPLETA)
-            assertNull("ya no es de paquete: si la lista no la trae, se cobró", copia.cuenta("v1", "A"))
+    @Test fun `la cita pagada con paquete sale de la copia, y la de cero que falta cerrar se queda`() = runTest {
+        val saldo0 = com.avoqado.pos.orders.data.model.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
+        val saldo0DelCobro = com.avoqado.pos.tables.data.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
+        val detalles = listOf<(Boolean?) -> EvidenciaDelDetalle>(
+            { OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0, pagadaConPaquete = it).comoEvidencia() },
+            { com.avoqado.pos.tables.data.OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0DelCobro, pagadaConPaquete = it).comoEvidencia() },
+        )
+        detalles.forEach { detalle ->
+            copia.alLeer("v1", listOf(c("A").copy(total = 25.0, saldoPendienteCents = 2500), c("B")), Lectura.LISTA_COMPLETA)
+            copia.alLeerDetalle("v1", "A", detalle(null)) // cambiaron el agua de $25 por una gratis
+            assertEquals(0.0, copia.cuenta("v1", "A")!!.cuenta.total, 0.0)
+            copia.alLeerDetalle("v1", "A", detalle(true)) // y luego la quitaron
+            assertEquals(setOf("B"), ids())
         }
+        copia.alLeer("v1", listOf(c("A").copy(saldoPendienteCents = 0, pagadaConPaquete = true), c("B")), Lectura.LISTA_COMPLETA) // «Todos»
+        assertEquals(setOf("B"), ids())
+    }
+
+    /** hz:15ec4b14:D22 (Codex r3 #3): 1 «Todos» · 2 su detalle de $280, que tarda · 3 «Abiertas» sin ella porque ya se cobró · llega el 2. */
+    @Test fun `un detalle atrasado no revive la cita que ya se cobro, y una lista mas nueva si la trae`() = runTest {
+        copia.alLeer("v1", listOf(c("A").copy(saldoPendienteCents = 0, pagadaConPaquete = true)), Lectura.LISTA_COMPLETA)
+        val detalle = copia.abrirLectura()
+        copia.alLeer("v1", emptyList(), Lectura.LISTA_COMPLETA)
+        copia.alLeerDetalle("v1", "A", EvidenciaDelDetalle.Vigente(true, 28_000, 0, 0, false, 280.0), detalle)
+        assertEquals(emptySet<String>(), ids())
+        copia.alLeer("v1", listOf(c("A", saldo = 28_000)), Lectura.LISTA_COMPLETA)
+        assertEquals(setOf("A"), ids())
     }
 
     /** Final fix (F1, I-2): un cobro de ESTE aparato con red. Con saldo ⇒ «ya tiene un abono» (o de regalo); pagada ⇒ sale. */

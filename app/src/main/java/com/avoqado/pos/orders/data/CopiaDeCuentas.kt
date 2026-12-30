@@ -70,6 +70,8 @@ sealed interface EvidenciaDelDetalle {
 
 /**
  * D12: copia en disco, POR SUCURSAL, de las cuentas abiertas de «Pedidos» (también las grises, para verlas con su razón).
+ * - hz:15ec4b14:D22: la cita que su paquete ya pagó no espera nada: aquí cuenta como cerrada, aunque el SERVIDOR la deje abierta. Lo dice
+ *   él en cada lectura; no se deduce del saldo ($0 también puede ser un producto gratis que falta cerrar).
  * - Cada fila caduca a las 24 h de vista; las vencidas no se ofrecen y se BORRAN del disco en la siguiente escritura.
  * - Turnos (Codex r3 H1): por `venue|orderId` se recuerda en memoria el turno de la última evidencia aplicada (también de un
  *   retiro); una evidencia de turno menor o igual se descarta. Así una respuesta vieja que llega tarde no resucita ni pisa a
@@ -135,15 +137,14 @@ class CopiaDeCuentas @Inject constructor(
             val metenNuevas = turno > ultimaLista
             for (c in cuentas) if (gana(c.id)) {
                 when {
-                    !estaAbierta(c.status, c.paymentStatus, c.refundState) -> filas.remove(c.id)
+                    !estaAbierta(c.status, c.paymentStatus, c.refundState) || c.pagadaConPaquete == true -> filas.remove(c.id)
                     c.id in filas || metenNuevas -> filas[c.id] = CuentaGuardada(c, vista)
                 }
             }
             val vinieron = cuentas.mapTo(HashSet()) { it.id }
             val frontera = cuentas.mapNotNull { VenueDateTimeFormatter.parseIso(it.createdAt) }.minOrNull()
             val ausentes = filas.values.filter { g ->
-                // hz:15ec4b14:D22: la que su paquete pagó falta en «Abiertas» a propósito, no porque se haya cerrado.
-                g.cuenta.id !in vinieron && g.cuenta.pagadaConPaquete != true && when (lectura) {
+                g.cuenta.id !in vinieron && when (lectura) {
                     Lectura.SUELTA -> false
                     Lectura.LISTA_COMPLETA -> true
                     // `>` estricto (Codex r3 H2): el servidor ordena sólo por createdAt; un empate con la frontera puede estar en la página 2.
@@ -172,13 +173,11 @@ class CopiaDeCuentas @Inject constructor(
                     cobrosConSaldo = evidencia.cobrosConSaldo,
                     esCuentaDeTarjetas = evidencia.esCuentaDeTarjetas,
                     total = evidencia.total ?: fila.total,
-                    pagadaConPaquete = fila.pagadaConPaquete.takeIf { evidencia.saldoCents == 0 },
                 ), vista)
                 evidencia is EvidenciaDelDetalle.Abono -> filas[orderId] = CuentaGuardada(fila.copy(
                     saldoPendienteCents = evidencia.saldoCents,
                     pagosCompletados = (fila.pagosCompletados ?: 0) + 1,
                     cobrosConSaldo = if (evidencia.conSaldo) (fila.cobrosConSaldo ?: 0) + 1 else fila.cobrosConSaldo,
-                    pagadaConPaquete = null,
                 ), vista)
             }
         }

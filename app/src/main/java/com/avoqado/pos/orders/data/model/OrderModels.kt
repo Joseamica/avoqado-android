@@ -226,23 +226,20 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     subtotal = subtotal, taxAmount = taxAmount, discountAmount = discountAmount, total = total, itemCount = itemCount,
     staffName = staffName, customerName = customerName, createdAt = createdAt, items = null, payments = null,
     refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true, payLater = payLater,
-    saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada, pagadaConPaquete = pagadaConPaquete,
+    saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada,
 )
 
-/** hz:15ec4b14:D20: de quién es la cuenta y, si nació de una cita, de qué hora: «Ana López · Cita 4:30 p. m.». [cosa]: cita o reserva, según el giro. */
-fun OrderSummary.deQuienEs(cosa: String): String? {
-    val cita = VenueDateTimeFormatter.parseIso(citaAt)?.let { VenueTimeZone.at(it) }?.let { hora ->
-        val otroDia = VenueDateTimeFormatter.parseIso(createdAt)?.let { VenueTimeZone.at(it).toLocalDate() } != hora.toLocalDate()
-        val dia = if (otroDia) hora.format(DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("es", "MX"))) + ", " else ""
-        "${if (citaDeClase == true) "Reserva" else cosa.replaceFirstChar { it.uppercase() }} $dia${hora.hora12()}"
-    }
-    return listOfNotNull(customerName?.trim()?.ifEmpty { null }, cita).joinToString(" · ").ifEmpty { null }
+/** hz:15ec4b14:D20: si la cuenta nació de una cita, de qué hora: «Cita 4:30 p. m.». [cosa]: cita o reserva, según el giro. */
+fun OrderSummary.horaDeSuCita(cosa: String): String? = VenueDateTimeFormatter.parseIso(citaAt)?.let { VenueTimeZone.at(it) }?.let { hora ->
+    val otroDia = VenueDateTimeFormatter.parseIso(createdAt)?.let { VenueTimeZone.at(it).toLocalDate() } != hora.toLocalDate()
+    val dia = if (otroDia) hora.format(DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("es", "MX"))) + ", " else ""
+    "${if (citaDeClase == true) "Reserva" else cosa.replaceFirstChar { it.uppercase() }} $dia${hora.hora12()}"
 }
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
 fun OrderDetail.comoEvidencia(): com.avoqado.pos.orders.data.EvidenciaDelDetalle.Vigente =
     com.avoqado.pos.orders.data.EvidenciaDelDetalle.Vigente(
-        abierta = estaAbierta(status, paymentStatus, refundState),
+        abierta = estaAbierta(status, paymentStatus, refundState) && pagadaConPaquete != true,
         saldoCents = preBillBalance?.remainingBalanceCents?.takeIf { it >= 0 }, // negativo = raro ⇒ «sin saldo», como la lista
         pagosCompletados = payments.orEmpty().count { it.status == "COMPLETED" },
         cobrosConSaldo = cobrosConSaldo ?: 0,

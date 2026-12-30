@@ -103,6 +103,26 @@ class QuitarDelValeTest {
         assertNull(vm.avisoDeVales.value)
     }
 
+    /** hz:15ec4b14:D12 (Codex r3 #6): quitar el último vale de una venta que sí se cobró es «Vaciar», como quitar el último producto. */
+    @Test
+    fun `quitar el ultimo vale de una venta ya cobrada empieza otra venta, sin ofrecer Deshacer`() = runTest {
+        val cobradas = mutableSetOf<String>()
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { firstArg<String>() in cobradas }
+        every { terminal.ventaCobradaEn(any()) } answers { 1_000L.takeIf { firstArg<String>() in cobradas } }
+        val vm = caja(terminal)
+        cobradas += vm.cartState.value.llaveParaLaMaquina
+        vm.cambiarVales(listOf(vm.renglon("Jamón").quedarCon(0)))
+        advanceUntilIdle()
+        assertEquals("quedan productos: sigue siendo la venta cobrada", 1_000L, vm.yaCobradoConTarjeta())
+
+        vm.cambiarVales(listOf(CambioDeVale.QuitarVale("v1", null, listOf("Bolillo", "Queso"))))
+        advanceUntilIdle()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull("la venta siguiente se puede cobrar", vm.yaCobradoConTarjeta())
+        assertNull(vm.deshacerVales.value)
+    }
+
     @Test
     fun `bajar piezas deja las que dijo la cajera, y Deshacer las regresa`() = runTest {
         val vm = caja()
@@ -492,7 +512,7 @@ class QuitarDelValeTest {
         }
     }
 
-    private fun caja(): CartViewModel {
+    private fun caja(terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null): CartViewModel {
         session.update(VENUE, servidor.venta())
         return CartViewModel(
             productsRepository = productsRepository,
@@ -510,6 +530,7 @@ class QuitarDelValeTest {
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
             areaTicketRepository = vales,
             walletScanRepository = mockk(relaxed = true),
+            terminalPaymentService = terminal,
         ).also { it.traerValesDeLaSesion() }
     }
 

@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -125,6 +126,15 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468")))
         assertEquals("staff-ana", almacen.userId)
         assertEquals("staff-ana", almacen.selectedStaffIdForCurrentVenue)
+    }
+
+    /** hz:15ec4b14:D12 (Codex r3 #5): Ana entró con su correo; que Beto no haya podido entrar con PIN no la vuelve a ella «con PIN». */
+    @Test fun `si el aparato no puede guardar a quien entra, quien estaba con su correo sigue con su correo`() = runBlocking {
+        assertTrue(repo.loginWithEmail("ana@x.com", "secreta") is LoginResult.Success)
+        assertFalse(almacen.entroConPin)
+        fallaElDisco = true
+        assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468", conservar = true)))
+        assertFalse(almacen.entroConPin)
     }
 
     /** Si la app muere en cuanto entró, al reabrir sin internet la caja ya la conoce: se recuerda antes de instalarla, no por detrás. */

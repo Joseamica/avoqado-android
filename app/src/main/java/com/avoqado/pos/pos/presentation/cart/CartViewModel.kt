@@ -2854,6 +2854,8 @@ class CartViewModel @Inject constructor(
             aviso?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
+            soltarVentaYaCobrada()
+            if (_cartState.value.identidadDeVenta != venta) return@launch // ya es otra venta: no hay a dónde regresar el vale
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
             if (porDeshacer.isNotEmpty() && (aviso == null || !sinSesion)) {
                 _deshacerVales.value = DeshacerVales(texto, porDeshacer, venta, _cartState.value.items)

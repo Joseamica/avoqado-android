@@ -99,7 +99,7 @@ import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.orders.data.model.OrderStatus
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.data.model.PaymentStatus
-import com.avoqado.pos.orders.data.model.deQuienEs
+import com.avoqado.pos.orders.data.model.horaDeSuCita
 import com.avoqado.pos.payment.presentation.automaticoDe
 import androidx.compose.runtime.remember
 import java.util.Locale
@@ -1440,16 +1440,7 @@ private fun OrderRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            // hz:15ec4b14:D20: con varias cuentas abiertas, el folio no dice cuál es de quién.
-            order.deQuienEs(cosa)?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            DeQuienEs(order, cosa)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1484,6 +1475,23 @@ private fun OrderRow(
 }
 
 // MARK: - Status Badges
+
+/**
+ * hz:15ec4b14:D20: con varias cuentas abiertas, el folio no dice cuál es de quién: «Ana López · Cita 4:30 p. m.». Si no cabe se corta el
+ * nombre, nunca la hora: debajo sale la de la cuenta y se confundirían.
+ */
+@Composable
+internal fun DeQuienEs(order: OrderSummary, cosa: String) {
+    val quien = order.customerName?.trim()?.ifEmpty { null }
+    val cita = order.horaDeSuCita(cosa)
+    if (quien == null && cita == null) return
+    Row {
+        if (quien != null) Text(quien, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (cita != null) Text(if (quien != null) " · $cita" else cita, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** hz:15ec4b14:D12: un pedido aceptado y sin pagar decía «Confirmado» con palomita verde, como si ya estuviera cobrado. */
 @Composable

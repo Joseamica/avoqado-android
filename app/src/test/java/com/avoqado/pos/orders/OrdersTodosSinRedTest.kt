@@ -106,7 +106,7 @@ class OrdersTodosSinRedTest {
 
     @After fun cerrar() { vms.forEach { it.viewModelScope.cancel() } }
 
-    /** «P1» es una cita que su paquete ya pagó: se guarda, pero sin red nunca se enseña entre las que falta cobrar (hz:15ec4b14:D22). */
+    /** «P1» es una cita que su paquete ya pagó: sin red no sale entre las que falta cobrar (hz:15ec4b14:D22). */
     private suspend fun conPendienteEnLaCopia() =
         copia.alLeer("v1", listOf(cuenta("A1"), cuenta("P1").copy(pagadaConPaquete = true)), Lectura.LISTA_COMPLETA)
     private fun OrdersViewModel.pintadas() = lista.value.filas.map { it.id }

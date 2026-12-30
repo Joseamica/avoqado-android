@@ -431,6 +431,7 @@ class AuthRepository @Inject constructor(
         var entro = false
         secureStorage.instalarSiSigue(sello) {
             val sucursales = secureStorage.venuesList
+            val conPin = secureStorage.entroConPin
             val vendiendo = secureStorage.selectedStaffIdForCurrentVenue
             val vendiendoNombre = secureStorage.selectedStaffNameForCurrentVenue
             entro = venderComoQuienEntra(venue.id, quien.id, quien.firstName, quien.lastName, quien.email) &&
@@ -439,7 +440,7 @@ class AuthRepository @Inject constructor(
                 secureStorage.anotarMarcas(quien.venues.map { it.marca() })
                 notificationsRepository.clearCache()   // hz:4e87da3e:D8: ver [instalarRelevo]
             } else {
-                secureStorage.venuesList = sucursales
+                secureStorage.guardarSucursales(sucursales, conPin)
                 if (vendiendo != null) secureStorage.saveSelectedStaffForCurrentVenue(vendiendo, vendiendoNombre.orEmpty())
                 else secureStorage.clearSelectedStaffForCurrentVenue()
             }

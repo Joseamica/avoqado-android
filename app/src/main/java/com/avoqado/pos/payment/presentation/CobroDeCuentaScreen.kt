@@ -876,11 +876,12 @@ const val PAGADA_CON_PAQUETE = "Pagada con paquete: no hay nada que cobrar."
 /**
  * D39 r10: una cuenta abierta con productos que ya no debe nada (los puntos, una cortesía o un descuento la cubren) se cierra con un cobro
  * de $0.00, igual que Mesas cierra una cortesía (`TableOrderViewModel`, «cobrar $0 es justo lo que la cierra»; el SERVIDOR sólo acepta
- * $0 si el saldo de verdad es 0). Sin productos, ya pagada, cancelada, de tarjetas de regalo, o sin saber cuánto falta: no.
+ * $0 si el saldo de verdad es 0). Sin productos, ya pagada (también con su paquete: hz:15ec4b14:D22), cancelada, de tarjetas de regalo, o
+ * sin saber cuánto falta: no.
  */
 fun cierraEnCero(cuenta: com.avoqado.pos.tables.data.OrderDetail): Boolean =
     restanteCents(cuenta) == 0 && cuenta.items.isNotEmpty() && cuenta.paymentStatus != "PAID" &&
-        cuenta.status !in listOf("CANCELLED", "DELETED") && !cuenta.esCuentaDeTarjetas
+        cuenta.status !in listOf("CANCELLED", "DELETED") && !cuenta.esCuentaDeTarjetas && cuenta.pagadaConPaquete != true
 
 /**
  * hz:bdd815fd:D5: lo que faltaba de [cuenta] según el SERVIDOR (`preBillBalance.remainingBalanceCents`), si es exactamente lo que cobra
@@ -1053,7 +1054,7 @@ fun CobroDeCuentaScreen(
                     when {
                         cuenta == null && consultando -> PrimaryButton(text = TextosDeTarjetas.CONSULTANDO, enabled = false, onClick = {}, fullWidth = true)
                         cents == null && cuenta != null -> Text("No se pudo consultar lo que falta. Vuelve a abrir la cuenta.")
-                        cents == 0 && cuenta?.let(::cierraEnCero) != true -> Text(SIN_SALDO_PENDIENTE)
+                        cents == 0 && cuenta?.let(::cierraEnCero) != true -> Text(if (cuenta?.pagadaConPaquete == true) PAGADA_CON_PAQUETE else SIN_SALDO_PENDIENTE)
                         cents != null && cents >= 0 -> {
                             // hz:a5bfa5e4:D6: qué se debe y de cuánto, para que la ventana se entienda sola.
                             if (cuenta != null && cents > 0) avisoDelSaldo?.let { Text(it) }
@@ -1377,7 +1378,7 @@ fun AccionesDeCuentaAbierta(
         // D39 (Codex r2 #2): mientras viaja un canje no se abre el cobro: su relectura vaciaría la foto y reiniciaría el cobro abierto.
         // D39 r10: la que quedó en $0.00 (los puntos la cubren) se cierra con el mismo cobro, en $0.00.
         // hz:15ec4b14:D22: la que su paquete ya pagó no se cobra ni se cierra; si le agregan algo, aquí sale «Cobrar» por eso.
-        else if (cents == 0 && order.pagadaConPaquete == true) Text(PAGADA_CON_PAQUETE)
+        else if (cents == 0 && detalle?.pagadaConPaquete == true) Text(PAGADA_CON_PAQUETE)
         else if (cents != null && (cents > 0 || detalle?.let(::cierraEnCero) == true)) PrimaryButton(fullWidth = true, text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != order.id && !abriendo),
             onClick = { tocar(cents.takeIf { it > 0 }) }) // En $0.00 se confirma en la ventana.
         if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")
