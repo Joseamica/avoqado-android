@@ -5,6 +5,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicket
 import com.avoqado.pos.areatickets.data.AreaTicketArea
 import com.avoqado.pos.areatickets.data.AreaTicketException
+import com.avoqado.pos.areatickets.data.AreaTicketExternalSettlement
 import com.avoqado.pos.areatickets.data.AreaTicketModuleSettings
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
@@ -23,6 +24,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.RoutableItem
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -87,6 +89,7 @@ class AreaTicketValeSinConfirmarTest {
     private var estadoDelVale = "ISSUED"
     private var papelDelVale = "NOT_PRINTED"
     private var venceEn: String? = null
+    private var cobroAfuera: String? = null
     /** El disco no deja escribir (WINDOWS con el archivo bloqueado). */
     private var fallaElDisco = false
     private val papelPendiente: String? get() = ValesSinPapel.leer(prefs, "venue-1").firstOrNull()
@@ -137,7 +140,7 @@ class AreaTicketValeSinConfirmarTest {
                 else -> throw AreaTicketException("AREA_TICKET_IDEMPOTENCY_CONFLICT", "La llave ya se usó con otro contenido.", false)
             }
             if (pierdeLaRespuesta) throw sinConexion() // el vale SÍ quedó creado
-            vale.copy(status = estadoDelVale, expiresAt = venceEn, printStatus = papelDelVale)
+            vale.copy(status = estadoDelVale, expiresAt = venceEn, printStatus = papelDelVale, externalSettlement = cobroAfuera?.let { AreaTicketExternalSettlement(it) })
         }
     }
 
@@ -278,6 +281,25 @@ class AreaTicketValeSinConfirmarTest {
         assertTrue(terminada)
         assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
         assertNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
+    }
+
+    /** Su comanda sale al emitir, y con la respuesta perdida nunca salió: cobrado afuera, la cocina todavía tiene que prepararlo. */
+    @Test
+    fun `r4 un vale que la otra caja cobro antes de volver manda su comanda una vez y no imprime el vale`() = runTest {
+        for (recuperando in listOf(false, true)) {
+            valesPorLlave.clear(); disco.clear(); cobroAfuera = null; pierdeLaRespuesta = true
+            var vm = abrirLaApp()
+            vm.issue(carrito()) {}
+            pierdeLaRespuesta = false
+            cobroAfuera = "DISCREPANCY"
+            clearMocks(comandaDispatcher, answers = false)
+
+            if (recuperando) { vm = abrirLaApp(); vm.recuperarValeSinConfirmar() } else { vm.dismissFeedback(); vm.issue(carrito()) {} }
+
+            assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+            coVerify(exactly = 1) { comandaDispatcher.dispatchAreaComanda(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { printerService.printAreaTicket(any(), any(), any()) }
+        }
     }
 
     @Test

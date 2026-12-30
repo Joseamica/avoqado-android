@@ -353,7 +353,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 // venta terminó: el carrito se va, o el siguiente intento emitiría otra vez la misma mercancía (hz:fb957f68:D2, r3).
                 valeQueYaNoSirve(ticket)?.let { motivo ->
                     secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
-                    if (valeYaCobrado(ticket)) onIssued(cart.identidadDeVenta)
+                    if (valeYaCobrado(ticket)) {
+                        onIssued(cart.identidadDeVenta)
+                        comandaDelCobradoAfuera(ticket, intento, venueId)
+                    }
                     throw IllegalStateException(motivo)
                 }
                 // Primero persiste la recuperación: si la app muere al limpiar el
@@ -622,6 +625,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 secureStorage.olvidarValeSinConfirmar(venueId.orEmpty(), vale.llave)
                 _state.value = _state.value.copy(valeSinConfirmar = null, mostrarValeSinConfirmar = false)
                 fallaDelValeSinConfirmar(motivo)
+                comandaDelCobradoAfuera(ticket, intento, venueId)
                 return@launch
             }
             // Codex r3 #2: la copia guardada (D1) se retira ANTES de olvidar el registro, que es lo único que la liga al vale; si
@@ -830,6 +834,14 @@ class AreaTicketOperationsViewModel @Inject constructor(
             parts += "No se pudo completar el resto: ${failure.message ?: "No se pudo registrar la entrega."}"
         }
         return parts.joinToString(" ")
+    }
+
+    /**
+     * La otra caja lo cobró antes de que este aparato supiera que existía (respuesta perdida): su papel ya no hace falta, pero su comanda
+     * nunca salió y la cocina todavía tiene que prepararlo (Codex r4 #2). `PRINTED` = este aparato sí llegó a sacarlos.
+     */
+    private fun comandaDelCobradoAfuera(ticket: AreaTicket, intento: IntentoDeVale, venueId: String?) {
+        if (valeYaCobrado(ticket) && ticket.status == "ISSUED" && ticket.printStatus != "PRINTED") despacharComanda(ticket, intento.comanda, venueId)
     }
 
     /**
@@ -1151,7 +1163,8 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
  */
 internal fun valeOlvidado(ticket: AreaTicket, atendido: Long?, ahora: Instant = Instant.now()): Boolean {
     val limite = ahora.minus(Duration.ofHours(24))
-    return ticket.expiresAt == null && atendido != null && Instant.ofEpochMilli(atendido).isBefore(limite) &&
+    // Sin [atendido] (el pendiente que dejó la versión anterior) manda cuándo se emitió (r4 #1).
+    return ticket.expiresAt == null && Instant.ofEpochMilli(atendido ?: 0).isBefore(limite) &&
         runCatching { Instant.parse(ticket.issuedAt) }.getOrNull()?.isBefore(limite) == true
 }
 

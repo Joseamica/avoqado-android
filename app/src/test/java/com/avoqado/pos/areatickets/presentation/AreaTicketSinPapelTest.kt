@@ -412,6 +412,20 @@ class AreaTicketSinPapelTest {
         assertEquals(listOf("V1"), vm.state.value.enLaFranja)
     }
 
+    /** El que dejó la versión de hoy trae su sucursal pero no cuándo se atendió: manda cuándo se emitió. */
+    @Test
+    fun `P1 r4 el pendiente de la version anterior tambien se olvida a las 24 horas`() = runTest {
+        disco.valores["pendingAreaTicketPrintCode"] = "V1"
+        disco.valores["pendingAreaTicketPrintVenueId"] = "v1"
+        emitido = Instant.now().minus(Duration.ofHours(25))
+        val vm = abrirCobrar()
+
+        vm.revisarValesSinPapel()
+
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+        assertEquals(emptyList<String>(), disco.almacen().valesSinPapel("v1"))
+    }
+
     @Test
     fun `P1 r3 si el vale que vuelve ya se cobro la venta se termina y no sale otro`() = runTest {
         for (cobrado in listOf("CONFIRMED", "DISCREPANCY")) {
