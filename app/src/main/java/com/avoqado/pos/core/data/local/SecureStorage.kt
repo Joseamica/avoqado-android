@@ -1206,6 +1206,11 @@ class SecureStorage @Inject constructor(
     fun sesionDe(sello: Long): SesionGuardada? =
         if (sello == generacion) deLaPantalla() else sesionesGuardadas.firstOrNull { selloGuardado(it.staffId) == sello }
 
+    /** ¿La sesión que [staffId] tiene en esta caja, en la pantalla o guardada, sirve para algo de la sucursal [en]? */
+    @Synchronized
+    fun sirveLaDe(staffId: String, en: String?): Boolean =
+        (deLaPantalla()?.takeIf { it.staffId == staffId } ?: sesionesGuardadas.firstOrNull { it.staffId == staffId })?.sirveEn(en) == true
+
     /**
      * Con qué sello sale lo que hizo [staffId]: el de su sesión, esté en la pantalla o guardada. Si no tiene ninguna en esta caja (o la fila
      * no dice de quién es), [siNo]: el de quien corre la pasada, como siempre. [en]: de qué sucursal es lo que sale; con una guardada de

@@ -202,10 +202,12 @@ class CancelacionDeCobroCoordinator internal constructor(
 
     /**
      * hz:7f6c365e:D1: ¿todavía va a salir sola alguna cancelación de [staffId]? Entonces su sesión se queda en la caja; nunca frena una salida.
-     * El aviso de un cobro que sí pasó ya no manda nada.
+     * El aviso de un cobro que sí pasó ya no manda nada, y una de otra sucursal no la puede terminar esa sesión: cambiar de sucursal no espera
+     * a las cancelaciones.
      */
-    fun faltaSubirDe(staffId: String): Boolean =
-        _pendientes.value.any { it.operadorId == staffId && it.faseActual != FaseDeCancelacion.SE_COBRO }
+    fun faltaSubirDe(staffId: String): Boolean = _pendientes.value.any {
+        it.operadorId == staffId && it.faseActual != FaseDeCancelacion.SE_COBRO && sesiones?.sirveLaDe(staffId, en = it.venueId) != false
+    }
 
     /**
      * D19 (Codex r2 #1): intenciones que DEBEN volver a consultarse aunque una corrida en vuelo se coma el `procesarAhora`, con el sello
@@ -335,7 +337,7 @@ class CancelacionDeCobroCoordinator internal constructor(
                     }
                     estadoDeLaRespuesta = respuesta.estado
                     if (respuesta.estado != null) consultas++
-                    intencion = avanzar(intencion, FaseDeCancelacion.ESPERAR_DESENLACE)
+                    intencion = avanzar(intencion, FaseDeCancelacion.ESPERAR_DESENLACE).trasPedirElAlto(respuesta)
                 }
 
                 FaseDeCancelacion.ESPERAR_DESENLACE -> {
@@ -379,7 +381,9 @@ class CancelacionDeCobroCoordinator internal constructor(
                             // El cancel pudo llegar ANTES que la fila: mientras siga viva, se reenvía
                             // con el MISMO requestId (el servidor lo trata como la misma intención).
                             if (desenlace.enVuelo && desdeLaRespuesta == null) {
-                                intencion.terminalId?.let { transporte.pedirCancelacion(intencion.venueId, it, requestId) }
+                                intencion.terminalId?.let {
+                                    intencion = intencion.trasPedirElAlto(transporte.pedirCancelacion(intencion.venueId, it, requestId))
+                                }
                             }
                             val puedeInsistir = (desenlace.enVuelo || desenlace.sinFila) && consultas <= esperasDeSondeo.size
                             if (!puedeInsistir) {
@@ -494,6 +498,13 @@ class CancelacionDeCobroCoordinator internal constructor(
             EstadoDeCancelacion.Pendiente(sinRed, terminalLibre)
         }
     }
+
+    /**
+     * hz:7f6c365e:D1: con un 403 la terminal NO recibió el alto. No detiene nada (la consulta puede saber que ya terminó, y se vuelve a mandar
+     * mientras el cobro siga vivo): sólo deja dicho en la fila qué permiso falta.
+     */
+    private fun IntencionDeCancelarCobro.trasPedirElAlto(respuesta: RespuestaDeCancelacion): IntencionDeCancelarCobro =
+        copy(motivo = respuesta.mensaje.takeIf { respuesta.http == 403 })
 
     /** El motivo era por qué no pasaba el paso anterior: al avanzar ya no aplica. */
     private fun avanzar(intencion: IntencionDeCancelarCobro, fase: FaseDeCancelacion): IntencionDeCancelarCobro =
