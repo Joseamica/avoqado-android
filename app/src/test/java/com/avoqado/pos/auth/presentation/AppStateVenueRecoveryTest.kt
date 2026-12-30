@@ -361,7 +361,34 @@ class AppStateVenueRecoveryTest {
         rehecha("otra persona") { persona = "luis" }
         rehecha("otra sucursal") { sucursal = "venue-2" }
         rehecha("otros permisos") { permisos = listOf("orders:create", "payments:create") }
-        rehecha("se activaron las reservas") { reservas = true }
+        // hz:d3f49dab:D1: el Calendario cambia sólo la barra.
+        val conReservas = llave()
+        reservas = true
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(conReservas, llave())
+    }
+
+    /** hz:d3f49dab:D1: el dueño lo pone o lo quita en el panel con la app abierta. La pantalla no se rehace: se llevaría la venta. */
+    @Test
+    fun `hz d3f49dab D1 el Calendario que llega de la sucursal cambia la barra y no rehace la pantalla`() = runTest {
+        var prendido = false
+        var avisar: (() -> Unit)? = null
+        val ajustes = AjustesQueTardan()
+        every { ajustes.repo.alCambiarElCalendario = any() } answers { avisar = firstArg() }
+        val appState = recienIniciada(ajustes, configurarSesion = { every { reservationsEnabled } answers { prendido } })
+        ajustes.alContestar = { prendido = true; avisar!!() } // también con los ajustes que llegan al entrar
+        val llave = appState.mainNavigation.value.contentKey
+        val calendario = com.avoqado.pos.navigation.MainTab.CALENDAR
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+
+        ajustes.contesta(); advanceUntilIdle()
+        assertTrue(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
+
+        prendido = false; avisar!!(); advanceUntilIdle()
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
     }
 
     @Test

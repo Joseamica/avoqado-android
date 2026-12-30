@@ -300,8 +300,8 @@ class AppState @Inject constructor(
 
     /**
      * D17: lo que `/settings` (u otro camino, como el sondeo de la pantalla del cliente) puede cambiar y la pantalla sólo lee
-     * al montarse: sucursal, rol, permisos (en cualquier orden), qué funciones da el plan y el interruptor de reservas. Con
-     * esto igual, las pestañas y la de inicio salen iguales. El plan se compara por lo que da, no por la foto guardada: ésta
+     * al montarse: sucursal, rol, permisos (en cualquier orden) y qué funciones da el plan. «Calendario» no va: la barra ya lo escucha
+     * ([_reservationsEnabled]) y rehacer se llevaría la venta (hz:d3f49dab:D1). El plan se compara por lo que da, no por la foto guardada: ésta
      * trae la hora de lectura, que cambia en cada respuesta. La terminal, el papel de vales y el modo no van: ya están en la
      * llave y la cambian solos.
      */
@@ -310,7 +310,6 @@ class AppState @Inject constructor(
         secureStorage.userRole,
         secureStorage.venuePermissions.toSet(),
         PlanManager.FEATURE_REQUIRED_TIER.keys.filter(planManager::hasFeature),
-        secureStorage.reservationsEnabled,
     )
 
     /** D17: con qué se montó la pantalla: al crearse y en cada reconstrucción de verdad ([refreshTabs]). */
@@ -620,6 +619,11 @@ class AppState @Inject constructor(
 
     private val _reservationsEnabled = MutableStateFlow(secureStorage.reservationsEnabled)
 
+    init {
+        // hz:d3f49dab:D1: el dueño puso o quitó «Calendario» en el panel, o lo activaron en otra caja: sólo la barra, sin rehacer la pantalla.
+        tpvSettingsRepository.alCambiarElCalendario = { _reservationsEnabled.value = secureStorage.reservationsEnabled }
+    }
+
     // Bumped on login/logout/venue-switch so the visibleTabs combine re-emits
     // even when reservations/venueMode didn't change but the role did.
     private val _roleVersion = MutableStateFlow(0)
@@ -763,7 +767,7 @@ class AppState @Inject constructor(
     ) {
         if (rehacerLaPantalla) {
             // hz:e218a244:D1: rehacer destruye el carrito, así que antes se guarda su venta a medias en «Carritos guardados», entre
-            // OTRA persona o la misma con otros permisos, plan o reservas (hz:d4b40380:D1). En otra sucursal la venta se termina a
+            // OTRA persona o la misma con otros permisos o plan (hz:d4b40380:D1). En otra sucursal la venta se termina a
             // propósito: su cliente es de la anterior.
             // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
             // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).

@@ -205,9 +205,14 @@ class SecureStorage @Inject constructor(
         get() = deLaSesion(KEY_VENUE_MODE)
         set(value) { prefs.edit().putString(KEY_VENUE_MODE, value).apply() }
 
+    /**
+     * «Calendario» en esta caja, POR SUCURSAL (hz:d3f49dab:D1): lo decide el negocio y llega con sus ajustes; aquí se guarda lo último
+     * que se supo, para arrancar sin red. No se borra al cerrar sesión. Mientras la sucursal no diga nada vale lo que esta caja ya tenía
+     * activado antes, cuando el interruptor era del aparato ([KEY_RESERVATIONS_ENABLED] a secas).
+     */
     var reservationsEnabled: Boolean
-        get() = prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)
-        set(value) { prefs.edit().putBoolean(KEY_RESERVATIONS_ENABLED, value).apply() }
+        get() = venueId?.let { prefs.getBoolean("$KEY_RESERVATIONS_ENABLED.$it", prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)) } ?: false
+        set(value) { venueId?.let { prefs.edit().putBoolean("$KEY_RESERVATIONS_ENABLED.$it", value).apply() } }
 
     /**
      * Vales por área (AREA_TICKETS) — opt-in POR VENUE, apagado por defecto.

@@ -430,6 +430,9 @@ class TpvSettingsRepository internal constructor(
     /** Motivo obligatorio en los descuentos (encargo f998c8): el switch y la lista del negocio, también sin red (guardados). */
     val motivosDeDescuento: StateFlow<com.avoqado.pos.pos.domain.MotivosDeDescuento> = _motivosDeDescuento.asStateFlow()
 
+    /** hz:d3f49dab:D1: «Calendario» cambió con los ajustes de la sucursal y ya quedó guardado ([SecureStorage.reservationsEnabled]). Lo pone `AppState`. */
+    @Volatile var alCambiarElCalendario: (() -> Unit)? = null
+
     private val _exchangesEnabled = MutableStateFlow(secureStorage.exchangesEnabled)
     val exchangesEnabled: StateFlow<Boolean> = _exchangesEnabled.asStateFlow()
 
@@ -731,7 +734,13 @@ class TpvSettingsRepository internal constructor(
 
             var resolvedSettings = TpvSettings.DEFAULT
             var redondeoSinDisco = false
+            var cambioElCalendario = false
             val applied = whileCurrent {
+                // hz:d3f49dab:D1: fuera de `panelFailed`: si el SERVIDOR no lo pudo leer, el campo no viaja.
+                result.data?.calendarInPos?.let {
+                    cambioElCalendario = it != secureStorage.reservationsEnabled
+                    secureStorage.reservationsEnabled = it // también si es igual: el de antes, del aparato, se borra al cerrar sesión
+                }
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
                 // D5 · B2b: con el piloto apagado en el plan guardado, sus fotos de mesas se borran (mejor esfuerzo; nunca frena nada).
@@ -796,6 +805,7 @@ class TpvSettingsRepository internal constructor(
                 }
             }
             if (!applied) return
+            if (cambioElCalendario) alCambiarElCalendario?.invoke()
             persistTpvSettings(venueId, resolvedSettings)
             Log.d("📦", "✅ Settings loaded (terminal: ${result.data?.activeTerminalId})")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1255,6 +1265,9 @@ internal data class VenueSettingsData(
     /** Saldo a favor (aditivo): el SERVIDOR sabe dar saldo (sus dos llaves). Ausente ⇒ null ⇒ no disponible. */
     @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
     val storeCreditAvailable: Boolean? = null,
+    /** «Calendario» en las cajas de la sucursal (hz:d3f49dab:D1). Ausente (nadie decidió, SERVIDOR viejo) ⇒ null ⇒ se conserva el de la caja. */
+    @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
+    val calendarInPos: Boolean? = null,
     /** Redondeo de efectivo del negocio: `OFF`/`DOWN`/`NEAREST`/`UP`. Ausente (servidor viejo) ⇒ null ⇒ no se redondea. */
     val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */

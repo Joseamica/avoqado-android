@@ -73,6 +73,41 @@ class TpvSettingsRepositoryExchangesTest {
         assertNull(repo.storeCreditAvailable.value); assertNull(fixture.storedAvailable)
     }
 
+    /** hz:d3f49dab:D1 */
+    @Test fun `el Calendario lo dice la sucursal, si no lo dice se queda el de la caja, y sólo avisa cuando cambia`() = runTest {
+        val fixture = Fixture()
+        val repo = fixture.repository()
+        var avisos = 0
+        repo.alCambiarElCalendario = { avisos++ }
+        suspend fun llega(ajustes: String) { fixture.body = """{"data":$ajustes}"""; repo.refreshSettingsForVenue("venue-a") }
+
+        llega("""{"calendarInPos":true}""")
+        assertTrue(fixture.calendario); assertEquals(1, avisos)
+        llega("""{"calendarInPos":true}""")
+        assertEquals("lo mismo no rearma la barra", 1, avisos)
+        assertEquals("pero sí se guarda en la sucursal", 2, fixture.guardadas)
+        // Nadie decidió, un SERVIDOR anterior o una lectura caída: el campo no viaja.
+        llega("{}")
+        assertTrue(fixture.calendario); assertEquals(1, avisos)
+        llega("""{"calendarInPos":false}""")
+        assertFalse(fixture.calendario); assertEquals(2, avisos)
+        // Sin red se queda lo último.
+        fixture.failure = IOException("offline"); fixture.body = """{"data":{"calendarInPos":true}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        assertFalse(fixture.calendario); assertEquals(2, avisos)
+    }
+
+    @Test fun `el Calendario de la sucursal anterior no llega a la nueva`() = runTest {
+        val fixture = Fixture()
+        val repo = fixture.repository()
+        var avisos = 0
+        repo.alCambiarElCalendario = { avisos++ }
+        fixture.body = """{"data":{"calendarInPos":true}}"""
+        fixture.beforeResponse = { fixture.venue = "venue-b" }
+        repo.refreshSettingsForVenue("venue-a")
+        assertFalse(fixture.calendario); assertEquals(0, avisos)
+    }
+
     @Test fun `missing or null settings disable exchanges on a successful component read`() = runTest {
         val fixture = Fixture()
         val repo = fixture.repository()
@@ -127,12 +162,16 @@ class TpvSettingsRepositoryExchangesTest {
         var venue = "venue-a"
         var stored = false
         var storedAvailable: Boolean? = null
+        var calendario = false
+        var guardadas = 0
         var body = """{"data":{}}"""
         var failure: IOException? = null
         var beforeResponse: () -> Unit = {}
         private val storage = mockk<SecureStorage>(relaxed = true).also { s ->
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
+            every { s.reservationsEnabled } answers { calendario }
+            every { s.reservationsEnabled = any() } answers { calendario = firstArg(); guardadas++ }
             every { s.exchangesEnabled } answers { stored }
             every { s.exchangesEnabled = any() } answers { stored = firstArg() }
             every { s.storeCreditAvailable } answers { storedAvailable }

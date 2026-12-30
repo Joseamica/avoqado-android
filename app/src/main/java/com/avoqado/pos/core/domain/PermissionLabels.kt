@@ -182,6 +182,7 @@ object PermissionLabels {
         "reservations:create" to "agendar una reservación",
         "reservations:update" to "modificar una reservación",
         "reservations:cancel" to "cancelar una reservación",
+        "reservations:configure" to "cambiar los ajustes de las reservas",
         // Fase 8 del kiosco — estrecho a propósito: SU clase, no la agenda del negocio.
         "class-sessions:read-assigned" to "ver la clase que estás dando",
         // Modo Autoservicio 0.e — la lista y el check-in del kiosco, nada más.

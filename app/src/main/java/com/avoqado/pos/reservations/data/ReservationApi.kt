@@ -142,6 +142,15 @@ class ReservationApi @Inject constructor(
         Request.Builder().url("${base() ?: error("No venue")}/settings").get().build()
     }.mapCatching { json.decodeFromString(ReservationSettingsContract.serializer(), it) }
 
+    /**
+     * hz:d3f49dab:D1 · «Activar reservas»: el Calendario sale en TODAS las cajas de la sucursal. Pide `reservations:configure`. Repetirlo
+     * deja lo mismo, así que no lleva llave.
+     */
+    suspend fun ponerCalendarioEnLasCajas(): Result<Unit> = escribir(null, clienteQueEsperaAlGerente) {
+        Request.Builder().url("${base() ?: error("No venue")}/settings").put("""{"calendarInPos":true}""".toByteArray().toRequestBody(jsonMedia))
+            .tag(ContextoDelGerente::class.java, ContextoDelGerente("Activar reservas en todas las cajas de esta sucursal"))
+    }.map { }
+
     suspend fun productStaff(productId: String): Result<ProductStaffContract> = call {
         Request.Builder().url("${base() ?: error("No venue")}/products/$productId/staff").get().build()
     }.mapCatching { json.decodeFromString(ProductStaffContract.serializer(), it) }
