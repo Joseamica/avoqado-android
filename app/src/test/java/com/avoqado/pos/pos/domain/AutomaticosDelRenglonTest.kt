@@ -6,7 +6,10 @@ import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
+import com.avoqado.pos.tables.presentation.HoraFelizDePrueba
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -62,6 +65,26 @@ class AutomaticosDelRenglonTest {
             assertNull(pon.para(Product(id = "sopa", name = "Sopa", priceValue = 100.0)))
             verify(exactly = 0) { memoria.venueId }
         }
+    }
+
+    /** hz:2eb4740a:D14: a un corte de $30, «$10 menos» le quita más que un 20 %; a uno de $80, al revés. */
+    @Test
+    fun `se pone la que mas rebaja al precio del producto, y al repetir, al del renglon sin sus extras`() {
+        val pon = HoraFelizDePrueba(
+            reglas = listOf(
+                ReglaAutomatica(id = "diez", name = "Martes de corte", value = null, montoCents = 1_000, scope = "ITEM", firma = "firma-diez"),
+                ReglaAutomatica(id = "veinte", name = "Hora feliz", value = 20.0, scope = "ITEM", firma = "firma-veinte"),
+            ),
+        ).pon
+        val diezPesos = AutomaticoDelRenglon("diez", "Martes de corte", firma = "firma-diez", agregadoEn = HoraFelizDePrueba.AGREGADO, montoCents = 1_000)
+        val veintePorCiento = AutomaticoDelRenglon("veinte", "Hora feliz", 20.0, "firma-veinte", HoraFelizDePrueba.AGREGADO)
+
+        assertEquals(diezPesos, pon.para(Product(id = "corte", name = "Corte", priceValue = 30.0)))
+        assertEquals(veintePorCiento, pon.para(Product(id = "corte", name = "Corte", priceValue = 80.0)))
+
+        val conExtra = renglon("a").copy(unitPrice = 3_000, selectedModifiers = listOf(SelectedModifier("g", "Extras", "m", "Barba", 9_000)))
+        assertEquals(diezPesos, pon.para(conExtra))
+        assertEquals(veintePorCiento, pon.para(conExtra.copy(unitPrice = 8_000)))
     }
 
     @Test

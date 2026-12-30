@@ -44,19 +44,19 @@ class PonAutomaticos @Inject constructor(
         return bajados?.let { horaDelServidor(it, ahora.arranque, ahora.ms, reloj()) } ?: Instant.ofEpochMilli(reloj())
     }
 
-    fun para(producto: Product): AutomaticoDelRenglon? = para(producto.id, producto.categoryId ?: producto.category?.id)
+    fun para(producto: Product): AutomaticoDelRenglon? = para(producto.id, producto.categoryId ?: producto.category?.id, producto.priceInCents)
 
     /** Lo que le toca ahora a un renglón que se repite, aunque su producto ya no esté en el catálogo. */
     fun para(renglon: CartItem): AutomaticoDelRenglon? =
-        (renglon.type as? CartItemType.ProductItem)?.let { para(it.productId, renglon.categoryId) }
+        (renglon.type as? CartItemType.ProductItem)?.let { para(it.productId, renglon.categoryId, renglon.unitPrice) }
 
-    private fun para(productId: String, categoryId: String?): AutomaticoDelRenglon? {
+    private fun para(productId: String, categoryId: String?, precioCents: Int): AutomaticoDelRenglon? {
         // Lo primero, si hay reglas: casi ningún negocio tiene, y un toque no debe costar nada de más.
         val bajados = productos.automaticos.value?.takeIf { it.reglas.isNotEmpty() } ?: return null
         if (bajados.venueId != secureStorage.venueId || emiteVales(bajados.venueId)) return null
         val hora = hora(bajados)
-        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, hora, zona)
-            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value, it.firma, hora.toString()) }
+        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, precioCents, hora, zona)
+            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value ?: 0.0, it.firma, hora.toString(), it.montoCents) }
     }
 
     /**

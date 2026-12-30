@@ -27,10 +27,17 @@ data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza
 
 /**
  * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y nada lo recalcula. La [firma] es la del
- * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento.
+ * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento. Es un [porcentaje] o un monto por pieza o por kilo ([montoCents]).
  */
 @Serializable
-data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String) {
+data class AutomaticoDelRenglon(
+    val id: String,
+    val nombre: String,
+    val porcentaje: Double = 0.0,
+    val firma: String,
+    val agregadoEn: String,
+    val montoCents: Int? = null,
+) {
     /** «20», «12.5»: sin decimales de sobra. */
     internal val porcentajeLeido: String get() = java.math.BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
 }

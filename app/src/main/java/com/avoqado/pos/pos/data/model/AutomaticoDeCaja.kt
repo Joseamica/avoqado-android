@@ -5,21 +5,31 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonTransformingSerializer
 
 /**
- * Un descuento en % que el dueño marcó «se pone solo en la caja» (hz:3d4be3d8:D3). Baja con el catálogo. La [firma] la pone el SERVIDOR
+ * Un descuento que el dueño marcó «se pone solo en la caja» (hz:3d4be3d8:D3). Baja con el catálogo. La [firma] la pone el SERVIDOR
  * y regresa tal cual en la venta; [daysOfWeek] empieza en 0 = domingo y las horas son «HH:mm» del negocio.
+ *
+ * hz:2eb4740a:D14: es un % ([value]) o un monto por pieza o por kilo ([montoCents]), nunca los dos. [requiere] es lo que la caja tendría que
+ * saber además de esto: esta versión no sabe nada más, así que con algo ahí no la pone.
  */
 @Serializable
 data class ReglaAutomatica(
     val id: String,
     val name: String,
-    val value: Double,
+    val value: Double? = null,
+    val montoCents: Int? = null,
+    @Serializable(with = ListaONada::class)
+    val requiere: List<String> = emptyList(),
     val priority: Int = 0,
     val scope: String,
     val productIds: List<String> = emptyList(),
@@ -30,7 +40,18 @@ data class ReglaAutomatica(
     val timeFrom: String? = null,
     val timeUntil: String? = null,
     val firma: String,
-)
+) {
+    init {
+        require((value == null) != (montoCents == null)) { "la regla $id trae % y monto, o ninguno" }
+        require(montoCents == null || montoCents > 0) { "la regla $id trae un monto de $montoCents centavos" }
+        require(requiere.isEmpty()) { "la regla $id pide $requiere" }
+    }
+}
+
+/** `null` es lo mismo que una lista vacía o que no venga. */
+internal object ListaONada : JsonTransformingSerializer<List<String>>(ListSerializer(String.serializer())) {
+    override fun transformDeserialize(element: JsonElement): JsonElement = if (element is JsonNull) JsonArray(emptyList()) else element
+}
 
 /**
  * Lo que bajó en UNA respuesta del catálogo: las reglas y la hora del SERVIDOR ([catalogAt]), en pareja con los dos relojes del aparato

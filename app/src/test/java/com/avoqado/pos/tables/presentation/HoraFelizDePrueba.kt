@@ -16,15 +16,20 @@ import java.time.Duration
 
 /**
  * hz:3d4be3d8:D3 · «Hora feliz» de 18:00 a 19:59 (firma «firma-hora») con el [PonAutomaticos] REAL. Al empezar la prueba son las 18:30 del
- * negocio y rebaja 20 %.
+ * negocio y rebaja 20 %. Con otras [reglas], son las que baja el catálogo.
  */
-internal class HoraFelizDePrueba(sucursal: String = "venue-1") {
+internal class HoraFelizDePrueba(
+    sucursal: String = "venue-1",
+    reglas: List<ReglaAutomatica> = listOf(
+        ReglaAutomatica(id = "regla-1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "18:00", timeUntil = "19:59", firma = "firma-hora"),
+    ),
+) {
     private var transcurrido = 0L
 
     /** Las reglas del catálogo con la hora del SERVIDOR: 00:30 UTC son las 18:30 del negocio. */
-    private val bajados = MutableStateFlow<AutomaticosGuardados?>(AutomaticosGuardados(sucursal, listOf(
-        ReglaAutomatica(id = "regla-1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "18:00", timeUntil = "19:59", firma = "firma-hora"),
-    ), "2026-12-29T00:30:00Z", "arranque-a", 0, 0))
+    private val bajados = MutableStateFlow<AutomaticosGuardados?>(
+        AutomaticosGuardados(sucursal, reglas, "2026-12-29T00:30:00Z", "arranque-a", 0, 0),
+    )
 
     val pon = PonAutomaticos(
         mockk<ProductsRepository>(relaxed = true) { every { automaticos } returns bajados },
