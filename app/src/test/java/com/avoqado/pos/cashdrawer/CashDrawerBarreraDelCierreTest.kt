@@ -383,17 +383,31 @@ class CashDrawerBarreraDelCierreTest {
     }
 
     /**
-     * 🔴 Sólo cuenta un cierre que la barrera 2 retuvo DE VERDAD. Uno que espera por otra razón (aquí, un retiro rechazado de su
-     * caja) no ha empezado a esperar a sus ventas: si acumulara pases, al resolverse saldría de inmediato, antes que ellas.
+     * 🔴 Sólo cuenta un cierre que la barrera 2 retuvo DE VERDAD. Uno que espera por otra razón (aquí, un retiro sin respuesta de
+     * su caja) no ha empezado a esperar a sus ventas: si acumulara pases, al resolverse saldría de inmediato, antes que ellas.
      */
     @Test
     fun `P1 un cierre detenido por otra razon no queda como retenido por sus ventas`() = runTest {
-        val almacen = AlmacenDeLaCaja(colaCon(retiroRechazado("srv-1", 5000, "loc-a"), cierre("srv-1", 25000)))
+        val sinRespuesta = """{"kind":"PAY_OUT","sessionId":"srv-1","amountCents":5000,"localId":"loc-a","at":1}"""
+        val almacen = AlmacenDeLaCaja(colaCon(sinRespuesta, cierre("srv-1", 25000)))
         val repo = repoDeLaCaja(almacen, mutableListOf(), colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "srv-1"))))
 
         repo.reproducirPendientes()
 
         assertNull(repo.cierreQueEspera())
+    }
+
+    /** Un retiro rechazado no detiene el cierre, pero tampoco lo adelanta: sigue esperando a que suban sus ventas. */
+    @Test
+    fun `P1 con un retiro rechazado el cierre sigue esperando a sus ventas`() = runTest {
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val almacen = AlmacenDeLaCaja(colaCon(retiroRechazado("srv-1", 5000, "loc-a"), cierre("srv-1", 25000)))
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "srv-1"))))
+
+        repo.reproducirPendientes()
+
+        assertFalse("el cierre se adelantó a su venta: $llamadas", seMandoElCierre(llamadas))
+        assertEquals("srv-1", repo.cierreQueEspera()?.sessionId)
     }
 
     @Test

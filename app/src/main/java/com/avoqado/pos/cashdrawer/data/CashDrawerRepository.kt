@@ -54,6 +54,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.leerCancelable
+import com.avoqado.pos.transactions.data.soloDeAvoqado
 import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -1198,7 +1199,7 @@ internal data class AvisoDeAdopcion(
 class CashDrawerRepository @Inject constructor(
     private val dao: CashDrawerDao,
     private val secureStorage: SecureStorage,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val pendingCashSales: PendingCashSales,
     /**
      * 🔴 La conectividad ENTRA, no se adivina (ronda 2, N-P2-1) — pero sólo como PRE-CHEQUEO de
@@ -1215,6 +1216,13 @@ class CashDrawerRepository @Inject constructor(
     /** Varias cajas (hz:de3ca3e4:D1): la caja del aparato (ajustes y sondeo). null en pruebas = siempre la principal. */
     private val cajaDelAparatoStore: CajaDelAparatoStore? = null,
 ) {
+    /**
+     * 🔴 hz:29f1cd57:D2 (Codex r6 y r7): a la caja sólo le contesta AVOQADO. Lo de un filtro de red o la página de un WiFi es «sin respuesta» en TODA
+     * petición de aquí. Creerle daba por rechazado (403), por cerrado (404) o por registrado (200) lo que el SERVIDOR nunca vio. Si el cliente no se
+     * deja copiar (pruebas), se usa tal cual.
+     */
+    private val client: OkHttpClient = runCatching { client.soloDeAvoqado() }.getOrDefault(client)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
     /**
@@ -2928,7 +2936,9 @@ class CashDrawerRepository @Inject constructor(
      * (la entrada se queda y la sube el replay con su llave). Si el cliente no se deja copiar (pruebas), se usa tal cual.
      */
     private val clienteDeLaEntrada: OkHttpClient by lazy {
-        runCatching { client.newBuilder().retryOnConnectionFailure(false).build() }.getOrDefault(client)
+        // `this@…`: a secas, aquí `client` sería el del constructor, que le cree a cualquiera ([soloDeAvoqado]).
+        val cliente = this@CashDrawerRepository.client
+        runCatching { cliente.newBuilder().retryOnConnectionFailure(false).build() }.getOrDefault(cliente)
     }
 
     /**
@@ -4009,7 +4019,6 @@ class CashDrawerRepository @Inject constructor(
         guardarPendientes(lista, sucursal)
     }
 
-    /** Un cuerpo JSON de objeto: lo contestó el SERVIDOR, no un proxy ni un portal cautivo. */
     /**
      * hz:fa9f0001:D2 (dirección A; Codex r3 #2): sólo el «no» de `checkPermission` por `payments:create` (el permiso de la ruta) borra la
      * entrada al momento. Un 400/409/422 o un JSON de un intermediario no se distinguen con certeza: se quedan en la cola, como antes, y

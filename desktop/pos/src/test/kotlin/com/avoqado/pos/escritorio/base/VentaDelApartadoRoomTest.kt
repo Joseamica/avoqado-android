@@ -708,7 +708,7 @@ class VentaDelApartadoRoomTest {
                 "events":[${eventos().joinToString(",") { it.replace("ABRIO+60", iso(abrio + 60 * 60_000)) }}]}}"""
             alPedir()
             okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
-                .body(respuesta.toResponseBody()).build()
+                .header("X-Correlation-ID", chain.request().header("X-Correlation-ID").orEmpty()).body(respuesta.toResponseBody()).build()
         }.build()
 
     /** La caja `srv-1` vista desde el servidor: trae OTRA venta (no la de K). */

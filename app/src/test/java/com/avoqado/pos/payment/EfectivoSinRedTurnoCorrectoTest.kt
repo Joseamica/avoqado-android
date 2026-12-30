@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.conEco
 import com.avoqado.pos.cashdrawer.conectividadDePrueba
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.PendingCashSales
@@ -181,7 +182,7 @@ class EfectivoSinRedTurnoCorrectoTest {
     private val server = MockWebServer().apply { dispatcher = Servidor(); start() }
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val sent = chain.request()
-        chain.proceed(sent.newBuilder().url(server.url(sent.url.encodedPath)).build())
+        chain.proceed(sent.newBuilder().url(server.url(sent.url.encodedPath)).build()).conEco(sent)
     }.build()
 
     private var cola: String? = null

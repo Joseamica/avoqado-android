@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import com.avoqado.pos.transactions.data.CORRELACION
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -598,6 +599,10 @@ internal class AlmacenDelCierre {
     fun laCola(): List<PendingDrawerOp> = cola
         ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) } ?: emptyList()
 }
+
+/** Nuestro SERVIDOR devuelve el folio de cada petición; sin él, la caja no cree que contestó él (`soloDeAvoqado`). */
+internal fun Response.conEco(peticion: Request): Response =
+    newBuilder().apply { peticion.header(CORRELACION)?.let { header(CORRELACION, it) } }.build()
 
 /** Responde por sufijo de path con su código; lo que no está configurado truena como «sin red». Anota todo lo que salió. */
 internal fun clienteDelCierre(

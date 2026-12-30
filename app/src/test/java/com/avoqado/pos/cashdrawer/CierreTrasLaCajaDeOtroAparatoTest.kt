@@ -8,6 +8,10 @@ import io.mockk.every
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,12 +41,31 @@ class CierreTrasLaCajaDeOtroAparatoTest {
     private val cierreBien = "/cash-drawer/close" to (200 to """{"success":true}""")
     private var rutas = mapOf(ligadaAB, retiroBien, entradaBien, cierreBien)
     private var ventasPorSubir = listOf<String>()
+    private var bCerrada = false
+
+    /** Como el SERVIDOR: «abrir» se liga a la caja abierta mientras no ACEPTE su cierre; después, crea la siguiente. */
+    private val servidor = clienteDelCierre(llamadas) {
+        if (llamadas.last().path.endsWith("/close") && rutas.getValue("/cash-drawer/close").first == 200) bCerrada = true
+        if (bCerrada) rutas + abreC else rutas
+    }
     private val repo = elRepo()
 
-    private fun elRepo() = cashDrawerRepo(
+    /** Lo que contesta alguien en medio (un filtro de red, la página del WiFi) en lugar del SERVIDOR, sin el folio de la petición. */
+    private var enMedio: Pair<Int, String>? = null
+
+    /** El mismo SERVIDOR con un cliente de red de verdad, que es el que sabe quién contestó. */
+    private val conRed by lazy {
+        elRepo(OkHttpClient.Builder().addInterceptor { c ->
+            enMedio?.let { (code, cuerpo) ->
+                llamadas += LlamadaCapturada(c.request().url.encodedPath, "")
+                Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(code).message("x").body(cuerpo.toResponseBody()).build()
+            } ?: servidor.newCall(c.request()).execute().conEco(c.request())
+        }.build())
+    }
+
+    private fun elRepo(client: OkHttpClient = servidor) = cashDrawerRepo(
         dao = dao,
-        // Como el SERVIDOR: ligada a la caja abierta mientras no se cierre; después, «abrir» crea la siguiente.
-        client = clienteDelCierre(llamadas) { if (llamadas.any { it.path.endsWith("/close") }) rutas + abreC else rutas },
+        client = client,
         pendingCashSales = sinCobrosEnCola().also { coEvery { it.cajasDeCobrosPorSubir(any()) } answers { ventasPorSubir } },
         secureStorage = almacen.st,
         conectividad = conectividadDePrueba(hayRed = true),
@@ -202,13 +225,85 @@ class CierreTrasLaCajaDeOtroAparatoTest {
 
     /** Lo mismo con una sola tableta y su propia caja (ya pasaba antes de D2). */
     @Test fun `P1 con una sola tableta el turno siguiente tampoco se mezcla`() = runBlocking {
-        enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC)
+        enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC, entradaDeC)
         rutas = rutas + sinPermiso
 
         repo.reproducirPendientes()
 
-        assertEquals(listOf("pay-out", "close", "open"), recibio())
+        assertEquals(listOf("pay-out", "close", "open", "pay-in"), recibio())
+        assertTrue("la entrada es de su caja: ${cuerpos("pay-in")}", cuerpos("pay-in").single().contains(cEnElServidor))
     }
+
+    /**
+     * Codex r6 #1 y r7: alguien en medio contesta a todo por un rato. No es un «no» ni un «sí» del SERVIDOR. Si se tomara por rechazo (403), el cierre no
+     * volvería a salir y el turno siguiente se ligaría a la caja que sigue abierta; si se tomara por hecho (200), el corte firmaría sin el retiro.
+     */
+    @Test fun `P1 lo que contesta alguien en medio no decide nada y al volver los turnos salen separados`() = runBlocking {
+        enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC, entradaDeC)
+        for (ajena in ajenas) {
+            enMedio = ajena
+            conRed.reproducirPendientes()
+            assertEquals("$ajena: lo de atrás espera", listOf("pay-out"), recibio())
+            assertEquals("$ajena: nada se marca ni se quita", listOf(null, null, null, null), almacen.laCola().map { it.rechazadaEn })
+            llamadas.clear()
+        }
+
+        enMedio = null
+        conRed.reproducirPendientes()
+
+        assertEquals(listOf("pay-out", "close", "open", "pay-in"), recibio())
+        assertTrue("la entrada es de su caja: ${cuerpos("pay-in")}", cuerpos("pay-in").single().contains(cEnElServidor))
+        assertTrue("no queda nada por subir: ${almacen.laCola()}", almacen.laCola().isEmpty())
+    }
+
+    /** Lo mismo si lo primero de la cola es el cierre: ni se rechaza ni se da por hecho. */
+    @Test fun `P1 el cierre no toma por respuesta la de alguien en medio`() = runBlocking {
+        enElAparato(cerrarB)
+        for (ajena in ajenas) {
+            enMedio = ajena
+            conRed.reproducirPendientes()
+            assertEquals("$ajena", listOf<Pair<String, Long?>>("CLOSE" to null), almacen.laCola().map { it.kind to it.rechazadaEn })
+        }
+        enMedio = null
+        conRed.reproducirPendientes()
+        assertEquals("salió cada vez, hasta que contestó Avoqado", List(ajenas.size + 1) { "close" }, recibio())
+        assertTrue(almacen.laCola().isEmpty())
+    }
+
+    /** Y la apertura, que además se quedaba bloqueada pidiendo «Reintentar». */
+    @Test fun `P1 la apertura no toma por respuesta la de alguien en medio`() = runBlocking {
+        bCerrada = true
+        enElAparato(abrirC, entradaDeC)
+        for (ajena in ajenas) {
+            enMedio = ajena
+            llamadas.clear()
+            conRed.reproducirPendientes()
+            assertEquals("$ajena: sí salió", listOf("open"), recibio())
+            assertEquals("$ajena", listOf<Pair<String, Long?>>("OPEN" to null, "PAY_IN" to null), almacen.laCola().map { it.kind to it.rechazadaEn })
+            // Entre un intento y otro la apertura espera de 30 s a 2 min: aquí ya pasaron.
+            almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
+        }
+        enMedio = null
+        llamadas.clear()
+        conRed.reproducirPendientes()
+        assertEquals(listOf("open", "pay-in"), recibio())
+        assertTrue(almacen.laCola().isEmpty())
+    }
+
+    /** Codex r7 #3: preguntar «¿sigue abierta?» y que conteste alguien en medio no la cierra en el aparato. */
+    @Test fun `P1 la respuesta de alguien en medio no cierra la caja en el aparato`() = runBlocking {
+        enElAparato()
+        enMedio = 200 to """{"message":"Service unavailable"}"""
+        conRed.syncFromApi()
+        assertTrue("sí preguntó: $llamadas", llamadas.any { it.path.endsWith("/current") })
+        assertEquals("OPEN", dao.getSession(b)?.status)
+    }
+
+    private val ajenas = listOf(
+        403 to """{"message":"Blocked by corporate proxy"}""", 403 to "<html>Access denied</html>",
+        404 to """{"error":"not_found","status":404}""", 409 to """{"message":"Conflict"}""",
+        200 to "<html>Inicia sesión en el WiFi</html>", 502 to "<html>Bad gateway</html>",
+    )
 
     private fun leer(cola: String?) = cola?.let { Json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) }.orEmpty()
 

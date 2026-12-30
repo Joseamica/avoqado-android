@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -60,7 +61,8 @@ class HoraDeLaVentaEnLaCajaRoomTest {
         dao, storage,
         okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
             val eventos = delServidor?.takeIf { chain.request().url.encodedPath.endsWith("/cash-drawer/current") } ?: throw java.io.IOException("sin red")
-            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").body(
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                .header("X-Correlation-ID", chain.request().header("X-Correlation-ID").orEmpty()).body(
                 """{"success":true,"data":{"id":"srv-1","venueId":"$VENUE","deviceName":"PC","status":"OPEN","openedByStaffId":"staff-1",
                 "openedByName":"Ana Ruiz","openedAt":"${iso(abrio)}","startingAmount":500.00,"events":[${eventos.joinToString(",")}]}}""".toResponseBody(),
             ).build()
@@ -105,7 +107,7 @@ class HoraDeLaVentaEnLaCajaRoomTest {
         assertEquals(a1432, dao.getEvent(CashDrawerRepository.idDeLaVentaEnEfectivo("k1"))!!.createdAt, "las reglas de dinero siguen con la fila")
 
         delServidor = listOf(ventaDelServidor("k1", a1500, horaIso(a1430)), ventaDelServidor("k2", a1500 + 1_000, horaIso(a1431)))
-        cajon().syncFromApi()
+        assertTrue(cajon().syncFromApi(), "sí se aplicó lo del servidor")
 
         assertEquals(antesDeSubir, movimientos(), "ni la hora ni el orden cambian al sincronizar")
     }
