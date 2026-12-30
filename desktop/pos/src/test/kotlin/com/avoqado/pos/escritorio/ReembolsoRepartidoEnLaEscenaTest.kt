@@ -904,7 +904,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
         alAbrir = 200 to """{"success":true,"status":"opened","openedAmountCents":11000}"""
         escribir("50")
         onNodeWithText("Abrir en la terminal").performClick()
-        esperar("Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial», escribe $50.00.")
+        esperar("Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial» y escribe $50.00.")
     }
 
     @Test fun `P1 D7 una terminal vieja no sabe devolver un producto con su propina y la hoja lo dice`() = pantalla(alto = 900, operacion = conTarjeta) {

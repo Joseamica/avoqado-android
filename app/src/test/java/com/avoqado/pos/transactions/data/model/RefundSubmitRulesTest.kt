@@ -529,7 +529,7 @@ class RefundSubmitRulesTest {
             assertFalse(it, it.contains("escribe"))
         }
         listOf(texto(null), texto(null, ya = true), texto(0, ya = true, queda = false)).forEach {
-            assertTrue(it, it.contains("escribe $50.00. Si no aparece esa opción, no lo confirmes."))
+            assertTrue(it, it.contains("«Reembolso parcial» y escribe $50.00. Si no aparece esa opción, no lo confirmes."))
             assertFalse("esa casilla allá ya no sale", it.contains("propina"))
         }
     }

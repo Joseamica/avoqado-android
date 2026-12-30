@@ -210,8 +210,8 @@ fun textoAbiertaEnLaTerminal(pedido: ImporteParaLaTerminal?, abrioCon: Int?, yaS
         return "Ojo: la terminal abrió con el total y su versión no puede repartir la propina como la elegiste. No lo confirmes ahí: actualiza la app " +
             "de la terminal e inténtalo otra vez."
     }
-    val propina = if (dejaLaPropina) " y quita «Incluir propina en el reembolso»" else ""
-    return "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial», escribe $importe$propina. Si no aparece esa " +
+    val pasos = if (dejaLaPropina) ", escribe $importe y quita «Incluir propina en el reembolso»" else " y escribe $importe"
+    return "Ojo: la terminal abrió con el total. Antes de confirmar, enciende ahí «Reembolso parcial»$pasos. Si no aparece esa " +
         "opción, no lo confirmes. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada."
 }
 
