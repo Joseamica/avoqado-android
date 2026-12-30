@@ -432,6 +432,8 @@ outbox de intents: tiene su cola, `timeclock/data/ColaDeChecadas` (Room, `checad
 sube a `POST /mobile/venues/:venueId/time-clock/registrar` con su llave, su hora y la firma de quien checó (nunca su PIN). Una checada
 no depende de la venta ni de la sesión: por eso no frena ni espera a las demás colas. Lo que el SERVIDOR rechaza va a
 «Operaciones por revisar».
+🔴 Los cuatro toques van por ahí, también «Iniciar descanso» (hz:47a60776:D7). La caja no arma descansos: manda cada inicio y cada regreso
+con su hora y `sinEsperar`, y el SERVIDOR los rehace en el orden en que pasaron. No juntes, emparejes ni hagas esperar uno por otro aquí.
 
 ---
 

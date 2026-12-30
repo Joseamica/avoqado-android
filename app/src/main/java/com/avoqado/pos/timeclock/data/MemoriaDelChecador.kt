@@ -23,7 +23,7 @@ data class TurnoRecordado(
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
     val enDescanso: Boolean = false,
-    /** El id del descanso abierto; sin [enDescanso], la llave con que se pidió uno que se quedó sin respuesta. */
+    /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
 )
 

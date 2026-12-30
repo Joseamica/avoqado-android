@@ -152,12 +152,14 @@ class TimeEntryRepository @Inject constructor(
         huella: HuellaDelPin? = null,
         nota: String? = null,
         foto: ByteArray? = null,
+        /** La del toque: repetirlo porque no hubo respuesta es el mismo. */
+        llave: String = java.util.UUID.randomUUID().toString(),
     ): Result<ChecadaRegistrada> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         if (cola != null && staff.firma != null) {
-            val deSuTurno = tipo != TipoDeChecada.ENTRADA
+            val deSuTurno = tipo == TipoDeChecada.SALIDA   // un descanso no nombra su Entrada: el SERVIDOR lo acomoda por su hora
             val fila = ChecadaPendienteEntity(
-                llave = java.util.UUID.randomUUID().toString(),
+                llave = llave,
                 venueId = venueId,
                 staffId = staff.id,
                 nombre = staff.name,
@@ -181,37 +183,9 @@ class TimeEntryRepository @Inject constructor(
         return when (tipo) {
             TipoDeChecada.ENTRADA -> clockInConSelfie(pin, nota, foto, huella).map { ChecadaRegistrada(fotoGuardada = it) }
             TipoDeChecada.SALIDA -> clockOut(pin, nota, huella, staff.entryId).map { ChecadaRegistrada(horas = it) }
+            TipoDeChecada.INICIO_DESCANSO -> startBreak(pin, huella, llave).map { ChecadaRegistrada() }
             TipoDeChecada.FIN_DESCANSO -> endBreak(pin, nota, huella).map { ChecadaRegistrada() }
         }
-    }
-
-    /**
-     * Iniciar un descanso: lo único del reloj que pide internet (founder, 26-dic: workspace
-     * `docs/audit/2026-12-25-checador-y-relevo-sin-red/direccion.md`). Así, cuando un regreso guardado sube tarde, el SERVIDOR ya sabe de qué
-     * descanso es. Antes sube lo que esa persona tenía guardado: sin su entrada o su regreso, el SERVIDOR no la ve trabajando.
-     */
-    suspend fun iniciarDescanso(
-        staff: StaffData,
-        pin: String,
-        breakType: String?,
-        huella: HuellaDelPin? = null,
-        /** La del toque: si se repite porque no hubo respuesta, el SERVIDOR sabe que es el mismo. */
-        llave: String? = null,
-    ): Result<ChecadaRegistrada> {
-        if (staff.firma != null && cola?.alDia(staff.id) == false) return Result.failure(PideInternet())
-        // Antes de salir: si se pierde la respuesta, «Terminar descanso» lo nombra con esta llave (Codex c8 #1).
-        llave?.let { recordarTurno(staff.id) { turno -> turno?.copy(descanso = it) } }
-        return startBreak(pin, breakType, huella, llave).map { turno ->
-            // Si se va el internet, esta caja ya sabe que está en descanso y le ofrece terminarlo. El turno es el que dice el SERVIDOR: pudo
-            // salir y volver a entrar en otro aparato con esta hoja abierta (Codex c5 #4).
-            recordarTurno(staff.id) { turno ?: it }
-            ChecadaRegistrada()
-        }
-    }
-
-    private suspend fun recordarTurno(staffId: String, cambio: (TurnoRecordado?) -> TurnoRecordado?) {
-        val venueId = secureStorage.venueId ?: return
-        withContext(Dispatchers.IO) { memoria?.cambiarTurno(venueId, staffId, cambio) }
     }
 
     /** La hoja ya le dijo a la persona por qué no se registró: no se queda en la fila ([ErrorDelServidor.llave]). */
@@ -240,16 +214,14 @@ class TimeEntryRepository @Inject constructor(
      */
     suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null, timeEntryId: String? = null): Result<Double?> =
         postTimeAction("clock-out", pin, note = note, huella = huella, timeEntryId = timeEntryId).map { horasDeLaSalida(it) }
-    /** Devuelve el turno, ya en descanso (null si no viene). */
-    suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null, llave: String? = null): Result<TurnoRecordado?> =
-        postTimeAction("break/start", pin, breakType, huella = huella, llave = llave).map { turnoEnDescanso(it) }
+    suspend fun startBreak(pin: String, huella: HuellaDelPin? = null, llave: String? = null): Result<Unit> =
+        postTimeAction("break/start", pin, huella = huella, llave = llave).map { }
     suspend fun endBreak(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
         postTimeAction("break/end", pin, note = note, huella = huella).map { }
 
     private suspend fun postTimeAction(
         action: String,
         pin: String,
-        breakType: String? = null,
         note: String? = null,
         selfieJpeg: ByteArray? = null,
         huella: HuellaDelPin? = null,
@@ -270,7 +242,6 @@ class TimeEntryRepository @Inject constructor(
                     put("paraStaffVenueId", huella.paraStaffVenueId)
                     put("huellaRevision", huella.huellaRevision)
                 }
-                if (breakType != null) put("breakType", breakType)
                 if (note != null) put("note", note)
                 if (selfieJpeg != null) put("checkInPhoto", java.util.Base64.getEncoder().encodeToString(selfieJpeg))
                 if (timeEntryId != null) put("timeEntryId", timeEntryId)
@@ -326,7 +297,6 @@ private fun humanNetworkMessage(e: Exception): String = when (e) {
 
 /** Quien nunca se identificó en esta caja con internet (hz:45c542ef:D4). */
 internal const val NO_TE_CONOCE_SIN_INTERNET = "Sin conexión. Este aparato todavía no conoce tu PIN: la primera vez necesita internet."
-internal const val DESCANSO_PIDE_INTERNET = "Sin conexión: para iniciar tu descanso se necesita internet."
 internal const val ESPERA_30_SEGUNDOS = "Sin conexión. Espera 30 segundos y vuelve a intentar."
 
 /** La del SERVIDOR (`checadorDelPos.schema.ts`). */
@@ -354,13 +324,6 @@ internal fun horasDeLaSalida(body: String): Double? = runCatching {
         ?.content?.toDoubleOrNull()
 }.getOrNull()
 
-/** `{"timeEntry":{"id":"…","clockInTime":"…","activeBreak":{"id":"…"}}}`; cualquier otra forma → null. */
-private fun turnoEnDescanso(body: String): TurnoRecordado? = runCatching {
-    val turno = timeClockErrorJson.parseToJsonElement(body).jsonObject.getValue("timeEntry").jsonObject
-    fun kotlinx.serialization.json.JsonObject.texto(k: String) = (getValue(k) as kotlinx.serialization.json.JsonPrimitive).content
-    TurnoRecordado(turno.texto("clockInTime"), turno.texto("id"), enDescanso = true, descanso = turno.getValue("activeBreak").jsonObject.texto("id"))
-}.getOrNull()
-
 /** `{"timeEntry":{"checkInPhotoUrl":"private/…"}}` → true. Cualquier otra forma (o null) → false. */
 internal fun fotoGuardada(body: String): Boolean = runCatching {
     val entrada = timeClockErrorJson.parseToJsonElement(body).jsonObject["timeEntry"]?.jsonObject
@@ -384,9 +347,6 @@ class ErrorDelServidor(
 
 /** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado. La hoja dice el aviso y no relee (W9, hz:45c542ef:D1): el siguiente toque trae su 400/409. */
 class SinRespuesta(message: String) : Exception(message)
-
-/** Iniciar un descanso necesita internet y no hay: no salió nada, no hay qué confirmar. */
-class PideInternet : Exception(DESCANSO_PIDE_INTERNET)
 
 @Serializable
 private data class TimeClockErrorResponse(

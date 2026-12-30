@@ -10,7 +10,11 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /** Lo que se puede checar. El nombre es el que espera el SERVIDOR (`time-clock/registrar`). */
-enum class TipoDeChecada { ENTRADA, SALIDA, FIN_DESCANSO }
+enum class TipoDeChecada {
+    ENTRADA, SALIDA, INICIO_DESCANSO, FIN_DESCANSO;
+
+    val esDeDescanso get() = this == INICIO_DESCANSO || this == FIN_DESCANSO
+}
 
 /** `PENDIENTE`: sube sola. `REVISION`: el SERVIDOR no la aceptó y no se arregla sola; la decide una persona. */
 object EstadoDeChecada {
@@ -42,7 +46,7 @@ data class ChecadaPendienteEntity(
     /** De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno. */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
-    /** En el fin de un descanso, cuál veía la persona (su id): para lo que enseña la hoja ([turnoConLoGuardado]) y para el que acaba de empezar. */
+    /** En el fin de un descanso, cuál veía la persona: la llave de su inicio, o el id si empezó sin ella. */
     val descanso: String? = null,
     val nota: String? = null,
     /** La selfie (JPEG). Las lecturas de la cola la traen en null: se pide aparte al mandarla ([ChecadasPendientesDao.foto]). */
@@ -152,6 +156,7 @@ interface ChecadasPendientesDao {
 internal fun tituloDeChecada(f: ChecadaPendienteEntity): String = when (TipoDeChecada.valueOf(f.tipo)) {
     TipoDeChecada.ENTRADA -> "Entrada de ${f.nombre}"
     TipoDeChecada.SALIDA -> "Salida de ${f.nombre}"
+    TipoDeChecada.INICIO_DESCANSO -> "Inicio de descanso de ${f.nombre}"
     TipoDeChecada.FIN_DESCANSO -> "Fin de descanso de ${f.nombre}"
 }
 

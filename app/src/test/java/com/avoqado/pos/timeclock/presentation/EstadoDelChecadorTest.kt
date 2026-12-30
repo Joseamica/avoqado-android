@@ -3,7 +3,6 @@ package com.avoqado.pos.timeclock.presentation
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
-import com.avoqado.pos.timeclock.data.PideInternet
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.LastEntryPayload
 import com.avoqado.pos.timeclock.data.model.StaffData
@@ -75,18 +74,18 @@ class EstadoDelChecadorTest {
         val mandar = dedo.conPinGuardado("4321")
         coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(persona("st-1"))
         coEvery { repo.clockIn(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.startBreak(any(), any(), any()) } returns Result.success(null)
+        coEvery { repo.startBreak(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.endBreak(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clockOut(any(), any(), any(), any()) } returns Result.success(null)
 
         checador.identificar(mandar.pin, mandar)
         checador.conSuPin { pin, huella -> repo.clockIn(pin, "nota", huella) }
-        checador.conSuPin { pin, huella -> repo.startBreak(pin, "meal", huella) }
+        checador.conSuPin { pin, huella -> repo.startBreak(pin, huella) }
         checador.conSuPin { pin, huella -> repo.endBreak(pin, null, huella) }
         checador.conSuPin { pin, huella -> repo.clockOut(pin, null, huella) }
 
         coVerify { repo.clockIn("4321", "nota", dedo.suHuella) }
-        coVerify { repo.startBreak("4321", "meal", dedo.suHuella) }
+        coVerify { repo.startBreak("4321", dedo.suHuella) }
         coVerify { repo.endBreak("4321", null, dedo.suHuella) }
         coVerify { repo.clockOut("4321", null, dedo.suHuella) }
         assertEquals("", checador.pin)   // el PIN de la cajita nunca se pinta en el teclado
@@ -205,58 +204,23 @@ class EstadoDelChecadorTest {
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
 
-    private val pideInternet = "Sin conexión: para iniciar tu descanso se necesita internet."
-
-    @Test fun `Iniciar descanso sin internet dice que lo necesita, en color neutro y sin quedar por confirmar`() = runTest {
+    @Test fun `Iniciar descanso no pide internet ni pregunta otra vez quien es (hz 47a60776 D7)`() = runTest {
         coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro().copy(sinInternet = true))
         checador.identificar("2468", null)
 
         checador.elegirDescanso()
 
-        assertEquals(TimeClockScreen.IDENTIFIED to pideInternet, checador.pantalla to checador.error)
-        assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
-    }
-
-    @Test fun `Si el internet volvio con la hoja abierta, Iniciar descanso ya no dice Sin conexion`() = runTest {
-        val sinRed = adentro().copy(sinInternet = true)
-        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(sinRed), Result.success(adentro()))
-        checador.identificar("2468", null)
-
-        checador.elegirDescanso()
-
         assertEquals(TimeClockScreen.BREAK_SELECTION to null, checador.pantalla to checador.error)
-        assertEquals("La hoja ya dice lo que el SERVIDOR tiene", false, checador.staffData?.sinInternet)
-    }
-
-    @Test fun `Al volver el internet, quien ya estaba en descanso no empieza otro`() = runTest {
-        coEvery { repo.identifyStaff("2468", null) } returnsMany
-            listOf(Result.success(adentro().copy(sinInternet = true)), Result.success(adentro().copy(onBreak = true)))
-        checador.identificar("2468", null)
-
-        checador.elegirDescanso()
-
-        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
-        assertEquals("El botón ya dice «Terminar descanso»", true, checador.staffData?.onBreak)
-    }
-
-    @Test fun `Con internet, Iniciar descanso no pregunta otra vez quien es`() = runTest {
-        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro())
-        checador.identificar("2468", null)
-
-        checador.elegirDescanso()
-
-        assertEquals(TimeClockScreen.BREAK_SELECTION, checador.pantalla)
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
 
-    @Test fun `Si lo que tenia guardado no ha subido, el descanso no empieza y lo dice en color neutro`() = runTest {
-        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro())
-        checador.identificar("2468", null)
-
-        checador.checarDescanso { _, _ -> Result.failure<Unit>(PideInternet()) }
-
-        assertEquals(pideInternet, checador.error)
-        assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
+    @Test fun `Terminar descanso tambien se ofrece a quien aqui aparece trabajando`() {
+        val trabajando = adentro().copy(firma = "f")
+        assertEquals("Lo pudo iniciar en otra tablet que todavía no lo sube", true, ofreceRegreso(trabajando))
+        assertEquals("Ya tiene su botón", false, ofreceRegreso(trabajando.copy(onBreak = true)))
+        assertEquals("Con internet, sin entrada no", false, ofreceRegreso(trabajando.copy(clockedIn = false)))
+        assertEquals("Sin internet la caja no sabe", true, ofreceRegreso(trabajando.copy(clockedIn = false, sinInternet = true)))
+        assertEquals("Sin firma, esa ruta contesta que no está en descanso", false, ofreceRegreso(adentro()))
     }
 
     @Test fun `El descanso cuya respuesta se perdio ya habia empezado - el segundo toque lo dice sin rojo`() = runTest {
@@ -617,6 +581,8 @@ class EstadoDelChecadorTest {
             acuseDeLaChecada("Entrada", " registrada", "09:02", sinRed, ", con tu foto"))
         assertEquals("Descanso iniciado a las 09:02 · Se guardó en este aparato y sube solo.",
             acuseDeLaChecada("Descanso iniciado", "", "09:02", sinRed.copy(sinConexion = false)))
+        assertEquals("Regreso registrado a las 14:30.", acuseDeLaChecada("Regreso", " registrado", "14:30", conRed))
+        assertEquals("Regreso a las 14:30 · Sin conexión: se guardó en este aparato y sube solo.", acuseDeLaChecada("Regreso", " registrado", "14:30", sinRed))
     }
 
     @Test fun `El acuse de una salida que llego a un turno ya cerrado no dice registrada`() {

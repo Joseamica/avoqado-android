@@ -69,7 +69,11 @@ data class CurrentEntryPayload(
 )
 
 @Serializable
-data class ActiveBreakPayload(val id: String? = null)
+data class ActiveBreakPayload(
+    val id: String? = null,
+    /** La llave del toque que lo inició. null: empezó sin ella. */
+    val llaveInicio: String? = null,
+)
 
 @Serializable
 data class StaffData(
@@ -133,7 +137,7 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         clockInTime = currentEntryPayload?.clockInTime,
         entryId = currentEntryPayload?.id,
         llaveEntrada = currentEntryPayload?.llaveEntrada,
-        descanso = currentEntryPayload?.activeBreak?.id,
+        descanso = currentEntryPayload?.activeBreak?.run { llaveInicio ?: id },
         requireClockInPhoto = requireClockInPhoto,
         lastEntry = lastEntry,
     )
