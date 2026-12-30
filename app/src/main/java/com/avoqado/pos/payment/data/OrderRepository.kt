@@ -913,6 +913,7 @@ class OrderRepository @Inject constructor(
                                             buildJsonObject {
                                                 put("promotionId", promotionRef.promotionId)
                                                 put("promotionInstanceId", promotionRef.promotionInstanceId)
+                                                promotionRef.addedAt?.let { put("addedAt", it) }
                                                 put(
                                                     "selections",
                                                     buildJsonArray {

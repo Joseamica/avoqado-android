@@ -1054,6 +1054,8 @@ fun PaymentUndeterminedView(
     onChargeAgain: () -> Unit,
     /** «Salir (queda pendiente)»: el cajero se va y NO se borra nada. */
     onSalir: () -> Unit,
+    /** D10: «Volver a esta venta» cuando salir regresa a la que se estaba cobrando. */
+    botonSalir: String = CancelacionDeCobro.BOTON_SALIR_PENDIENTE,
     /**
      * «Cancelar la venta»: cancela el cobro y, cuando conste que no se cobró, la venta.
      *
@@ -1180,7 +1182,7 @@ fun PaymentUndeterminedView(
         // toca nada; cancelar la venta pide detener el cobro y sólo después cancela la cuenta.
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md, Alignment.CenterHorizontally)) {
             TextButton(onClick = onSalir, enabled = !isChecking) {
-                Text(CancelacionDeCobro.BOTON_SALIR_PENDIENTE, textAlign = TextAlign.Center)
+                Text(botonSalir, textAlign = TextAlign.Center)
             }
 
             if (onCancelarVenta != null) {
