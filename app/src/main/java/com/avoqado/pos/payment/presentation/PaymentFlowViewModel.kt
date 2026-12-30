@@ -2153,7 +2153,10 @@ class PaymentFlowViewModel @Inject constructor(
      * que nadie abrió, y el siguiente «Cobrar» crea otra.
      */
     fun ventaCreadaSinCobrar(): Boolean = ordenCreadaPorEsteFlujo && createdOrderId != null && !esCobroDeVales() &&
-        _state.value.let { it is PaymentFlowState.SelectingPaymentMethod || it is PaymentFlowState.CollectingCashAmount }
+        _state.value.let {
+            it is PaymentFlowState.SelectingPaymentMethod || it is PaymentFlowState.CollectingCashAmount ||
+                it is PaymentFlowState.SelectingTerminal // la ✕ de la pantalla anterior, con el selector de terminal abriéndose
+        }
 
     /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
     private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
@@ -6638,8 +6641,9 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * hz:afea9bc6:D5: de «Revisar» no se regresa a esta venta. Si ya nació (el aviso del total nuevo, un error de la terminal) quedaría por
      * cobrar sin que nadie la cancele: ahí el aviso va sin botón, y la cajera la cobra o la cierra con la ✕. En el siguiente «Cobrar» está.
+     * Tampoco mientras nace: la respuesta del otro cobro cerraría éste.
      */
-    fun puedeRevisarOtroCobro(): Boolean = !ordenCreadaPorEsteFlujo || esCobroDeVales()
+    fun puedeRevisarOtroCobro(): Boolean = !isProcessingPayment && (!ordenCreadaPorEsteFlujo || esCobroDeVales())
 
     /** «Revisar» en el aviso: la pantalla de siempre sobre ESE cobro de otra venta. Confirmarlo nunca paga ésta. */
     fun revisarCobroDeOtraVenta(requestId: String) {
@@ -6705,8 +6709,10 @@ class PaymentFlowViewModel @Inject constructor(
     fun selectTerminalAndPay(terminalId: String) {
         if (cerradoPorElTotal) return // D7
         if (bloquearSinVentas()) return
+        // hz:afea9bc6:D5: un toque de esta pantalla que llega cuando el cobro ya volvió a elegir (otro total) no manda nada.
+        if (_state.value !is PaymentFlowState.SelectingTerminal) return
         if (aperturaMixta != null) {
-            if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
+            if (bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
                 volverAlTotalSinConexion()
                 return
