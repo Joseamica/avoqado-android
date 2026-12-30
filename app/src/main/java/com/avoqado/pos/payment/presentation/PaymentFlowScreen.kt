@@ -865,7 +865,7 @@ fun PaymentFlowScreen(
                     // sin más la dejaba abierta para siempre. Sin nada que cancelar, sale igual.
                     onCancel = { if (toqueDeLaFaseVigente(currentState)) viewModel.cancelarVenta() },
                     avisoDeOtroCobro = avisoDeOtroCobro,
-                    onRevisarAviso = { viewModel.revisarCobroDeOtraVenta(it) },
+                    onRevisarAviso = viewModel::revisarCobroDeOtraVenta.takeIf { viewModel.puedeRevisarOtroCobro() },
                     onEntendidoAviso = { viewModel.descartarAvisoDeOtroCobro(it) },
                     segundoAviso = segundoAviso,
                     sinLista = currentState.sinLista,
