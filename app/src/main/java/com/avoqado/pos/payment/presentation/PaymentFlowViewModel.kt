@@ -5881,7 +5881,9 @@ class PaymentFlowViewModel @Inject constructor(
      * transferencia) y la venta no nació; qué hacer con él lo dice el motivo («cóbrala ahí», «no se cobra otra vez»).
      */
     private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
-        val texto = error.message ?: "Error al crear la orden"
+        val sinTexto = "Error al crear la orden"
+        // hz:afea9bc6:D9: el corte de la conexión trae un texto en inglés con la dirección del servidor.
+        val texto = if (error is java.io.IOException) com.avoqado.pos.core.data.network.ServerErrorText.humanize(error, sinTexto) else error.message ?: sinTexto
         val codigo = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo
         // hz:3d4be3d8:D3: la firma del descuento no se reconoce: repetir da el mismo «no». Se quita en el carrito y se vuelve a cobrar.
         if (codigo == DESCUENTO_SIN_COMPROBAR) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.RECHAZADO)

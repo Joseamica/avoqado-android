@@ -7681,6 +7681,27 @@ class PaymentFlowViewModelTest {
         coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
     }
 
+    /** hz:afea9bc6:D9 (visto en la D3): la cajera leía el texto de la librería de red, en inglés y con la dirección del servidor. */
+    @Test
+    fun `P2 tarjeta - si la conexion se corta al crear la venta se dice en espanol y lo que dice el SERVIDOR no cambia`() = runTest {
+        fun loQueLee(error: Throwable): String {
+            coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns Result.failure(error)
+            viewModel.startPaymentFlow(
+                CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("prod-1"), name = "Americano", unitPrice = 5500))),
+            )
+            viewModel.selectPaymentMethod(PaymentMethod.CARD)
+            viewModel.selectTerminalAndPay("t1")
+            advanceUntilIdle()
+            return (viewModel.state.value as PaymentFlowState.Error).message
+        }
+
+        assertEquals(
+            "Sin conexión. Revisa la red e inténtalo de nuevo.",
+            loQueLee(java.io.IOException("unexpected end of stream on http://10.0.0.1:3000/...", java.io.EOFException())),
+        )
+        assertEquals("Ese producto ya no está a la venta.", loQueLee(OrderRepository.ServerException(400, "Ese producto ya no está a la venta.")))
+    }
+
     // MARK: - Dividir por producto, fase 1 (27-oct): combo completo (D4), saldo real (D7), pantalla de la parte (D8)
 
     private fun pieza(id: String, precio: Int, combo: String? = null) = CartItem(
