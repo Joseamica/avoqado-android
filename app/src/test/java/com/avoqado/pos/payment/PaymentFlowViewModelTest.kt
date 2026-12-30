@@ -1777,13 +1777,33 @@ class PaymentFlowViewModelTest {
         }
     }
 
+    /** Visto en la D3: con el aviso «saldo pendiente $100» a la vista, el carrito cobraba los $150 y al registrar la transferencia los rechazaba. */
     @Test
-    fun `una venta de vales con abono, o sin armar, abre el cobro como siempre`() = runTest {
-        for (sesion in listOf(sesionDeVales("1.00", valeDeArea("a", "1.00")), sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "OPEN", order = null))) {
-            hayValesArmados(sesion, por = null)
-            abrirCobroDeVales()
-            assertFalse(viewModel.state.value is PaymentFlowState.Error)
+    fun `P1 una venta de vales con abono solo se cobra por su saldo, y lo dice antes de ofrecer como pagar`() = runTest {
+        hayValesArmados(sesionDeVales("1.00", valeDeArea("a", "1.00")), por = null)
+        abrirCobroDeVales()
+        assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (viewModel.state.value as PaymentFlowState.Error).message)
+
+        abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+        assertFalse("su saldo sí se cobra", viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+    }
+
+    @Test
+    fun `P1 con el pago de esa cuenta en confirmacion no se ofrece como pagar, tampoco desde Pedidos`() = runTest {
+        for (orden in listOf(null, "order-vales")) {
+            hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "PAYMENT_PENDING"), por = null)
+            abrirCobroDeVales(orden)
+            assertTrue((viewModel.state.value as PaymentFlowState.Error).message.startsWith("Este cobro sigue en confirmación"))
         }
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+    }
+
+    @Test
+    fun `una venta de vales sin armar abre el cobro como siempre`() = runTest {
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")).copy(status = "OPEN", order = null), por = null)
+        abrirCobroDeVales()
+        assertFalse(viewModel.state.value is PaymentFlowState.Error)
         coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
     }
 

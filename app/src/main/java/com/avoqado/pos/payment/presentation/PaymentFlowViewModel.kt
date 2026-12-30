@@ -5715,7 +5715,7 @@ class PaymentFlowViewModel @Inject constructor(
             !mesa.isProvisional && mesa.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING &&
             (!mesa.requiereLecturaServidor || mesa.cobroSinRed) && mesa.totalCents > 0 }
         when {
-            apertura != null && soltarLosValesDeOtroCobro(amount) -> Unit // sin apertura es «Consultar» una tarjeta de regalo
+            apertura != null && detenerCobroDeLosVales(amount) -> Unit // sin apertura es «Consultar» una tarjeta de regalo
             aperturaMixta != null && (continuacionDePagoMixto || !sinConexionDePagoMixto() ||
                 aprobadaPendiente != null || recuperarPreparacionDeMesa) ->
                 pedirLecturaDelPagoMixto(LecturaMixta.ENTRADA, cambioAnterior.takeIf { continuaMismaMesa } ?: 0, aprobadaPendiente)
@@ -5748,11 +5748,18 @@ class PaymentFlowViewModel @Inject constructor(
      * dinero ya recibido. Aquí es la entrada de TODO cobro (carrito, «Dividir cuenta», «Pedidos»): se suelta antes de ofrecer cómo pagar
      * y los vales se vuelven a escanear. Mientras el SERVIDOR no la suelte (una tarjeta sigue viva en la terminal) no se ofrece otra forma
      * de pago: abrir «para consultarla» dejaba recibir una transferencia que se perdía al soltarla (Codex r6 #1); consultarla ya lo hizo
-     * «Cobrar» antes de abrir. Con un abono no se toca. true = todavía no se ofrece cómo pagar.
+     * «Cobrar» antes de abrir. Lo que armar la cuenta va a rechazar de todos modos ([motivoParaNoCobrarLosVales]) se dice aquí, y no
+     * después de recibir la transferencia (visto en la D3). true = todavía no se ofrece cómo pagar.
      */
-    private fun soltarLosValesDeOtroCobro(faltaCents: Int): Boolean {
+    private fun detenerCobroDeLosVales(faltaCents: Int): Boolean {
         val sesion = areaTicketRepository.session
-        val apartado = sesion.current()?.takeIf { esCobroDeVales() && it.armadaSinAbono(sesion.cobroQueLaArmo) } ?: return false
+        val apartado = sesion.current()?.takeIf { esCobroDeVales() } ?: return false
+        fun noSeCobra(motivo: String) {
+            cerradoPorElTotal = true
+            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
+        }
+        motivoParaNoCobrarLosVales(apartado, createdOrderId)?.let { noSeCobra(it); return true }
+        if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) return false
         val venta = ventaEnCurso
         cerradoPorElTotal = true
         _state.value = PaymentFlowState.Loading
@@ -5762,20 +5769,30 @@ class PaymentFlowViewModel @Inject constructor(
             // Otra caja ya le abonó y esta copia no lo sabía: se relee. «Pedidos» sigue por el saldo de esa cuenta; el carrito trae los vales.
             if (codigo == "CHECKOUT_HAS_PAYMENT") runCatching { areaTicketRepository.refresh(objetivo = apartado) }
             if (otraVenta(venta)) return@launch
-            val conAbono = sesion.current()?.takeIf { it.id == apartado.id }?.tieneAbono() == true
-            if (conAbono && createdOrderId == apartado.order?.id) {
+            val alDia = sesion.current()?.takeIf { it.id == apartado.id && it.tieneAbono() }
+            val rechazo = alDia?.let { motivoParaNoCobrarLosVales(it, createdOrderId) }
+            if (alDia != null && rechazo == null) {
                 cerradoPorElTotal = false
                 return@launch abrirSinLeer(faltaCents)
             }
-            val motivo = when {
-                fallo == null -> com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
-                conAbono -> VALES_CON_ABONO
-                codigo == CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
-                else -> fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
-            }
-            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
+            noSeCobra(
+                when {
+                    fallo == null -> com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
+                    rechazo != null -> rechazo
+                    codigo == CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
+                    else -> fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
+                },
+            )
         }
         return true
+    }
+
+    /** Por qué esta venta de vales no se cobra tal como está, si continúa la orden [ordenQueContinua]; null = sí se cobra. */
+    private fun motivoParaNoCobrarLosVales(checkout: AreaTicketCheckout, ordenQueContinua: String?): String? = when {
+        checkout.status in setOf("PAYMENT_PENDING", "RECONCILIATION_REQUIRED") ->
+            "Este cobro sigue en confirmación. No vuelvas a cobrar; revisa el estado del pago."
+        checkout.order != null && checkout.order.id != ordenQueContinua && checkout.tieneAbono() -> VALES_CON_ABONO
+        else -> null
     }
 
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
@@ -11539,12 +11556,9 @@ class PaymentFlowViewModel @Inject constructor(
                 enPantalla = renglonesDeValeEnPantalla(cart.items).ifEmpty { null },
             )
             if (!otraVenta(venta)) sesionDelCobro = checkout.id
-            if (checkout.status in setOf("PAYMENT_PENDING", "RECONCILIATION_REQUIRED")) {
+            motivoParaNoCobrarLosVales(checkout, ordenQueContinua)?.let { motivo ->
                 if (!otraVenta(venta) && generacion == paymentGeneration) {
-                    _state.value = PaymentFlowState.Error(
-                        message = "Este cobro sigue en confirmación. No vuelvas a cobrar; revisa el estado del pago.",
-                        source = PaymentErrorSource.SERVER,
-                    )
+                    _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.SERVER)
                 }
                 return null
             }
@@ -11555,11 +11569,6 @@ class PaymentFlowViewModel @Inject constructor(
                         message = "No se pudo materializar la orden de los vales.",
                         source = PaymentErrorSource.SERVER,
                     )
-                }
-                null
-            } else if (order.id != ordenQueContinua && checkout.tieneAbono()) {
-                if (!otraVenta(venta) && generacion == paymentGeneration) {
-                    _state.value = PaymentFlowState.Error(message = VALES_CON_ABONO, source = PaymentErrorSource.SERVER)
                 }
                 null
             } else if (order.id != ordenQueContinua && valesNoCoinciden(cart, checkout, venue)) {
