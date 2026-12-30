@@ -17,6 +17,7 @@ import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.kds.data.KdsPrefs
 import com.avoqado.pos.kds.data.KdsTicketsLocalesStore
 import com.avoqado.pos.kds.data.ReceptorDeComandas
+import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.AccionDeCocina
 import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.EstadoRepartidor
@@ -2722,6 +2723,31 @@ class KDSViewModelTest {
         vm.marcarTodasListas(); runCurrent()
         coVerify(exactly = 0) { repo.bumpOrder(any()) }
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+    }
+
+    // MARK: - D4 «Me saturé»
+
+    @Test fun `P1 me sature - si falla dice de que app, sin el texto en ingles, y se vuelve a leer como quedo`() = runTest {
+        val uber = CanalReparto(id = "u", proveedor = "UBER_EATS", pausado = false, pausadoHasta = null)
+        val rappi = uber.copy(id = "r", proveedor = "RAPPI")
+        val vm = armar()
+        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(uber, rappi))
+        coEvery { repo.snoozeDelivery("u", 60) } returns Result.success(Unit)
+        vm.pausarReparto("u", 60); advanceUntilIdle() // así se leen los renglones
+        coEvery { repo.snoozeDelivery("r", 20) } returns Result.failure(java.net.UnknownHostException("Unable to resolve host"))
+        coEvery { repo.snoozeDelivery("u", 20) } returns Result.failure(com.avoqado.pos.kds.data.KdsHttpException(409, null, "El canal cambió."))
+        coEvery { repo.reanudarDelivery("r") } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+        vm.pausarReparto("r", 20); advanceUntilIdle()
+        vm.pausarReparto("u", 20); advanceUntilIdle()
+        // Sin respuesta no se sabe si quedó: lo dice el renglón, que se vuelve a leer.
+        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(uber, rappi.copy(pausado = true)))
+        vm.reanudarReparto("r"); advanceUntilIdle()
+        assertEquals(listOf(
+            "Sin conexión: Rappi tiene que enterarse ahora. Inténtalo cuando regrese la red.",
+            "Uber Eats. El canal cambió.",
+            "Rappi. No se pudo confirmar. Su renglón dirá si está recibiendo pedidos.",
+        ), vm.avisos.value.map { it.texto })
+        assertEquals(listOf(false, true), vm.canalesReparto.value.map { it.pausado })
     }
 
     // MARK: - D1 «Cancelar pedido»

@@ -561,40 +561,17 @@ class KDSRepository @Inject constructor(
      * mentira que la regla de offline-first prohíbe explícitamente ("jamás pintes un éxito
      * encolado como algo que ya ocurrió"). Sin red, el error se ve tal cual.
      */
-    suspend fun snoozeDelivery(linkId: String, minutos: Int): Result<Unit> {
-        val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
-
-        return try {
-            val cuerpo = JSONObject().apply { put("minutos", minutos) }
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/delivery/channels/$linkId/snooze")
-                .header("Authorization", "Bearer $token")
-                .post(cuerpo.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            ejecutarCanal(request, "snooze")
-        } catch (e: Exception) {
-            Log.e(TAG, "snoozeDelivery falló", e)
-            Result.failure(e)
-        }
-    }
+    suspend fun snoozeDelivery(linkId: String, minutos: Int): Result<Unit> = freno(linkId, "POST", JSONObject().put("minutos", minutos))
 
     /** "Ya nos pusimos al día." Sólo cancela una pausa CON reloj; la del dashboard no. */
-    suspend fun reanudarDelivery(linkId: String): Result<Unit> {
-        val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
+    suspend fun reanudarDelivery(linkId: String): Result<Unit> = freno(linkId, "DELETE")
 
-        return try {
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/delivery/channels/$linkId/snooze")
-                .header("Authorization", "Bearer $token")
-                .delete()
-                .build()
-            ejecutarCanal(request, "reanudar")
-        } catch (e: Exception) {
-            Log.e(TAG, "reanudarDelivery falló", e)
-            Result.failure(e)
-        }
+    private suspend fun freno(linkId: String, metodo: String, cuerpo: JSONObject? = null): Result<Unit> {
+        val (venueId, token) = sesion() ?: return sinSesion()
+        return ejecutar(accion(ruta(venueId, "delivery/channels/$linkId/snooze"), token, metodo, cuerpo, conGerente = true)).fold(
+            onSuccess = { Result.success(Unit) },
+            onFailure = { e -> Result.failure(if (e is KdsHttpException) KdsHttpException(e.status, e.codigo, enEspanol(e)) else e) },
+        )
     }
 
     /** Los canales de reparto del venue, con su estado y hasta cuándo dura la pausa. */
@@ -677,26 +654,6 @@ class KDSRepository @Inject constructor(
                 .build()
             withContext(Dispatchers.IO) { client.newCall(request).execute().use { it.close() } }
         }.onFailure { Log.d(TAG, "marcarImpresion($accion) falló: ${it.message}") }
-    }
-
-    private suspend fun ejecutarCanal(request: Request, accion: String): Result<Unit> {
-        val (code, body) = withContext(Dispatchers.IO) {
-            client.newCall(request).execute().use { response ->
-                response.code to response.body?.string().orEmpty()
-            }
-        }
-        return if (code in 200..299) {
-            Log.d(TAG, "Canal $accion OK")
-            Result.success(Unit)
-        } else {
-            // El servidor explica QUÉ pasa —por ejemplo, que esa pausa la puso el dueño y
-            // no se puede deshacer desde aquí—. Se propaga tal cual.
-            val msg = runCatching { JSONObject(body).optString("message").ifBlank { JSONObject(body).optString("error") } }
-                .getOrNull()?.takeIf { it.isNotBlank() }
-                ?: "No se pudo $accion el reparto ($code)"
-            Log.e(TAG, "Canal $accion falló: $code - $body")
-            Result.failure(Exception(msg))
-        }
     }
 
     /** Los «no» regresan como [KdsHttpException] con el texto del SERVIDOR, que está escrito para leerse en la cocina. */

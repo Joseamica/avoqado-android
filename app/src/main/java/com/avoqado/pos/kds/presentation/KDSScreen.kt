@@ -87,6 +87,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.kds.data.nombreDeProveedor
 import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.EstadoDeCasilla
@@ -94,6 +95,7 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.esperandoRetiro
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
@@ -417,13 +419,14 @@ fun KDSScreen(
     // MARK: - ¿Cuánto frenar?
     pausando?.let { canal ->
         val cerrar = { pausando = null }
+        val app = nombreDeProveedor(canal.proveedor)
         AvoqadoAlertDialog(
             onDismissRequest = cerrar,
-            title = { Text("Frenar el reparto") },
+            title = { Text(TextosDeReparto.frenarTitulo(app)) },
             text = {
                 Column {
                     Text(
-                        text = "Dejarás de recibir pedidos de reparto. Se reanuda solo cuando pase el tiempo.",
+                        text = TextosDeReparto.frenarDetalle(app),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
@@ -1055,15 +1058,10 @@ private fun BarraReparto(
         runCatching { java.time.Instant.parse(hasta).toEpochMilli() - ahora }.getOrNull()
     }
 
-    val (fondo, texto) = when {
-        !canal.pausado -> MaterialTheme.colorScheme.surface to "Reparto recibiendo pedidos"
-        restante != null && restante > 0 -> {
-            val minutos = (restante / 60_000).toInt()
-            val segundos = ((restante / 1000) % 60).toInt()
-            MaterialTheme.colorScheme.tertiaryContainer to
-                "Reparto en pausa · se reanuda en %d:%02d".format(minutos, segundos)
-        }
-        else -> MaterialTheme.colorScheme.errorContainer to "Reparto pausado por el administrador"
+    val fondo = when {
+        !canal.pausado -> MaterialTheme.colorScheme.surface
+        restante != null -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.errorContainer
     }
 
     Row(
@@ -1074,7 +1072,7 @@ private fun BarraReparto(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = texto, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(TextosDeReparto.canal(canal, restante), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
 
         when {
             !canal.pausado -> OutlinedButton(onClick = onPausar) { Text("Me saturé") }

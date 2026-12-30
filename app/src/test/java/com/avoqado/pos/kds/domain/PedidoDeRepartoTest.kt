@@ -99,4 +99,18 @@ class PedidoDeRepartoTest {
         assertFalse(sePuedeCancelar(pedido(i = item.copy(lineActionState = "UNCERTAIN")), emptySet()))
         assertFalse("este aparato le está avisando de un producto", sePuedeCancelar(pedido(), setOf("i")))
     }
+
+    // MARK: - D4: «Me saturé», un renglón por app
+
+    @Test fun `P1 me sature - con dos apps cada renglon dice de cual habla`() {
+        val uber = CanalReparto(id = "u", proveedor = "UBER_EATS", pausado = false, pausadoHasta = null)
+        val rappi = uber.copy(id = "r", proveedor = "RAPPI")
+        assertEquals(listOf("Uber Eats · recibiendo pedidos", "Rappi · recibiendo pedidos"), listOf(uber, rappi).map { TextosDeReparto.canal(it, null) })
+        assertEquals("Rappi en pausa · se reanuda en 19:05", TextosDeReparto.canal(rappi.copy(pausado = true), 1_145_000))
+        assertEquals("Uber Eats · pausado por el administrador", TextosDeReparto.canal(uber.copy(pausado = true), null))
+        assertEquals("se acabó el reloj: no la pausó el dueño", "Uber Eats · reanudando…", TextosDeReparto.canal(uber.copy(pausado = true), 0))
+        assertEquals("una app que esta versión no conoce", "Reparto · recibiendo pedidos", TextosDeReparto.canal(uber.copy(proveedor = "NUEVA"), null))
+        assertEquals("Frenar Rappi", TextosDeReparto.frenarTitulo("Rappi"))
+        assertEquals("Dejarás de recibir pedidos de Rappi. Se reanuda solo cuando pase el tiempo.", TextosDeReparto.frenarDetalle("Rappi"))
+    }
 }

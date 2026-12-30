@@ -1,5 +1,7 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.data.network.nuncaSalio
+import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.kds.data.nombreDeProveedor
 
 // Los botones de un pedido de reparto en la pantalla de cocina: «Repartidor», «No tengo este producto» y «Cancelar pedido». El
@@ -141,4 +143,26 @@ object TextosDeReparto {
     /** Aceptar, rechazar o cancelar sin una respuesta que lo pruebe. */
     const val PEDIDO_SIN_CONFIRMAR = "No se pudo confirmar con la app de reparto. El tablero dirá cómo quedó el pedido."
     const val PEDIDO_SIN_CONEXION = "Sin conexión: la app de reparto tiene que enterarse ahora. Inténtalo cuando regrese la red."
+
+    // «Me saturé»: hay un renglón por app conectada, así que cada texto dice de cuál habla (hz:8bb3aa34:D4).
+
+    /** [restante]: lo que le falta a una pausa con reloj; sin reloj la puso el dueño desde el panel. */
+    fun canal(canal: CanalReparto, restante: Long?): String {
+        val app = nombreDeProveedor(canal.proveedor).replaceFirstChar { it.uppercase() }
+        return when {
+            !canal.pausado -> "$app · recibiendo pedidos"
+            restante == null -> "$app · pausado por el administrador"
+            restante > 0 -> "$app en pausa · se reanuda en %d:%02d".format(restante / 60_000, (restante / 1000) % 60)
+            // Se acabó el reloj: el SERVIDOR la reabre en el siguiente minuto. Nadie la pausó desde el panel.
+            else -> "$app · reanudando…"
+        }
+    }
+    fun frenarTitulo(app: String) = "Frenar $app"
+    fun frenarDetalle(app: String) = "Dejarás de recibir pedidos de $app. Se reanuda solo cuando pase el tiempo."
+    /** No quedó frenada o reanudada. El «no» del SERVIDOR va con su texto; sin respuesta no se afirma nada: lo dice su renglón. */
+    fun frenoFallido(app: String, e: Throwable): String = when {
+        nuncaSalio(e) -> sinConexion(app)
+        e is KdsHttpException && e.status < 500 -> "$app. ${e.message}"
+        else -> "$app. No se pudo confirmar. Su renglón dirá si está recibiendo pedidos."
+    }
 }

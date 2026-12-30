@@ -15,6 +15,7 @@ import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.kds.data.KdsPrefs
 import com.avoqado.pos.kds.data.KdsTicketsLocalesStore
 import com.avoqado.pos.kds.data.ReceptorDeComandas
+import com.avoqado.pos.kds.data.nombreDeProveedor
 import com.avoqado.pos.kds.domain.AccionDeCocina
 import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.CanalReparto
@@ -1354,20 +1355,17 @@ class KDSViewModel @Inject constructor(
      * el marketplace lo confirme haría creer a la cocina que ya no van a entrar pedidos
      * mientras siguen entrando. Se relee del servidor, que es quien sabe.
      */
-    fun pausarReparto(linkId: String, minutos: Int) {
-        viewModelScope.launch {
-            kdsRepository.snoozeDelivery(linkId, minutos)
-                .onSuccess { fetchCanalesReparto() }
-                .onFailure { e -> sumarAviso(AvisoDeCocina(e.message ?: "No se pudo pausar el reparto", esError = true)) }
-        }
-    }
+    fun pausarReparto(linkId: String, minutos: Int) = conElCanal(linkId) { kdsRepository.snoozeDelivery(linkId, minutos) }
 
     /** "Ya nos pusimos al día." */
-    fun reanudarReparto(linkId: String) {
+    fun reanudarReparto(linkId: String) = conElCanal(linkId) { kdsRepository.reanudarDelivery(linkId) }
+
+    private fun conElCanal(linkId: String, accion: suspend () -> Result<Unit>) {
+        val app = nombreDeProveedor(_canalesReparto.value.firstOrNull { it.id == linkId }?.proveedor)
         viewModelScope.launch {
-            kdsRepository.reanudarDelivery(linkId)
-                .onSuccess { fetchCanalesReparto() }
-                .onFailure { e -> sumarAviso(AvisoDeCocina(e.message ?: "No se pudo reanudar el reparto", esError = true)) }
+            accion().onFailure { e -> sumarAviso(AvisoDeCocina(TextosDeReparto.frenoFallido(app, e), esError = true)) }
+            // También si falló: sin respuesta, sólo esta lectura dice cómo quedó.
+            fetchCanalesReparto()
         }
     }
 

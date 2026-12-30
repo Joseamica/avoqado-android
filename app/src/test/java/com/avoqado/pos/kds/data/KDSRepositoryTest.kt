@@ -555,4 +555,19 @@ class KDSRepositoryTest {
         server.shutdown()
         assertEquals("ni el texto en inglés de la excepción", TextosDeReparto.PEDIDO_SIN_CONEXION, fallo().message)
     }
+
+    // MARK: - D4: «Me saturé»
+
+    @Test fun `me sature - frena y reanuda SU canal, y el no del SERVIDOR llega con su texto`() = runTest {
+        contesta(200, """{"ok":true,"status":"PAUSED"}"""); contesta(200, """{"ok":true,"status":"ACTIVE"}""")
+        contesta(409, """{"message":"El canal cambió mientras se procesaba la pausa. Recarga e inténtalo de nuevo."}""")
+        assertTrue(repo.snoozeDelivery("l1", 40).isSuccess); assertTrue(repo.reanudarDelivery("l1").isSuccess)
+        val (frenar, reanudar) = List(2) { server.takeRequest(1, TimeUnit.SECONDS)!! }
+        assertEquals("POST /api/v1/mobile/venues/v1/delivery/channels/l1/snooze", "${frenar.method} ${frenar.path}")
+        assertEquals(40, JSONObject(frenar.body.readUtf8()).getInt("minutos"))
+        assertEquals("DELETE ${frenar.path}", "${reanudar.method} ${reanudar.path}")
+        assertNull("sin permiso, el gerente autoriza con su PIN, como hoy", frenar.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        val no = repo.snoozeDelivery("l1", 40).exceptionOrNull()
+        assertTrue(no is KdsHttpException); assertEquals("El canal cambió mientras se procesaba la pausa. Recarga e inténtalo de nuevo.", no!!.message)
+    }
 }
