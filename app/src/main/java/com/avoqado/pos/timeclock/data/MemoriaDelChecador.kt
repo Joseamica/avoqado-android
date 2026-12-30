@@ -12,6 +12,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -71,14 +72,29 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     internal var ahora: () -> Long = System::currentTimeMillis
     private val candado = Any()   // leer-cambiar-escribir, de uno en uno
 
+    private val orden = AtomicLong()
+    private val sabidoEn = HashMap<Pair<String, String>, Long>()   // cuándo se supo el turno de cada quien, en [orden]; bajo [candado]
+
     /** La época del aparato ahora: se toma antes de preguntarle al SERVIDOR y se pasa a [recordar]. */
     fun epoca(): Long = almacen.epoca()
 
-    fun recordar(venueId: String, pin: String, persona: PersonaRecordada, epoca: Long) = seguro(Unit) {
+    /** El momento de una pregunta: se toma antes de hacerla y se pasa a [recordar]. */
+    fun momento(): Long = orden.incrementAndGet()
+
+    /**
+     * Lo que contestó el SERVIDOR a lo que se le preguntó en [preguntadoEn]. Si después la caja supo otra cosa de esa persona (confirmó una
+     * checada, o le contestaron una pregunta más nueva), la respuesta llegó tarde y no cambia nada. Devuelve el turno que vale.
+     */
+    fun recordar(venueId: String, pin: String, persona: PersonaRecordada, epoca: Long, preguntadoEn: Long = momento()): TurnoRecordado? = seguro(persona.turno) {
         synchronized(candado) {
             val r = leer(venueId)
+            val quien = venueId to persona.staffId
+            val antes = r.personas.values.firstOrNull { it.staffId == persona.staffId }
+            if (antes != null && (sabidoEn[quien] ?: 0) > preguntadoEn) return@seguro antes.turno
+            sabidoEn[quien] = preguntadoEn
             val otras = r.personas.filterValues { it.staffId != persona.staffId && vigente(it.vistoEn) }
             escribir(epoca, venueId, r.copy(personas = otras + (r.llaveDe(pin) to persona)))
+            persona.turno
         }
     }
 
@@ -159,6 +175,7 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
             val epoca = almacen.epoca()
             val r = leer(venueId)
             val suya = r.personas.entries.firstOrNull { it.value.staffId == staffId } ?: return@seguro
+            sabidoEn[venueId to staffId] = momento()
             escribir(epoca, venueId, r.copy(personas = r.personas + (suya.key to suya.value.copy(turno = cambio(suya.value.turno)))))
         }
     }
