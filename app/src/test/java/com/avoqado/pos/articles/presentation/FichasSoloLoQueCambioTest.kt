@@ -3,6 +3,9 @@ package com.avoqado.pos.articles.presentation
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -158,6 +161,29 @@ class FichasSoloLoQueCambioTest {
         seMando("""cupon {"code":"VERANO27"}""")
     }
 
+    /** hz:212e7ce1:D2 (Codex r1 #7): el SERVIDOR quita los espacios de las orillas; el código que quedó igual no regresa el viejo. */
+    @Test fun `un espacio al final no cuenta como cambio`() {
+        var hoja by mutableStateOf(0)
+        abrir { vm, cerrar ->
+            when (hoja) {
+                0 -> CouponFormSheet(verano, vm, cerrar)
+                1 -> DiscountFormSheet(buenFin, vm, cerrar)
+                2 -> CategoryFormSheet(bebidas, vm, cerrar)
+                3 -> CreditPackFormSheet(diezClases, vm, cerrar)
+                else -> ModifierGroupFormSheet(leches, vm, cerrar)
+            }
+        }
+        listOf("Código" to "verano ", "Nombre del descuento" to "Buen Fin ", "Nombre de la categoría" to "Bebidas ", "Nombre" to " 10 clases", "Nombre del grupo (ej: Tamaño)" to "Leches ")
+            .forEachIndexed { i, (etiqueta, texto) ->
+                hoja = i
+                rule.waitForIdle()
+                escribir(etiqueta, texto)
+                guardar()
+            }
+        seMando()
+        assertEquals(5, cierres)
+    }
+
     @Test fun `cupon - vaciar un limite lo quita y no toca el otro`() {
         abrir { vm, cerrar -> CouponFormSheet(verano, vm, cerrar) }
         escribir("Usos totales", "")
@@ -292,6 +318,32 @@ class FichasSoloLoQueCambioTest {
         interruptor(1)
         guardar()
         seMando("""grupo {"allowMultiple":false}""", """grupo {"allowMultiple":true,"minSelections":2,"maxSelections":2}""")
+    }
+
+    /** Codex r1 #8: el mínimo ya viajó y se escondió al apagar «Permitir múltiples»; un mínimo de 1 escondido haría obligatorio lo opcional. */
+    @Test fun `grupo - el minimo que ya viajo no se queda escondido al volver a una sola opcion`() {
+        respuestas += false
+        abrirGrupo(leches.copy(allowMultiple = false, maxSelections = null))
+        interruptor(1)
+        escribir("Mín", "1")
+        guardarYFalla()
+        interruptor(1)
+        guardar()
+        seMando(
+            """grupo {"allowMultiple":true,"minSelections":1,"maxSelections":null}""",
+            """grupo {"allowMultiple":false,"minSelections":0,"maxSelections":null}""",
+        )
+    }
+
+    /** El máximo que viajó regresa al de antes, y con él va el mínimo: solo, el SERVIDOR lo rechazaría por pedir 2 de una. */
+    @Test fun `grupo - si ya viajo el maximo, al volver a una sola opcion van los dos`() {
+        respuestas += false
+        abrirGrupo(leches.copy(minSelections = 2, maxSelections = 3))
+        escribir("Máx", "5")
+        guardarYFalla()
+        interruptor(1)
+        guardar()
+        seMando("""grupo {"maxSelections":5}""", """grupo {"allowMultiple":false,"minSelections":0,"maxSelections":3}""")
     }
 
     /** El precio sí entró y falló el paso siguiente: regresarlo a como estaba tiene que viajar. */

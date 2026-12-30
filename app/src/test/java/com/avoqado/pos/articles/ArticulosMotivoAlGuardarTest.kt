@@ -3,6 +3,9 @@ package com.avoqado.pos.articles
 import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_AGREGO
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_CREO
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
 import com.avoqado.pos.articles.data.SIN_SABER
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ProductType
@@ -138,13 +141,19 @@ class ArticulosMotivoDelRechazoRepositorioTest {
     }
 
     @Test
-    fun `una respuesta que no es de la API cae al texto propio`() = runTest {
+    fun `un 502 del intermediario no ensena su pagina ni dice que fallo lo que pudo guardarse`() = runTest {
         guardados.forEach { (respaldo, guardar) ->
             val repository = repositorio(clientQueResponde(502, "<html>Bad Gateway</html>"))
 
             assertFalse(respaldo, guardar(repository))
-            // hz:310453f8:D14: el alta de producto no puede decir «error» si el SERVIDOR pudo haberla guardado.
-            val esperado = if (respaldo == "Error al crear producto") ProductoSinConfirmar.message else respaldo
+            // hz:310453f8:D14 y hz:212e7ce1:D2: no puede decir «error» si el SERVIDOR pudo haberlo guardado.
+            val esperado = when {
+                respaldo == "Error al crear producto" -> ProductoSinConfirmar.message
+                "crear" in respaldo -> NO_SABEMOS_SI_SE_CREO
+                "actualizar" in respaldo -> NO_SABEMOS_SI_SE_GUARDO
+                "agregar" in respaldo -> NO_SABEMOS_SI_SE_AGREGO
+                else -> respaldo
+            }
             assertEquals(respaldo, esperado, repository.errorMessage.value)
         }
     }

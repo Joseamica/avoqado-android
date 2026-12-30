@@ -106,7 +106,8 @@ fun ModifierDetailSheet(
         primaryActionText = "Guardar",
         onPrimaryAction = {
             val insumo = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo)
-            val tocaInventario = "rawMaterialId" in enDuda || cambioElInsumo || trackInventory != (modifier.rawMaterialId != null) ||
+            // El que queda contra el que traía, no si lo tocó: elegir uno y arrepentirse no es un cambio (hz:212e7ce1:D2, Codex r1 #6).
+            val tocaInventario = "rawMaterialId" in enDuda || insumo != modifier.rawMaterialId ||
                 (trackInventory && (inventoryMode != modoGuardado || quantityPerUnit != cantidadGuardada || unidad != unidadGuardada))
             // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
             val aviso = avisoDeImporte("precio", price)

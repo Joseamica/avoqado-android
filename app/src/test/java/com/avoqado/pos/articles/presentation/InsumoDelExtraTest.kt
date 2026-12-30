@@ -303,6 +303,18 @@ class InsumoDelExtraTest {
         assertEquals(JsonNull, guardado["unit"])
     }
 
+    /** hz:212e7ce1:D2 (Codex r1 #6): quedó como se abrió. Si mandara el inventario vacío, borraría el insumo que el panel ligó mientras tanto. */
+    @Test fun `elegir un insumo y arrepentirse no toca el inventario`() {
+        abrir(extra())
+        rastrear()
+        busca("queso")
+        espera("Queso rallado")
+        toca("Queso rallado")
+        rastrear()
+        campo("10.0").performTextReplacement("12")
+        sinTocarElInventario(guarda())
+    }
+
     // MARK: - Reabrir un extra ya ligado
 
     @Test fun `al reabrir se ve el insumo, su cantidad y su unidad`() {

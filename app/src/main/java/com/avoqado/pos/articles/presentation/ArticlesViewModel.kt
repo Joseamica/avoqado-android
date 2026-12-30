@@ -577,9 +577,12 @@ class ArticlesViewModel @Inject constructor(
                 // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
                 // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13): el SERVIDOR no acepta `null` ahí, es 0, o 1 si es obligatorio.
                 // Vaciar el «Máx» = sin máximo, `null`. Sin selección múltiple ni se ven: no viajan, y el SERVIDOR ajusta el mínimo solo.
+                // Salvo si esta hoja ya mandó alguno: escondido, se quedaría el mínimo que nadie pidió (hz:212e7ce1:D2, Codex r1 #8).
+                val limites = setOf("minSelections", "maxSelections")
                 val enPantalla = ModifierGroup(
-                    groupId, name = name, required = required, allowMultiple = allowMultiple, minSelections = minSelections, maxSelections = maxSelections,
-                ).comoLaEnsenaLaFicha() - (if (allowMultiple) emptySet() else setOf("minSelections", "maxSelections"))
+                    groupId, name = name, required = required, allowMultiple = allowMultiple, minSelections = minSelections,
+                    maxSelections = if (allowMultiple) maxSelections else abiertoCon?.maxSelections,
+                ).comoLaEnsenaLaFicha() - (if (allowMultiple || limites.any { it in enDuda }) emptySet() else limites)
                 val datos = soloLoQueCambio(abiertoCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla, enDuda, REGLA_DEL_GRUPO)
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
                 // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
@@ -656,9 +659,11 @@ class ArticlesViewModel @Inject constructor(
     ): Boolean {
         val listaViva = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val archivables = (listaViva ?: originalModifiers).filter { it.active != false }.map { it.id }.toSet()
+        // Lo que creó esta hoja puede no estar en la lista: el alta entró y la relectura no (hz:212e7ce1:D2, Codex r1 #1).
+        val conocidos = (listaViva.orEmpty() + originalModifiers).map { it.id }.toSet()
         val seQuedan = currentModifiers.filterNot { it.isDeleted }.mapNotNull { it.id }.toSet()
         val quitados = (originalModifiers.map { it.id } + currentModifiers.filter { it.isDeleted }.mapNotNull { it.id }).distinct()
-        val aArchivar = quitados.filter { it !in seQuedan && it in archivables }
+        val aArchivar = quitados.filter { it !in seQuedan && (it in archivables || it !in conocidos) }
         // El mínimo lo revisa el SERVIDOR en cada archivado, bajo el candado del grupo (también si otro aparato apagó opciones).
         val archivar = buildJsonObject { put("active", false) }.toString()
         for (id in aArchivar) {
@@ -685,16 +690,21 @@ class ArticlesViewModel @Inject constructor(
         onSiguenActivas: (List<String>) -> Unit,
     ): Boolean {
         val motivo = repository.errorMessage.value.orEmpty()
-        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar. hz:5fad4f26:D10 (Codex r3 #6):
-        // sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no confirma nada.
+        // hz:5fad4f26:D10 (Codex r3 #6): sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no
+        // confirma nada.
         val releido = repository.fetchModifierGroups().isSuccess
-        val vivas = repository.modifierGroups.value.takeIf { releido }?.firstOrNull { it.id == groupId }?.modifiers
+        // La relectura pudo tardar más que el aviso de abajo, que al irse limpia el motivo (hz:212e7ce1:D2, Codex r1 #5).
+        if (motivo.isNotBlank()) repository.setError(motivo)
+        // Sin releer no se sabe cuáles siguen: alguna pudo archivarse ya, aquí o en un intento anterior (Codex r1 #4). Para la hoja siguen
+        // quitadas: «Guardar» otra vez las archiva, y repetirlo no daña.
+        if (!releido) return false
+        val vivas = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
         if (siguen.isEmpty()) {
             repository.clearError()
             return true
         }
-        // hz:212e7ce1:D2: se cortó a media petición. Para la hoja siguen quitadas: «Guardar» otra vez las archiva, como dice el aviso.
+        // Se cortó a media petición: igual, «Guardar» otra vez las archiva, como dice el aviso.
         if (motivo == NO_SABEMOS_SI_SE_GUARDO) return false
         onSiguenActivas(siguen)
         // Sin motivo del SERVIDOR (p. ej. se cortó la red) queda el texto propio de la hoja.
@@ -1100,13 +1110,13 @@ private fun ArticleProduct.comoLaEnsenaLaFicha(): Map<String, JsonElement> {
 }
 
 private fun ArticleCategory.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
-    "name" to JsonPrimitive(name),
-    "description" to JsonPrimitive(description?.ifBlank { null }),
+    "name" to JsonPrimitive(name.trim()),
+    "description" to JsonPrimitive(description?.trim()?.ifBlank { null }),
     "color" to JsonPrimitive(color?.ifBlank { null }),
 )
 
 private fun ModifierGroup.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
-    "name" to JsonPrimitive(name),
+    "name" to JsonPrimitive(name.trim()),
     "required" to JsonPrimitive(required),
     "allowMultiple" to JsonPrimitive(allowMultiple),
     "minSelections" to JsonPrimitive(minSelections ?: if (required) 1 else 0),
@@ -1114,21 +1124,21 @@ private fun ModifierGroup.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapO
 )
 
 private fun ArticleModifier.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
-    "name" to JsonPrimitive(name),
+    "name" to JsonPrimitive(name.trim()),
     "price" to JsonPrimitive(price ?: 0.0),
     "active" to JsonPrimitive(active ?: true),
 )
 
 private fun AdminCoupon.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
-    "code" to JsonPrimitive(code.uppercase()),
+    "code" to JsonPrimitive(code.trim().uppercase()),
     "maxUses" to JsonPrimitive(maxUses),
     "maxUsesPerCustomer" to JsonPrimitive(maxUsesPerCustomer),
     "active" to JsonPrimitive(active ?: true),
 )
 
 private fun CreditPack.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
-    "name" to JsonPrimitive(name),
-    "description" to JsonPrimitive(description?.ifBlank { null }),
+    "name" to JsonPrimitive(name.trim()),
+    "description" to JsonPrimitive(description?.trim()?.ifBlank { null }),
     "price" to JsonPrimitive(price),
     "validityDays" to JsonPrimitive(validityDays),
     "maxPerCustomer" to JsonPrimitive(maxPerCustomer),
@@ -1143,7 +1153,7 @@ private fun fichaDelDescuento(
     active: Boolean,
     requiresApproval: Boolean,
 ): Map<String, JsonElement> = mapOf(
-    "name" to JsonPrimitive(name),
+    "name" to JsonPrimitive(name.trim()),
     "type" to JsonPrimitive(if (type == DiscountType.FIXED) "FIXED_AMOUNT" else type.name),
     "value" to JsonPrimitive(if (type == DiscountType.COMP) 100.0 else value),
     "active" to JsonPrimitive(active),

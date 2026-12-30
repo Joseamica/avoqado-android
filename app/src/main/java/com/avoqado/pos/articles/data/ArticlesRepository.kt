@@ -60,7 +60,7 @@ internal const val NO_SABEMOS_SI_SE_GUARDO =
     "No sabemos si se guardó: se cortó la conexión o el servidor tardó en contestar. Toca «Guardar» otra vez para confirmarlo."
 internal const val NO_SABEMOS_SI_SE_CREO =
     "No sabemos si se creó: se cortó la conexión o el servidor tardó en contestar. Búscalo en la lista antes de crearlo otra vez."
-private const val NO_SABEMOS_SI_SE_AGREGO =
+internal const val NO_SABEMOS_SI_SE_AGREGO =
     "No pudimos confirmar si se agregó el modificador. Cierra y vuelve a abrir el grupo para revisarlo antes de guardar de nuevo."
 
 /** Los avisos de «no sabemos»: la hoja no les pone el título «No se pudo guardar». */
@@ -232,9 +232,25 @@ class ArticlesRepository @Inject constructor(
     private val _lecturas = MutableStateFlow<Map<ArticleSection, Lectura>>(emptyMap())
     val lecturas: StateFlow<Map<ArticleSection, Lectura>> = _lecturas.asStateFlow()
 
-    private fun empiezaLectura(lista: ArticleSection, vacia: Boolean) {
+    /** Devuelve el turno de esta lectura, para [llegoTarde]. */
+    private fun empiezaLectura(lista: ArticleSection, vacia: Boolean): Long {
         _isLoading.value = vacia
         _lecturas.update { if (it[lista] is Lectura.Fallida) it - lista else it }
+        return turnoDeLectura.incrementAndGet()
+    }
+
+    private val turnoDeLectura = java.util.concurrent.atomic.AtomicLong(0)
+    private val ultimaPuesta = java.util.concurrent.ConcurrentHashMap<ArticleSection, Long>()
+
+    /**
+     * hz:212e7ce1:D2: ¿ya se enseña una lectura que salió después de ésta? La que salió tras un guardado cortado puede contestar luego de la que
+     * confirmó el siguiente: ponerla enseñaría lo viejo, y «Guardar» sin tocar ya no lo corregiría.
+     */
+    @Synchronized
+    private fun llegoTarde(lista: ArticleSection, turno: Long): Boolean {
+        if (turno < (ultimaPuesta[lista] ?: 0L)) return true
+        ultimaPuesta[lista] = turno
+        return false
     }
 
     /** [error] `null` = el SERVIDOR contestó, pero mal. */
@@ -501,7 +517,7 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ updateProduct error: HTTP $code")
                 // hz:e8fc64b1:D7: «Ábrelo de nuevo para ver cómo quedó» pide la lista al día. Antes del motivo, para no pisarlo.
                 if (ServerErrorText.mensajeYCodigo(responseBody).second == "PRODUCT_CHANGED") fetchProducts()
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar producto")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar producto", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -542,7 +558,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.CATEGORIES, _categories.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.CATEGORIES, _categories.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -555,6 +571,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleCategory.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (llegoTarde(ArticleSection.CATEGORIES, turno)) return Result.success(Unit)
                 _categories.value = list
                 leida(ArticleSection.CATEGORIES)
                 Log.d(TAG, "✅ Loaded ${list.size} categories")
@@ -592,7 +609,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createCategory error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear categoría")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear categoría", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
@@ -618,7 +635,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateCategory error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar categoría")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar categoría", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -663,7 +680,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.MODIFIERS, _modifierGroups.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.MODIFIERS, _modifierGroups.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -676,6 +693,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ModifierGroup.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (llegoTarde(ArticleSection.MODIFIERS, turno)) return Result.success(Unit)
                 _modifierGroups.value = list
                 leida(ArticleSection.MODIFIERS)
                 Log.d(TAG, "✅ Loaded ${list.size} modifier groups")
@@ -713,7 +731,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createModifierGroup error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear grupo de modificadores")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear grupo de modificadores", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
@@ -739,7 +757,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateModifierGroup error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar grupo de modificadores")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar grupo de modificadores", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -803,7 +821,7 @@ class ArticlesRepository @Inject constructor(
                 idCreado != null
             } else {
                 Log.e(TAG, "❌ addModifierToGroup error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al agregar modificador")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al agregar modificador", NO_SABEMOS_SI_SE_AGREGO)
                 false
             }
         } catch (e: Exception) {
@@ -834,7 +852,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateModifier error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar modificador")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar modificador", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -850,7 +868,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.DISCOUNTS, _discounts.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.DISCOUNTS, _discounts.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -863,6 +881,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminDiscount.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (llegoTarde(ArticleSection.DISCOUNTS, turno)) return Result.success(Unit)
                 _discounts.value = list
                 leida(ArticleSection.DISCOUNTS)
                 Log.d(TAG, "✅ Loaded ${list.size} discounts")
@@ -900,7 +919,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createDiscount error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear descuento")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear descuento", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
@@ -926,7 +945,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateDiscount error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar descuento")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar descuento", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -967,7 +986,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.COUPONS, _coupons.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.COUPONS, _coupons.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -980,6 +999,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminCoupon.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (llegoTarde(ArticleSection.COUPONS, turno)) return Result.success(Unit)
                 _coupons.value = list
                 leida(ArticleSection.COUPONS)
                 Log.d(TAG, "✅ Loaded ${list.size} coupons")
@@ -1017,7 +1037,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createCoupon error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear cupón")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear cupón", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
@@ -1043,7 +1063,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateCoupon error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar cupón")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar cupón", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -1090,7 +1110,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        empiezaLectura(ArticleSection.CREDIT_PACKS, _creditPacks.value.isEmpty())
+        val turno = empiezaLectura(ArticleSection.CREDIT_PACKS, _creditPacks.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -1103,6 +1123,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, CreditPack.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (llegoTarde(ArticleSection.CREDIT_PACKS, turno)) return Result.success(Unit)
                 _creditPacks.value = list
                 leida(ArticleSection.CREDIT_PACKS)
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
@@ -1142,7 +1163,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createCreditPack error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear paquete de crédito")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear paquete de crédito", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
@@ -1168,7 +1189,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ updateCreditPack error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al actualizar paquete de crédito")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al actualizar paquete de crédito", NO_SABEMOS_SI_SE_GUARDO)
                 false
             }
         } catch (e: Exception) {
@@ -1306,6 +1327,10 @@ class ArticlesRepository @Inject constructor(
         ServerErrorText.isOffline(e) -> ServerErrorText.humanize(e, respaldo)
         else -> respaldo
     }
+
+    /** Un 502 a 504 sin el mensaje del SERVIDOR es del intermediario: perdió la respuesta de algo que pudo quedar guardado (Codex r1 #3). */
+    private fun motivoDelRechazo(code: Int, body: String, respaldo: String, siNoSabemos: String): String =
+        if (code in 502..504 && mensajeDelServidor(body) == null) siNoSabemos else ServerErrorText.fromResponseBody(body, respaldo)
 
     private fun mensajeDelServidor(body: String): String? = runCatching {
         (json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject)?.get("message")
@@ -1445,7 +1470,7 @@ class ArticlesRepository @Inject constructor(
                 true
             } else {
                 Log.e(TAG, "❌ createProductOption error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear opción de producto")
+                _errorMessage.value = motivoDelRechazo(code, responseBody, "Error al crear opción de producto", NO_SABEMOS_SI_SE_CREO)
                 false
             }
         } catch (e: Exception) {
