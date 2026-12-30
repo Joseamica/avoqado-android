@@ -35,6 +35,7 @@ import com.avoqado.pos.printing.data.model.PrinterException
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.routing.RoutableItem
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
@@ -735,7 +736,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
 
     private var revisionDeVales: Job? = null
 
-    /** Al volver a «Cobrar»: relee la franja y quita, sin avisar, los que ya se cobraron, vencieron o se cancelaron. Sin red se quedan. */
+    /** Al volver a «Cobrar»: relee la franja y quita, sin avisar, los que ya se cobraron, vencieron, se cancelaron o quedaron olvidados. Sin red se quedan. */
     fun revisarValesSinPapel() {
         val venueId = secureStorage.venueId ?: return
         val codigos = releerValesSinPapel()
@@ -751,7 +752,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 }
                 if (secureStorage.venueId != venueId) return@launch
                 // PRINTED: el SERVIDOR sabe que su papel ya salió (otro aparato, o el registro de éste).
-                if (valeQueYaNoSirve(ticket) == null && ticket.printStatus != "PRINTED") continue
+                if (valeQueYaNoSirve(ticket) == null && ticket.printStatus != "PRINTED" && !valeOlvidado(ticket)) continue
                 secureStorage.olvidarValeSinPapel(venueId, code)
                 releerValesSinPapel()
             }
@@ -1133,6 +1134,14 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
     }
     return "El vale ${ticket.code} ya está $estado: no se imprime."
 }
+
+/**
+ * hz:fb957f68:D2: de fábrica un vale no vence, y el de un cliente que se fue dejaría la franja para siempre. A las 24 h deja de
+ * recordarse; el vale sigue vivo en el SERVIDOR. Si el dueño puso vencimiento, manda el suyo.
+ */
+internal fun valeOlvidado(ticket: AreaTicket, ahora: Instant = Instant.now()): Boolean =
+    ticket.expiresAt == null &&
+        runCatching { Instant.parse(ticket.issuedAt) }.getOrNull()?.isBefore(ahora.minus(Duration.ofHours(24))) == true
 
 /**
  * D13: lo que el vale NO puede representar. El vale sólo manda producto, cantidad, peso, nota, extras y

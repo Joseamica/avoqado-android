@@ -31,6 +31,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
 
 /**
  * hz:fb957f68:D2: el vale existe y su papel no salió. Cerrar el aviso con la X lo deja a la mano en «Cobrar» (franja con
@@ -49,6 +51,7 @@ class AreaTicketSinPapelTest {
     private val estados = mutableMapOf<String, String>()
     private var emitidos = 0
     private var vence: String? = null
+    private var emitido: Instant = Instant.now()
 
     @Before
     fun preparar() {
@@ -383,6 +386,32 @@ class AreaTicketSinPapelTest {
         assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
     }
 
+    @Test
+    fun `P2 un vale sin vencimiento de hace mas de un dia sale solo de la franja`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        emitido = Instant.now().minus(Duration.ofHours(25))
+
+        vm.revisarValesSinPapel()
+
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+        assertNull("Sin avisar: nadie tiene que hacer nada", vm.state.value.error)
+    }
+
+    @Test
+    fun `P2 el de hoy sigue, y si el dueno puso vencimiento manda el suyo`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        emitido = Instant.now().minus(Duration.ofHours(23))
+        vm.revisarValesSinPapel()
+        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+
+        emitido = Instant.now().minus(Duration.ofHours(25))
+        vence = Instant.now().plus(Duration.ofHours(10)).toString()
+        vm.revisarValesSinPapel()
+        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+    }
+
     private fun escaneo(codigo: String, estado: String = "ISSUED") =
         AreaTicketScanData(type = "AREA_TICKET", code = codigo, ticket = vale(codigo).copy(status = estado))
 
@@ -415,7 +444,7 @@ class AreaTicketSinPapelTest {
         fulfillmentArea = AreaTicketArea(id = "a1", name = "Quesos", fulfillmentMode = "IMMEDIATE"),
         subtotal = "55.00",
         total = "55.00",
-        issuedAt = "2026-12-29T20:32:00.000Z",
+        issuedAt = emitido.toString(),
         expiresAt = vence,
         lines = listOf(
             AreaTicketLine(
