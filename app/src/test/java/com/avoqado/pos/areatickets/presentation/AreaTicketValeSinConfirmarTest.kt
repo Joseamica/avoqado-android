@@ -262,6 +262,25 @@ class AreaTicketValeSinConfirmarTest {
     }
 
     @Test
+    fun `r3 recuperar uno ya cobrado termina su venta, y si no pudo no lo olvida`() = runTest {
+        pierdeLaRespuesta = true
+        abrirLaApp().issue(carrito()) {}
+        pierdeLaRespuesta = false
+        estadoDelVale = "PAID"
+
+        val vm = abrirLaApp()
+        vm.recuperarValeSinConfirmar { false }
+        assertNotNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
+
+        var terminada = false
+        vm.dismissFeedback()
+        vm.recuperarValeSinConfirmar { terminada = true; true }
+        assertTrue(terminada)
+        assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+        assertNull(LlaveDeEmisionDeVales.valeSinConfirmar(prefs, "venue-1"))
+    }
+
+    @Test
     fun `D5 Descartar lo olvida y lo siguiente sale como vale nuevo`() = runTest {
         pierdeLaRespuesta = true
         abrirLaApp().issue(carrito()) {}

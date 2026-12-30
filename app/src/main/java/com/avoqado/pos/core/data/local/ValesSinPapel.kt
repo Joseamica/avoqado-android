@@ -15,8 +15,12 @@ internal object ValesSinPapel {
     private fun clave(venueId: String) = "valesSinPapel_$venueId"
 
     fun leer(prefs: SharedPreferences, venueId: String): List<String> =
-        (prefs.getString(clave(venueId), null).orEmpty().split(",") + listOfNotNull(viejo(prefs, venueId)))
-            .filter { it.isNotBlank() }.distinct()
+        (atendidos(prefs, venueId).keys + listOfNotNull(viejo(prefs, venueId))).toList()
+
+    /** Cada vale y cuándo se atendió aquí por última vez (entró a la lista o se cerró su aviso). En disco: `código:milisegundos,…`. */
+    fun atendidos(prefs: SharedPreferences, venueId: String): Map<String, Long?> =
+        prefs.getString(clave(venueId), null).orEmpty().split(",").filter { it.isNotBlank() }
+            .associate { it.substringBefore(':') to it.substringAfter(':', "").toLongOrNull() }
 
     /** Sin sucursal anotada no se sabe de cuál es: se ofrece en todas, como lo hacía la versión que lo guardó. */
     private fun viejo(prefs: SharedPreferences, venueId: String): String? = prefs.getString(CODIGO_VIEJO, null)
@@ -31,7 +35,7 @@ internal object ValesSinPapel {
         ademas: SharedPreferences.Editor.() -> Unit = {},
     ): Boolean {
         val antes = (llaves + clave(venueId) + CODIGO_VIEJO + SUCURSAL_VIEJA).associateWith { prefs.getString(it, null) }
-        val ok = prefs.edit().escribir(prefs, venueId, leer(prefs, venueId) - codigo + codigo).apply(ademas).commit()
+        val ok = prefs.edit().escribir(prefs, venueId, leer(prefs, venueId) - codigo + codigo, atendidoAhora = codigo).apply(ademas).commit()
         if (!ok) prefs.edit().apply { antes.forEach { (k, v) -> if (v == null) remove(k) else putString(k, v) } }.commit()
         return ok
     }
@@ -40,11 +44,15 @@ internal object ValesSinPapel {
     fun quitar(editor: SharedPreferences.Editor, prefs: SharedPreferences, venueId: String, codigo: String): SharedPreferences.Editor =
         editor.escribir(prefs, venueId, leer(prefs, venueId) - codigo)
 
-    private fun SharedPreferences.Editor.escribir(prefs: SharedPreferences, venueId: String, codigos: List<String>): SharedPreferences.Editor {
+    private fun SharedPreferences.Editor.escribir(
+        prefs: SharedPreferences, venueId: String, codigos: List<String>, atendidoAhora: String? = null,
+    ): SharedPreferences.Editor {
         // El viejo sin sucursal se queda donde está hasta que salga: la lista de ésta podría no ser la suya (Codex r2 #4).
         val sinSucursal = viejo(prefs, venueId)?.takeIf { it in codigos && prefs.getString(SUCURSAL_VIEJA, null).isNullOrBlank() }
         if (viejo(prefs, venueId) != null && sinSucursal == null) remove(CODIGO_VIEJO).remove(SUCURSAL_VIEJA) // ya va en la lista
         val suyos = codigos - setOfNotNull(sinSucursal)
-        return if (suyos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), suyos.joinToString(","))
+        val atendidos = atendidos(prefs, venueId) - setOfNotNull(atendidoAhora)
+        val texto = suyos.joinToString(",") { "$it:${atendidos[it] ?: System.currentTimeMillis()}" }
+        return if (suyos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), texto)
     }
 }

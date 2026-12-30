@@ -349,9 +349,11 @@ class AreaTicketOperationsViewModel @Inject constructor(
             runCatching {
                 val ticket = repository.issue(intento.lineas, llave)
                 // D5 (Codex r1 #5): la misma llave puede traer de vuelta un vale que ya no sirve (vencido, cancelado, cobrado).
-                // La llave ya se usó: se suelta; el carrito se queda y el siguiente intento sale como vale nuevo.
+                // La llave ya se usó: se suelta; el carrito se queda y el siguiente intento sale como vale nuevo. Si ya se cobró, esa
+                // venta terminó: el carrito se va, o el siguiente intento emitiría otra vez la misma mercancía (hz:fb957f68:D2, r3).
                 valeQueYaNoSirve(ticket)?.let { motivo ->
                     secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
+                    if (valeYaCobrado(ticket)) onIssued(cart.identidadDeVenta)
                     throw IllegalStateException(motivo)
                 }
                 // Primero persiste la recuperación: si la app muere al limpiar el
@@ -613,6 +615,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
             }
             val (ticket, intento) = respuesta
             valeQueYaNoSirve(ticket)?.let { motivo ->
+                if (valeYaCobrado(ticket) && !onRecuperado(intento)) {
+                    fallaDelValeSinConfirmar(NO_SE_RETIRO_LA_COPIA)
+                    return@launch
+                }
                 secureStorage.olvidarValeSinConfirmar(venueId.orEmpty(), vale.llave)
                 _state.value = _state.value.copy(valeSinConfirmar = null, mostrarValeSinConfirmar = false)
                 fallaDelValeSinConfirmar(motivo)
@@ -621,7 +627,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
             // Codex r3 #2: la copia guardada (D1) se retira ANTES de olvidar el registro, que es lo único que la liga al vale; si
             // no se pudo retirar (r4 #6), el registro se queda para reintentarlo.
             if (!onRecuperado(intento)) {
-                fallaDelValeSinConfirmar("No se pudo retirar la copia guardada de este vale. Intenta de nuevo.")
+                fallaDelValeSinConfirmar(NO_SE_RETIRO_LA_COPIA)
                 return@launch
             }
             // Codex r3 #1: el papel pendiente y olvidar el registro, en UN commit. Si no quedó, no se imprime: el registro
@@ -739,7 +745,9 @@ class AreaTicketOperationsViewModel @Inject constructor(
     /** Al volver a «Cobrar»: relee la franja y quita, sin avisar, los que ya se cobraron, vencieron, se cancelaron o quedaron olvidados. Sin red se quedan. */
     fun revisarValesSinPapel() {
         val venueId = secureStorage.venueId ?: return
-        val codigos = releerValesSinPapel()
+        releerValesSinPapel()
+        // Del disco, no de la franja: también el que salió y el disco no dejó quitar (r3).
+        val codigos = secureStorage.valesSinPapel(venueId)
         if (codigos.isEmpty() || revisionDeVales?.isActive == true) return
         revisionDeVales = viewModelScope.launch {
             for (code in codigos) {
@@ -752,7 +760,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 }
                 if (secureStorage.venueId != venueId) return@launch
                 // PRINTED: el SERVIDOR sabe que su papel ya salió (otro aparato, o el registro de éste).
-                if (valeQueYaNoSirve(ticket) == null && ticket.printStatus != "PRINTED" && !valeOlvidado(ticket)) continue
+                if (valeQueYaNoSirve(ticket) == null && ticket.printStatus != "PRINTED" && !valeOlvidado(ticket, secureStorage.valeSinPapelAtendido(venueId, code))) continue
                 secureStorage.olvidarValeSinPapel(venueId, code)
                 releerValesSinPapel()
             }
@@ -1071,6 +1079,7 @@ internal object ValesRevisadosEnEsteProceso {
 internal const val VALE_CAMBIO_DEMASIADO =
     "Este vale cambió demasiadas veces sin confirmarse. Vacía el carrito para empezar otro."
 internal const val VALE_NO_SE_GUARDO = "No se pudo guardar en este aparato. Intenta de nuevo."
+private const val NO_SE_RETIRO_LA_COPIA = "No se pudo retirar la copia guardada de este vale. Intenta de nuevo."
 internal const val VALE_NO_SE_PUDO_RECUPERAR =
     "No se pudo recuperar: Avoqado tiene ese vale con otros productos. Descártalo y vuelve a armar el carrito."
 
@@ -1121,7 +1130,7 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
     val vencido = ticket.expiresAt?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { !it.isAfter(ahora) } == true
     val estado = when (ticket.status) {
         "ISSUED" -> when {
-            ticket.externalSettlement?.status == "CONFIRMED" -> "cobrado"
+            valeYaCobrado(ticket) -> "cobrado"
             vencido -> "vencido"
             else -> return null
         }
@@ -1136,12 +1145,19 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
 }
 
 /**
- * hz:fb957f68:D2: de fábrica un vale no vence, y el de un cliente que se fue dejaría la franja para siempre. A las 24 h deja de
- * recordarse; el vale sigue vivo en el SERVIDOR. Si el dueño puso vencimiento, manda el suyo.
+ * hz:fb957f68:D2: de fábrica un vale no vence, y el de un cliente que se fue dejaría la franja para siempre. A las 24 h de emitido y
+ * de que alguien lo atendió aquí ([atendido], r3: pudo recuperarse hoy) deja de recordarse; el vale sigue vivo en el SERVIDOR. Si el
+ * dueño puso vencimiento, manda el suyo.
  */
-internal fun valeOlvidado(ticket: AreaTicket, ahora: Instant = Instant.now()): Boolean =
-    ticket.expiresAt == null &&
-        runCatching { Instant.parse(ticket.issuedAt) }.getOrNull()?.isBefore(ahora.minus(Duration.ofHours(24))) == true
+internal fun valeOlvidado(ticket: AreaTicket, atendido: Long?, ahora: Instant = Instant.now()): Boolean {
+    val limite = ahora.minus(Duration.ofHours(24))
+    return ticket.expiresAt == null && atendido != null && Instant.ofEpochMilli(atendido).isBefore(limite) &&
+        runCatching { Instant.parse(ticket.issuedAt) }.getOrNull()?.isBefore(limite) == true
+}
+
+/** Su mercancía ya se vendió: en Avoqado, o en la otra caja aunque el vale siga ISSUED. */
+internal fun valeYaCobrado(ticket: AreaTicket): Boolean =
+    ticket.status in setOf("PAID", "DELIVERED") || ticket.externalSettlement?.status in setOf("CONFIRMED", "DISCREPANCY")
 
 /**
  * D13: lo que el vale NO puede representar. El vale sólo manda producto, cantidad, peso, nota, extras y

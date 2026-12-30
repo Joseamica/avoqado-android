@@ -283,6 +283,9 @@ class SecureStorage @Inject constructor(
     /** hz:fb957f68:D2: ver [ValesSinPapel]. */
     fun valesSinPapel(venueId: String): List<String> = ValesSinPapel.leer(prefs, venueId)
 
+    /** Cuándo se atendió aquí por última vez (milisegundos), o null si no se sabe. */
+    fun valeSinPapelAtendido(venueId: String, codigo: String): Long? = ValesSinPapel.atendidos(prefs, venueId)[codigo]
+
     /** Al cerrar su aviso con la X: pasa al final, para que el siguiente «Reimprimir» no se atore con el mismo. */
     fun dejarAlFinalValeSinPapel(venueId: String, codigo: String) {
         if (codigo in valesSinPapel(venueId)) ValesSinPapel.agregar(prefs, venueId, codigo)

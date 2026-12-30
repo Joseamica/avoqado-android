@@ -391,6 +391,7 @@ class AreaTicketSinPapelTest {
         val vm = abrirCobrar()
         emitirYCerrarElAviso(vm)
         emitido = Instant.now().minus(Duration.ofHours(25))
+        atendidoHace(25)
 
         vm.revisarValesSinPapel()
 
@@ -398,18 +399,68 @@ class AreaTicketSinPapelTest {
         assertNull("Sin avisar: nadie tiene que hacer nada", vm.state.value.error)
     }
 
+    /** Emitido ayer, su papel falló apenas (se recuperó hoy, o hoy cerraron su aviso): la cajera todavía lo quiere. */
+    @Test
+    fun `P1 r3 un vale de ayer que alguien acaba de atender no se olvida`() = runTest {
+        val vm = abrirCobrar()
+        emitido = Instant.now().minus(Duration.ofHours(25))
+        emitirYCerrarElAviso(vm)
+
+        abrirCobrar().revisarValesSinPapel() // también tras cerrar la app
+        vm.revisarValesSinPapel()
+
+        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r3 si el vale que vuelve ya se cobro la venta se termina y no sale otro`() = runTest {
+        for (cobrado in listOf("CONFIRMED", "DISCREPANCY")) {
+            coEvery { repository.issue(any(), any()) } returns vale("V1").copy(externalSettlement = AreaTicketExternalSettlement(cobrado))
+            val vm = abrirCobrar()
+            var terminada = false
+
+            vm.issue(carrito()) { terminada = true }
+
+            assertTrue("$cobrado: el carrito no puede volver a emitirse", terminada)
+            assertEquals("El vale V1 ya está cobrado: no se imprime.", vm.state.value.error)
+            assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+        }
+    }
+
+    @Test
+    fun `P2 r3 cuando el disco vuelve a servir se quita el que ya salio`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        hayImpresora = true
+        disco.acepta = false
+        vm.reimprimirValeSinPapel()
+        disco.acepta = true
+        coEvery { repository.resolveCheckoutScan("V1") } answers { escaneo("V1").let { it.copy(ticket = it.ticket?.copy(printStatus = "PRINTED")) } }
+
+        vm.revisarValesSinPapel()
+
+        assertEquals("Al reabrir sin red no reaparece", emptyList<String>(), disco.almacen().valesSinPapel("v1"))
+    }
+
     @Test
     fun `P2 el de hoy sigue, y si el dueno puso vencimiento manda el suyo`() = runTest {
         val vm = abrirCobrar()
         emitirYCerrarElAviso(vm)
         emitido = Instant.now().minus(Duration.ofHours(23))
+        atendidoHace(23)
         vm.revisarValesSinPapel()
         assertEquals(listOf("V1"), vm.state.value.enLaFranja)
 
         emitido = Instant.now().minus(Duration.ofHours(25))
+        atendidoHace(25)
         vence = Instant.now().plus(Duration.ofHours(10)).toString()
         vm.revisarValesSinPapel()
         assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+    }
+
+    /** Lo que quedaría en disco si V1 se hubiera atendido por última vez hace [horas]. */
+    private fun atendidoHace(horas: Long) {
+        disco.valores["valesSinPapel_v1"] = "V1:${Instant.now().minus(Duration.ofHours(horas)).toEpochMilli()}"
     }
 
     private fun escaneo(codigo: String, estado: String = "ISSUED") =
