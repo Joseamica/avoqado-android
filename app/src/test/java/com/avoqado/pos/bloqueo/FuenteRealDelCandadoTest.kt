@@ -22,8 +22,8 @@ class FuenteRealDelCandadoTest {
         conflicto = conflicto, respuestaServidor = respuestaServidor,
     )
 
-    private fun fuente(vararg folios: CobroEnMaquinaEntity) = FuenteRealDelCandado(
-        secureStorage = mockk(relaxed = true),
+    private fun fuente(vararg folios: CobroEnMaquinaEntity, cuentas: com.avoqado.pos.payment.data.PayLaterQueue? = null) = FuenteRealDelCandado(
+        secureStorage = mockk(relaxed = true) { every { userId } returns "staff-ana" },
         authRepository = mockk(relaxed = true),
         tpvSettingsRepository = mockk(relaxed = true),
         paymentSyncService = mockk(relaxed = true),
@@ -37,7 +37,14 @@ class FuenteRealDelCandadoTest {
         maquina = mockk { every { cobrandoAhora() } returns false },
         cobrosEnMaquinaDao = mockk { coEvery { puedenFrenar() } returns folios.toList() },
         conexion = mockk(relaxed = true),
+        pagarDespues = cuentas,
     )
+
+    @Test fun `el candado tambien pregunta si a quien sale le falta subir una cuenta de Pagar despues`() = runTest {
+        val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true)
+        fuente(cuentas = cuentas).paraElRelevo()
+        io.mockk.verify(exactly = 1) { cuentas.faltaSubirDe("staff-ana") }
+    }
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {
         assertTrue("ESPERANDO: la recuperación lo dejó sin desenlace", fuente(folio(EstadoDelIntento.ESPERANDO)).maquinaCobrando())

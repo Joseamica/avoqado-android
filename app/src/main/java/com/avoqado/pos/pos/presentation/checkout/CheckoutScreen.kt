@@ -1072,6 +1072,7 @@ fun CheckoutScreen(
                                         tierRequerido = promosTierRequerido,
                                         puedeAplicar = promosPuedeAplicar,
                                         onPromotionTap = onPromotionTap,
+                                        onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                     )
                                 }
                                 InputTab.MOSAIC -> {
@@ -1119,6 +1120,7 @@ fun CheckoutScreen(
                             tierRequerido = promosTierRequerido,
                             puedeAplicar = promosPuedeAplicar,
                             onPromotionTap = onPromotionTap,
+                            onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                         )
                     }
 
@@ -1341,6 +1343,7 @@ fun CheckoutScreen(
                                     tierRequerido = promosTierRequerido,
                                     puedeAplicar = promosPuedeAplicar,
                                     onPromotionTap = onPromotionTap,
+                                    onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                 )
                             }
                             InputTab.MOSAIC -> {

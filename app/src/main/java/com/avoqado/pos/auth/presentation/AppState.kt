@@ -873,6 +873,7 @@ class AppState @Inject constructor(
                 wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
                 sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
+            sinNadaPorSubir = sinNadaPorSubir.filterNot { payLaterQueue?.faltaSubirDe(it) == true }   // hz:5e806e4b:D10
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
                 return@launch
