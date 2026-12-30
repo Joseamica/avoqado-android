@@ -82,9 +82,6 @@ object ChecadasPendientesSql {
     const val PENDIENTES_DE = SIN_FOTO + "WHERE staffId = :staffId AND estado = 'PENDIENTE' ORDER BY orden"
     const val EN_REVISION = SIN_FOTO + "WHERE venueId = :venueId AND estado = 'REVISION' ORDER BY orden"
     const val POR_LLAVE = SIN_FOTO + "WHERE llave = :llave"
-    /** De una persona, o de todas (`:staffId` null). */
-    const val LLAVES_POR_SUBIR =
-        "SELECT llave FROM checadas_pendientes WHERE venueId = :venueId AND estado = 'PENDIENTE' AND (:staffId IS NULL OR staffId = :staffId) ORDER BY orden"
     const val PERSONAS = "SELECT DISTINCT staffId FROM checadas_pendientes WHERE estado = 'PENDIENTE'"
     const val FOTO = "SELECT foto FROM checadas_pendientes WHERE llave = :llave"
     const val BORRAR = "DELETE FROM checadas_pendientes WHERE llave = :llave"
@@ -129,9 +126,6 @@ interface ChecadasPendientesDao {
 
     @Query(ChecadasPendientesSql.PERSONAS)
     suspend fun personasConPendientes(): List<String>
-
-    @Query(ChecadasPendientesSql.LLAVES_POR_SUBIR)
-    suspend fun llavesPorSubir(venueId: String, staffId: String?): List<String>
 
     @Query(ChecadasPendientesSql.POR_LLAVE)
     suspend fun porLlave(llave: String): ChecadaPendienteEntity?

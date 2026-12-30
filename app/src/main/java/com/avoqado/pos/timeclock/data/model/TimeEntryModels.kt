@@ -10,9 +10,6 @@ data class StaffIdentifyRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
-    /** Las llaves de lo que esta caja tiene por subir (hz:47a60776:D7). null: no hay nada. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val pendientes: List<String>? = null,
 ) {
     override fun toString() = "StaffIdentifyRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
 }
@@ -33,16 +30,11 @@ data class StaffIdentifyResponse(
     val lastEntry: LastEntryPayload? = null,
     /** Con ella suben las checadas de esta persona aunque se vaya el internet (hz:45c542ef:D4). Un SERVIDOR viejo no la manda. */
     val firma: String? = null,
-    /** Cuándo leyó el SERVIDOR lo de arriba, y cuáles de las [StaffIdentifyRequest.pendientes] ya tiene (hz:47a60776:D7). Uno viejo no los manda. */
+    /** Cuándo leyó el SERVIDOR lo de arriba (hz:47a60776:D7). Uno viejo no lo manda. */
     val leidoEn: Long? = null,
-    val yaGuardadas: List<YaGuardadaPayload> = emptyList(),
 ) {
     override fun toString() = "StaffIdentifyResponse(success=$success)"   // ni la firma ni la persona van a un log
 }
-
-/** [timeEntryId]: su turno, si es una entrada o una salida. */
-@Serializable
-data class YaGuardadaPayload(val llave: String, val timeEntryId: String? = null)
 
 @Serializable
 data class LastEntryPayload(
@@ -50,6 +42,8 @@ data class LastEntryPayload(
     val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
+    /** Ver [CurrentEntryPayload.llaveEntrada]. */
+    val llaveEntrada: String? = null,
 )
 
 @Serializable
@@ -74,6 +68,8 @@ data class CurrentEntryPayload(
     val activeBreak: ActiveBreakPayload? = null,
     /** La llave del toque que lo abrió, en este aparato o en otro (hz:5930cb52:D2). Un SERVIDOR viejo no la manda. */
     val llaveEntrada: String? = null,
+    /** A qué hora fue su última marca de descanso en este turno: el inicio del abierto o el último regreso (hz:47a60776:D7). */
+    val marcaDeDescanso: String? = null,
 )
 
 @Serializable

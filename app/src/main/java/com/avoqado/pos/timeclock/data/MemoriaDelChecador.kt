@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -26,6 +27,11 @@ data class TurnoRecordado(
     val enDescanso: Boolean = false,
     /** El descanso abierto: la llave con que se inició, o su id si empezó sin ella. */
     val descanso: String? = null,
+    /**
+     * Su última marca de descanso en ese turno (el inicio del abierto o el último regreso), en el reloj de esta caja ([enEstaCaja]). Lo que siga por
+     * subir de antes de esa hora ya no cambia cómo está. null: ninguna, o un SERVIDOR que no lo dice.
+     */
+    val marcaDeDescanso: Long? = null,
 )
 
 /**
@@ -35,9 +41,13 @@ data class TurnoRecordado(
 data class ComoQuedo(val turno: TurnoRecordado?, val leidoEn: Long)
 
 /**
- * Una persona que ya se identificó en esta caja con internet. [firma]: con ella suben sus checadas (la emite el SERVIDOR). [yaCuenta]: las que
- * siguen por subir y él ya tiene (se perdió su respuesta): [turno] ya las trae y no se le suman otra vez.
+ * Una hora del SERVIDOR en el reloj de esta caja, que puede ir corrido: [leidoEn] es «ahora» allá (microsegundos) y [mandadaEn], aquí. Se toma al
+ * mandar y no al recibir: así, lo que él ya contaba nunca parece posterior a lo que se tocó aquí después.
  */
+internal fun enEstaCaja(hora: String?, leidoEn: Long?, mandadaEn: Long): Long? =
+    if (hora == null || leidoEn == null) null else runCatching { Instant.parse(hora).toEpochMilli() + mandadaEn - leidoEn / 1_000 }.getOrNull()
+
+/** Una persona que ya se identificó en esta caja con internet. [firma]: con ella suben sus checadas (la emite el SERVIDOR). */
 @Serializable
 data class PersonaRecordada(
     val staffId: String,
@@ -48,7 +58,6 @@ data class PersonaRecordada(
     val firma: String,
     val turno: TurnoRecordado? = null,
     val vistoEn: Long,
-    val yaCuenta: Set<String> = emptySet(),
 )
 
 /**
@@ -109,12 +118,9 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
             val turno = if (leidoEn == null) persona.turno else elMasNuevo(quien, ComoQuedo(persona.turno, leidoEn))
             val llave = r.llaveDe(pin)
             val suya = r.personas.entries.firstOrNull { it.value.staffId == persona.staffId }
-            // A una pregunta más nueva ya le contestaron, o ese PIN ya es de otra persona o de nadie: de ésta sólo sirve su turno, con lo que ya cuenta.
+            // A una pregunta más nueva ya le contestaron, o ese PIN ya es de otra persona o de nadie: de ésta sólo sirve su turno.
             if ((suya != null && (preguntado[quien] ?: 0) > preguntadoEn) || (delPin[llave] ?: 0) > preguntadoEn) {
-                if (suya != null && leidoEn != null) {
-                    val como = suya.value.copy(turno = turno, yaCuenta = suya.value.yaCuenta + persona.yaCuenta)
-                    escribir(epoca, venueId, r.copy(personas = r.personas + (suya.key to como)))
-                }
+                if (suya != null && leidoEn != null) escribir(epoca, venueId, r.copy(personas = r.personas + (suya.key to suya.value.copy(turno = turno))))
                 return@seguro turno
             }
             preguntado[quien] = preguntadoEn

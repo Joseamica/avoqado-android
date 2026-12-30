@@ -111,9 +111,8 @@ class MemoriaDelChecadorTest {
         val vieja = memoria.momento()
         memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), leidoEn = 10)
 
-        val contada = persona("ana", turno = turno).copy(yaCuenta = setOf("k-9"))
-        assertEquals(turno, memoria.recordar(VENUE, "9753", contada, memoria.epoca(), vieja, leidoEn = 11))
-        assertEquals("Con lo que ese turno ya cuenta", turno to setOf("k-9"), buscar(VENUE, "2468")!!.run { this.turno to yaCuenta })
+        assertEquals(turno, memoria.recordar(VENUE, "9753", persona("ana", turno = turno), memoria.epoca(), vieja, leidoEn = 11))
+        assertEquals(turno, buscar(VENUE, "2468")!!.turno)
         assertNull("Su PIN de antes", buscar(VENUE, "9753"))
     }
 

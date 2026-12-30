@@ -435,7 +435,7 @@ no depende de la venta ni de la sesión: por eso no frena ni espera a las demás
 🔴 Los cuatro toques van por ahí, también «Iniciar descanso» (hz:47a60776:D7). La caja no arma descansos: manda cada inicio y cada regreso
 con su hora y `sinEsperar`, y el SERVIDOR los rehace en el orden en que pasaron. No juntes, emparejes ni hagas esperar uno por otro aquí.
 Cómo quedó la persona tampoco lo deduce la caja: lo copia de `ahora` (cada respuesta de `registrar`) y de `identify`; de dos respuestas vale la de `leidoEn`
-mayor. Lo que él dice que ya tiene (`yaGuardadas`) no se le suma otra vez.
+mayor. Lo que sigue por subir se le suma por su hora, con la regla de él (manda la última marca): lo de antes de `marcaDeDescanso` ya no cambia nada.
 
 ---
 
