@@ -2506,7 +2506,11 @@ fun CheckoutScreen(
             },
             actionButton = {
                 PrimaryButton(
-                    text = if (areaOperationsState.submitting) "Reimprimiendo…" else "Reimprimir",
+                    text = when {
+                        areaOperationsState.reimprimiendo -> "Reimprimiendo…"
+                        areaOperationsState.submitting -> "Imprimiendo…" // el original va saliendo
+                        else -> "Reimprimir"
+                    },
                     onClick = {
                         areaTicketOperations.reprintPending { ventaQueEmitio ->
                             // J7: la emisión ya terminó la venta del vale; reimprimirlo nunca vacía otra venta en pantalla.
@@ -3922,7 +3926,7 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
 /** hz:fb957f68:D2: el aviso de un vale que no salió en papel se cerró con la X. Fija hasta que salga o el vale ya no sirva. */
 @Composable
 private fun AvisoValesSinPapel(estado: AreaTicketOperationsState, onReimprimir: () -> Unit) {
-    val texto = textoDeValesSinPapel(estado.valesSinPapel) ?: return
+    val texto = textoDeValesSinPapel(estado.enLaFranja) ?: return
     Row(
         modifier = Modifier
             .fillMaxWidth()

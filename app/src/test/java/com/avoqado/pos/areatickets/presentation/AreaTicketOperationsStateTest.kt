@@ -196,6 +196,7 @@ class AreaTicketOperationsStateTest {
         val repository = mockk<AreaTicketRepository> { every { ajustesGuardados(any()) } returns null }
         val printerService = mockk<PrinterService>()
         val secureStorage = mockk<SecureStorage>(relaxed = true) { every { guardarLlaveDeEmisionDeVales(any(), any()) } returns true; every { guardarIntentoDeVale(any(), any(), any()) } returns LlaveDeEmisionDeVales.Guardado.SI } // D2: el disco guarda la llave
+        val porImprimir = ValesSinPapelDePrueba(secureStorage)
         coEvery { repository.settings() } returns settings(defaultWorkspace = "AREA_OPERATIONS")
         coEvery { repository.issue(any(), any()) } returns ticket()
         coEvery { printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) } returns null
@@ -241,6 +242,7 @@ class AreaTicketOperationsStateTest {
         val repository = mockk<AreaTicketRepository> { every { ajustesGuardados(any()) } returns null }
         val printerService = mockk<PrinterService>()
         val secureStorage = mockk<SecureStorage>(relaxed = true)
+        val porImprimir = ValesSinPapelDePrueba(secureStorage)
         // D2 (vales-ciclo): la llave se lee del aparato en cada emisión, así que el disco tiene que recordarla.
         var llaveGuardada: String? = null
         every { secureStorage.llaveDeEmisionDeVales(any()) } answers { llaveGuardada }
@@ -345,7 +347,8 @@ class AreaTicketOperationsStateTest {
     fun `dismissing pending reprint releases screen but keeps persisted recovery code`() = runTest {
         val repository = mockk<AreaTicketRepository> { every { ajustesGuardados(any()) } returns null }
         val secureStorage = mockk<SecureStorage>(relaxed = true)
-        every { secureStorage.pendingAreaTicketPrintCode } returns "9340048086"
+        val porImprimir = ValesSinPapelDePrueba(secureStorage)
+        porImprimir.lista += "9340048086"
         coEvery { repository.settings() } returns settings(defaultWorkspace = "AREA_OPERATIONS")
 
         val viewModel = AreaTicketOperationsViewModel(
@@ -356,12 +359,15 @@ class AreaTicketOperationsStateTest {
             comandaDispatcher = mockk(relaxed = true),
         )
 
+        assertEquals("Al abrir la app no tapa la pantalla", listOf("9340048086"), viewModel.state.value.enLaFranja)
+        assertTrue(viewModel.abrirValeSinPapel())
         assertEquals("9340048086", viewModel.state.value.pendingReprintCode)
 
         viewModel.dismissPendingReprint()
 
         assertNull(viewModel.state.value.pendingReprintCode)
-        verify(exactly = 0) { secureStorage.pendingAreaTicketPrintCode = null }
+        assertEquals(listOf("9340048086"), porImprimir.lista)
+        assertEquals("Se ve en la franja", listOf("9340048086"), viewModel.state.value.enLaFranja)
     }
 
     @Test
@@ -369,8 +375,9 @@ class AreaTicketOperationsStateTest {
         val code = "9340048086"
         val repository = mockk<AreaTicketRepository> { every { ajustesGuardados(any()) } returns null }
         val secureStorage = mockk<SecureStorage>(relaxed = true)
+        val porImprimir = ValesSinPapelDePrueba(secureStorage)
         val pdfGenerator = mockk<AreaTicketPdfGenerator>()
-        every { secureStorage.pendingAreaTicketPrintCode } returns code
+        porImprimir.lista += code
         every { secureStorage.venueDisplayName } returns "Restaurante El Atole"
         respaldarDisco(secureStorage)
         coEvery { repository.settings() } returns settings(defaultWorkspace = "AREA_OPERATIONS")
@@ -398,6 +405,7 @@ class AreaTicketOperationsStateTest {
             comandaDispatcher = mockk(relaxed = true),
         )
 
+        viewModel.abrirValeSinPapel()
         viewModel.preparePendingPdf()
         withTimeout(5_000) {
             while (viewModel.state.value.pdfExport == null) yield()
@@ -410,7 +418,7 @@ class AreaTicketOperationsStateTest {
         assertTrue(issued)
         assertNull(viewModel.state.value.pendingReprintCode)
         assertEquals("Vale $code guardado como PDF.", viewModel.state.value.message)
-        verify { secureStorage.pendingAreaTicketPrintCode = null }
+        assertEquals(emptyList<String>(), porImprimir.lista)
         coVerify {
             repository.recordPrint(
                 ticketId = "ticket-1",
@@ -421,7 +429,7 @@ class AreaTicketOperationsStateTest {
             )
         }
         // La salida entró a la cola en disco y, ya registrada, salió de ella.
-        verify { secureStorage.commitAreaTicketPrintRecords(match<String> { it.contains("ticket-1") }, true) }
+        verify { secureStorage.commitAreaTicketPrintRecords(match<String> { it.contains("ticket-1") }, "v1", code) }
         assertNull(guardado)
     }
 
@@ -431,7 +439,8 @@ class AreaTicketOperationsStateTest {
         val repository = mockk<AreaTicketRepository> { every { ajustesGuardados(any()) } returns null }
         val printerService = mockk<PrinterService>()
         val secureStorage = mockk<SecureStorage>(relaxed = true)
-        every { secureStorage.pendingAreaTicketPrintCode } returns code
+        val porImprimir = ValesSinPapelDePrueba(secureStorage)
+        porImprimir.lista += code
         every { secureStorage.venueDisplayName } returns "Restaurante El Atole"
         respaldarDisco(secureStorage)
         coEvery { repository.settings() } returns settings(defaultWorkspace = "AREA_OPERATIONS")
@@ -454,14 +463,15 @@ class AreaTicketOperationsStateTest {
         )
 
         var cartCleared = false
+        viewModel.abrirValeSinPapel()
         viewModel.reprintPending { cartCleared = true }
 
         assertTrue(cartCleared)
         assertNull(viewModel.state.value.pendingReprintCode)
         assertEquals("Vale $code reimpreso correctamente.", viewModel.state.value.message)
-        verify { secureStorage.pendingAreaTicketPrintCode = null }
+        assertEquals(emptyList<String>(), porImprimir.lista)
         // El registro de la reimpresión entró a la cola en disco y, ya registrado, salió de ella.
-        verify { secureStorage.commitAreaTicketPrintRecords(match<String> { it.contains("ticket-1") }, true) }
+        verify { secureStorage.commitAreaTicketPrintRecords(match<String> { it.contains("ticket-1") }, "v1", code) }
         assertNull(guardado)
     }
 
@@ -704,15 +714,14 @@ class AreaTicketOperationsStateTest {
 
     /**
      * Respalda la cola con una variable: el mock relajado la lee como "" (no es una lista) y su `commit` devuelve
-     * false, que es «el disco no guardó». Fija también el negocio del pendiente de reimpresión: el "" del mock relajado
-     * no coincide con "v1" y el init lo descartaría.
+     * false, que es «el disco no guardó».
      */
     private fun respaldarDisco(secureStorage: SecureStorage) {
         every { secureStorage.venueId } returns "v1"
-        every { secureStorage.pendingAreaTicketPrintVenueId } returns "v1"
         every { secureStorage.pendingAreaTicketPrintRecords } answers { guardado }
-        every { secureStorage.commitAreaTicketPrintRecords(any(), any()) } answers {
+        every { secureStorage.commitAreaTicketPrintRecords(any(), any(), any()) } answers {
             guardado = firstArg()
+            thirdArg<String?>()?.let { secureStorage.olvidarValeSinPapel("v1", it) }
             true
         }
     }

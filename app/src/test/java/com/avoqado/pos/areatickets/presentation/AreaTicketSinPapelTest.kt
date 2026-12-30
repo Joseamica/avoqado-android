@@ -21,6 +21,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -46,6 +47,7 @@ class AreaTicketSinPapelTest {
     private var hayRed = true
     private val estados = mutableMapOf<String, String>()
     private var emitidos = 0
+    private var vence: String? = null
 
     @Before
     fun preparar() {
@@ -79,7 +81,6 @@ class AreaTicketSinPapelTest {
         assertEquals("Vale V1 reimpreso correctamente.", vm.state.value.message)
         assertEquals(emptyList<String>(), vm.state.value.valesSinPapel)
         assertEquals("Al reabrir tampoco se ofrece", emptyList<String>(), abrirCobrar().state.value.valesSinPapel)
-        assertNull(disco.almacen().pendingAreaTicketPrintCode)
     }
 
     @Test
@@ -104,13 +105,13 @@ class AreaTicketSinPapelTest {
     @Test
     fun `P1 si la app muere con el aviso abierto y se emite otro, el primero no se pierde`() = runTest {
         abrirCobrar().issue(carrito()) {}
-        // Al reabrir desde otra pantalla nadie cerró el aviso: el pendiente sigue en disco y la emisión siguiente lo aparta.
-        val vm = abrirCobrar()
-        assertEquals("V1", vm.state.value.pendingReprintCode)
+        val vm = abrirCobrar() // nadie cerró el aviso
+        assertEquals("Se ve en la franja, sin tapar la pantalla", listOf("V1"), vm.state.value.enLaFranja)
         vm.issue(carrito()) {}
 
-        assertEquals("V2", disco.almacen().pendingAreaTicketPrintCode)
-        assertEquals(listOf("V1"), disco.almacen().valesSinPapel("v1"))
+        assertEquals("V2", vm.state.value.pendingReprintCode)
+        assertEquals("El del aviso no se repite en la franja", listOf("V1"), vm.state.value.enLaFranja)
+        assertEquals(listOf("V1", "V2"), disco.almacen().valesSinPapel("v1"))
     }
 
     @Test
@@ -123,7 +124,7 @@ class AreaTicketSinPapelTest {
 
         assertEquals("V1", vm.state.value.pendingReprintCode)
         assertTrue(vm.state.value.error.orEmpty().contains("V1"))
-        assertEquals(listOf("V2"), vm.state.value.valesSinPapel)
+        assertEquals(listOf("V2"), vm.state.value.enLaFranja)
         cerrarElAviso(vm)
         assertEquals(listOf("V2", "V1"), vm.state.value.valesSinPapel)
         assertEquals(listOf("V2", "V1"), abrirCobrar().state.value.valesSinPapel)
@@ -208,6 +209,139 @@ class AreaTicketSinPapelTest {
         assertEquals(listOf("V1"), abrirCobrar().state.value.valesSinPapel)
     }
 
+    // -- Codex r1 --------------------------------------------------------------------------------------------
+
+    @Test
+    fun `P1 r1-1 si el aparato no guarda el vale el carrito sigue y reintentar trae el mismo`() = runTest {
+        val llaves = mutableListOf<String>()
+        coEvery { repository.issue(any(), any()) } answers {
+            llaves += secondArg<String>()
+            if (llaves.size == 1) disco.acepta = false // el disco falla justo después de que el SERVIDOR creó el vale
+            vale("V1")
+        }
+        hayImpresora = true
+        val vm = abrirCobrar()
+        var vacio = false
+
+        vm.issue(carrito()) { vacio = true }
+
+        assertEquals(VALE_NO_SE_GUARDO, vm.state.value.error)
+        assertEquals("El carrito no se vacía", false, vacio)
+        coVerify(exactly = 0) { printerService.printAreaTicket(any(), any(), any()) }
+
+        disco.acepta = true
+        vm.issue(carrito()) { vacio = true }
+        assertTrue(vacio)
+        assertEquals("La misma llave: el mismo vale", 1, llaves.toSet().size)
+        assertEquals("Vale V1 emitido correctamente.", vm.state.value.message)
+        assertEquals(emptyList<String>(), disco.almacen().valesSinPapel("v1"))
+    }
+
+    @Test
+    fun `P1 r1-2 un reloj adelantado no quita un vale que el SERVIDOR da por vigente`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        vence = java.time.Instant.now().minusSeconds(120).toString() // para el aparato venció hace 2 min
+
+        vm.revisarValesSinPapel()
+        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+
+        vence = java.time.Instant.now().minusSeconds(4_000).toString() // más de una hora: ese sí
+        vm.revisarValesSinPapel()
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r1-3 dos pantallas vivas - terminar una no suelta el vale de la otra`() = runTest {
+        val vieja = abrirCobrar()
+        emitirYCerrarElAviso(vieja)
+        emitirYCerrarElAviso(vieja)
+        hayImpresora = true
+        val red = CompletableDeferred<Unit>()
+        coEvery { repository.resolveCheckoutScan("V1") } coAnswers { red.await(); escaneo("V1") }
+        vieja.reimprimirValeSinPapel() // V1, esperando al SERVIDOR
+
+        val nueva = abrirCobrar()
+        coEvery { printerService.printAreaTicket(match { it.areaTicketCode == "V2" }, any(), any()) } throws IOException("sin papel")
+        disco.almacen().dejarAlFinalValeSinPapel("v1", "V1")
+        nueva.reimprimirValeSinPapel() // V2, y no sale
+        red.complete(Unit)
+
+        assertEquals("V1 salió; V2 sigue", listOf("V2"), abrirCobrar().state.value.enLaFranja)
+        assertEquals("V2", nueva.state.value.pendingReprintCode)
+    }
+
+    @Test
+    fun `P1 r1-4 un disco que falla al abrirlo no vuelve a ofrecer el que si salio`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        emitirYCerrarElAviso(vm)
+        hayImpresora = true
+        coEvery { repository.resolveCheckoutScan("V1") } answers { disco.acepta = true; escaneo("V1") }
+        disco.acepta = false
+
+        vm.reimprimirValeSinPapel()
+
+        assertEquals("Vale V1 reimpreso correctamente.", vm.state.value.message)
+        assertEquals(listOf("V2"), abrirCobrar().state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r1-5 Recuperar un vale que ya estaba en la franja lo quita al salir su papel`() = runTest {
+        // La versión anterior guardaba el papel y soltaba la llave aparte: tras un cierre a medias quedan los dos.
+        val almacen = disco.almacen()
+        almacen.guardarIntentoDeVale("v1", "k1", intentoDeVale(carrito()))
+        disco.valores["pendingAreaTicketPrintCode"] = "V1"
+        disco.valores["pendingAreaTicketPrintVenueId"] = "v1"
+        val vm = abrirCobrar()
+        assertEquals(listOf("V1"), vm.state.value.enLaFranja)
+        hayImpresora = true
+
+        vm.recuperarValeSinConfirmar()
+
+        assertEquals("Vale V1 recuperado.", vm.state.value.message)
+        assertEquals(emptyList<String>(), abrirCobrar().state.value.enLaFranja)
+    }
+
+    @Test
+    fun `P1 r1-6 si la revision ya lo quito, cerrar el aviso no lo regresa`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        val revision = CompletableDeferred<Unit>()
+        var consultas = 0
+        coEvery { repository.resolveCheckoutScan("V1") } coAnswers {
+            if (++consultas == 1) { revision.await(); escaneo("V1", "PAID") } else throw IOException("sin red")
+        }
+        vm.revisarValesSinPapel()
+        vm.reimprimirValeSinPapel() // pierde la conexión
+        revision.complete(Unit) // «ya está cobrado»
+        cerrarElAviso(vm)
+
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+        assertEquals(emptyList<String>(), disco.almacen().valesSinPapel("v1"))
+    }
+
+    @Test
+    fun `P2 r1-7 la franja no afirma que el papel no salio`() {
+        assertEquals("El vale V1 está pendiente de impresión.", textoDeValesSinPapel(listOf("V1")))
+        assertEquals("2 vales están pendientes de impresión.", textoDeValesSinPapel(listOf("V1", "V2")))
+        assertNull(textoDeValesSinPapel(emptyList()))
+    }
+
+    @Test
+    fun `P2 uno cuyo papel ya salio en otro aparato se quita solo`() = runTest {
+        val vm = abrirCobrar()
+        emitirYCerrarElAviso(vm)
+        coEvery { repository.resolveCheckoutScan("V1") } answers { escaneo("V1").let { it.copy(ticket = it.ticket?.copy(printStatus = "PRINTED")) } }
+
+        vm.revisarValesSinPapel()
+
+        assertEquals(emptyList<String>(), vm.state.value.enLaFranja)
+    }
+
+    private fun escaneo(codigo: String, estado: String = "ISSUED") =
+        AreaTicketScanData(type = "AREA_TICKET", code = codigo, ticket = vale(codigo).copy(status = estado))
+
     private fun abrirCobrar() = AreaTicketOperationsViewModel(
         repository = repository,
         printerService = printerService,
@@ -238,6 +372,7 @@ class AreaTicketSinPapelTest {
         subtotal = "55.00",
         total = "55.00",
         issuedAt = "2026-12-29T20:32:00.000Z",
+        expiresAt = vence,
         lines = listOf(
             AreaTicketLine(
                 id = "l1", clientLineId = "l1", productId = "p1", productNameSnapshot = "Queso", quantity = "1", unitPrice = "55.00", total = "55.00",

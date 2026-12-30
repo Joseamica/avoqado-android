@@ -3,41 +3,45 @@ package com.avoqado.pos.core.data.local
 import android.content.SharedPreferences
 
 /**
- * hz:fb957f68:D2: los vales que ya existen y cuyo papel no salió, por sucursal (`valesSinPapel_<venueId>`). Aparte está el que se está
- * imprimiendo ahora ([CODIGO] y [SUCURSAL]), que es el del aviso; aquí esperan los demás. Antes sólo existía ése: cerrar el aviso
- * lo dejaba sin salida hasta reabrir la app, y el siguiente vale lo pisaba.
+ * hz:fb957f68:D2: los vales que ya existen y cuyo papel no se ha confirmado, por sucursal (`valesSinPapel_<venueId>`). Es el ÚNICO
+ * lugar: el vale entra al confirmarlo el SERVIDOR, antes de imprimir, y sale por SU número cuando su papel sale o ya no sirve. Cerrar
+ * el aviso o volver a intentarlo no lo mueve (Codex r1: con un «activo» aparte, un disco que falla a medias o dos pantallas vivas
+ * perdían uno vigente u ofrecían uno ya impreso).
  */
 internal object ValesSinPapel {
-    const val CODIGO = "pendingAreaTicketPrintCode"
-    const val SUCURSAL = "pendingAreaTicketPrintVenueId"
+    /** Los de versiones anteriores: uno solo para todo el aparato. Se leen como parte de la lista de su sucursal y ya no se escriben. */
+    private const val CODIGO_VIEJO = "pendingAreaTicketPrintCode"
+    private const val SUCURSAL_VIEJA = "pendingAreaTicketPrintVenueId"
     private fun clave(venueId: String) = "valesSinPapel_$venueId"
 
     fun leer(prefs: SharedPreferences, venueId: String): List<String> =
-        prefs.getString(clave(venueId), null)?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+        (listOfNotNull(viejo(prefs, venueId)) + prefs.getString(clave(venueId), null).orEmpty().split(","))
+            .filter { it.isNotBlank() }.distinct()
+
+    /** Sin sucursal anotada es de la actual, como lo ofrecía la versión que lo guardó. */
+    private fun viejo(prefs: SharedPreferences, venueId: String): String? = prefs.getString(CODIGO_VIEJO, null)
+        ?.takeIf { prefs.getString(SUCURSAL_VIEJA, null).let { suya -> suya.isNullOrBlank() || suya == venueId } }
 
     /**
-     * En UN `commit()`: el que se estaba imprimiendo pasa a la lista de SU sucursal y [abrir] (si viene) sale de la de [venueId] y
-     * toma su lugar. Si el disco no lo acepta, en WINDOWS todo queda como estaba.
+     * En UN `commit()`: [codigo] entra al final de la lista de [venueId], junto con lo que ponga [ademas]. `false` = no quedó nada, y la
+     * memoria vuelve a lo que decía de [llaves] (en ANDROID cambia aunque el disco falle; Codex r4 #3 de vales-ciclo).
      */
-    fun mover(prefs: SharedPreferences, venueId: String, abrir: String?): Boolean {
-        val anterior = prefs.getString(CODIGO, null)
-        if (anterior == null && abrir == null) return true
-        val listas = mutableMapOf<String, List<String>>()
-        if (abrir != null) listas[venueId] = leer(prefs, venueId) - abrir
-        if (anterior != null && anterior != abrir) {
-            // Sin sucursal anotada (versión vieja) es de la actual, como al ofrecerlo.
-            val suya = prefs.getString(SUCURSAL, null) ?: venueId
-            listas[suya] = (listas[suya] ?: leer(prefs, suya)) - anterior + anterior
-        }
-        val editor = prefs.edit()
-        listas.forEach { (sucursal, codigos) -> editor.escribir(sucursal, codigos) }
-        if (abrir == null) editor.remove(CODIGO).remove(SUCURSAL) else editor.putString(CODIGO, abrir).putString(SUCURSAL, venueId)
-        return editor.commit()
+    fun agregar(
+        prefs: SharedPreferences, venueId: String, codigo: String, llaves: List<String> = emptyList(),
+        ademas: SharedPreferences.Editor.() -> Unit = {},
+    ): Boolean {
+        val antes = (llaves + clave(venueId) + CODIGO_VIEJO + SUCURSAL_VIEJA).associateWith { prefs.getString(it, null) }
+        val ok = prefs.edit().escribir(prefs, venueId, leer(prefs, venueId) - codigo + codigo).apply(ademas).commit()
+        if (!ok) prefs.edit().apply { antes.forEach { (k, v) -> if (v == null) remove(k) else putString(k, v) } }.commit()
+        return ok
     }
 
-    fun olvidar(prefs: SharedPreferences, venueId: String, codigo: String): Boolean =
-        prefs.edit().escribir(venueId, leer(prefs, venueId) - codigo).commit()
+    /** Quita sólo [codigo], dentro del `commit()` de quien llama. */
+    fun quitar(editor: SharedPreferences.Editor, prefs: SharedPreferences, venueId: String, codigo: String): SharedPreferences.Editor =
+        editor.escribir(prefs, venueId, leer(prefs, venueId) - codigo)
 
-    private fun SharedPreferences.Editor.escribir(venueId: String, codigos: List<String>): SharedPreferences.Editor =
-        if (codigos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), codigos.joinToString(","))
+    private fun SharedPreferences.Editor.escribir(prefs: SharedPreferences, venueId: String, codigos: List<String>): SharedPreferences.Editor {
+        if (viejo(prefs, venueId) != null) remove(CODIGO_VIEJO).remove(SUCURSAL_VIEJA) // ya va en la lista
+        return if (codigos.isEmpty()) remove(clave(venueId)) else putString(clave(venueId), codigos.joinToString(","))
+    }
 }

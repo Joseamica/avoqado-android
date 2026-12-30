@@ -72,7 +72,7 @@ data class AreaTicketOperationsState(
     val settings: AreaTicketSettingsData? = null,
     val pending: List<AreaTicket> = emptyList(),
     val pendingReprintCode: String? = null,
-    /** hz:fb957f68:D2: vales de esta sucursal sin papel cuyo aviso ya se cerró: la franja de «Cobrar» con «Reimprimir». */
+    /** hz:fb957f68:D2: vales de esta sucursal cuyo papel no se ha confirmado, como están en disco. */
     val valesSinPapel: List<String> = emptyList(),
     /** 🔴 D5: el vale que se pidió en una vez anterior de la app y nunca se confirmó (de este negocio). */
     val valeSinConfirmar: ValeSinConfirmar? = null,
@@ -92,6 +92,9 @@ data class AreaTicketOperationsState(
                 it.terminal.fulfillmentArea?.active == true &&
                 it.terminal.defaultWorkspace == "AREA_OPERATIONS"
         } == true
+
+    /** La franja de «Cobrar» con «Reimprimir»: todos menos el que ya tiene su aviso abierto (o se está imprimiendo). */
+    val enLaFranja: List<String> get() = valesSinPapel - setOfNotNull(pendingReprintCode)
 
     /** Lo que dice la pantalla mientras [issuing]. */
     val textoDeEspera: String get() = if (reimprimiendo) "Reimprimiendo vale…" else "Emitiendo vale…"
@@ -207,13 +210,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
     private var ventaDelValePendiente: String? = null
 
     init {
-        _state.value = _state.value.copy(
-            pendingReprintCode = secureStorage.pendingAreaTicketPrintCode.takeIf {
-                val pendingVenue = secureStorage.pendingAreaTicketPrintVenueId
-                pendingVenue == null || pendingVenue == secureStorage.venueId
-            },
-            valesSinPapel = valesSinPapelEnDisco(),
-        )
+        releerValesSinPapel()
         cargarValeSinConfirmar(secureStorage.venueId, mostrar = true)
         // Codex r8 #1: tras guardar «Emite» la navegación crea este Cobrar DESPUÉS del aviso; sin esto ofrecía cobrar
         // hasta que llegara su GET.
@@ -352,17 +349,17 @@ class AreaTicketOperationsViewModel @Inject constructor(
                     secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
                     throw IllegalStateException(motivo)
                 }
-                secureStorage.apartarValeSinPapel() // D2: el de antes (o el de otra sucursal) no se pisa
                 // Primero persiste la recuperación: si la app muere al limpiar el
                 // carrito, el mismo vale todavía puede reimprimirse al volver.
-                secureStorage.pendingAreaTicketPrintCode = ticket.code
-                secureStorage.pendingAreaTicketPrintVenueId = venueId
-                _state.value = _state.value.copy(pendingReprintCode = ticket.code, valesSinPapel = valesSinPapelEnDisco())
+                // En el mismo commit se suelta la llave: protege la creación, no la impresión, y el siguiente carrito
+                // necesita otra aunque quede pendiente el papel. Si no quedó, el carrito y la llave siguen: el reintento
+                // trae este mismo vale (hz:fb957f68:D2, Codex r1 #1).
+                if (!secureStorage.valeEmitido(venueId.orEmpty(), llave, ticket.code)) {
+                    throw IllegalStateException(VALE_NO_SE_GUARDO)
+                }
+                releerValesSinPapel(venueId)
+                _state.value = _state.value.copy(pendingReprintCode = ticket.code)
                 ventaDelValePendiente = cart.identidadDeVenta
-                // La llave protege la creación, no la impresión. Una vez que el
-                // servidor aceptó este vale, el siguiente carrito necesita otra
-                // llave aunque todavía quede pendiente reimprimir el papel.
-                secureStorage.soltarLlaveDeEmisionDeVales(venueId.orEmpty(), siEs = llave)
                 // El vale ya quedó emitido en servidor. Desde este punto el carrito no
                 // puede seguir cobrable aunque falle la salida en papel: imprimir es una
                 // recuperación secundaria del mismo vale, no parte de su creación.
@@ -376,8 +373,6 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 }
                 ticket
             }.onSuccess { ticket ->
-                secureStorage.pendingAreaTicketPrintCode = null
-                secureStorage.pendingAreaTicketPrintVenueId = null
                 _state.value = _state.value.copy(
                     submitting = false,
                     pendingReprintCode = null,
@@ -408,10 +403,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 val resolution = repository.resolveCheckoutScan(code)
                 val ticket = resolution.ticket
                     ?: throw IllegalStateException("No se encontró el vale $code para reimpresión.")
-                valeQueYaNoSirve(ticket)?.let { motivo ->
+                valePendienteQueYaNoSirve(ticket)?.let { motivo ->
                     // D2: ya se cobró, venció o se canceló: su papel no hace falta y no se vuelve a ofrecer.
-                    secureStorage.pendingAreaTicketPrintCode = null
-                    secureStorage.pendingAreaTicketPrintVenueId = null
+                    secureStorage.olvidarValeSinPapel(venueId.orEmpty(), code)
+                    releerValesSinPapel()
                     _state.value = _state.value.copy(pendingReprintCode = null)
                     ventaDelValePendiente = null
                     throw IllegalStateException(motivo)
@@ -419,8 +414,6 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 printAndRecord(ticket, reprint = true, venueId)
                 ticket
             }.onSuccess { ticket ->
-                secureStorage.pendingAreaTicketPrintCode = null
-                secureStorage.pendingAreaTicketPrintVenueId = null
                 _state.value = _state.value.copy(
                     submitting = false,
                     reimprimiendo = false,
@@ -493,8 +486,6 @@ class AreaTicketOperationsViewModel @Inject constructor(
             runCatching {
                 recordOutput(export.venueId, export.ticketId, export.code, reprint = false, reason = "Vale guardado como PDF por el operador.")
             }.onSuccess {
-                secureStorage.pendingAreaTicketPrintCode = null
-                secureStorage.pendingAreaTicketPrintVenueId = null
                 _state.value = _state.value.copy(
                     submitting = false,
                     pendingReprintCode = null,
@@ -630,16 +621,18 @@ class AreaTicketOperationsViewModel @Inject constructor(
             }
             // Codex r3 #1: el papel pendiente y olvidar el registro, en UN commit. Si no quedó, no se imprime: el registro
             // sigue y «Recuperar» otra vez trae el mismo vale.
-            secureStorage.apartarValeSinPapel() // D2: como al emitir
             if (!secureStorage.valeRecuperado(venueId.orEmpty(), vale.llave, ticket.code)) {
-                fallaDelValeSinConfirmar("No se pudo guardar en este aparato. Intenta de nuevo.")
+                fallaDelValeSinConfirmar(VALE_NO_SE_GUARDO)
                 return@launch
             }
+            releerValesSinPapel(venueId)
             _state.value = _state.value.copy(pendingReprintCode = ticket.code, valeSinConfirmar = null, mostrarValeSinConfirmar = false)
             ventaDelValePendiente = null
             // Codex r4 #4: el SERVIDOR dice si su papel ya salió (PRINTED no se deshace). Entonces no sale otro ORIGINAL ni otra
             // comanda: queda su reimpresión, como cualquier papel pendiente.
             if (ticket.printStatus == "PRINTED") {
+                secureStorage.olvidarValeSinPapel(venueId.orEmpty(), ticket.code) // hz:fb957f68:D2: su aviso se abre, pero no queda pendiente
+                releerValesSinPapel()
                 _state.value = _state.value.copy(submitting = false)
                 return@launch
             }
@@ -650,8 +643,6 @@ class AreaTicketOperationsViewModel @Inject constructor(
                     despacharComanda(ticket, intento.comanda, venueId)
                 }
             }.onSuccess {
-                secureStorage.pendingAreaTicketPrintCode = null
-                secureStorage.pendingAreaTicketPrintVenueId = null
                 _state.value = _state.value.copy(
                     submitting = false,
                     pendingReprintCode = null,
@@ -707,31 +698,34 @@ class AreaTicketOperationsViewModel @Inject constructor(
         flushJob?.takeIf { it.isActive }
             ?: viewModelScope.launch { runCatching { flushPendingPrintRecords() } }.also { flushJob = it }
 
-    /** La X: el vale sigue sin papel. Pasa a la franja de «Cobrar» (y a su lista en disco) para reimprimirlo cuando se pueda. */
+    /** La X sólo cierra el aviso: el vale sigue en la lista del aparato y se ve en la franja de «Cobrar». */
     fun dismissPendingReprint() {
-        val code = _state.value.pendingReprintCode
-        if (code != null) secureStorage.apartarValeSinPapel()
+        _state.value.pendingReprintCode?.let { secureStorage.dejarAlFinalValeSinPapel(secureStorage.venueId.orEmpty(), it) }
         ventaDelValePendiente = null
+        releerValesSinPapel()
         _state.value = _state.value.copy(
             preparingPdf = false,
             pendingReprintCode = null,
-            valesSinPapel = if (code == null) _state.value.valesSinPapel else _state.value.valesSinPapel - code + code,
             pdfExport = null,
             error = null,
         )
     }
 
-    private fun valesSinPapelEnDisco(): List<String> = secureStorage.venueId?.let(secureStorage::valesSinPapel).orEmpty()
+    /** La lista que se ve es la del disco, nunca una copia que esta pantalla lleve por su cuenta. */
+    private fun releerValesSinPapel(venueId: String? = secureStorage.venueId): List<String> =
+        secureStorage.valesSinPapel(venueId.orEmpty()).also { _state.value = _state.value.copy(valesSinPapel = it) }
 
     /** «Reimprimir» en la franja: el más viejo. Si vuelve a fallar, sale el aviso de siempre (con el PDF donde lo hay). */
     fun reimprimirValeSinPapel() {
-        val venueId = secureStorage.venueId ?: return
-        val code = _state.value.valesSinPapel.firstOrNull() ?: return
-        if (_state.value.submitting || _state.value.preparingPdf || _state.value.pendingReprintCode != null) return
-        secureStorage.abrirValeSinPapel(venueId, code)
+        if (abrirValeSinPapel()) reprintPending()
+    }
+
+    internal fun abrirValeSinPapel(): Boolean {
+        if (_state.value.submitting || _state.value.preparingPdf || _state.value.pendingReprintCode != null) return false
+        val code = releerValesSinPapel().firstOrNull() ?: return false // releída: otra pantalla pudo imprimirlo ya
         ventaDelValePendiente = null
-        _state.value = _state.value.copy(pendingReprintCode = code, valesSinPapel = _state.value.valesSinPapel - code)
-        reprintPending()
+        _state.value = _state.value.copy(pendingReprintCode = code)
+        return true
     }
 
     private var revisionDeVales: Job? = null
@@ -739,8 +733,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
     /** Al volver a «Cobrar»: relee la franja y quita, sin avisar, los que ya se cobraron, vencieron o se cancelaron. Sin red se quedan. */
     fun revisarValesSinPapel() {
         val venueId = secureStorage.venueId ?: return
-        val codigos = valesSinPapelEnDisco()
-        _state.value = _state.value.copy(valesSinPapel = codigos)
+        val codigos = releerValesSinPapel()
         if (codigos.isEmpty() || revisionDeVales?.isActive == true) return
         revisionDeVales = viewModelScope.launch {
             for (code in codigos) {
@@ -752,9 +745,10 @@ class AreaTicketOperationsViewModel @Inject constructor(
                     return@launch
                 }
                 if (secureStorage.venueId != venueId) return@launch
-                if (valeQueYaNoSirve(ticket) == null) continue
+                // PRINTED: el SERVIDOR sabe que su papel ya salió (otro aparato, o el registro de éste).
+                if (valePendienteQueYaNoSirve(ticket) == null && ticket.printStatus != "PRINTED") continue
                 secureStorage.olvidarValeSinPapel(venueId, code)
-                _state.value = _state.value.copy(valesSinPapel = _state.value.valesSinPapel - code)
+                releerValesSinPapel()
             }
         }
     }
@@ -936,7 +930,9 @@ class AreaTicketOperationsViewModel @Inject constructor(
             idempotencyKey = UUID.randomUUID().toString(),
             reason = reason,
         )
-        val persisted = commitPendingRecords(readPendingRecords() + record, clearPendingReprint = true)
+        val persisted = commitPendingRecords(readPendingRecords() + record, venueId, codigoQueSalio = code)
+        if (!persisted) secureStorage.olvidarValeSinPapel(venueId, code)
+        releerValesSinPapel()
         _state.value = _state.value.copy(pendingReprintCode = null)
         if (persisted) {
             flushWithinBudget()
@@ -944,8 +940,6 @@ class AreaTicketOperationsViewModel @Inject constructor(
         }
         // Codex r3 #2: el disco no lo guardó y no se finge. Se suelta el pendiente de reimpresión ANTES de la red (si
         // la app muere esperando, al volver tampoco ofrece un segundo papel), se manda ya con SU llave y se avisa.
-        secureStorage.pendingAreaTicketPrintCode = null
-        secureStorage.pendingAreaTicketPrintVenueId = null
         runCatching {
             repository.recordPrint(ticketId, printed = true, reprint = reprint, reason = reason, idempotencyKey = record.idempotencyKey)
         }
@@ -960,9 +954,11 @@ class AreaTicketOperationsViewModel @Inject constructor(
             .orEmpty()
 
     /** @return false si el disco no aceptó la escritura (Codex r3 #2: no se finge persistencia). */
-    private fun commitPendingRecords(records: List<PendingAreaTicketPrintRecord>, clearPendingReprint: Boolean): Boolean {
+    private fun commitPendingRecords(
+        records: List<PendingAreaTicketPrintRecord>, venueId: String? = null, codigoQueSalio: String? = null,
+    ): Boolean {
         val json = records.takeIf { it.isNotEmpty() }?.let { pendingRecordsJson.encodeToString(pendingRecordsSerializer, it) }
-        return secureStorage.commitAreaTicketPrintRecords(json, clearPendingReprint).also { ok ->
+        return secureStorage.commitAreaTicketPrintRecords(json, venueId, codigoQueSalio).also { ok ->
             if (!ok) android.util.Log.w(TAG, "No se pudo guardar en disco el registro de impresión pendiente")
         }
     }
@@ -1009,7 +1005,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
                 false
             }
             if (done) {
-                commitPendingRecords(readPendingRecords().filterNot { it.idempotencyKey == record.idempotencyKey }, clearPendingReprint = false)
+                commitPendingRecords(readPendingRecords().filterNot { it.idempotencyKey == record.idempotencyKey })
             } else {
                 android.util.Log.w(TAG, "Registro de impresión del vale ${record.code} sigue pendiente")
             }
@@ -1043,11 +1039,14 @@ internal fun valePendienteDeImpresionMessage(code: String, conPdf: Boolean = PDF
     "El vale $code ya existe y no se emitirá otro. " +
         if (conPdf) "Reimprímelo o guárdalo como PDF con el mismo código." else "Reimprímelo con el mismo código."
 
-/** hz:fb957f68:D2: la franja de «Cobrar». `null` = no hay nada pendiente. */
+/**
+ * hz:fb957f68:D2: la franja de «Cobrar». `null` = no hay nada pendiente. «Pendiente» y no «no salió»: si la app murió entre la impresora y
+ * el disco, el papel pudo salir y el aparato no lo sabe (Codex r1 #7).
+ */
 internal fun textoDeValesSinPapel(codigos: List<String>): String? = when (codigos.size) {
     0 -> null
-    1 -> "El vale ${codigos.single()} no salió en papel."
-    else -> "${codigos.size} vales no salieron en papel."
+    1 -> "El vale ${codigos.single()} está pendiente de impresión."
+    else -> "${codigos.size} vales están pendientes de impresión."
 }
 
 /** 🔴 D5: el proceso de la app. La primera vez que ve un negocio, lo que quedó a medias pasa a «sin confirmar». */
@@ -1062,6 +1061,7 @@ internal object ValesRevisadosEnEsteProceso {
 
 internal const val VALE_CAMBIO_DEMASIADO =
     "Este vale cambió demasiadas veces sin confirmarse. Vacía el carrito para empezar otro."
+internal const val VALE_NO_SE_GUARDO = "No se pudo guardar en este aparato. Intenta de nuevo."
 internal const val VALE_NO_SE_PUDO_RECUPERAR =
     "No se pudo recuperar: Avoqado tiene ese vale con otros productos. Descártalo y vuelve a armar el carrito."
 
@@ -1121,6 +1121,13 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
     }
     return "El vale ${ticket.code} ya está $estado: no se imprime."
 }
+
+/**
+ * hz:fb957f68:D2 (Codex r1 #2): la misma pregunta para uno que YA espera su papel en este aparato. Un reloj adelantado no puede quitarlo:
+ * si el SERVIDOR lo da por vigente, se cree vencido sólo con una hora de margen (el SERVIDOR lo marca vencido hasta que la caja lo lee).
+ */
+internal fun valePendienteQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()): String? =
+    valeQueYaNoSirve(ticket, ahora.minusSeconds(3_600))
 
 /**
  * D13: lo que el vale NO puede representar. El vale sólo manda producto, cantidad, peso, nota, extras y
