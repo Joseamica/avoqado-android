@@ -998,11 +998,11 @@ class PaymentFlowViewModel @Inject constructor(
      * pasaron, el SERVIDOR les avise al dueño y a los gerentes. null = lo de siempre.
      */
     private fun tarjetaPorConfirmarDe(generacion: Int, llave: String): String? {
-        val tarjeta = cartState?.takeIf { generacion == paymentGeneration }
+        // Primero la que se guardó con este cobro: si justo ésa se supo que pasó antes de mandarlo, con otra (o sin ninguna) nadie avisaba.
+        tarjetaDeLaLlave?.takeIf { it.first == llave }?.let { return it.second }
+        return cartState?.takeIf { generacion == paymentGeneration }
             ?.let { terminalPaymentService.porConfirmarDe(it.llaveParaLaMaquina).lastOrNull()?.requestId }
-        if (tarjeta != null) tarjetaDeLaLlave = llave to tarjeta
-        // Si se supo que pasó entre guardar el cobro y mandarlo, sale con la que se guardó: si no, nadie avisaba del cobro doble.
-        return tarjeta ?: tarjetaDeLaLlave?.takeIf { it.first == llave }?.second
+            ?.also { tarjetaDeLaLlave = llave to it }
     }
     private var tarjetaDeLaLlave: Pair<String, String>? = null
 

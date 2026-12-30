@@ -2752,6 +2752,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.promotionInstanceId == instanceId && loQueFaltaLoImpide(it.id) }) return
         quitarLineasDePromocion(instanceId)
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
         // quita el cajero: el cobro por producto quita renglones pagados con [removeItem] y su orden ya decidió su descuento.
@@ -2853,6 +2854,8 @@ class CartViewModel @Inject constructor(
             aviso?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
+            soltarVentaYaCobrada()
+            if (_cartState.value.identidadDeVenta != venta) return@launch // ya es otra venta: no hay a dónde regresar el vale
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
             if (porDeshacer.isNotEmpty() && (aviso == null || !sinSesion)) {
                 _deshacerVales.value = DeshacerVales(texto, porDeshacer, venta, _cartState.value.items)
@@ -2939,6 +2942,14 @@ class CartViewModel @Inject constructor(
     }
 
     /**
+     * hz:15ec4b14:D11 y D12: quitar uno por uno todo lo de una venta que la tarjeta cobró, o que nadie sabe si cobró, es «Vaciar»: ni esa
+     * tarjeta, ni su copia guardada, ni su cliente se le pegan a la venta siguiente.
+     */
+    private fun soltarVentaYaCobrada() {
+        if (_cartState.value.isEmpty && (yaCobradoConTarjeta() != null || tieneCobroEnDuda())) vaciar()
+    }
+
+    /**
      * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
      * cobrada, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
      * quitan lo pagado con [removeItem], sin pasar por aquí.
@@ -2946,13 +2957,8 @@ class CartViewModel @Inject constructor(
     fun quitarPorElCajero(itemId: String): Boolean {
         if (cobroLoImpide()) return false
         if (loQueFaltaLoImpide(itemId)) return false
-        // Un vale no cuenta: lo quita el SERVIDOR, y su «Deshacer» lo regresa a esta misma venta.
-        val suelto = _cartState.value.items.any { it.id == itemId && it.areaTicketId == null }
         removeItem(itemId)
-        // hz:15ec4b14:D11: quitarlo todo es otra venta, como «Vaciar»: ni la tarjeta en duda ni las llaves de ésta se le pegan al siguiente cliente.
-        if (suelto && _cartState.value.isEmpty) _cartState.update {
-            it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, llavePagarDespues = null, creacionIncierta = null, intentoConTarjeta = false)
-        }
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()

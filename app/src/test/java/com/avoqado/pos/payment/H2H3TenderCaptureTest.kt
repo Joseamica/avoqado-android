@@ -666,6 +666,19 @@ class H2H3TenderCaptureTest {
         }
     }
 
+    /** Codex caja r2 #2: con dos en duda, la que se supo al guardar y mandar es justo la última; no se cambia por la otra. */
+    @Test fun `D11 con dos tarjetas en duda se manda la que se guardo aunque quede la otra`() = runTest {
+        conTarjetaPorConfirmar()
+        fun tarjeta(id: String) = com.avoqado.pos.payment.data.ContextoDeCobro(id, venueId = "venue-1", terminalId = "t1", orderId = null)
+        every { terminalPaymentService.porConfirmarDe(any()) } answers { if (rows.isEmpty()) listOf(tarjeta("req-A"), tarjeta("req-B")) else listOf(tarjeta("req-A")) }
+        open(orderId = "order-A"); viewModel.processCashPayment(4500); finishCash()
+        assertEquals("req-B", tarjetaEnLaCola(esDeOrden = true))
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), tarjetaPorConfirmar = "req-B")
+        }
+    }
+
     @Test fun `D11 la venta rapida en efectivo con su tarjeta sin confirmar dice cual, en linea y en la cola`() = runTest {
         conTarjetaPorConfirmar()
         val enLinea = mutableListOf<String?>()

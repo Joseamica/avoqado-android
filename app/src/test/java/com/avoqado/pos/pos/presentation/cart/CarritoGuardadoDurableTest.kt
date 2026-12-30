@@ -678,21 +678,47 @@ class CarritoGuardadoDurableTest {
         )
     }
 
-    /** Codex caja r1 #4: se quitó el único renglón y llegó otro cliente; la tarjeta en duda del anterior no es de su venta. */
+    /** Codex caja r1 #4 y r2 #5: ni la tarjeta en duda ni la copia guardada del cliente anterior se le pegan al siguiente. */
     @Test
-    fun `D11 quitar el ultimo renglon a mano es otra venta, y quitar uno de dos es la misma`() {
-        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context))
+    fun `D11 quitar a mano lo ultimo de una venta con la tarjeta en duda es Vaciar, y sin tarjeta o quedando algo es la misma`() {
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        val (t, vm) = arnes().conTarjetas(repo)
         vm.addCustomAmount(name = "Agua", amountCents = 3000)
         vm.addCustomAmount(name = "Pan", amountCents = 2000)
+        assertTrue(vm.saveCurrentCart())
+        val copia = repo.savedCarts.value.single()
+        assertEquals(Restauracion.Hecha, vm.restoreSavedCart(copia))
+        vm.setSelectedCustomer("ana", "Ana")
         val venta = vm.venta()
-        vm.marcarIntentoConTarjeta(venta)
+        t.mandada("r1", venta)
+
         assertTrue(vm.quitarPorElCajero(vm.cartState.value.items.first().id))
-        assertEquals(venta, vm.venta())
-        assertTrue(vm.cartState.value.intentoConTarjeta)
+        assertEquals("todavía queda algo: la misma venta", venta, vm.venta())
         assertTrue(vm.quitarPorElCajero(vm.cartState.value.items.single().id))
         assertTrue(vm.cartState.value.isEmpty)
         assertTrue("la siguiente venta estrena llave", venta != vm.venta())
-        assertFalse("y no carga la tarjeta de la otra", vm.cartState.value.intentoConTarjeta)
+        assertNull(vm.selectedCustomer.value)
+        vm.addCustomAmount(name = "Otra venta", amountCents = 700)
+        assertTrue(vm.saveCurrentCart())
+        assertEquals("la copia de la otra venta sigue", setOf(5000, 700), repo.savedCarts.value.map { c -> c.items.sumOf { it.unitPrice * it.quantity } }.toSet())
+
+        vm.addCustomAmount(name = "Sin tarjeta", amountCents = 100)
+        val sinTarjeta = vm.venta()
+        assertTrue(vm.quitarPorElCajero(vm.cartState.value.items.single().id))
+        assertEquals("sin tarjeta de por medio, como siempre", sinTarjeta, vm.venta())
+    }
+
+    /** Codex caja r2 #3 y #4, estática: la respuesta que llega con el aviso abierto lo cambia, y «Usar puntos» también avisa. */
+    @Test
+    fun `D11 el aviso de la tarjeta se vuelve a leer cuando termina la consulta, en las tres ventanas`() {
+        val checkout = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout")
+        val cobrar = java.io.File(checkout, "CheckoutScreen.kt").readText()
+        val alTerminar = cobrar.substringAfter("LaunchedEffect(revisionDeTarjetas) {").substringBefore("var ")
+        assertTrue(alTerminar, alTerminar.contains("avisoDeTarjetaSinConfirmar()") && alTerminar.contains("avisoDeYaCobrado()"))
+        for (ventana in listOf("ShortcutsGridView.kt", "UsarPuntosModal.kt")) {
+            val fuente = java.io.File(checkout, ventana).readText()
+            assertTrue(ventana, Regex("remember\\(cartState, .*\\) \\{ cartViewModel.avisoDeTarjetaSinConfirmar\\(\\) \\}").containsMatchIn(fuente) && fuente.contains("revisionDeTarjetas"))
+        }
     }
 
     /** Codex caja r1 #3, estática como las de arriba: aceptar vale para ESE toque; quien cancela antes de cobrar lo vuelve a leer. */

@@ -236,7 +236,7 @@ fun ShortcutsGridView(
             cartState = cartState,
             selectedCustomerName = payLaterEnCurso?.cliente ?: selectedPayLaterCustomerName,
             enCurso = payLaterEnCurso,
-            tarjetaSinConfirmar = remember(cartState) { cartViewModel.avisoDeTarjetaSinConfirmar() },
+            tarjetaSinConfirmar = remember(cartState, cartViewModel.revisionDeTarjetas.collectAsState().value) { cartViewModel.avisoDeTarjetaSinConfirmar() },
             onDismiss = {
                 if (payLaterEnCurso == null) showPayLaterModal = false
             },

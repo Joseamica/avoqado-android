@@ -616,6 +616,17 @@ fun CheckoutScreen(
     var revisionDelCobroAnterior by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     /** hz:15ec4b14:D11: la tarjeta de esta venta que nadie sabe si pasó. */
     var tarjetaSinConfirmar by remember { mutableStateOf<String?>(null) }
+    val revisionDeTarjetas by cartViewModel.revisionDeTarjetas.collectAsState()
+    // La respuesta puede llegar con el aviso ya abierto: si pasó, lo dice; si consta que no, se quita y «Cobrar» ya abre.
+    LaunchedEffect(revisionDeTarjetas) {
+        if (tarjetaSinConfirmar == null) return@LaunchedEffect
+        tarjetaSinConfirmar = cartViewModel.avisoDeTarjetaSinConfirmar()
+        cartViewModel.avisoDeYaCobrado()?.let {
+            tarjetaSinConfirmar = null
+            tituloDelAviso = "Esta venta ya se cobró"
+            savedCartError = it
+        }
+    }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
