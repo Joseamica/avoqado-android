@@ -666,6 +666,31 @@ class GuardaDeLaVentaTest {
         assertNull("B no dice «Sin conexión» por el de A", vm.emailResult.value)
     }
 
+    // hz:e255fb63:D1: «Enviar al correo del cliente» sin verlo manda la ficha de ESTA venta, nunca la de la anterior.
+    @Test
+    fun `P1 el recibo al del cliente va a la ficha de la venta en pantalla`() = runTest {
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns pagado()
+        coEvery { orderRepository.sendReceiptEmail(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any(), any()) } returns Result.success(Unit)
+        for (id in listOf("ana", "beatriz")) {
+            vm.startPaymentFlow(otroImporte(), customerId = id, customerName = id)
+            vm.confirmCashCustom(10_000)
+            advanceUntilIdle()
+            vm.sendReceiptEmailAlCliente()
+            vm.sendReceiptWhatsAppAlCliente()
+            advanceUntilIdle()
+            coVerify(exactly = 1) { orderRepository.sendReceiptEmail(any(), null, any(), id) }
+            coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(any(), null, any(), id) }
+            assertEquals("Ticket enviado por correo", vm.emailResult.value)
+        }
+        vm.startPaymentFlow(otroImporte())
+        vm.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        vm.sendReceiptEmailAlCliente()
+        advanceUntilIdle()
+        coVerify(exactly = 2) { orderRepository.sendReceiptEmail(any(), any(), any(), any()) }
+    }
+
     // MARK: - Codex r14 B1: la continuación de «Cancelar» (y del borrado pendiente) después del disco
 
     private fun rechazo400() = Result.failure<OrderRepository.CashPayResult>(OrderRepository.ServerException(400, "Esta cuenta está cancelada, abre una nueva."))

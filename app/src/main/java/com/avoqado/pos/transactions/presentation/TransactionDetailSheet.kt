@@ -510,6 +510,15 @@ private fun LoadedDetailView(
         }
     }
 
+    // hz:e255fb63:D1: el contacto del cliente de la venta que esta persona no ve; sólo se averigua con el envío abierto.
+    val contactoOculto = if (showEmailInput || showWhatsAppInput) {
+        com.avoqado.pos.customers.presentation.contactoOcultoDelCliente(
+            hiltViewModel<CustomersViewModel>(), transaction.customerId, transaction.customerName,
+        )
+    } else {
+        null
+    }
+
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
@@ -526,6 +535,8 @@ private fun LoadedDetailView(
                     viewModel.sendReceiptEmail(transaction.id, email)
                 }
             },
+            onAlCliente = { viewModel.sendReceiptEmail(transaction.id, null, transaction.customerId) }
+                .takeIf { contactoOculto?.correo == true },
             onDismiss = {
                 if (!isSendingReceipt) {
                     showEmailInput = false
@@ -553,6 +564,8 @@ private fun LoadedDetailView(
                     viewModel.sendReceiptWhatsApp(transaction.id, "+${whatsAppCountry.dialCode}$digits")
                 }
             },
+            onAlCliente = { viewModel.sendReceiptWhatsApp(transaction.id, null, transaction.customerId) }
+                .takeIf { contactoOculto?.telefono == true },
             onDismiss = {
                 if (!isSendingReceipt) {
                     showWhatsAppInput = false
@@ -1028,6 +1041,7 @@ private fun ReceiptInputDialog(
     isSending: Boolean,
     resultMessage: String?,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     confirmEnabled: Boolean,
     dismissEnabled: Boolean,
@@ -1055,6 +1069,9 @@ private fun ReceiptInputDialog(
             )
         },
     ) {
+        com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
+            com.avoqado.pos.payment.presentation.TEXTO_AL_CORREO_DEL_CLIENTE, onAlCliente, enabled = !isSending && resultMessage == null,
+        )
         AvoqadoPillTextField(
             value = value,
             onValueChange = onValueChange,
@@ -1087,6 +1104,7 @@ private fun PhoneReceiptDialog(
     isSending: Boolean,
     resultMessage: String?,
     onConfirm: () -> Unit,
+    onAlCliente: (() -> Unit)?,
     onDismiss: () -> Unit,
     dismissEnabled: Boolean,
 ) {
@@ -1113,6 +1131,9 @@ private fun PhoneReceiptDialog(
             )
         },
     ) {
+        com.avoqado.pos.payment.presentation.BotonAlContactoDelCliente(
+            com.avoqado.pos.payment.presentation.TEXTO_AL_TELEFONO_DEL_CLIENTE, onAlCliente, enabled = !isSending && resultMessage == null,
+        )
         AvoqadoPhoneInput(
             country = country,
             onCountryChange = onCountryChange,

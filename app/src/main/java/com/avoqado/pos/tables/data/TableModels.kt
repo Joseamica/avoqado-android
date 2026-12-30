@@ -671,6 +671,8 @@ data class AppliedOrderDiscount(
     val discountId: String? = null,
     /** hz:3d4be3d8:D3: el único renglón que rebaja. Null = no se sabe (cortesía de un producto, SERVIDOR viejo) o es de toda la cuenta. */
     val itemId: String? = null,
+    /** hz:2eb4740a:D15: lo puso sola la caja (o el SERVIDOR, en la cuenta de una cita). Un SERVIDOR viejo no lo manda. */
+    val isAutomatic: Boolean = false,
 ) {
     /** Lo que lee el CLIENTE (papel y su pantalla): nunca la razón interna que un descuento viejo guardó como nombre. */
     val nombreParaElCliente: String get() = ticketName ?: name

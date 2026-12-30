@@ -160,8 +160,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
             val ficha = fichaDeLaClientaDeLaVenta(customers, sale) ?: return@launch
             if (turn != generation || storeCreditRecord != null || _busy.value || _storeCreditCustomer.value?.id != ficha.id) return@launch
             storeCreditRecord = ficha
-            _storeCreditCustomer.value = ExchangeStoreCreditCustomer(ficha.id, ficha.fullName, ficha.phone?.takeIf { it.isNotBlank() },
-                phoneChecked = true)
+            _storeCreditCustomer.value = ficha.paraSaldoAFavor()
         }
         openJob = viewModelScope.launch {
             try {
@@ -209,8 +208,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     fun chooseCustomer(customer: Customer) {
         if (_busy.value) return
         storeCreditRecord = customer
-        _storeCreditCustomer.value = ExchangeStoreCreditCustomer(customer.id, customer.fullName,
-            customer.phone?.takeIf { it.isNotBlank() }, phoneChecked = true)
+        _storeCreditCustomer.value = customer.paraSaldoAFavor()
     }
 
     /**
@@ -230,7 +228,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 customers.updateCustomer(original, request).fold(
                     onSuccess = { updated ->
                         storeCreditRecord = updated
-                        _storeCreditCustomer.value = c.copy(phone = updated.phone?.takeIf { it.isNotBlank() }, phoneChecked = true)
+                        _storeCreditCustomer.value = updated.paraSaldoAFavor().copy(name = c.name)
                         _message.value = null
                     },
                     onFailure = { e -> _message.value = motivoAlGuardarTelefono(e) },
@@ -242,7 +240,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     /** El servidor pidió el teléfono de la clienta (la venta no lo trae): ahora la app lo pide antes de volver a abonar. */
     private fun askPhoneIfServerAsked() {
         if (state.value.code == "STORE_CREDIT_CUSTOMER_PHONE_REQUIRED")
-            _storeCreditCustomer.value = _storeCreditCustomer.value?.copy(phone = null, phoneChecked = true)
+            _storeCreditCustomer.value = _storeCreditCustomer.value?.copy(phone = null, phoneChecked = true, telefonoOculto = false)
     }
 
     fun begin(value: ExchangeDraft) {

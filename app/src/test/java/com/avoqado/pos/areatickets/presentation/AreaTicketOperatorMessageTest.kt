@@ -53,4 +53,17 @@ class AreaTicketOperatorMessageTest {
         val negocio = AreaTicketException("EXTERNAL_CODE_MAPPING_MISSING", "Falta el SKU de caja externa para: Leche de almendra (extra).", false)
         assertEquals("Falta el SKU de caja externa para: Leche de almendra (extra).", areaTicketIssueFailureMessage(negocio, externalArea = true))
     }
+
+    // hz:2790c379:D10: WINDOWS no sabe hacer el PDF; ofrecerlo dejaba a la empleada dando vueltas entre dos ventanas.
+    @Test
+    fun `donde no hay PDF no se ofrece, y el vale sigue diciendo su numero y como reimprimirlo`() {
+        val error = areaTicketPrintFailureMessage("9069942672", IllegalStateException(), conPdf = false)
+        val pendiente = valePendienteDeImpresionMessage("9069942672", conPdf = false)
+        listOf(error, pendiente).forEach {
+            assertTrue(it.contains("9069942672"))
+            assertFalse(it, it.contains("PDF"))
+        }
+        assertTrue(pendiente.contains("Reimprímelo"))
+        assertTrue(valePendienteDeImpresionMessage("9069942672", conPdf = true).contains("guárdalo como PDF"))
+    }
 }

@@ -305,7 +305,7 @@ fun IssueRefundSheet(
     val aSaldoAFavor = devolverCon == DEVOLVER_CON_SALDO
     // El teléfono a medio escribir vive aquí y no en su fila: la fila cambia de lugar al cruzar el corte de las dos columnas en WINDOWS, y
     // con ella se perdería. Sus llaves le dan la vida que tenía allá: nace vacío cada vez que aparece el campo.
-    val pideTelefono = aSaldoAFavor && clienteDelSaldo?.let { it.phoneChecked && it.phone.isNullOrBlank() } == true
+    val pideTelefono = aSaldoAFavor && clienteDelSaldo?.leFaltaTelefono == true
     var telefonoDelSaldo by rememberSaveable(clienteDelSaldo?.id, pideTelefono) { mutableStateOf("") }
     val bloqueo = bloqueoDeLaCadena(chain, devolverCon)
     val enTerminal = !chain.isCredit && !aSaldo && !aSaldoAFavor && seDevuelveEnTerminal(transaction.refundOnTerminal, transaction.method)

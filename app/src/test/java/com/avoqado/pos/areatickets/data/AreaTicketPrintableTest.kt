@@ -193,4 +193,15 @@ class AreaTicketPrintableTest {
         assertFalse(vale.toAreaTicketData(null).isReprint)
         assertTrue(vale.toAreaTicketData(null, isReprint = true).isReprint)
     }
+
+    // hz:2790c379:D9: el SERVIDOR manda el renglón SIN rebaja ($55.00) y el total del vale CON ella ($49.50).
+    @Test
+    fun `el descuento del vale llega al papel, y en caja externa no`() {
+        val vale = ticket(route = "AVOQADO", total = "49.50", lines = listOf(line(discountAmount = "5.50"))).copy(discountAmount = "5.50")
+
+        val data = vale.toAreaTicketData(null)
+        assertEquals(550, data.discountCents)
+        assertEquals("los renglones menos el descuento dan el TOTAL", data.totalCents, data.items.sumOf { it.totalPrice } - data.discountCents)
+        assertEquals(0, vale.copy(settlementRoute = "EXTERNAL").toAreaTicketData(null).discountCents)
+    }
 }

@@ -939,6 +939,7 @@ class ESCPOSPrinter(
 
         if (ticket.showPrices) {
             printDivider()
+            ticket.formattedDiscount?.let { printTwoColumns("Descuento:", it) }
             // `ESC !` reescribe el modo completo (su bit de negritas es 0): el tamaño va ANTES de `ESC E 1` (D27).
             setDoubleHeight(true)
             setBold(true)

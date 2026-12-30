@@ -1,6 +1,7 @@
 package com.avoqado.pos.kds.domain
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 // MARK: - Domain Models
 
@@ -43,6 +44,11 @@ data class KDSOrder(
     val preparationVersion: Int = 0,
     /** Dónde imprimir esta comanda de delivery según el canal. `null` = servidor viejo o sin ajuste: como en el salón. */
     val impresionReparto: ImpresionReparto? = null,
+    /** El cliente de un pedido de reparto: su nombre, y su teléfono ya listo para leerse («+52 … · PIN …»). Nunca se escribe en el aparato. */
+    @Transient val customerName: String? = null,
+    @Transient val customerContact: String? = null,
+    /** ¿El SERVIDOR deja cancelar el pedido ahora? Siempre `false` fuera de reparto. */
+    val canCancelDelivery: Boolean = false,
 )
 
 /** Lo que el negocio eligió para imprimir los pedidos de un proveedor de delivery. */
@@ -86,6 +92,13 @@ data class KDSOrderItem(
     val removedAt: String? = null,
     /** hz:74e85c6b:D2: llegó por el WiFi después de haberse mandado (la pantalla estaba apagada o no contestó). */
     val tardia: Boolean = false,
+    /** Reparto: el SERVIDOR deja pedir que la app de reparto quite este producto («No tengo este producto»). */
+    val canReportOutOfStock: Boolean = false,
+    /** Cómo va ese aviso: `PENDING`, `UNCERTAIN`, `CONFIRMED` o `REJECTED`. `null` = nadie lo ha pedido. */
+    val lineActionState: String? = null,
+    val lineActionAttempts: Int? = null,
+    /** Desde cuándo se puede volver a pedir (15 min después del último intento), en millis. */
+    val canRetryAt: Long? = null,
 )
 
 /** D15 × D17 (QA del conjunto): «Recientes» cuenta sólo lo que se preparó; lo anulado (o retirado) va aparte. */
@@ -145,4 +158,6 @@ data class CanalReparto(
     val pausadoHasta: String?,
     /** `ACTIVE`, `PAUSED`, `PENDING` o `DISABLED` (servidor). Sólo `ACTIVE` y `PAUSED` pueden traer pedidos. */
     val estado: String = "ACTIVE",
-)
+) {
+    val conectado get() = estado == "ACTIVE" || estado == "PAUSED"
+}

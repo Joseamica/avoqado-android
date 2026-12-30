@@ -1124,11 +1124,11 @@ class TransactionsViewModel @Inject constructor(
         _receiptResultMessage.value = null
     }
 
-    fun sendReceiptEmail(paymentId: String, email: String) {
+    fun sendReceiptEmail(paymentId: String, email: String?, recipientCustomerId: String? = null) {
         _isSendingReceipt.value = true
         _receiptResultMessage.value = null
         viewModelScope.launch {
-            val result = orderRepository.sendReceiptEmail(paymentId, email)
+            val result = orderRepository.sendReceiptEmail(paymentId, email, recipientCustomerId = recipientCustomerId)
             result.fold(
                 onSuccess = {
                     Log.d("📧", "✅ Email receipt sent for transaction $paymentId")
@@ -1143,11 +1143,11 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
-    fun sendReceiptWhatsApp(paymentId: String, phone: String) {
+    fun sendReceiptWhatsApp(paymentId: String, phone: String?, recipientCustomerId: String? = null) {
         _isSendingReceipt.value = true
         _receiptResultMessage.value = null
         viewModelScope.launch {
-            val result = orderRepository.sendReceiptWhatsApp(paymentId, phone)
+            val result = orderRepository.sendReceiptWhatsApp(paymentId, phone, recipientCustomerId = recipientCustomerId)
             result.fold(
                 onSuccess = {
                     Log.d("📨", "✅ WhatsApp receipt sent for transaction $paymentId")

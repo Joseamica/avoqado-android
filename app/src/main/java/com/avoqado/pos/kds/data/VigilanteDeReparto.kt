@@ -228,7 +228,7 @@ class VigilanteDeReparto internal constructor(
         pizarra.retirarAusentes(lista.map { it.id }.toSet(), lista.minOfOrNull { it.createdAt })
     }
 
-    private fun conectados(canales: List<CanalReparto>) = canales.filter { it.estado == "ACTIVE" || it.estado == "PAUSED" }
+    private fun conectados(canales: List<CanalReparto>) = canales.filter { it.conectado }
 
     companion object {
         const val INTERVALO_MS = 15_000L
