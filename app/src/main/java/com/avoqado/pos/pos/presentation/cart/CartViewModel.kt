@@ -1764,6 +1764,14 @@ class CartViewModel @Inject constructor(
         _avisoDeVales.value = null
     }
 
+    /** hz:4683c57c:D1: la cuenta de vales venció y sus vales salieron solos del carrito. Se queda hasta «Entendido»: puede no haber nadie enfrente. */
+    private val _valesVencidos = MutableStateFlow<String?>(null)
+    val valesVencidos: StateFlow<String?> = _valesVencidos.asStateFlow()
+
+    fun consumeValesVencidos() {
+        _valesVencidos.value = null
+    }
+
     /** Regla 10: la venta de vales con abono que el carrito no trae (el aviso fijo «Cobrar saldo»), o `null`. */
     val saldoDeVales: StateFlow<SaldoDeVales?> by lazy {
         kotlinx.coroutines.flow.combine(
@@ -3348,6 +3356,7 @@ class CartViewModel @Inject constructor(
         }
         _cartState.value = defaultCartState()
         _avisoDelCarrito.value = null
+        _valesVencidos.value = null
         // Referral capture state is per-order, so wiping the cart must wipe
         // the code + validation too. The discount referenced by the validation
         // already lives on cartState.orderDiscount and is dropped above.
@@ -3596,9 +3605,14 @@ class CartViewModel @Inject constructor(
             //
             // iOS ya lo hacía bien con `try?` (CheckoutView.swift): esto es el
             // espejo, con log para que el fallo no quede invisible.
-            val venta = _cartState.value.identidadDeVenta
+            val antes = _cartState.value
+            val venta = antes.identidadDeVenta
+            val habiaApartado = areaTicketRepository.session.current() != null
             runCatching { areaTicketRepository.restore(venta) }
-                .onSuccess { checkout -> checkout?.let { proyectarOSoltar(it, venta) } }
+                .onSuccess { checkout ->
+                    if (checkout != null) proyectarOSoltar(checkout, venta)
+                    else if (habiaApartado && areaTicketRepository.session.current() == null) decirQueSalieron(antes)
+                }
                 .onFailure { Log.w("🎟️", "No se pudo restaurar la sesión de vales: ${it.message}") }
         }
     }
@@ -3648,8 +3662,14 @@ class CartViewModel @Inject constructor(
      * pero tampoco queremos tragarnos el error en silencio aquí.
      */
     suspend fun heartbeatAreaTicketSession() {
-        val venta = _cartState.value.identidadDeVenta
-        areaTicketRepository.heartbeat()?.let { replaceAreaTicketLines(it, venta) }
+        val antes = _cartState.value
+        val cuenta = areaTicketRepository.preguntarComoQuedo() ?: return
+        if (cuenta.status == "EXPIRED") decirQueSalieron(antes) else replaceAreaTicketLines(cuenta, antes.identidadDeVenta)
+    }
+
+    /** Los vales de [antes] salieron porque su cuenta venció, no porque alguien los quitara. Si ya es otra venta, no hay nada que decir. */
+    private fun decirQueSalieron(antes: CartState) {
+        if (_cartState.value.identidadDeVenta == antes.identidadDeVenta) _valesVencidos.value = avisoDeValesVencidos(antes.items) ?: return
     }
 
     /** @param lecturaUs la misma lectura de la pistola con el teclado de EE. UU. ([com.avoqado.pos.pos.data.CodigoLeido]); la cámara no la trae. */

@@ -507,7 +507,10 @@ class AreaTicketRepository @Inject constructor(
         // el mismo error, sólo que sin reinicio de por medio.
         session.current()?.let { current ->
             if (isAreaTicketCheckoutUsable(current.status, current.expiresAt)) return current
-            return descartarVencida(current)
+            // hz:4683c57c:D1: con sus vales en la cuenta no la tira el reloj de la tablet. Tras 5 min en otra pantalla el SERVIDOR todavía la revive
+            // con el latido, que sale al volver a «Cobrar»; si ya no, el latido lo dice.
+            val laDecideElLatido = venta != null && current.status == "OPEN" && current.tickets.isNotEmpty() && !current.pudoArmarse()
+            return if (laDecideElLatido) current else descartarVencida(current)
         }
         val checkoutId = session.persistedCheckoutId(venueId) ?: return null
         // F1 (vales-ciclo, Codex r3): el dueño se aparta ANTES de preguntar. Si mientras tanto otra venta pide un vale, ya no hereda
@@ -536,10 +539,7 @@ class AreaTicketRepository @Inject constructor(
      * reintentar. Con abono el servidor no la suelta (409) y también se conserva.
      */
     private suspend fun descartarVencida(checkout: AreaTicketCheckout): AreaTicketCheckout? {
-        // Sin orden conocida PERO pedida en este proceso (Codex r3 #3): la respuesta pudo perderse con la orden ya armada en el
-        // servidor, que no la libera por fecha. Se suelta igual que una armada.
-        val pudoArmarse = checkout.order != null || session.cobroQueLaArmo != null
-        if (checkout.status in AREA_TICKET_TERMINAL_STATUSES || !pudoArmarse) {
+        if (checkout.status in AREA_TICKET_TERMINAL_STATUSES || !checkout.pudoArmarse()) {
             session.clearIf(checkout.id)
             return null
         }
@@ -547,6 +547,12 @@ class AreaTicketRepository @Inject constructor(
             .onFailure { Log.w(TAG, "No se pudo soltar el apartado vencido ${checkout.id}: ${it.message}") }
         return null
     }
+
+    /**
+     * Sin orden conocida PERO pedida en este proceso (Codex r3 #3): la respuesta pudo perderse con la orden ya armada en el servidor, que
+     * no la libera por fecha. Se suelta igual que una armada.
+     */
+    private fun AreaTicketCheckout.pudoArmarse() = order != null || session.cobroQueLaArmo != null
 
     suspend fun resolveCheckoutScan(code: String): AreaTicketScanData =
         request { api.resolveAreaTicketScan(venueId(), ScanRequest(code.trim(), "CHECKOUT")) }
@@ -614,7 +620,7 @@ class AreaTicketRepository @Inject constructor(
     suspend fun comprobarCambioSinRespuesta(checkoutId: String) {
         session.olvidarCambioSinRespuesta() // antes de preguntar: un cambio que se pierda mientras tanto vuelve a anotarse
         try {
-            try { heartbeat() } catch (error: AreaTicketException) { if (error.code == SESION_VENCIDA) heartbeat() else throw error }
+            preguntarComoQuedo()
             if (session.current()?.id != checkoutId) throw AreaTicketException(SESION_VENCIDA, LA_CUENTA_DE_VALES_VENCIO, false)
         } catch (error: Throwable) {
             session.anotarCambioSinRespuesta(checkoutId)
@@ -665,6 +671,14 @@ class AreaTicketRepository @Inject constructor(
         return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()
     }
 
+    /**
+     * El latido, y otra vez si contesta «ya venció»: la primera respuesta termina la cuenta que de verdad venció y la segunda lo dice
+     * («EXPIRED»); si sólo se cruzó con otro cambio, la segunda la encuentra viva.
+     */
+    suspend fun preguntarComoQuedo(): AreaTicketCheckout? =
+        try { heartbeat() } catch (error: AreaTicketException) { if (error.code == SESION_VENCIDA) heartbeat() else throw error }
+
+    /** Cómo está la cuenta, también si ya terminó (como [refresh]); null si aquí ya hay algo más nuevo. */
     suspend fun heartbeat(): AreaTicketCheckout? {
         val venueId = venueId()
         val checkout = session.current() ?: return null
@@ -678,7 +692,7 @@ class AreaTicketRepository @Inject constructor(
         // Terminada (pagada, cancelada o vencida): se olvida y el carrito saca sus vales; proyectarla los volvía a meter.
         if (updated.status in AREA_TICKET_TERMINAL_STATUSES) {
             session.clearIf(checkout.id)
-            return null
+            return updated
         }
         return updated.takeIf { session.updateIf(checkout.id, venueId, it) }
     }

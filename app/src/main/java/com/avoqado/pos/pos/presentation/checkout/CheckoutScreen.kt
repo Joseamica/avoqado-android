@@ -2301,6 +2301,21 @@ fun CheckoutScreen(
         )
     }
 
+    // hz:4683c57c:D1: sale solo, también encima del cobro abierto, y sólo lo quita «Entendido»: un toque que ya iba a «Cobrar» lo cerraba sin leer.
+    val valesVencidos by cartViewModel.valesVencidos.collectAsState()
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    valesVencidos?.takeUnless { avisosEsperan }?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Salieron los vales de la cuenta",
+            subtitle = aviso,
+            primaryLabel = "Entendido",
+            onPrimary = cartViewModel::consumeValesVencidos,
+            onDismiss = cartViewModel::consumeValesVencidos,
+            onCerrarSinResolver = {},
+            dejaBloquear = true,
+        )
+    }
+
     // D2: el descuento del cliente se quitó por otro, o el cobro se frenó sin permiso ni PIN suficiente (texto del 403).
     // D6: o un descuento de cuenta no se pudo poner sin «Aplicar descuentos» (sin red o con el PIN apagado).
     val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
