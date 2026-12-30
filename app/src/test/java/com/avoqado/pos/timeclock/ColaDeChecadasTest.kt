@@ -734,6 +734,45 @@ class ColaDeChecadasTest {
         }
     }
 
+    /** La hoja decía «Trabajando» por «e2», que el SERVIDOR rechazó; «e1» ya había subido y su turno terminó en la terminal. */
+    @Test fun `la salida no nombra una entrada que no es la que enseñaba la hoja (Codex r7 #1)`() = runTest {
+        val cola = cola()
+        cola.checar(checada("e1"))
+        servidor.contesta = { rechazo(400, "HORA_FUERA_DE_RANGO", "Fuera de rango.") }
+        cola.checar(checada("e2"))
+        servidor.contesta = { RespuestaHttp(0, "") }
+        cola.checar(checada("s2", SALIDA, llaveEntrada = "e2"))
+        assertNull("El SERVIDOR busca la del turno", dao.todas().last().llaveEntrada)
+    }
+
+    // MARK: - La entrada repetida, después de su salida
+
+    /** Ya tenía un turno de otra tablet y tocó «Entrada» dos veces. Reintentar la primera después de la salida abría otro turno (Codex r7 #3). */
+    @Test fun `tras su salida, la entrada que chocaba ya no se reintenta y queda para el gerente`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.tipo == SALIDA.name) subio("te-manana") else yaTieneEntrada() }
+        cola.checar(checada("s1", SALIDA, turno = "te-manana").copy(ocurrioAt = NUEVE + 1))
+        servidor.contesta = { subio("otro") }
+        advanceTimeBy(60 * 60_000)
+
+        assertEquals("s1", servidor.llaves().last())
+        assertEquals(Triple("e1", EstadoDeChecada.REVISION, "YA_TIENE_ENTRADA"), dao.todas().single().let { Triple(it.llave, it.estado, it.ultimoCodigo) })
+        assertNull(turnoRecordado())
+    }
+
+    @Test fun `la que tiene su propia salida por subir, o de la que no contestaron, si se reintenta`() = runTest {
+        val cola = conLaEntradaChocada()
+        servidor.contesta = { if (it.tipo == ENTRADA.name) yaTieneEntrada() else subio("te-tarde") }
+        cola.checar(checada("s1", SALIDA).copy(ocurrioAt = NUEVE + 1))
+        cola.checar(checada("s2", SALIDA, turno = "te-tarde").copy(ocurrioAt = NUEVE + 2))
+        assertEquals("«s1» es de «e1»", listOf("e1", "s1"), dao.todas().filter { it.estado == EstadoDeChecada.PENDIENTE }.map { it.llave })
+
+        dao.borrar("s1")
+        dao.aplazar("e1", HOY + currentTime + 60_000, 1, null, null)   // la última vez no contestó: pudo haber entrado
+        cola.checar(checada("s3", SALIDA, turno = "te-tarde").copy(ocurrioAt = NUEVE + 3))
+        assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
+    }
+
     @Test fun `lo que lee quien revisa`() {
         assertEquals("Entrada de Persona ana", tituloDeChecada(checada("e1")))
         assertEquals("Inicio de descanso de Persona ana", tituloDeChecada(checada("d1", INICIO_DESCANSO)))

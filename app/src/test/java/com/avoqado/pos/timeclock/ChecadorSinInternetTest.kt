@@ -419,7 +419,7 @@ class ChecadorSinInternetTest {
     @Test fun `la salida que subio cuando la caja ya no la conocia tampoco se pierde (Codex r4 #2)`() = runBlocking {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
-        memoria.olvidar("venue-1", PIN)
+        memoria.olvidar("venue-1", PIN, memoria.momento())
 
         contesta = { subio(quedo()) }
         contestaIdentify(turno = "te-1")

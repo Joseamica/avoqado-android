@@ -323,6 +323,7 @@ class AuthRepository @Inject constructor(
         // petición se cancela con ella, como hoy: se vuelve a entrar (decisión documentada en el plan v3).
         val sello = secureStorage.generacion
         val epoca = epocaDeLaMemoria()
+        val preguntadoEn = memoria?.momento() ?: 0L
 
         return try {
             enRelevo(pin) { derivado ->
@@ -346,7 +347,7 @@ class AuthRepository @Inject constructor(
                     if (c != null && texto != null) texto else "Error del servidor (422)"
                 }
                 // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
-                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto".also { olvidarAcceso(venueId, pin) }
+                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto".also { olvidarAcceso(venueId, pin, preguntadoEn) }
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
                 // 🔴 [Auditoría 2026-08-30] Un 403 aquí NO es un PIN equivocado: es el servidor
                 // diciendo por qué ESTA sesión no puede relevar (el negocio está suspendido, o la
@@ -362,7 +363,7 @@ class AuthRepository @Inject constructor(
                 else -> "Error del servidor (${e.code()})"
             }
             Log.e("🔐", "❌ switchUser HTTP ${e.code()}")
-            if (codigo == com.avoqado.pos.dactilar.DedoAPin.HUELLA_PIN_VIEJO) olvidarAcceso(venueId, pin)
+            if (codigo == com.avoqado.pos.dactilar.DedoAPin.HUELLA_PIN_VIEJO) olvidarAcceso(venueId, pin, preguntadoEn)
             SwitchUserResult.Error(message, codigo)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e   // cerraron la hoja: nadie entra
@@ -463,7 +464,7 @@ class AuthRepository @Inject constructor(
     /** La del aparato ANTES de preguntar: si mientras tanto se cierra su sesión, lo que llegue ya no se recuerda. */
     private suspend fun epocaDeLaMemoria(): Long = memoria?.let { withContext(Dispatchers.IO) { it.epoca() } } ?: 0L
 
-    private suspend fun olvidarAcceso(venueId: String, pin: String) = withContext(Dispatchers.IO) { memoria?.olvidar(venueId, pin) }
+    private suspend fun olvidarAcceso(venueId: String, pin: String, preguntadoEn: Long) = withContext(Dispatchers.IO) { memoria?.olvidar(venueId, pin, preguntadoEn) }
 
     /** Quien tiene la caja, con la forma en que la manda el SERVIDOR. */
     private fun quienEsta(): com.avoqado.pos.auth.data.model.UserData? {
@@ -660,6 +661,7 @@ class AuthRepository @Inject constructor(
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         val epoca = epocaDeLaMemoria()
+        val preguntadoEn = memoria?.momento() ?: 0L
         val titular = memoria?.let { quienEsta() }
         return try {
             // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
@@ -686,7 +688,7 @@ class AuthRepository @Inject constructor(
             when (val r = respuestaDelCandado(e)) {
                 com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta -> entrarDeMemoria(pin, venueId, sello, huella, laCajitaSigue, puedeRelevo)
                 // Con [puedeRelevo] en falso el SERVIDOR dice lo mismo de un PIN bueno que es de otra persona: no se olvida.
-                com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto -> r.also { if (puedeRelevo) olvidarAcceso(venueId, pin) }
+                com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto -> r.also { if (puedeRelevo) olvidarAcceso(venueId, pin, preguntadoEn) }
                 else -> r
             }
         } catch (e: java.io.IOException) {

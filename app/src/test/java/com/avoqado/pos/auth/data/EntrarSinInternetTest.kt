@@ -12,6 +12,8 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.PersonaRecordada
+import com.avoqado.pos.timeclock.data.Reconocido
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.mockk.coEvery
 import io.mockk.every
@@ -105,6 +107,23 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         hayRed = false
         assertEquals(NO_TE_CONOCE_SIN_INTERNET, error(repo.switchUser("2468")))
         assertEquals("staff-ana", almacen.userId)
+    }
+
+    /** El gerente le cambió el PIN un momento y se lo regresó. El reloj checador preguntó después que «Cambiar usuario», y le contestaron antes. */
+    @Test fun `el rechazo que llega tarde no borra a quien se identifico despues con ese PIN (Codex r7 #2)`() = runBlocking {
+        val beto = PersonaRecordada("staff-beto", "beto", firma = "f", vistoEn = reloj)
+        for ((ruta, pregunta) in listOf<Pair<String, suspend () -> Any>>(
+            abrirOtra to { repo.switchUser("2468") }, abrirOtra.replace("switch-user", "screen-unlock") to { repo.destaparPantalla("2468", puedeRelevo = true) },
+        )) {
+            servidor.pines -= "2468"
+            val llegando = retener(ruta)
+            val cambio = async(Dispatchers.IO) { pregunta() }
+            esperar(llegando)
+            memoria.recordar("v1", "2468", beto, memoria.epoca())
+            soltar(ruta)
+            assertTrue("$ruta: ${cambio.await()}", cambio.await().let { it is SwitchUserResult.Error || it is RespuestaDelServidor.Incorrecto })
+            assertEquals(ruta, Reconocido.Es(beto), memoria.buscar("v1", "2468"))
+        }
     }
 
     @Test fun `P1 cerrar la hoja a media espera no mete a nadie`() = runBlocking {

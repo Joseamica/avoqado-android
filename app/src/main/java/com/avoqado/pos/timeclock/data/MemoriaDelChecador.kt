@@ -164,8 +164,8 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
-    /** El SERVIDOR rechazó ese PIN. [preguntadoEn]: si alguien se identificó con él en una pregunta más nueva, ya es suyo; sin él, la más nueva es ésta. */
-    fun olvidar(venueId: String, pin: String, preguntadoEn: Long = momento()) = seguro(Unit) {
+    /** El SERVIDOR rechazó ese PIN en la pregunta de [preguntadoEn]. Si alguien se identificó con él en una más nueva, ya es suyo. */
+    fun olvidar(venueId: String, pin: String, preguntadoEn: Long) = seguro(Unit) {
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)

@@ -345,7 +345,7 @@ class ColaDeChecadas @Inject constructor(
     private suspend fun entradaDeAntes(salida: ChecadaPendienteEntity): String? {
         val subida = ultimaSubida[salida.venueId to salida.staffId]
         val ultima = listOfNotNull(subida, ultimaPorSubir(salida)).maxByOrNull { it.orden }?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }
-        val vale = if (ultima === subida) salida.timeEntryId != null || salida.llaveEntrada != null else ultima?.timeEntryId == null
+        val vale = if (ultima === subida) salida.timeEntryId != null || salida.llaveEntrada == subida?.llave else ultima?.timeEntryId == null
         return ultima?.llave?.takeIf { vale } ?: salida.llaveEntrada?.takeIf { dao.porLlave(it)?.estado != EstadoDeChecada.REVISION }
     }
 
@@ -478,6 +478,7 @@ class ColaDeChecadas @Inject constructor(
                 if (f.entraOSale && r.timeEntryId != null) {
                     ultimaSubida.merge(f.venueId to f.staffId, f) { antes, esta -> maxOf(antes, esta, compareBy { it.orden }) }
                     dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
+                    if (f.tipo == TipoDeChecada.SALIDA.name) yaNoSeReintentan(f)
                 }
                 dao.borrar(f.llave)
             }
@@ -495,6 +496,16 @@ class ColaDeChecadas @Inject constructor(
             is RespuestaDeChecada.SinSaber -> dao.aplazar(f.llave, reintento, null, r.codigo, null)
         }
         return r
+    }
+
+    /**
+     * Las Entradas que tocó antes de esa Salida, sin otra en medio, y que el SERVIDOR rechazó porque ya había una abierta: eran de ese turno.
+     * Mandarlas otra vez, ya cerrado, abriría uno nuevo. Las ve el gerente.
+     */
+    private suspend fun yaNoSeReintentan(salida: ChecadaPendienteEntity) {
+        dao.pendientesDe(salida.staffId).filter { it.venueId == salida.venueId && it.orden < salida.orden }.takeLastWhile { it.tipo != salida.tipo }
+            .filter { it.tipo == TipoDeChecada.ENTRADA.name && it.ultimoCodigo == "YA_TIENE_ENTRADA" }
+            .forEach { dao.aRevision(it.llave, it.ultimoCodigo, it.ultimoMensaje) }
     }
 
     /** Un disco que falla a media subida no tira la app: la fila sigue ahí y se intenta en el siguiente pulso. */

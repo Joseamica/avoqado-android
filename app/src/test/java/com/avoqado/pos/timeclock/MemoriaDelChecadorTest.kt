@@ -61,7 +61,7 @@ class MemoriaDelChecadorTest {
         recordar("2468", persona("ana"))
         recordar("1357", persona("beto"))
 
-        memoria.olvidar(VENUE, "2468")
+        memoria.olvidar(VENUE, "2468", memoria.momento())
 
         assertNull(buscar(VENUE, "2468"))
         assertEquals("beto", buscar(VENUE, "1357")?.staffId)
@@ -131,7 +131,7 @@ class MemoriaDelChecadorTest {
         for (yaConoceA in listOf(null, "beto")) {
             yaConoceA?.let { recordar("1357", persona(it)) }
             val pregunta = memoria.momento()
-            memoria.olvidar(VENUE, "2468")
+            memoria.olvidar(VENUE, "2468", memoria.momento())
 
             memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), pregunta)
 
@@ -196,7 +196,7 @@ class MemoriaDelChecadorTest {
         recordar("2468", persona("ana"))
         assertEquals("ana", entra("2468"))
 
-        memoria.olvidar(VENUE, "2468")
+        memoria.olvidar(VENUE, "2468", memoria.momento())
 
         assertNull(entra("2468"))
         assertNull(buscar(VENUE, "2468"))
