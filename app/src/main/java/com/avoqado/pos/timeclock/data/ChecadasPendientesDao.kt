@@ -98,10 +98,19 @@ object ChecadasPendientesSql {
     /** El SERVIDOR ya tiene esa Entrada y su turno terminó. Se queda para subir su foto, pero ya no pone a trabajar a nadie. */
     const val YA_ACABO = "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE llave = :llave AND tipo = 'ENTRADA'"
 
-    /** Lo mismo de las Entradas que tocó antes que [llave], que el SERVIDOR acaba de anotar: ninguna Salida las nombra ya. */
+    /** Lo mismo de las Entradas que tocó antes que [llave], que el SERVIDOR acaba de anotar: ninguna Salida las nombra ya. Salen ya: si eran repetidas, él lo dice. */
     const val LAS_DE_ANTES_YA_ACABARON =
-        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
+        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, proximoIntentoEn = 0 WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
             "AND orden < (SELECT orden FROM checadas_pendientes WHERE llave = :llave)"
+
+    /**
+     * Las Entradas que tocó antes que la Salida [llave] y que el SERVIDOR no ha dado por buenas. De las que ya están en revisión, sólo la que chocó
+     * con un turno abierto, y una sola vez: después, [LAS_DE_ANTES_YA_ACABARON] ya le puso el suyo.
+     */
+    const val ENTRADAS_SIN_CONFIRMAR =
+        "SELECT llave FROM checadas_pendientes WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
+            "AND orden < (SELECT orden FROM checadas_pendientes WHERE llave = :llave) " +
+            "AND (estado = 'PENDIENTE' OR (ultimoCodigo = 'YA_TIENE_ENTRADA' AND timeEntryId IS NULL)) ORDER BY orden DESC LIMIT 50"
 
     const val SOLTAR_ESPERAS = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE'"
     const val SOLTAR_ESPERAS_DE = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE' AND staffId = :staffId"
@@ -150,6 +159,9 @@ interface ChecadasPendientesDao {
     @Query(ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON)
     suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String): Int
 
+    @Query(ChecadasPendientesSql.ENTRADAS_SIN_CONFIRMAR)
+    suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String): List<String>
+
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int
 
@@ -184,7 +196,7 @@ internal fun tituloDeChecada(f: ChecadaPendienteEntity): String = when (TipoDeCh
 
 /** Por qué no entró, dicho a quien la revisa: el mensaje del SERVIDOR le habla a quien checó («Ya tienes…»). */
 internal fun motivoDeChecada(codigo: String?, mensaje: String?): String = when (codigo) {
-    "YA_TIENE_ENTRADA" -> "Ya tenía una entrada abierta."
+    "YA_TIENE_ENTRADA", "ENTRADA_REPETIDA" -> "Ya tenía una entrada abierta."
     "ENTRADA_NO_ENCONTRADA" -> "No se encontró su entrada."
     "ENTRADA_SE_ENCIMA" -> "Ya tiene otro turno a esa hora o después: revisa sus checadas en Asistencia."
     "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."

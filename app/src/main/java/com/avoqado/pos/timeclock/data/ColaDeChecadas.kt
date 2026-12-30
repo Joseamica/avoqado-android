@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,6 +39,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,7 +56,8 @@ import kotlin.math.abs
 
 /** Lo que la cola necesita de la red: mandar UNA checada y traer la respuesta cruda. `code = 0`: nadie contestó. */
 interface TransporteDeChecadas {
-    suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean): RespuestaHttp
+    /** [sinConfirmar], en una Salida: las Entradas que tocó aquí antes ([ChecadasPendientesSql.ENTRADAS_SIN_CONFIRMAR]). Si eran repetidas lo sabe el SERVIDOR. */
+    suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean, sinConfirmar: List<String>): RespuestaHttp
 }
 
 /** Qué significa lo que contestó el SERVIDOR a una checada. */
@@ -115,7 +118,7 @@ private const val DESFASE_CREIBLE_MS = 2 * 60_000L
 /** Los rechazos que no se arreglan solos. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_POR_REVISAR",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_POR_REVISAR", "ENTRADA_REPETIDA",
 )
 private const val EN_PROCESO = "CHECADA_EN_PROCESO"
 private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
@@ -415,7 +418,8 @@ class ColaDeChecadas @Inject constructor(
     private suspend fun subirLoDe(staffId: String, conPrisa: Boolean, alFinal: suspend () -> Unit = {}) = candado(staffId).withLock {
         while (true) {
             val fila = siguienteEnSubir(dao.pendientesDe(staffId), reloj()) ?: break
-            val r = leerRespuestaDeChecada(transporte.enviar(fila, dao.foto(fila.llave), edad(fila), conPrisa))
+            val deAntes = if (fila.tipo == TipoDeChecada.SALIDA.name) dao.entradasSinConfirmar(fila.llave, fila.venueId, staffId) else emptyList()
+            val r = leerRespuestaDeChecada(transporte.enviar(fila, dao.foto(fila.llave), edad(fila), conPrisa, deAntes))
             val quedo = deUnaVez { anotar(fila, r) }   // siempre, aunque ya nadie espere
             esperando[fila.llave]?.complete(quedo)
         }
@@ -443,7 +447,6 @@ class ColaDeChecadas @Inject constructor(
                 if (f.entraOSale) {
                     ultimaSubida.merge(f.venueId to f.staffId, f) { antes, esta -> maxOf(antes, esta, compareBy { it.orden }) }
                     dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
-                    if (f.tipo == TipoDeChecada.SALIDA.name) yaNoSeReintentan(f)
                 }
                 dao.borrar(f.llave)
             }
@@ -470,16 +473,6 @@ class ColaDeChecadas @Inject constructor(
         return r
     }
 
-    /**
-     * Las Entradas que tocó antes de esa Salida, sin otra en medio, y que el SERVIDOR rechazó porque ya había una abierta: eran de ese turno.
-     * Mandarlas otra vez, ya cerrado, abriría uno nuevo. Las ve el gerente.
-     */
-    private suspend fun yaNoSeReintentan(salida: ChecadaPendienteEntity) {
-        dao.pendientesDe(salida.staffId).filter { it.venueId == salida.venueId && it.orden < salida.orden }.takeLastWhile { it.tipo != salida.tipo }
-            .filter { it.tipo == TipoDeChecada.ENTRADA.name && it.ultimoCodigo == "YA_TIENE_ENTRADA" }
-            .forEach { dao.aRevision(it.llave, it.ultimoCodigo, it.ultimoMensaje) }
-    }
-
     /** Un disco que falla a media subida no tira la app: la fila sigue ahí y se intenta en el siguiente pulso. */
     private suspend fun seguro(bloque: suspend () -> Unit) {
         try {
@@ -502,7 +495,7 @@ class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : Trans
     // El cuerpo lleva la firma y la foto: no se registra.
     private val client = client.newBuilder().apply { interceptors().removeAll { esRegistroDeRed(it) } }.build()
 
-    override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean): RespuestaHttp {
+    override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean, sinConfirmar: List<String>): RespuestaHttp {
         val cuerpo = buildJsonObject {
             put("tipo", fila.tipo)
             put("llave", fila.llave)
@@ -513,6 +506,7 @@ class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : Trans
             val conTurno = fila.tipo != TipoDeChecada.ENTRADA.name && fila.timeEntryId != null
             if (conTurno) put("timeEntryId", fila.timeEntryId)
             fila.llaveEntrada?.let { put(if (conTurno) "entradaDeAntes" else "llaveEntrada", it) }
+            if (sinConfirmar.isNotEmpty()) putJsonArray("entradasSinConfirmar") { sinConfirmar.forEach { add(it) } }
             fila.descanso?.let { put("descanso", it) }
             fila.nota?.let { put("nota", it) }
             foto?.let { put("checkInPhoto", Base64.getEncoder().encodeToString(it)) }

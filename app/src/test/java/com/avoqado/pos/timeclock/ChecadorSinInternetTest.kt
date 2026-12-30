@@ -82,7 +82,8 @@ class ChecadorSinInternetTest {
     private val cola = ColaDeChecadas(
         dao,
         object : TransporteDeChecadas {
-            override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean) = contesta(fila)
+            override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean, sinConfirmar: List<String>) =
+                contesta(fila)
         },
         memoria,
         mockk<ConnectivityMonitor> {
@@ -692,7 +693,7 @@ class ChecadorSinInternetTest {
             llave = "k-1", venueId = "venue-9", staffId = "ana", nombre = "Ana", tipo = "FIN_DESCANSO", ocurrioAt = Instant.parse("2026-12-25T15:02:03Z").toEpochMilli(),
             firma = "f-1", timeEntryId = "te-1", llaveEntrada = "e-1", descanso = "b-1", nota = "ya",
         )
-        val r = TransporteHttpDeChecadas(client).enviar(fila, byteArrayOf(1, 2), 4_000, conPrisa = false)
+        val r = TransporteHttpDeChecadas(client).enviar(fila, byteArrayOf(1, 2), 4_000, conPrisa = false, sinConfirmar = emptyList())
 
         assertEquals(201, r.code)
         val pedida = server.takeRequest()
@@ -705,13 +706,14 @@ class ChecadorSinInternetTest {
         )
 
         server.enqueue(MockResponse().setResponseCode(503))
-        TransporteHttpDeChecadas(client).enviar(fila.copy(timeEntryId = null), null, null, conPrisa = true)
+        TransporteHttpDeChecadas(client).enviar(fila.copy(tipo = "SALIDA", timeEntryId = null), null, null, conPrisa = true, sinConfirmar = listOf("e-1", "e-0"))
         val soloLaLlave = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals("El SERVIDOR rechaza el turno y `llaveEntrada` juntos", listOf(null, "e-1", null),
             listOf("timeEntryId", "llaveEntrada", "entradaDeAntes").map { soloLaLlave[it]?.jsonPrimitive?.content })
+        assertEquals(Json.parseToJsonElement("""["e-1","e-0"]"""), soloLaLlave["entradasSinConfirmar"])
 
         hayRed = false
-        assertEquals(RespuestaHttp(0, ""), TransporteHttpDeChecadas(client).enviar(fila, null, null, conPrisa = true))
+        assertEquals(RespuestaHttp(0, ""), TransporteHttpDeChecadas(client).enviar(fila, null, null, conPrisa = true, sinConfirmar = emptyList()))
     }
 
     private companion object { const val PIN = "2468" }
