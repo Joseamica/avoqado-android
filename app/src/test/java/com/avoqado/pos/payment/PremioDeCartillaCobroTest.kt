@@ -419,6 +419,7 @@ class PremioDeCartillaCobroTest {
         assertEquals(2500, ticket.discountCents)
         assertEquals(7500, ticket.totalCents)
         assertEquals(ticket.subtotalCents - ticket.discountCents, ticket.totalCents)
+        assertFalse("el premio ya tiene su descuento (hz:afea9bc6:D4)", ticket.items.any { it.name == "Cambio de precio" })
     }
 
     @Test
