@@ -517,9 +517,15 @@ data class AreaTicketData(
     val externalRoute: Boolean = false,
     /** Reimpresión: en caja externa sale «*** COPIA ***» (spec D14). El vale normal la ignora. */
     val isReprint: Boolean = false,
+    /** Lo que el vale rebaja, en positivo. Los renglones van SIN rebaja y [totalCents] CON ella: sin decirlo, el papel no suma. */
+    val discountCents: Int = 0,
 ) {
     val formattedTotal: String
         get() = formatMoneyFromCents(totalCents)
+
+    /** «-$5.00», o null si no hay descuento (el papel queda como siempre). Lo leen el papel y el PDF. */
+    val formattedDiscount: String?
+        get() = if (discountCents > 0) formatMoneyFromCents(-discountCents) else null
 
     val formattedTime: String
         get() = timestamp.toInstant()

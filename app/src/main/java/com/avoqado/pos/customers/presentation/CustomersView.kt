@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.domain.ActionVisibility
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.domain.esAvisoSoloPorNombre
+import com.avoqado.pos.customers.domain.tituloSinResultados
 import com.avoqado.pos.designsystem.components.CloseButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.SearchPillField
@@ -242,22 +244,26 @@ fun CustomersView(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "No se encontraron clientes",
+                        text = tituloSinResultados(avisoDeGuardados),
                         style = if (denseMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                    Text(
-                        text = if (puedeCrear) {
-                            "Crea un nuevo cliente con esta información"
-                        } else {
-                            "No se encontraron resultados"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // El aviso ámbar ya dice por qué; ofrecer «Crear» aquí daría de alta otra vez a alguien que sí existe.
+                    val soloPorNombre = esAvisoSoloPorNombre(avisoDeGuardados)
+                    if (!soloPorNombre) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                        Text(
+                            text = if (puedeCrear) {
+                                "Crea un nuevo cliente con esta información"
+                            } else {
+                                "No se encontraron resultados"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
-                    if (puedeCrear) {
+                    if (puedeCrear && !soloPorNombre) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         Button(
                             onClick = { crear() },
@@ -361,6 +367,7 @@ private fun CustomerRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            AvisoDeNombreRepetido(customer)
         }
     }
 }

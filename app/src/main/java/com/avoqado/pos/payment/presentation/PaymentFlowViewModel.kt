@@ -2805,7 +2805,9 @@ class PaymentFlowViewModel @Inject constructor(
     val attachedCustomerName: StateFlow<String?> = _attachedCustomerName.asStateFlow()
 
     /** Id del cliente que viaja en `POST /orders`. */
-    private var attachedCustomerId: String? = null
+    private val _clienteDeLaVenta = MutableStateFlow<String?>(null)
+    val clienteDeLaVenta: StateFlow<String?> = _clienteDeLaVenta.asStateFlow()
+    private var attachedCustomerId: String? by _clienteDeLaVenta::value
 
     /**
      * Renglón del sello en «Cobro exitoso» (sellos tardíos, 14-oct): «✓ +1 sello · 3 de 7», el premio, o por qué no
@@ -8871,7 +8873,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
-    fun sendReceiptWhatsApp(phone: String) {
+    fun sendReceiptWhatsApp(phone: String?, recipientCustomerId: String? = null) {
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
@@ -8887,6 +8889,7 @@ class PaymentFlowViewModel @Inject constructor(
                 paymentId = paymentId,
                 phone = phone,
                 receiptAccessKey = receiptAccessKey,
+                recipientCustomerId = recipientCustomerId,
             ).fold(
                 onSuccess = { "Ticket enviado por WhatsApp" },
                 onFailure = { e ->
@@ -8904,7 +8907,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    fun sendReceiptEmail(email: String) {
+    fun sendReceiptEmail(email: String?, recipientCustomerId: String? = null) {
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
@@ -8920,6 +8923,7 @@ class PaymentFlowViewModel @Inject constructor(
                 paymentId = paymentId,
                 email = email,
                 receiptAccessKey = receiptAccessKey,
+                recipientCustomerId = recipientCustomerId,
             ).fold(
                 onSuccess = { "Ticket enviado por correo" },
                 onFailure = { e ->
@@ -8935,6 +8939,15 @@ class PaymentFlowViewModel @Inject constructor(
             _emailResult.value = resultado
             _emailSending.value = false
         }
+    }
+
+    /** hz:e255fb63:D1: al teléfono o correo de la ficha de ESTA venta, sin verlo. Lee la ficha al tocar: nunca la de la anterior. */
+    fun sendReceiptWhatsAppAlCliente() {
+        attachedCustomerId?.let { sendReceiptWhatsApp(null, recipientCustomerId = it) }
+    }
+
+    fun sendReceiptEmailAlCliente() {
+        attachedCustomerId?.let { sendReceiptEmail(null, recipientCustomerId = it) }
     }
 
     fun retry() {

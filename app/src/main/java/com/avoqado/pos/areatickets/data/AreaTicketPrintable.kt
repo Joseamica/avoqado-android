@@ -33,6 +33,8 @@ fun AreaTicket.toAreaTicketData(venueName: String?, isReprint: Boolean = false):
         holdsProduct = fulfillmentArea.fulfillmentMode == "HOLD_UNTIL_PAID",
         externalRoute = external,
         isReprint = isReprint,
+        // Caja externa no lleva descuentos: la otra caja no los conoce, y un vale viejo ya lo dice en el nombre del renglón.
+        discountCents = if (external) 0 else discountAmount.moneyToCents(),
     )
 }
 

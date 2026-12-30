@@ -1,5 +1,7 @@
 package com.avoqado.pos.transactions.presentation.exchange
 
+import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.data.model.TELEFONO_OCULTO
 import com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.TenderTypeOption
@@ -20,7 +22,16 @@ data class ExchangeSettlementOption(val method: String, val label: String, val r
  * A quién se le abona el saldo a favor. El de la venta llega sin teléfono ([phoneChecked] falso: lo revisa el servidor); el que
  * la cajera escoge con «Cambiar» trae el de su ficha, y sin teléfono no se le puede dar (spec §4).
  */
-data class ExchangeStoreCreditCustomer(val id: String, val name: String, val phone: String? = null, val phoneChecked: Boolean = false)
+data class ExchangeStoreCreditCustomer(val id: String, val name: String, val phone: String? = null, val phoneChecked: Boolean = false,
+    /** hz:e255fb63:D1: sí tiene teléfono, pero esta persona no lo ve. */
+    val telefonoOculto: Boolean = false) {
+    /** LA condición del Cambio y del Reembolso para pedir el teléfono: se revisó su ficha y de verdad no hay. */
+    val leFaltaTelefono: Boolean get() = phoneChecked && phone.isNullOrBlank() && !telefonoOculto
+}
+
+/** Una ficha que contestó el SERVIDOR (la de la venta, la escogida o la recién guardada). */
+internal fun Customer.paraSaldoAFavor() = ExchangeStoreCreditCustomer(id, fullName, phone?.takeIf { it.isNotBlank() }, phoneChecked = true,
+    telefonoOculto = contactoOculto?.telefono == true)
 
 object ExchangeSettlement {
     /**
@@ -64,7 +75,7 @@ object ExchangeSettlement {
     fun storeCreditBlock(online: Boolean, customer: ExchangeStoreCreditCustomer?): String? = when {
         !online -> TextosCambio.SALDO_SIN_RED
         customer == null -> TextosCambio.SALDO_ELIGE_CLIENTE
-        customer.phoneChecked && customer.phone.isNullOrBlank() ->
+        customer.leFaltaTelefono ->
             TextosCambio.SALDO_SIN_TELEFONO.replace("{nombre}", customer.name.ifBlank { TextosCambio.CLIENTE })
         else -> null
     }
@@ -81,7 +92,7 @@ object ExchangeSettlement {
      */
     fun storeCreditCustomerLabel(customer: ExchangeStoreCreditCustomer?): String = customer?.let { c ->
         TextosCambio.SALDO_A_FAVOR_PARA.replace("{cliente}", listOfNotNull(c.name.takeIf { it.isNotBlank() },
-            c.phone?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { TextosCambio.CLIENTE })
+            c.phone?.takeIf { it.isNotBlank() } ?: TELEFONO_OCULTO.takeIf { c.telefonoOculto }).joinToString(" · ").ifEmpty { TextosCambio.CLIENTE })
     } ?: TextosCambio.SALDO_A_FAVOR_PARA.replace("{cliente}", TextosCambio.SIN_ELEGIR)
 
     fun methodLabel(method: String?): String? = when (method) {

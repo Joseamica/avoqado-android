@@ -28,6 +28,7 @@ import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.AreaTicketPdfGenerator
+import com.avoqado.pos.printing.data.PDF_DEL_VALE_DISPONIBLE
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.PrinterService
@@ -970,13 +971,17 @@ class AreaTicketOperationsViewModel @Inject constructor(
 }
 
 @Suppress("UNUSED_PARAMETER")
-internal fun areaTicketPrintFailureMessage(code: String, error: Throwable): String {
+internal fun areaTicketPrintFailureMessage(code: String, error: Throwable, conPdf: Boolean = PDF_DEL_VALE_DISPONIBLE): String {
     // Conserva el detalle técnico en la causa/auditoría, no en la pantalla del
     // operador. En todos los casos el vale ya existe y reintentar no debe emitirlo.
     return "No pudimos imprimir el vale $code, pero ya quedó creado y pendiente de reimpresión. " +
-        "Verifica que la impresora esté encendida y conectada a la misma red, o configúrala en Más → Impresora. " +
-        "También puedes guardarlo como PDF."
+        "Verifica que la impresora esté encendida y conectada a la misma red, o configúrala en Más → Impresora." +
+        if (conPdf) " También puedes guardarlo como PDF." else ""
 }
+
+internal fun valePendienteDeImpresionMessage(code: String, conPdf: Boolean = PDF_DEL_VALE_DISPONIBLE): String =
+    "El vale $code ya existe y no se emitirá otro. " +
+        if (conPdf) "Reimprímelo o guárdalo como PDF con el mismo código." else "Reimprímelo con el mismo código."
 
 /** 🔴 D5: el proceso de la app. La primera vez que ve un negocio, lo que quedó a medias pasa a «sin confirmar». */
 internal object ValesRevisadosEnEsteProceso {

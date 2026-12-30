@@ -11,20 +11,28 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.data.KDSRepository
+import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.kds.data.KdsPrefs
 import com.avoqado.pos.kds.data.KdsTicketsLocalesStore
 import com.avoqado.pos.kds.data.ReceptorDeComandas
+import com.avoqado.pos.kds.data.nombreDeProveedor
 import com.avoqado.pos.kds.domain.AccionDeCocina
 import com.avoqado.pos.kds.domain.AvisoDeCocina
 import com.avoqado.pos.kds.domain.CanalReparto
 import com.avoqado.pos.kds.domain.EntradaDeCasilla
 import com.avoqado.pos.kds.domain.EstadoDeCasilla
+import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.KDSOrder
+import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KdsTicketLocal
+import com.avoqado.pos.kds.domain.RetiroRespuesta
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.TextosDeReparto
 import com.avoqado.pos.kds.domain.avisoDeFallo
 import com.avoqado.pos.kds.domain.comoLlegoTarde
 import com.avoqado.pos.kds.domain.enEsperaDeLiberar
+import com.avoqado.pos.kds.domain.esDeUber
+import com.avoqado.pos.kds.domain.esperandoRetiro
 import com.avoqado.pos.kds.domain.esLocal
 import com.avoqado.pos.kds.domain.seTerminaAqui
 import com.avoqado.pos.kds.domain.sinTerminadasEnCocina
@@ -188,14 +196,8 @@ class KDSViewModel @Inject constructor(
         _vista.value = v
         if (estacionDeLaHoja != null && (v as? VistaDeCocina.Tablero)?.estacion?.id != estacionDeLaHoja) cerrarRecientes()
         // Codex r20: el porqué de un «Deshacer» de Cocina no se queda en la barra de Barra.
-        if (avisoEsDeDeshacer && (v as? VistaDeCocina.Tablero)?.estacion?.id != antes) {
-            avisoEsDeDeshacer = false
-            _aviso.value = null
-        }
+        if ((v as? VistaDeCocina.Tablero)?.estacion?.id != antes) _avisos.value = _avisos.value.filterNot { it.deDeshacer }
     }
-
-    /** La barra del tablero trae el porqué de un «Deshacer» (se quita al cambiar de estación). */
-    private var avisoEsDeDeshacer = false
 
     private fun lecturaVigente(lectura: Int, estacionId: String) = lectura == lecturaDeRecientes && estacionDeLaHoja == estacionId
 
@@ -208,8 +210,15 @@ class KDSViewModel @Inject constructor(
     val sinConexion: StateFlow<Boolean> = _sinConexion.asStateFlow()
 
     /** Un mensaje que la cocina TIENE que leer: barra fija hasta «Entendido». */
-    private val _aviso = MutableStateFlow<AvisoDeCocina?>(null)
-    val aviso: StateFlow<AvisoDeCocina?> = _aviso.asStateFlow()
+    private val _avisos = MutableStateFlow<List<AvisoDeCocina>>(emptyList())
+    /** La barra enseña uno a la vez, el más viejo; cada uno se queda hasta que lo leen («Entendido») o deja de ser cierto. */
+    val avisos: StateFlow<List<AvisoDeCocina>> = _avisos.asStateFlow()
+
+    private val _repartidor = MutableStateFlow<Pair<KDSOrder, EstadoRepartidor>?>(null)
+    /** El diálogo «Repartidor»: de qué comanda y qué se sabe. `null` = cerrado. */
+    val repartidor: StateFlow<Pair<KDSOrder, EstadoRepartidor>?> = _repartidor.asStateFlow()
+
+    private var preguntaPorElRepartidor: kotlinx.coroutines.Job? = null
 
     private val _exito = MutableStateFlow<String?>(null)
     val exito: StateFlow<String?> = _exito.asStateFlow()
@@ -286,10 +295,8 @@ class KDSViewModel @Inject constructor(
     /** D11: sin internet pero recibiendo por el WiFi — la banda lo dice distinto. */
     val recibiendoPorWifi: StateFlow<Boolean> get() = receptor.activo
 
-    fun cerrarAviso() {
-        _aviso.value = null
-        avisoEsDeDeshacer = false
-    }
+    /** «Entendido»: sólo el que se estaba leyendo. */
+    fun cerrarAviso(leido: AvisoDeCocina? = _avisos.value.firstOrNull()) { _avisos.value = _avisos.value.filterNot { it == leido } }
 
     fun cerrarExito() { _exito.value = null }
 
@@ -400,6 +407,7 @@ class KDSViewModel @Inject constructor(
      * folios que la cocina cerró; cambiar de página o releer tras una acción no (le cuestan al SERVIDOR).
      */
     private suspend fun refrescarTablero(conCerradas: Boolean = false) {
+        val numero = ++lecturas
         val tablero = _vista.value as? VistaDeCocina.Tablero ?: return
         val venueId = kdsRepository.venueIdActual()
         if (estacionDelServidor != tablero.estacion.id) {
@@ -425,10 +433,24 @@ class KDSViewModel @Inject constructor(
         if (!sigue) return
         lectura.fold(
             onSuccess = { page ->
-                val nuevas = page.items
-                _boardPaging.value = BoardPaging(requestedOffset, page.total, page.nextOffset, count = nuevas.size)
-                _sinConexion.value = false
-                quitarAvisosDeSinConexion(venueId)
+                // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
+                val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
+                if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
+                // Con la red lenta puede llegar después de una más nueva, y la desharía: de ella sólo valen los folios cerrados.
+                if (numero < cuentaDesde && estacionDelServidor == tablero.estacion.id) { // lo que se ve es de ESTA estación
+                    if (cerradas.isNotEmpty()) publicar(desdeServidor = false)
+                    ticketsLocales.retirarPendientes(page.cerradasRecientes)
+                    return
+                }
+                // Si salió antes de que el SERVIDOR confirmara algo de reparto, todavía no lo trae: se le vuelve a poner encima.
+                confirmados = confirmados.filter { it.trasLectura >= numero }
+                val nuevas = confirmados.fold(page.items) { lista, c -> c.ponerEn(lista) }
+                cuentaDesde = numero
+                _boardPaging.value = BoardPaging(requestedOffset, page.total, page.nextOffset, count = page.items.size)
+                if (numero > ultimaSinRed) { // si no, la última pregunta falló: ésta sólo contestó tarde
+                    _sinConexion.value = false
+                    quitarAvisosDeSinConexion(venueId)
+                }
                 // M4: un sondeo que arrancó ANTES de un LISTO puede traer todavía esa comanda — se ignora mientras
                 // el bump está en vuelo, o hasta que el servidor confirme que ya no la manda.
                 olvidarBumpsConfirmadosPorElServidor(nuevas)
@@ -437,9 +459,6 @@ class KDSViewModel @Inject constructor(
                 val antes = delServidor
                 delServidor = nuevas
                 estacionDelServidor = tablero.estacion.id
-                // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
-                val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
-                if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
                 guardarFoto()
                 publicar(desdeServidor = true)
                 // Después de publicar: la cocina ve el pedido primero, el papel sale enseguida.
@@ -456,10 +475,12 @@ class KDSViewModel @Inject constructor(
                 ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + page.cerradasRecientes)
             },
             onFailure = { e ->
-                boardOffset = _boardPaging.value.offset
-                _boardPaging.value = _boardPaging.value.copy(loading = false)
+                if (numero >= cuentaDesde) { // si no, una más nueva ya contestó o viene en camino: ésta no dice nada
+                    boardOffset = _boardPaging.value.offset
+                    _boardPaging.value = _boardPaging.value.copy(loading = false)
+                    if (esSinRed(e)) { _sinConexion.value = true; ultimaSinRed = maxOf(ultimaSinRed, numero) }
+                }
                 // Se CONSERVA lo que ya se veía y se sigue mezclando con lo local: sin red la cocina trabaja con eso (D9).
-                if (esSinRed(e)) _sinConexion.value = true
                 // Codex 3.6 (#2): abrir sin internet (tablet reiniciada: proceso y ViewModel nuevos) arranca con la última
                 // lista buena del servidor guardada en el aparato (≤ 12 h). Sin ella, lo que el servidor devolvía —y cuya
                 // copia local ya se retiró— no estaba en ningún lado hasta que volviera el internet.
@@ -518,6 +539,7 @@ class KDSViewModel @Inject constructor(
         previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
         _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }
+        _repartidor.value?.let { (c, _) -> if (_comandas.value.none { it.id == c.id }) { cerrarRepartidor(); comandaDelDialogoSeFue() } }
         val epoch = ++preparationEpoch
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
@@ -547,14 +569,14 @@ class KDSViewModel @Inject constructor(
             // hz:f9598584:D4: el «Sin conexión» del repositorio nunca se pinta aquí. Sin red ya lo dice la franja de arriba, y con
             // red es un aviso viejo (20-nov); abajo tapaba «Terminar comanda».
             repository.notice.value?.takeUnless { it.esSinConexion() }
-                ?.let { _aviso.value = AvisoDeCocina(it, esError = false) }
+                ?.let { sumarAviso(AvisoDeCocina(it, esError = false)) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 if (epoch == preparationEpoch) {
                     preparationDelivery?.setDisplayedKeys(null, emptySet())
                     // Sin la proyección, la cocina ve lo que dice el servidor (nunca se queda sin las comandas con tiempos).
                     aparecen(sinTerminadasEnCocina(todas, capacidadesDePreparacion()))
-                    _aviso.value = AvisoDeCocina(e.message ?: "No se pudo recuperar la preparación guardada", esError = true)
+                    sumarAviso(AvisoDeCocina(e.message ?: "No se pudo recuperar la preparación guardada", esError = true))
                 }
             }
         }
@@ -573,16 +595,17 @@ class KDSViewModel @Inject constructor(
         if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
     }
 
+    /** Con su folio adelante («#12. Sin conexión: …») es de algo que se pidió y no salió: se queda hasta «Entendido». */
     private fun String.esSinConexion() = startsWith("Sin conexión")
     private fun KDSOrder.conTardias() = items.any { it.tardia }
 
     /**
-     * QA del conjunto (20-nov): la UI no miente. Al primer sondeo bueno del tablero se quita todo «Sin conexión…» que se quedó a
+     * QA del conjunto (20-nov): la UI no miente. Al primer sondeo bueno del tablero se quita todo «Sin conexión…» sin folio que se quedó a
      * la vista: el de la barra, el de «Recientes» abierta (se vuelve a leer, sin cerrarla) y el de las capacidades de preparación
      * (se reconfirman con el servidor; hasta entonces no se repinta).
      */
     private fun quitarAvisosDeSinConexion(venueId: String?) {
-        if (_aviso.value?.texto?.esSinConexion() == true) cerrarAviso()
+        _avisos.value = _avisos.value.filterNot { it.texto.esSinConexion() }
         if (_recientesNoLeidas.value?.texto?.esSinConexion() == true && estacionDeLaHoja != null &&
             !_recientesLeyendo.value && !_deshaciendo.value) leerHoja()
         val repository = preparationRepository
@@ -593,6 +616,17 @@ class KDSViewModel @Inject constructor(
     /** Las capacidades confirmadas (sin red, las guardadas). Función y no la propiedad: `publicar` puede correr antes de inicializarla. */
     private fun capacidadesDePreparacion(): com.avoqado.pos.kds.domain.PreparationCapabilities =
         preparationRepository?.capabilities?.value ?: com.avoqado.pos.kds.domain.PreparationCapabilities()
+
+    /** Cuántas lecturas del tablero han salido, cuál es la que se ve y cuál fue la última que no encontró red. */
+    private var lecturas = 0L
+    private var cuentaDesde = 0L
+    private var ultimaSinRed = 0L
+
+    /** Lo que el SERVIDOR confirmó de un pedido de reparto cuando ya había salido la lectura [trasLectura]: ésa y las de antes no lo traen. */
+    private class Confirmado(val trasLectura: Long, val cual: (KDSOrder) -> Boolean, val cambio: (KDSOrder) -> KDSOrder?) {
+        fun ponerEn(lista: List<KDSOrder>) = lista.mapNotNull { c -> if (cual(c)) cambio(c) else c }
+    }
+    private var confirmados = emptyList<Confirmado>()
 
     private var preparationEpoch = 0L
     @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -616,7 +650,7 @@ class KDSViewModel @Inject constructor(
                     .debounce(150).conflate().collect { if (pantallaVisible) refrescarTablero() }
             }
             viewModelScope.launch { service.notice.collect { message ->
-                if (pantallaVisible && message != null) _aviso.value = AvisoDeCocina(message, esError = false)
+                if (pantallaVisible && message != null) sumarAviso(AvisoDeCocina(message, esError = false))
             } }
         }
     }
@@ -660,7 +694,7 @@ class KDSViewModel @Inject constructor(
                 publicar(desdeServidor = false, sonar = false)
                 _exito.value = "${action.label}: $quantity · ${item.productName}"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
+            catch (e: Exception) { sumarAviso(AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true)) }
         }
     }
 
@@ -691,11 +725,11 @@ class KDSViewModel @Inject constructor(
         if (seTerminaAqui(vista, _sinConexion.value)) return terminarEnEsteAparato(vista, filas, venueId, repository)
         // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
         if (_sinConexion.value) {
-            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false)
+            sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false))
             return
         }
         if ((avanzando[id] ?: 0) > 0) {
-            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+            sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false))
             return
         }
         _terminando.value = _terminando.value + id
@@ -708,7 +742,7 @@ class KDSViewModel @Inject constructor(
                 apartada = try { repository.apartarParaTerminar(venueId, filas) }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { false }
                 if (!apartada) {
-                    _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+                    sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false))
                     return@launch
                 }
                 when (val r = kdsRepository.terminar(id, filas.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) })) {
@@ -731,7 +765,7 @@ class KDSViewModel @Inject constructor(
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
                         if (r.pendientesDeLiberar.isNotEmpty()) {
-                            _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
+                            sumarAviso(AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false))
                         } else if (terminada) {
                             _exito.value = TextosDeCocina.COMANDA_TERMINADA
                             // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
@@ -741,12 +775,12 @@ class KDSViewModel @Inject constructor(
                         releer = true
                     }
                     com.avoqado.pos.kds.data.TerminarRespuesta.Incierto -> {
-                        _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_INCIERTO, esError = false)
+                        sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_INCIERTO, esError = false))
                         releer = true
                     }
                     is com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado -> {
                         val cambio = r.codigo == "KDS_FINISH_STALE"
-                        _aviso.value = AvisoDeCocina(if (cambio) TextosDeCocina.TERMINAR_CAMBIO else r.mensaje, esError = true)
+                        sumarAviso(AvisoDeCocina(if (cambio) TextosDeCocina.TERMINAR_CAMBIO else r.mensaje, esError = true))
                         releer = cambio
                     }
                 }
@@ -778,7 +812,7 @@ class KDSViewModel @Inject constructor(
                 }
                 _exito.value = TextosDeCocina.terminadaTarde(enEsperaDeLiberar(vista))
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
+            catch (e: Exception) { sumarAviso(AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true)) }
             finally {
                 _terminando.value -= vista.id
                 publicar(desdeServidor = false, sonar = false)
@@ -787,9 +821,7 @@ class KDSViewModel @Inject constructor(
     }
 
     /** #5: la comanda del diálogo ya no está en el tablero (otra pantalla la terminó): la pantalla cierra el diálogo y lo dice. */
-    fun comandaDelDialogoSeFue() {
-        _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_CAMBIO, esError = true)
-    }
+    fun comandaDelDialogoSeFue() = sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_CAMBIO, esError = true))
 
     /** Si la relectura falla, el sondeo de cada 10 s vuelve a leer: nada de lo ya dicho cambia. */
     private suspend fun releerTrasTerminar() {
@@ -897,12 +929,21 @@ class KDSViewModel @Inject constructor(
 
     // MARK: - LISTO, lote y deshacer
 
-    /** LISTO de un toque: sale del tablero al instante; sin red o sólo local va como marca `BUMP` (D10). */
-    fun listo(id: String) {
+    /** Pueden juntarse varios (uno por pedido, o el de «Marcar todas»): lo que la cocina no ha leído no se pierde ni se repite. */
+    private fun sumarAviso(nuevo: AvisoDeCocina) {
+        if (nuevo.texto.esSinConexion()) ultimaSinRed = lecturas // la que ya venía en camino no prueba que la red volvió: no lo quita
+        if (_avisos.value.none { it.texto == nuevo.texto }) _avisos.value += nuevo
+    }
+
+    /**
+     * LISTO de un toque: sale del tablero al instante; sin red o sólo local va como marca `BUMP` (D10). [advertidos]: los productos en duda
+     * que la persona VIO en el diálogo; de los demás se avisa después.
+     */
+    fun listo(id: String, advertidos: Set<String> = emptySet()) {
         val toque = System.currentTimeMillis()
         val comanda = _comandas.value.firstOrNull { it.id == id } ?: return
         if (comanda.preparationVersion == 1) {
-            _aviso.value = AvisoDeCocina("Marca el avance de cada producto. Los tiempos retenidos siguen en espera de liberar.", esError = false)
+            sumarAviso(AvisoDeCocina("Marca el avance de cada producto. Los tiempos retenidos siguen en espera de liberar.", esError = false))
             return
         }
         _comandas.value = _comandas.value.filterNot { it.id == id }
@@ -918,7 +959,13 @@ class KDSViewModel @Inject constructor(
         bumpsRecientes[id] = System.currentTimeMillis()
         viewModelScope.launch {
             // D1 «B»: tras el 200 se relee el tablero en seguida; esa lectura deja la foto al día (los botones no la tocan).
-            kdsRepository.bumpOrder(id).onSuccess { comanda.sourceKey?.let(terminadasEnLinea::add); refrescarTablero() }.onFailure { e ->
+            kdsRepository.bumpOrder(id).onSuccess { cerrada ->
+                comanda.sourceKey?.let(terminadasEnLinea::add)
+                // Otra pantalla pidió quitar un producto y ésta no lo sabía: nadie advirtió antes de marcarla lista. Se dice ahora.
+                val enDuda = cerrada?.let { esperandoRetiro(it, emptySet()) }.orEmpty().filterNot { it.id in advertidos }
+                if (enDuda.isNotEmpty()) sumarAviso(AvisoDeCocina(TextosDeReparto.yaListaSinConfirmar(comanda, enDuda), esError = false))
+                refrescarTablero()
+            }.onFailure { e ->
                 bumpsRecientes.remove(id)
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
@@ -926,10 +973,16 @@ class KDSViewModel @Inject constructor(
                     marcarListaSinServidor(comanda, toque)
                     return@onFailure
                 }
-                // Sin folio (Uber, filas viejas) o un «no» del servidor: REGRESA y se dice por qué, como antes.
-                if (_comandas.value.none { it.id == id }) _comandas.value = (_comandas.value + comanda).sortedBy { it.createdAt }
                 if (esSinRed(e)) _sinConexion.value = true
-                _aviso.value = avisoDeFallo(e, AccionDeCocina.LISTO)
+                // Sin folio (Uber, filas viejas) o un «no» del servidor: REGRESA y se dice por qué, como antes.
+                // La de Uber, como está AHORA: mientras tanto pudo contestar un retiro, o el cliente cancelar (entonces ya no regresa).
+                val alDia = if (esDeUber(comanda)) delServidor.firstOrNull { it.id == id } else comanda
+                val aviso = avisoDeFallo(e, AccionDeCocina.LISTO)
+                // Aquí ya no está, y no se sabe si la cancelaron o quedó en otra página: no se cuela en ésta, pero se dice cuál falló.
+                if (alDia == null) return@onFailure sumarAviso(aviso.copy(
+                    texto = "#${comanda.orderNumber}. ${if (esSinRed(e)) TextosDeCocina.LISTO_SIN_CONFIRMAR else aviso.texto}"))
+                if (_comandas.value.none { it.id == id }) _comandas.value = (_comandas.value + alDia).sortedBy { it.createdAt }
+                sumarAviso(aviso)
             }
         }
     }
@@ -964,7 +1017,7 @@ class KDSViewModel @Inject constructor(
             Log.w(TAG, "No se pudo encolar el BUMP de $sourceKey: ${fallo.message}")
             bumpsRecientes.remove(comanda.id) // M3: sin marca no hay nada que proteger; la siguiente lectura la sigue mostrando
             if (_comandas.value.none { it.id == comanda.id }) _comandas.value = (_comandas.value + comanda).sortedBy { it.createdAt }
-            _aviso.value = avisoDeFallo(fallo, AccionDeCocina.LISTO)
+            sumarAviso(avisoDeFallo(fallo, AccionDeCocina.LISTO))
             return
         }
         // M1 (revisión final): la sombra va con la estación del TABLERO donde se tocó LISTO — la que este tablero lee
@@ -976,9 +1029,12 @@ class KDSViewModel @Inject constructor(
 
     /** «Marcar todas listas» (la pantalla confirma antes). Nunca un delivery sin aceptar. Sin red: una marca BUMP por comanda con folio. */
     fun marcarTodasListas() {
-        val ids = idsParaMarcarTodas(_comandas.value)
-        if (ids.isEmpty()) return
-        val quitadas = _comandas.value.filter { it.id in ids }
+        val listas = idsParaMarcarTodas(_comandas.value, _avisando.value)
+        // Las de Uber van cada una por su cuenta: sólo la respuesta de «Listo» dice si otra pantalla dejó un producto en duda.
+        val (deUber, quitadas) = _comandas.value.filter { it.id in listas }.partition(::esDeUber)
+        deUber.forEach { listo(it.id) }
+        if (quitadas.isEmpty()) return
+        val ids = quitadas.map { it.id }
         _comandas.value = _comandas.value.filterNot { it.id in ids }
         val (localesIds, delServidorIds) = ids.partition { esLocal(it) }
         val ahora = System.currentTimeMillis()
@@ -1005,7 +1061,7 @@ class KDSViewModel @Inject constructor(
                     marcables.forEach { marcarListaSinServidor(it, ahora) }
                     val regresan = (delServidorQuitadas - marcables.toSet()).filter { q -> _comandas.value.none { it.id == q.id } }
                     _comandas.value = (_comandas.value + regresan).sortedBy { it.createdAt }
-                    if (regresan.isNotEmpty() || !sinRed) _aviso.value = avisoDeFallo(e, AccionDeCocina.MARCAR_TODAS)
+                    if (regresan.isNotEmpty() || !sinRed) sumarAviso(avisoDeFallo(e, AccionDeCocina.MARCAR_TODAS))
                 }
         }
     }
@@ -1095,10 +1151,7 @@ class KDSViewModel @Inject constructor(
                     // El porqué va debajo de SU comanda si su hoja sigue abierta (cada comanda conserva el suyo) y, en la misma
                     // estación, también en la barra del tablero: cerrar la hoja (aunque sea a media animación) no lo pierde.
                     if (apertura == aperturaDeRecientes && estacionDeLaHoja != null) _avisoDeRecientes.value = _avisoDeRecientes.value + (id to aviso)
-                    if (enSuEstacion) {
-                        _aviso.value = aviso
-                        avisoEsDeDeshacer = true
-                    }
+                    if (enSuEstacion) sumarAviso(aviso.copy(deDeshacer = true))
                 }
             // Codex r21 #1: los botones vuelven hasta que terminó TODO lo del resultado (también lo guardado en el aparato).
             _deshaciendo.value = false
@@ -1121,7 +1174,7 @@ class KDSViewModel @Inject constructor(
                     _exito.value = if (prender) TextosDeCocina.prendida(estacion.name) else TextosDeCocina.apagada(estacion.name)
                     refrescar()
                 }
-                .onFailure { e -> _aviso.value = avisoDeFallo(e, AccionDeCocina.PANTALLA, planDeCocina) }
+                .onFailure { e -> sumarAviso(avisoDeFallo(e, AccionDeCocina.PANTALLA, planDeCocina)) }
             _cambiandoPantalla.value = false
         }
     }
@@ -1163,14 +1216,14 @@ class KDSViewModel @Inject constructor(
                 .onFailure { e ->
                     // El mensaje viene del servidor y está escrito para leerse en la cocina
                     // (por ejemplo: el plazo venció y no sirve reintentar).
-                    _aviso.value = AvisoDeCocina(e.message ?: "No se pudo aceptar el pedido", esError = true)
+                    sumarAviso(AvisoDeCocina("#${comanda.orderNumber}. ${e.message ?: "No se pudo aceptar el pedido"}", esError = true))
                 }
         }
     }
 
     /**
-     * "No puedo prepararlo." El SERVIDOR decide si eso significa rechazar o cancelar según
-     * si el pedido ya se había aceptado — la cocina sólo dice que no puede.
+     * "No puedo prepararlo." El SERVIDOR lo rechaza si nadie lo había aceptado; si otra persona ya lo aceptó a mano, lo dice y no lo
+     * cancela: para eso está «Cancelar pedido».
      */
     fun denyDeliveryOrder(kdsId: String, reason: String = "OUT_OF_ITEMS") {
         val comanda = _comandas.value.firstOrNull { it.id == kdsId } ?: return
@@ -1179,14 +1232,124 @@ class KDSViewModel @Inject constructor(
         viewModelScope.launch {
             kdsRepository.denyDeliveryOrder(orderId, reason)
                 .onSuccess { refrescarTablero() }
-                .onFailure { e -> _aviso.value = AvisoDeCocina(e.message ?: "No se pudo rechazar el pedido", esError = true) }
+                .onFailure { e -> sumarAviso(AvisoDeCocina("#${comanda.orderNumber}. ${e.message ?: "No se pudo rechazar el pedido"}", esError = true)) }
         }
     }
 
+    fun verRepartidor(comanda: KDSOrder) {
+        preguntaPorElRepartidor?.cancel()
+        _repartidor.value = comanda to EstadoRepartidor.Preguntando
+        preguntaPorElRepartidor = viewModelScope.launch { _repartidor.value = comanda to kdsRepository.repartidor(comanda.id) }
+    }
+
+    fun cerrarRepartidor() {
+        preguntaPorElRepartidor?.cancel()
+        _repartidor.value = null
+    }
+
+    private val _avisando = MutableStateFlow<Set<String>>(emptySet())
+    /** Lo que va en camino a la app de reparto desde este aparato: el renglón de «No tengo este producto» o la comanda de «Cancelar pedido». */
+    val avisando: StateFlow<Set<String>> = _avisando.asStateFlow()
+
+    /** Lo que acaba de contestar el SERVIDOR se ve aunque la relectura falle, y ninguna lectura que salió antes lo deshace. `null` = salió. */
+    private fun enElTablero(cual: (KDSOrder) -> Boolean, cambio: (KDSOrder) -> KDSOrder?) {
+        val nuevo = Confirmado(lecturas, cual, cambio)
+        confirmados += nuevo
+        if (delServidor.none(cual)) return // cambiaron de estación, o una lectura más nueva ya no la trae
+        delServidor = nuevo.ponerEn(delServidor)
+        publicar(desdeServidor = false)
+    }
+
+    /** Sólo ESE renglón: la respuesta de uno puede llegar después que la de otro. Lo ya quitado no regresa. */
+    private fun enSuRenglon(kdsId: String, itemId: String, cambio: (KDSOrderItem) -> KDSOrderItem) = enElTablero({ it.id == kdsId }) { c ->
+        c.copy(items = c.items.map { if (it.id == itemId && it.removedAt == null) cambio(it) else it })
+    }
+
+    /**
+     * «No tengo este producto». Sin optimismo y sin cola: la app de reparto tiene que enterarse ahora, y sólo el SERVIDOR sabe si lo quitó.
+     * Doble toque en este aparato = un aviso; el de otro aparato lo resuelve el SERVIDOR.
+     */
+    fun noTengo(kdsId: String, itemId: String, intentoVisto: Int? = null) {
+        val comanda = _comandas.value.firstOrNull { it.id == kdsId } ?: return comandaDelDialogoSeFue()
+        val item = comanda.items.firstOrNull { it.id == itemId } ?: return comandaDelDialogoSeFue()
+        val app = TextosDeReparto.app(comanda)
+        if (itemId in _avisando.value) return
+        if (_sinConexion.value) {
+            sumarAviso(AvisoDeCocina(TextosDeReparto.sinConexion(app), esError = false))
+            return
+        }
+        _avisando.value += itemId
+        // La franja se queda hasta «Entendido», y para entonces puede haber otras comandas: dice de cuál habla.
+        val cual = "#${comanda.orderNumber} · ${TextosDeReparto.renglon(item)}. "
+        viewModelScope.launch {
+            val r = kdsRepository.noTengo(kdsId, itemId, intentoVisto)
+            when (r) {
+                is RetiroRespuesta.Retirado -> {
+                    enSuRenglon(kdsId, itemId) { r.item }
+                    _exito.value = TextosDeReparto.retirado(app)
+                }
+                is RetiroRespuesta.EnCurso -> enSuRenglon(kdsId, itemId) { it.copy(
+                    canReportOutOfStock = false, lineActionState = r.estado, lineActionAttempts = r.intentos, canRetryAt = r.canRetryAt) }
+                is RetiroRespuesta.Rechazado -> sumarAviso(AvisoDeCocina(cual + r.mensaje, esError = true))
+                is RetiroRespuesta.NoAceptado -> sumarAviso(AvisoDeCocina(
+                    cual + if (r.yaEstabaListo) TextosDeReparto.yaEstabaListo(app) else TextosDeReparto.noAceptadoAviso(app), esError = true))
+                RetiroRespuesta.NoSalio -> sumarAviso(AvisoDeCocina(TextosDeReparto.sinConexion(app), esError = false))
+                RetiroRespuesta.Incierto -> {
+                    // Hasta que una lectura diga cómo quedó, está en duda: «Listo» lo advierte y no se vuelve a ofrecer.
+                    enSuRenglon(kdsId, itemId) { it.copy(canReportOutOfStock = false, lineActionState = "UNCERTAIN", canRetryAt = null) }
+                    sumarAviso(AvisoDeCocina(cual + TextosDeReparto.INCIERTO, esError = false))
+                }
+            }
+            when (r) {
+                RetiroRespuesta.NoSalio -> _avisando.value -= itemId // nada cambió, y una lectura buena se llevaría el aviso antes de que lo lean
+                RetiroRespuesta.Incierto -> soltarYReleer(itemId)
+                else -> releerYSoltar(itemId)
+            }
+        }
+    }
+
+    /** Si no, el botón reaparecería un instante antes de saberse cómo quedó. */
+    private suspend fun releerYSoltar(id: String) { refrescarTablero(); _avisando.value -= id }
+
+    /**
+     * Sin respuesta: con el SERVIDOR mudo la relectura también tarda, y no se queda «Avisándole…». 🔴 Se suelta UNA vez: mientras relee se puede
+     * volver a pedir, y soltar otra vez al terminar le quitaría la protección a ese intento.
+     */
+    private suspend fun soltarYReleer(id: String) { _avisando.value -= id; refrescarTablero() }
+
+    /**
+     * «Cancelar pedido» de uno ya aceptado, con su [motivo]. Sin optimismo y sin cola, como [noTengo]. La venta y el inventario los mueve
+     * el SERVIDOR; un segundo toque, o el de otra tablet, lo resuelve él (contesta que ya estaba o que espere).
+     */
+    fun cancelarPedido(kdsId: String, motivo: String) {
+        val comanda = _comandas.value.firstOrNull { it.id == kdsId } ?: return comandaDelDialogoSeFue()
+        val orderId = comanda.orderId ?: return comandaDelDialogoSeFue()
+        if (kdsId in _avisando.value) return
+        if (_sinConexion.value) {
+            sumarAviso(AvisoDeCocina(TextosDeReparto.sinConexion(TextosDeReparto.app(comanda)), esError = false))
+            return
+        }
+        _avisando.value += kdsId
+        viewModelScope.launch {
+            val fallo = kdsRepository.denyDeliveryOrder(orderId, motivo, cancelarAceptado = true).exceptionOrNull()
+            if (fallo == null) {
+                enElTablero({ it.orderId == orderId }) { null }
+                _exito.value = TextosDeReparto.cancelado(comanda)
+            } else {
+                sumarAviso(AvisoDeCocina("#${comanda.orderNumber}. ${fallo.message}", esError = fallo is KdsHttpException))
+            }
+            if (fallo == null || fallo is KdsHttpException) releerYSoltar(kdsId) else soltarYReleer(kdsId)
+        }
+    }
+
+    /** Una lectura de canales que salió antes que la última pintada ya no se pinta: volvía a enseñar lo de antes de «Me saturé». */
+    private var lecturasDeCanales = 0
+    private var canalesPintados = 0
     private suspend fun fetchCanalesReparto() {
+        val numero = ++lecturasDeCanales
         kdsRepository.fetchDeliveryChannels()
-            .onSuccess { _canalesReparto.value = it }
-            // Un fallo aquí NO se le grita a la cocina: el control desaparece y el tablero
+            .onSuccess { if (numero > canalesPintados) { canalesPintados = numero; _canalesReparto.value = it.filter { canal -> canal.conectado } } }
+            // Un fallo aquí NO se le grita a la cocina: se queda lo que ya se veía y el tablero
             // sigue funcionando. Perder el botón de pausa no puede tapar los pedidos.
             .onFailure { Log.d(TAG, "No se pudieron leer los canales de reparto: ${it.message}") }
     }
@@ -1198,20 +1361,17 @@ class KDSViewModel @Inject constructor(
      * el marketplace lo confirme haría creer a la cocina que ya no van a entrar pedidos
      * mientras siguen entrando. Se relee del servidor, que es quien sabe.
      */
-    fun pausarReparto(linkId: String, minutos: Int) {
-        viewModelScope.launch {
-            kdsRepository.snoozeDelivery(linkId, minutos)
-                .onSuccess { fetchCanalesReparto() }
-                .onFailure { e -> _aviso.value = AvisoDeCocina(e.message ?: "No se pudo pausar el reparto", esError = true) }
-        }
-    }
+    fun pausarReparto(canal: CanalReparto, minutos: Int) = conElCanal(canal) { kdsRepository.snoozeDelivery(canal.id, minutos) }
 
     /** "Ya nos pusimos al día." */
-    fun reanudarReparto(linkId: String) {
+    fun reanudarReparto(canal: CanalReparto) = conElCanal(canal) { kdsRepository.reanudarDelivery(canal.id) }
+
+    private fun conElCanal(canal: CanalReparto, accion: suspend () -> Result<Unit>) {
+        val app = nombreDeProveedor(canal.proveedor)
         viewModelScope.launch {
-            kdsRepository.reanudarDelivery(linkId)
-                .onSuccess { fetchCanalesReparto() }
-                .onFailure { e -> _aviso.value = AvisoDeCocina(e.message ?: "No se pudo reanudar el reparto", esError = true) }
+            accion().onFailure { e -> sumarAviso(AvisoDeCocina(TextosDeReparto.frenoFallido(app, e), esError = true)) }
+            // También si falló: sin respuesta, sólo esta lectura dice cómo quedó.
+            fetchCanalesReparto()
         }
     }
 

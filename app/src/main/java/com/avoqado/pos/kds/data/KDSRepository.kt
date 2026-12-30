@@ -5,12 +5,18 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.kds.domain.CanalReparto
+import com.avoqado.pos.kds.domain.EstadoRepartidor
 import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
+import com.avoqado.pos.kds.domain.Repartidor
+import com.avoqado.pos.kds.domain.RetiroRespuesta
+import com.avoqado.pos.kds.domain.TextosDeReparto
+import com.avoqado.pos.kds.domain.noLlego
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.tables.presentation.etiquetaConTipo
@@ -71,16 +77,21 @@ class KDSRepository @Inject constructor(
     private fun rechazo(code: Int, body: String): KdsHttpException {
         val json = runCatching { JSONObject(body) }.getOrNull()
         val codigo = json?.optString("code")?.takeIf { it.isNotBlank() && it != "null" }
-        val mensaje = json?.optString("message")?.takeIf { it.isNotBlank() && it != "null" } ?: "Error del servidor ($code)"
-        return KdsHttpException(code, codigo, mensaje)
+        // Las rutas de reparto sólo mandan `error`.
+        val mensaje = listOf("message", "error").firstNotNullOfOrNull { k -> (json?.opt(k) as? String)?.takeIf { it.isNotBlank() && it != "null" } }
+            ?: "Error del servidor ($code)"
+        return KdsHttpException(code, codigo, mensaje, motivo = json?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" })
     }
 
-    /** Una acción de la cocina: la pantalla explica su propio error, sin el diálogo global de permisos. */
-    private fun accion(url: String, token: String, metodo: String, cuerpo: JSONObject? = null): Request =
+    /**
+     * Una acción de la cocina: la pantalla explica su propio error, sin el diálogo global de permisos. [conGerente]: donde el negocio deja
+     * que un gerente autorice con su PIN, el «no» de permisos abre su teclado.
+     */
+    private fun accion(url: String, token: String, metodo: String, cuerpo: JSONObject? = null, conGerente: Boolean = false): Request =
         Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $token")
-            .header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            .apply { if (!conGerente) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1") }
             .method(metodo, (cuerpo ?: JSONObject()).toString().toRequestBody("application/json".toMediaType()))
             .build()
 
@@ -188,10 +199,11 @@ class KDSRepository @Inject constructor(
         return ejecutar(request).mapCatching(::comandas)
     }
 
-    /** LISTO de un toque. */
-    suspend fun bumpOrder(orderId: String): Result<Unit> {
+    /** LISTO de un toque. Contesta la comanda como quedó; `null` si no se pudo leer. */
+    suspend fun bumpOrder(orderId: String): Result<KDSOrder?> {
         val (venueId, token) = sesion() ?: return sinSesion()
-        return ejecutar(accion(ruta(venueId, "kds/orders/$orderId/bump"), token, "POST")).map { }
+        return ejecutar(accion(ruta(venueId, "kds/orders/$orderId/bump"), token, "POST"))
+            .map { body -> runCatching { JSONObject(body).getJSONObject("data") }.getOrNull()?.let(::parseOrder) }
     }
 
     /**
@@ -381,6 +393,9 @@ class KDSRepository @Inject constructor(
                         empaqueEstacionId = r.optString("empaqueEstacionId", "").takeIf { it.isNotBlank() && it != "null" },
                     )
                 },
+                customerName = json.optString("customerName", "").takeIf { it.isNotBlank() && it != "null" },
+                customerContact = json.optString("customerContact", "").takeIf { it.isNotBlank() && it != "null" },
+                canCancelDelivery = json.optBoolean("canCancelDelivery", false),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse order error: ${e.message}")
@@ -412,12 +427,19 @@ class KDSRepository @Inject constructor(
                 preparationRevision = json.optInt("preparationRevision", 0),
                 stationCount = json.optInt("stationCount", 0).takeIf { it >= 1 },
                 removedAt = json.optString("removedAt", "").takeIf { it.isNotBlank() && it != "null" },
+                canReportOutOfStock = json.optBoolean("canReportOutOfStock", false),
+                lineActionState = json.optString("lineActionState", "").takeIf { it.isNotBlank() && it != "null" },
+                lineActionAttempts = json.optInt("lineActionAttempts", 0).takeIf { it >= 1 },
+                canRetryAt = isoEstricto(json.optString("canRetryAt")),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse item error: ${e.message}")
             null
         }
     }
+
+    /** Ilegible = no se sabe, nunca «ahora» (como [parseIsoDate]): con «ahora» se ofrecería reintentar antes de tiempo. */
+    private fun isoEstricto(iso: String): Long? = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()
 
     private fun parseIsoDate(iso: String): Long {
         return try {
@@ -435,6 +457,82 @@ class KDSRepository @Inject constructor(
         }
     }
 
+    // MARK: - «Repartidor» y «No tengo este producto»
+
+    /** Quién recoge el pedido. Se pregunta en vivo: nada de esto se guarda en el aparato. */
+    suspend fun repartidor(kdsId: String): EstadoRepartidor {
+        val (venueId, token) = sesion() ?: return EstadoRepartidor.Rechazado("Sin sesión o sin sucursal")
+        val peticion = Request.Builder().url(ruta(venueId, "kds/orders/$kdsId/courier"))
+            .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build()
+        return ejecutar(peticion).fold(
+            onSuccess = { body ->
+                runCatching {
+                    val data = JSONObject(body).getJSONObject("data")
+                    val repartidor = data.optJSONObject("courier")?.let(::leerRepartidor)
+                    when {
+                        !data.getBoolean("supported") -> EstadoRepartidor.NoDisponible
+                        repartidor == null || repartidor == Repartidor() -> EstadoRepartidor.SinAsignar
+                        else -> EstadoRepartidor.Asignado(repartidor)
+                    }
+                }.getOrDefault(EstadoRepartidor.SinRespuesta)
+            },
+            onFailure = { e ->
+                when {
+                    e is KdsHttpException && e.status < 500 -> EstadoRepartidor.Rechazado(enEspanol(e))
+                    noLlego(e) -> EstadoRepartidor.SinConexion
+                    else -> EstadoRepartidor.SinRespuesta
+                }
+            },
+        )
+    }
+
+    /** Los «no» de sesión y permiso llegan en inglés. */
+    private fun enEspanol(e: KdsHttpException) =
+        if (e.status == 401) "Tu sesión expiró. Vuelve a entrar." else ServerErrorText.humanize(e.message, "No tienes permiso para hacer esto.")
+
+    private fun leerRepartidor(json: JSONObject): Repartidor {
+        fun JSONObject.texto(k: String) = optString(k).trim().takeIf { it.isNotEmpty() && it != "null" }
+        val vehiculo = json.optJSONObject("vehicle")
+        return Repartidor(
+            nombre = json.texto("name"),
+            vehiculo = listOfNotNull(vehiculo?.texto("make"), vehiculo?.texto("model")).joinToString(" ").ifEmpty { null },
+            placas = vehiculo?.texto("licensePlate"),
+            telefono = json.texto("phone"),
+            pin = json.texto("phoneCode"),
+        )
+    }
+
+    /**
+     * «No tengo este producto»: el SERVIDOR le avisa a la app de reparto y mueve el dinero. [intentoVisto] = el intento que la persona
+     * tenía a la vista al tocar «Reintentar»; `null` = primer aviso. Repetir la misma petición es seguro: el SERVIDOR contesta cómo va
+     * sin volver a avisar, y el reintento sólo pasa si ese intento sigue siendo el último.
+     */
+    suspend fun noTengo(kdsId: String, itemId: String, intentoVisto: Int? = null): RetiroRespuesta {
+        val (venueId, token) = sesion() ?: return RetiroRespuesta.Rechazado("Sin sesión o sin sucursal")
+        val url = ruta(venueId, "kds/orders/$kdsId/items/$itemId/out-of-stock" + if (intentoVisto == null) "" else "/retry")
+        return ejecutar(accion(url, token, "POST", intentoVisto?.let { JSONObject().put("expectedAttempt", it) })).fold(
+            onSuccess = { body ->
+                // 202 trae cómo va el aviso (`state`); 200, la comanda. «Retirado» sólo si el producto ya viene quitado en ella.
+                val data = runCatching { JSONObject(body).getJSONObject("data") }.getOrNull()
+                if (data?.has("state") == true) RetiroRespuesta.EnCurso(data.optString("state"),
+                    data.optInt("attempts", 0).takeIf { it >= 1 }, isoEstricto(data.optString("canRetryAt")))
+                else data?.let(::parseOrder)?.items?.firstOrNull { it.id == itemId && it.removedAt != null }
+                    ?.let { RetiroRespuesta.Retirado(it) } ?: RetiroRespuesta.Incierto
+            },
+            onFailure = { e ->
+                when {
+                    noLlego(e) -> RetiroRespuesta.NoSalio
+                    // «Ese intento ya no es el último»: pudo ser este mismo toque, con su respuesta perdida. El tablero dice cómo quedó.
+                    e !is KdsHttpException || e.codigo == "RETRY_NOT_ELIGIBLE" -> RetiroRespuesta.Incierto
+                    e.codigo == "PROVIDER_REJECTED" -> RetiroRespuesta.NoAceptado(yaEstabaListo = e.motivo == "ALREADY_READY")
+                    // Con este código el SERVIDOR afirma que no salió nada.
+                    e.status < 500 || e.codigo == "PROVIDER_NOT_CONTACTED" -> RetiroRespuesta.Rechazado(enEspanol(e))
+                    else -> RetiroRespuesta.Incierto
+                }
+            },
+        )
+    }
+
     // MARK: - Responder a un pedido de delivery
 
     /**
@@ -448,9 +546,11 @@ class KDSRepository @Inject constructor(
      * "No puedo prepararlo." El SERVIDOR decide si eso significa rechazar (antes de aceptar)
      * o cancelar (después): la cocina sólo dice que no puede, no tiene por qué conocer el
      * protocolo del proveedor para avisar que se acabó la carne.
+     *
+     * [cancelarAceptado]: la persona eligió «Cancelar pedido». Sin eso, uno que otra pantalla acaba de aceptar no se cancela.
      */
-    suspend fun denyDeliveryOrder(orderId: String, reason: String = "OUT_OF_ITEMS"): Result<Unit> =
-        responderDelivery(orderId, "deny", reason)
+    suspend fun denyDeliveryOrder(orderId: String, reason: String = "OUT_OF_ITEMS", cancelarAceptado: Boolean = false): Result<Unit> =
+        responderDelivery(orderId, "deny", JSONObject().put("reason", reason).apply { if (cancelarAceptado) put("cancelAccepted", true) })
 
     /**
      * "Me saturé": frena los pedidos de reparto durante `minutos`.
@@ -461,40 +561,17 @@ class KDSRepository @Inject constructor(
      * mentira que la regla de offline-first prohíbe explícitamente ("jamás pintes un éxito
      * encolado como algo que ya ocurrió"). Sin red, el error se ve tal cual.
      */
-    suspend fun snoozeDelivery(linkId: String, minutos: Int): Result<Unit> {
-        val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
-
-        return try {
-            val cuerpo = JSONObject().apply { put("minutos", minutos) }
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/delivery/channels/$linkId/snooze")
-                .header("Authorization", "Bearer $token")
-                .post(cuerpo.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            ejecutarCanal(request, "snooze")
-        } catch (e: Exception) {
-            Log.e(TAG, "snoozeDelivery falló", e)
-            Result.failure(e)
-        }
-    }
+    suspend fun snoozeDelivery(linkId: String, minutos: Int): Result<Unit> = freno(linkId, "POST", JSONObject().put("minutos", minutos))
 
     /** "Ya nos pusimos al día." Sólo cancela una pausa CON reloj; la del dashboard no. */
-    suspend fun reanudarDelivery(linkId: String): Result<Unit> {
-        val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
+    suspend fun reanudarDelivery(linkId: String): Result<Unit> = freno(linkId, "DELETE")
 
-        return try {
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/delivery/channels/$linkId/snooze")
-                .header("Authorization", "Bearer $token")
-                .delete()
-                .build()
-            ejecutarCanal(request, "reanudar")
-        } catch (e: Exception) {
-            Log.e(TAG, "reanudarDelivery falló", e)
-            Result.failure(e)
-        }
+    private suspend fun freno(linkId: String, metodo: String, cuerpo: JSONObject? = null): Result<Unit> {
+        val (venueId, token) = sesion() ?: return sinSesion()
+        return ejecutar(accion(ruta(venueId, "delivery/channels/$linkId/snooze"), token, metodo, cuerpo, conGerente = true)).fold(
+            onSuccess = { Result.success(Unit) },
+            onFailure = { e -> Result.failure(if (e is KdsHttpException) KdsHttpException(e.status, e.codigo, enEspanol(e)) else e) },
+        )
     }
 
     /** Los canales de reparto del venue, con su estado y hasta cuándo dura la pausa. */
@@ -579,68 +656,26 @@ class KDSRepository @Inject constructor(
         }.onFailure { Log.d(TAG, "marcarImpresion($accion) falló: ${it.message}") }
     }
 
-    private suspend fun ejecutarCanal(request: Request, accion: String): Result<Unit> {
-        val (code, body) = withContext(Dispatchers.IO) {
-            client.newCall(request).execute().use { response ->
-                response.code to response.body?.string().orEmpty()
-            }
-        }
-        return if (code in 200..299) {
-            Log.d(TAG, "Canal $accion OK")
-            Result.success(Unit)
-        } else {
-            // El servidor explica QUÉ pasa —por ejemplo, que esa pausa la puso el dueño y
-            // no se puede deshacer desde aquí—. Se propaga tal cual.
-            val msg = runCatching { JSONObject(body).optString("message").ifBlank { JSONObject(body).optString("error") } }
-                .getOrNull()?.takeIf { it.isNotBlank() }
-                ?: "No se pudo $accion el reparto ($code)"
-            Log.e(TAG, "Canal $accion falló: $code - $body")
-            Result.failure(Exception(msg))
-        }
-    }
-
-    private suspend fun responderDelivery(orderId: String, accion: String, reason: String?): Result<Unit> {
-        val venueId = secureStorage.venueId
-            ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken
-            ?: return Result.failure(Exception("Not authenticated"))
-
-        return try {
-            val cuerpo = JSONObject().apply { reason?.let { put("reason", it) } }
-            val request = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders/$orderId/delivery/$accion")
-                .header("Authorization", "Bearer $token")
-                .post(cuerpo.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            // Mismo patrón que el resto del archivo: se saca el valor DENTRO del
-            // `withContext` y se decide fuera. Envolver el `use { }` entero rompe la
-            // inferencia de tipos de Kotlin.
-            val (code, body) = withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { response ->
-                    response.code to response.body?.string().orEmpty()
-                }
-            }
-
-            if (code in 200..299) {
-                Log.d(TAG, "Delivery $accion OK: $orderId")
-                Result.success(Unit)
-            } else {
-                // El servidor manda un mensaje pensado para leerse EN LA COCINA — por
-                // ejemplo, que el plazo ya venció y no sirve reintentar. Se propaga tal cual
-                // en vez de inventar uno genérico que invite a picarle otra vez a un pedido
-                // que ya no existe.
-                val msg = runCatching { JSONObject(body).optString("error") }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "No se pudo avisarle a la app de reparto ($code)"
-                Log.e(TAG, "Delivery $accion falló: $code - $body")
-                Result.failure(Exception(msg))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "responderDelivery($accion) falló", e)
-            Result.failure(e)
-        }
+    /** Los «no» regresan como [KdsHttpException] con el texto del SERVIDOR, que está escrito para leerse en la cocina. */
+    private suspend fun responderDelivery(orderId: String, respuesta: String, cuerpo: JSONObject?): Result<Unit> {
+        val (venueId, token) = sesion() ?: return sinSesion()
+        return ejecutar(accion(ruta(venueId, "orders/$orderId/delivery/$respuesta"), token, "POST", cuerpo, conGerente = true)).fold(
+            // Sólo el `ok` del SERVIDOR dice que sí: un 200 de otra cosa (el portal del WiFi) no prueba nada.
+            onSuccess = { body ->
+                if (runCatching { JSONObject(body).getBoolean("ok") }.getOrDefault(false)) Result.success(Unit)
+                else Result.failure(Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR))
+            },
+            onFailure = { e ->
+                Log.e(TAG, "responderDelivery($respuesta) falló", e)
+                Result.failure(when {
+                    noLlego(e) -> Exception(TextosDeReparto.PEDIDO_SIN_CONEXION)
+                    // Un 5xx sin código, uno de la propia app de reparto o una respuesta tardía no dicen si se enteró.
+                    e is KdsHttpException && (e.status < 500 || (e.codigo != null && e.codigo != "RESULTADO_TARDIO" && !e.codigo.startsWith("HTTP 5"))) ->
+                        KdsHttpException(e.status, e.codigo, enEspanol(e))
+                    else -> Exception(TextosDeReparto.PEDIDO_SIN_CONFIRMAR)
+                })
+            },
+        )
     }
 }
 
@@ -704,7 +739,7 @@ private data class TerminarDatos(val terminada: Boolean, val pendientesDeLiberar
     val items: List<PreparationLineaDelServidor>)
 
 /** Un «no» del servidor con su código (`{ message, code }` del manejador global). */
-class KdsHttpException(val status: Int, val codigo: String?, message: String) : Exception(message)
+class KdsHttpException(val status: Int, val codigo: String?, message: String, val motivo: String? = null) : Exception(message)
 
 /**
  * Lo que la pantalla de cocina dice arriba de una comanda. Ola 9 (Codex r13 #4): el nombre de la cuenta del SERVIDOR (`etiqueta`) sólo

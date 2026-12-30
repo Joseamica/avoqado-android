@@ -9,8 +9,10 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.CreateCustomerResponse
+import com.avoqado.pos.customers.data.model.ContactoOculto
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.CustomersResponse
 import com.avoqado.pos.customers.data.model.PaginaDeClientes
@@ -32,7 +34,13 @@ import javax.inject.Singleton
  * El servidor contestó, y dijo que no ([codigo] = status HTTP). Lo distingue de un fallo de red.
  * [yaNoExiste]: la ficha se eliminó (o no es del negocio); la tablet ya la olvidó y la lista la quita (hz:fee4d2f0:D1).
  */
-class RechazoAlEditarCliente(val codigo: Int, mensaje: String, val yaNoExiste: Boolean = false) : Exception(mensaje)
+class RechazoAlEditarCliente(
+    val codigo: Int,
+    mensaje: String,
+    val yaNoExiste: Boolean = false,
+    /** hz:e255fb63:D1: ya hay un contacto que esta persona no ve; ningún PIN de «editar» lo arregla y el texto es el del SERVIDOR. */
+    val contactoOculto: Boolean = false,
+) : Exception(mensaje)
 
 /** hz:a3cf9914:D28: el 403 renovable de `customers:create` con candado. Sólo va del repositorio al ViewModel; la pantalla nunca lo ve. */
 data object AltaPinOtraVez : Exception("Se necesita autorización")
@@ -61,6 +69,10 @@ class CustomersRepository @Inject constructor(
      */
     private val guardados = LinkedHashMap<String, Customer>()
     private var negocioDeGuardados: String? = null
+
+    /** hz:e255fb63:D1: quién estaba cuando llegó lo guardado, y si ya se vio que este SERVIDOR oculta contactos. */
+    private var guardadosDe: String? = null
+    private var seOcultanContactos = false
 
     /** Cuenta que sólo sube: cada búsqueda toma la suya al SALIR y cada edición al GUARDAR. */
     private var reloj = 0L
@@ -101,6 +113,7 @@ class CustomersRepository @Inject constructor(
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         val salida = tic()
+        val quienPregunto = secureStorage.userId
         return try {
             val url = "$baseUrl/mobile/venues/$venueId/customers".toHttpUrl().newBuilder()
                 .addQueryParameter("pageSize", PAGE_SIZE.toString())
@@ -120,7 +133,8 @@ class CustomersRepository @Inject constructor(
             if (code in 200..299) {
                 val decoded = json.decodeFromString<CustomersResponse>(body)
                 Log.d("👤", "Fetched ${decoded.data.size} of ${decoded.totalDelServidor ?: "?"} customers")
-                guardar(venueId, decoded.data, salida)
+                // Lo que pidió la gerente y llega con la mesera ya adentro no se guarda: trae contactos que ella no ve.
+                if (quienPregunto == secureStorage.userId) guardar(venueId, decoded.data, salida)
                 val total = decoded.totalDelServidor
                 if (decoded.meta?.searchCapped != true && total != null && decoded.data.size >= total) {
                     olvidarLosQueYaNoCumplen(venueId, search?.trim().orEmpty(), decoded.data.mapTo(HashSet()) { it.id }, salida)
@@ -152,7 +166,35 @@ class CustomersRepository @Inject constructor(
     @Synchronized
     fun clientesGuardados(): List<Customer> {
         val venueId = secureStorage.venueId ?: return emptyList()
+        taparSiEntroOtraPersona()
         return if (venueId == negocioDeGuardados) guardados.values.toList() else emptyList()
+    }
+
+    /**
+     * hz:e255fb63:D1: los guardados sobreviven al cambio de persona, y los pudo haber bajado quien sí ve los contactos. A quien no los ve se
+     * le quitan (el nombre se queda, para buscar sin red). Sólo si este SERVIDOR oculta: con uno anterior nadie tiene `view-contact` en su
+     * lista y taparlos sería quitarles algo que hoy ven.
+     */
+    private fun taparSiEntroOtraPersona() {
+        val quien = secureStorage.userId
+        if (!seOcultanContactos || quien == guardadosDe) return
+        guardadosDe = quien
+        if (RoleManager(secureStorage).hasVenuePermission(PERMISO_VER_CONTACTO)) return
+        guardados.entries.forEach { (_, c) ->
+            guardados[c.id] = c.copy(
+                phone = null,
+                email = null,
+                contactoOculto = ContactoOculto(telefono = c.telefonoVisible != null, correo = c.correoVisible != null)
+                    .takeIf { it.telefono || it.correo },
+            )
+        }
+    }
+
+    /** Lo que esta persona no ve de [id]; null = nada, o no se encontró su ficha. [nombre]: con qué buscarla si no está guardada. */
+    suspend fun contactoOcultoDe(id: String, nombre: String?): ContactoOculto? {
+        clientesGuardados().firstOrNull { it.id == id }?.let { return it.contactoOculto }
+        if (nombre.isNullOrBlank()) return null
+        return buscarClientes(nombre, background = true).getOrNull()?.clientes?.firstOrNull { it.id == id }?.contactoOculto
     }
 
     /**
@@ -167,7 +209,10 @@ class CustomersRepository @Inject constructor(
             guardados.clear()
             entroEn.clear()
             negocioDeGuardados = venueId
+            guardadosDe = secureStorage.userId
         }
+        if (lista.any { it.contactoOculto != null } || PERMISO_VER_CONTACTO in secureStorage.venuePermissions) seOcultanContactos = true
+        taparSiEntroOtraPersona()
         lista.forEach { cliente ->
             if (salida != null && (editadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
             if (salida != null && (olvidadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
@@ -281,6 +326,8 @@ class CustomersRepository @Inject constructor(
                     lastName = contacto.lastName,
                     phone = contacto.phone,
                     email = contacto.email,
+                    // Lo recién guardado puede volver oculto: sin copiarlo se leería como «no tiene» y se volvería a pedir.
+                    contactoOculto = contacto.contactoOculto,
                 )
                 Log.d("👤", "Customer updated: ${actualizado.id}")
                 synchronized(this) {
@@ -292,7 +339,8 @@ class CustomersRepository @Inject constructor(
                 Log.e("👤", "Update customer failed: $code - $body")
                 val yaNoExiste = code == 404 || codigoDelServidor(body) == CLIENTE_ELIMINADO
                 if (yaNoExiste) olvidar(original.id, desde = tic())
-                Result.failure(RechazoAlEditarCliente(code, errorAlEditar(code, body), yaNoExiste))
+                Result.failure(RechazoAlEditarCliente(code, errorAlEditar(code, body), yaNoExiste,
+                    contactoOculto = codigoDelServidor(body) == RespuestaProhibida.CONTACTO_OCULTO))
             }
         } catch (e: CancellationException) {
             throw e
@@ -312,6 +360,7 @@ class CustomersRepository @Inject constructor(
             error?.code == "CUSTOMER_PHONE_TAKEN" -> "Ese teléfono ya es de otro cliente."
             error?.code == "CUSTOMER_EMAIL_TAKEN" -> "Ese correo ya es de otro cliente."
             code == 400 && !motivo.isNullOrBlank() -> motivo
+            error?.code == RespuestaProhibida.CONTACTO_OCULTO && !error.message.isNullOrBlank() -> error.message
             code == 403 -> "No tienes permiso para editar clientes."
             code == 404 -> "Este cliente ya no existe en el negocio."
             else -> "No se pudo guardar el cliente. Intenta de nuevo."
@@ -327,6 +376,9 @@ class CustomersRepository @Inject constructor(
     companion object {
         /** El permiso de dar de alta un cliente (`mobile.routes.ts`, `checkPermission('customers:create')`). */
         const val PERMISO_CREAR = "customers:create"
+
+        /** Ver el teléfono y el correo de los clientes (hz:e255fb63:D1). Lo decide el SERVIDOR; aquí sólo tapa lo ya guardado. */
+        const val PERMISO_VER_CONTACTO = "customers:view-contact"
 
         /** 409 del SERVIDOR al tocar una ficha que el dueño eliminó en el panel (hz:575c6f3a:D1). */
         const val CLIENTE_ELIMINADO = "CUSTOMER_DELETED"

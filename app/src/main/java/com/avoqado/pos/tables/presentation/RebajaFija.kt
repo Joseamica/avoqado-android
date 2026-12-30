@@ -13,6 +13,11 @@ internal data class QuitarDeLaRebaja(
 )
 
 internal const val NOTA_REBAJA_FIJA = "Fija: viene del cobro de vales"
+/**
+ * El SERVIDOR deja quitar un descuento con un pago hecho, pero no poner uno nuevo ni un cupón (founder, 7 y 10-dic: precedentes.md). Se dice
+ * siempre: otra caja pudo recibir un abono que este aparato todavía no sabe.
+ */
+internal const val NOTA_AL_QUITAR = "Si la cuenta ya tiene un pago o anticipo, el descuento que quites ya no se puede cambiar por otro."
 internal const val RAZON_REBAJA_FIJA =
     "Esta rebaja quedó fija al cobrar los vales y no se quita desde la caja. Si hay que cambiarla, avisa a un encargado."
 

@@ -1,5 +1,7 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.kds.data.KdsHttpException
@@ -88,9 +90,12 @@ fun etiquetaDeEstacion(printStationId: String?, elegida: String, estaciones: Lis
 /** El tope del servidor (`KDS_LIST_MAX` y `KDS_BUMP_BATCH_MAX`). */
 const val TOPE_DEL_TABLERO = 100
 
-/** «Marcar todas listas»: nunca un delivery que nadie ha aceptado (terminarlo le diría «listo» a Uber). */
-fun idsParaMarcarTodas(comandas: List<KDSOrder>): List<String> =
-    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 }.map { it.id }.take(TOPE_DEL_TABLERO)
+/**
+ * «Marcar todas listas»: nunca un delivery que nadie ha aceptado (terminarlo le diría «listo» a Uber), ni uno con un producto que
+ * la app de reparto no ha confirmado si quitó (al salir se pierde el reintento: ésa se marca una por una, con su aviso).
+ */
+fun idsParaMarcarTodas(comandas: List<KDSOrder>, avisando: Set<String>): List<String> =
+    comandas.filterNot { it.needsAcceptance || it.preparationVersion == 1 || esperaALaApp(it, avisando) }.map { it.id }.take(TOPE_DEL_TABLERO)
 
 // MARK: - D17: la comanda con tiempos sale cuando la cocina termina
 
@@ -259,7 +264,8 @@ fun foliosPorPreguntar(
 
 // MARK: - Errores: sin red es un ESTADO, no un error rojo
 
-data class AvisoDeCocina(val texto: String, val esError: Boolean)
+/** [deDeshacer]: el porqué de un «Deshacer»; en la barra del tablero se quita al cambiar de estación. */
+data class AvisoDeCocina(val texto: String, val esError: Boolean, val deDeshacer: Boolean = false)
 
 enum class AccionDeCocina(val sinRed: String, val generico: String) {
     LISTO("Sin conexión: la comanda sigue pendiente. Márcala cuando vuelva la red.", "No se pudo marcar la comanda como lista."),
@@ -277,6 +283,9 @@ const val RECHAZO_REQUIERE_PRO = "KITCHEN_DISPLAY_REQUIRES_PRO"
 /** Sin red o sin servidor (un 502-504 del proxy no dice nada del negocio). */
 fun esSinRed(error: Throwable): Boolean = error is IOException || (error is KdsHttpException && error.status in 502..504)
 
+/** Seguro no le llegó a nadie: no conectó, o la sesión venció y sin red no se pudo renovar (el SERVIDOR la regresó sin hacer nada). */
+internal fun noLlego(e: Throwable): Boolean = nuncaSalio(e) || e is SesionSinRenovar
+
 /** @param plan el plan que trae la pantalla de cocina (`PlanManager.requiredTierLabel("KITCHEN_DISPLAY")`). */
 fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTier.PRO.displayLabel): AvisoDeCocina = when {
     esSinRed(error) -> AvisoDeCocina(accion.sinRed, esError = false)
@@ -290,6 +299,8 @@ fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTi
 
 object TextosDeCocina {
     const val SIN_CONEXION = "Sin conexión: la pantalla se pone al día cuando vuelva la red"
+    /** «Listo» sin respuesta de una que ya no se ve aquí: pudo terminarse, cancelarse o quedar en otra página. */
+    const val LISTO_SIN_CONFIRMAR = "No se pudo confirmar «Listo». Revisa el tablero y «Recientes»."
     /** 3.5, D11: sin internet pero con el receptor del WiFi vivo — la pantalla sigue recibiendo. */
     const val SIN_INTERNET_CON_WIFI = "Sin internet: recibiendo por el WiFi del local"
     /** Mientras llega la config por primera vez: nunca se afirma «no hay estaciones» antes de saberlo. */
@@ -330,6 +341,7 @@ object TextosDeCocina {
     const val SIN_IMPRESORA_AL_PRENDER = "Como no tiene impresora, sólo saldrán en papel si la pantalla no contesta."
     const val APAGAR_SIN_IMPRESORA = "Las comandas dejan de llegar a la pantalla y vuelven a salir en la impresora de cocina de la caja."
     const val ENTENDIDO = "Entendido"
+    fun avisosPorLeer(n: Int) = if (n == 1) "Hay 1 aviso más" else "Hay $n avisos más"
     const val CANCELAR = "Cancelar"
     /** hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba; puede que ya la hayan hecho con el papel. */
     const val LLEGO_TARDE = "Llegó tarde · revisa si ya se preparó"
@@ -372,10 +384,13 @@ object TextosDeCocina {
      * Título y detalle de «Marcar todas listas». Si alguna comanda se queda en la pantalla, dice cuántas entran y cuáles son
      * (hz:f9598584:D11). Sin «2 de 5»: el tablero viene por páginas de hasta 100 y ese total mentiría.
      */
-    fun preguntaMarcarTodas(comandas: List<KDSOrder>, estacion: String): Pair<String, String> {
-        val n = idsParaMarcarTodas(comandas).size
+    fun preguntaMarcarTodas(comandas: List<KDSOrder>, estacion: String, avisando: Set<String>): Pair<String, String> {
+        val n = idsParaMarcarTodas(comandas, avisando).size
         return when {
             n == comandas.size -> MARCAR_TODAS_TITULO to marcarTodasDetalle(n, estacion)
+            // Una en duda también trae «Listo»: decir «las que traen el botón» sería falso.
+            comandas.any { esperaALaApp(it, avisando) } -> (if (n == 1) "¿Marcar 1 comanda como lista?" else "¿Marcar $n comandas como listas?") to
+                "Las que esperan respuesta de la app de reparto se quedan en la pantalla. Si te equivocas, las regresas desde «$RECIENTES»."
             n == 1 -> "¿Marcar 1 comanda como lista?" to
                 "Es la que trae el botón «$LISTO». El resto se queda en la pantalla. Si te equivocas, la regresas desde «$RECIENTES»."
             else -> "¿Marcar $n comandas como listas?" to

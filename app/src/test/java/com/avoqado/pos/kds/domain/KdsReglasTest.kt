@@ -123,8 +123,8 @@ class KdsReglasTest {
 
     @Test
     fun `P1 marcar todas deja fuera el delivery que nadie ha aceptado y respeta el tope`() {
-        assertEquals(listOf("k1", "k3"), idsParaMarcarTodas(listOf(comanda("k1"), comanda("k2", needsAcceptance = true), comanda("k3"))))
-        assertEquals(100, idsParaMarcarTodas((1..150).map { comanda("k$it") }).size)
+        assertEquals(listOf("k1", "k3"), idsParaMarcarTodas(listOf(comanda("k1"), comanda("k2", needsAcceptance = true), comanda("k3")), emptySet()))
+        assertEquals(100, idsParaMarcarTodas((1..150).map { comanda("k$it") }, emptySet()).size)
     }
 
     @Test
@@ -141,10 +141,10 @@ class KdsReglasTest {
     fun `marcar todas pregunta como siempre si entran todas las del tablero`() {
         assertEquals(
             "¿Marcar todas como listas?" to "Las 2 comandas de Cocina salen de la pantalla. Si te equivocas, las regresas desde «Recientes».",
-            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), comanda("k2")), "Cocina"))
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), comanda("k2")), "Cocina", emptySet()))
         assertEquals(
             "¿Marcar todas como listas?" to "La comanda de Cocina sale de la pantalla. Si te equivocas, la regresas desde «Recientes».",
-            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1")), "Cocina"))
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1")), "Cocina", emptySet()))
     }
 
     @Test
@@ -154,11 +154,16 @@ class KdsReglasTest {
         assertEquals(
             "¿Marcar 2 comandas como listas?" to
                 "Son las que traen el botón «Listo». El resto se queda en la pantalla. Si te equivocas, las regresas desde «Recientes».",
-            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), porProducto, comanda("k2")), "Cocina"))
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), porProducto, comanda("k2")), "Cocina", emptySet()))
         for (seQueda in listOf(porProducto, sinAceptar)) assertEquals(
             "¿Marcar 1 comanda como lista?" to
                 "Es la que trae el botón «Listo». El resto se queda en la pantalla. Si te equivocas, la regresas desde «Recientes».",
-            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), seQueda), "Cocina"))
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), seQueda), "Cocina", emptySet()))
+        // Codex r1 #1: la que espera a la app de reparto también trae «Listo»; no se cuenta y se dice por qué se queda.
+        val avisando = comanda("k9").let { c -> c.copy(items = listOf(com.avoqado.pos.kds.domain.KDSOrderItem(id = "i9", productName = "Papas", quantity = 1))) }
+        assertEquals("¿Marcar 2 comandas como listas?" to
+            "Las que esperan respuesta de la app de reparto se quedan en la pantalla. Si te equivocas, las regresas desde «Recientes».",
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), avisando, comanda("k2")), "Cocina", setOf("i9")))
     }
 
     @Test
