@@ -299,6 +299,8 @@ fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTi
 
 object TextosDeCocina {
     const val SIN_CONEXION = "Sin conexión: la pantalla se pone al día cuando vuelva la red"
+    /** «Listo» sin respuesta de una que ya no se ve aquí: pudo terminarse, cancelarse o quedar en otra página. */
+    const val LISTO_SIN_CONFIRMAR = "No se pudo confirmar «Listo». Revisa el tablero y «Recientes»."
     /** 3.5, D11: sin internet pero con el receptor del WiFi vivo — la pantalla sigue recibiendo. */
     const val SIN_INTERNET_CON_WIFI = "Sin internet: recibiendo por el WiFi del local"
     /** Mientras llega la config por primera vez: nunca se afirma «no hay estaciones» antes de saberlo. */

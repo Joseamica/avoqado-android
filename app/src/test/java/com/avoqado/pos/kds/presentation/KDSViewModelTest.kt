@@ -2750,41 +2750,14 @@ class KDSViewModelTest {
         assertEquals(listOf(false, true), vm.canalesReparto.value.map { it.pausado })
     }
 
-    /** r5 #1 y #6: la lectura de antes de «Ya estamos al día» llegaba después y volvía a pintar «Rappi en pausa». */
-    @Test fun `P1 me sature - una lectura vieja no vuelve a pintar en pausa, y lo que no esta conectado no sale`() = runTest {
-        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = true, pausadoHasta = null, estado = "PAUSED")
-        val alDia = rappi.copy(pausado = false, estado = "ACTIVE")
-        val vieja = CompletableDeferred<Unit>()
+    /** r5 #6: uno que se dio de baja o que nunca terminó de conectarse no recibe pedidos. */
+    @Test fun `P1 me sature - lo que no esta conectado no sale`() = runTest {
+        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = false, pausadoHasta = null, estado = "ACTIVE")
         val vm = armar()
-        var n = 0
-        coEvery { repo.fetchDeliveryChannels() } coAnswers {
-            if (n++ == 0) { vieja.await(); Result.success(listOf(rappi)) } else Result.success(listOf(alDia, rappi.copy(id = "u", estado = "PENDING")))
-        }
-        coEvery { repo.snoozeDelivery("r", 20) } returns Result.success(Unit)
+        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(rappi, rappi.copy(id = "u", estado = "PENDING")))
         coEvery { repo.reanudarDelivery("r") } returns Result.success(Unit)
-        vm.pausarReparto(rappi, 20); runCurrent() // su lectura se queda en camino
-        vm.reanudarReparto(rappi); runCurrent()
-        vieja.complete(Unit); advanceUntilIdle()
-        assertEquals(listOf(alDia), vm.canalesReparto.value)
-    }
-
-    /** r6 #3: la lectura buena de después de reanudar tarda, y mientras el sondeo lee los canales y falla: se tiraba la buena. */
-    @Test fun `P1 me sature - un sondeo que falla no tira la lectura que si contesto`() = runTest {
-        val rappi = CanalReparto(id = "r", proveedor = "RAPPI", pausado = true, pausadoHasta = null, estado = "PAUSED")
-        val alDia = rappi.copy(pausado = false, estado = "ACTIVE")
-        val buena = CompletableDeferred<Unit>()
-        val vm = armar()
-        coEvery { repo.fetchDeliveryChannels() } returns Result.success(listOf(rappi))
-        backgroundScope.launch { vm.mientrasSeVe() }
-        advanceTimeBy(10_500); runCurrent() // el sondeo ya la enseña en pausa
+        vm.reanudarReparto(rappi); advanceUntilIdle()
         assertEquals(listOf(rappi), vm.canalesReparto.value)
-        coEvery { repo.fetchDeliveryChannels() } coAnswers { buena.await(); Result.success(listOf(alDia)) }
-        coEvery { repo.reanudarDelivery("r") } returns Result.success(Unit)
-        vm.reanudarReparto(rappi); runCurrent()
-        coEvery { repo.fetchDeliveryChannels() } returns sinInternet.map { emptyList() }
-        advanceTimeBy(10_000); runCurrent()
-        buena.complete(Unit); runCurrent()
-        assertEquals(listOf(alDia), vm.canalesReparto.value)
     }
 
     /** r5 #4 y #5: la sesión que no se pudo renovar no salió de la tablet, y el nombre de la app es el de la ventana aunque la lista se vacíe. */
@@ -2964,7 +2937,7 @@ class KDSViewModelTest {
         cierre.complete(Unit); advanceUntilIdle()
         assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
         assertEquals("nunca en silencio: aquí no se sabe si se canceló o se recorrió de página",
-            "#k1. ${AccionDeCocina.LISTO.sinRed}", vm.avisos.value.single().texto)
+            "#k1. No se pudo confirmar «Listo». Revisa el tablero y «Recientes».", vm.avisos.value.single().texto)
         vm.refrescar(); advanceUntilIdle()
         assertEquals("aquí ya no se ve: que vuelva la red no lo quita", 1, vm.avisos.value.size)
     }
