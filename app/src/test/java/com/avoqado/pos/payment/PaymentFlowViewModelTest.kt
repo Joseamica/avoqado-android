@@ -1758,23 +1758,46 @@ class PaymentFlowViewModelTest {
         assertEquals(com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO, (viewModel.state.value as PaymentFlowState.Error).message)
     }
 
-    /** Otra caja le abonó y esta copia no lo sabía: se relee. «Pedidos» sigue por el saldo de esa cuenta; el carrito, que trae los vales, no. */
+    /**
+     * Otra caja le abonó y esta copia no lo sabía: se relee y se dice. «Pedidos» tampoco sigue: traía el importe de antes del abono y habría
+     * recibido de más (Codex r7 #2). Su siguiente «Cobrar» vuelve a leer la cuenta y ya pasa por lo que falta.
+     */
     @Test
-    fun `P1 si otra caja ya le abono, Pedidos cobra lo que falta y el carrito lo dice`() = runTest {
-        val saldo = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100))
-        for ((orden, renglones) in listOf("order-vales" to saldo, null to listOf(lineaDeVale("a", 100)))) {
-            var copia = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+    fun `P1 si otra caja ya le abono no se cobra con el importe viejo, y el siguiente Cobrar pasa por el saldo`() = runTest {
+        val saldo = { falta: Int -> listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = falta)) }
+        for ((orden, renglones) in listOf("order-vales" to saldo(300), null to listOf(lineaDeVale("a", 300)))) {
+            var copia = sesionDeVales("0.00", valeDeArea("a", "3.00"))
             hayValesArmados(copia)
             every { areaTicketRepository.session.current() } answers { copia }
             coEvery { areaTicketRepository.cancel(any()) } throws
                 com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_HAS_PAYMENT", "La venta ya tiene abonos", false)
-            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "1.00")).also { copia = it } }
+            coEvery { areaTicketRepository.refresh(any(), any()) } answers { sesionDeVales("2.00", valeDeArea("a", "3.00")).also { copia = it } }
             abrirCobroDeVales(orden, renglones)
-
-            val estado = viewModel.state.value
-            if (orden != null) assertFalse("$estado", estado is PaymentFlowState.Error)
-            else assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (estado as PaymentFlowState.Error).message)
+            assertEquals(com.avoqado.pos.payment.presentation.VALES_CON_ABONO, (viewModel.state.value as PaymentFlowState.Error).message)
         }
+        abrirCobroDeVales("order-vales", saldo(100))
+        assertFalse("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+    }
+
+    /**
+     * Codex r7 #1: la app se reinició con la cuenta armada y «Pedidos» abrió el cobro antes de que terminaran de restaurarse los vales. Con la
+     * transferencia ya recibida, los tomaba como suyos, los veía armados por otro cobro y cancelaba la cuenta sin registrar el dinero.
+     */
+    @Test
+    fun `P1 los vales que se restauran con el cobro de Pedidos ya abierto no lo cancelan, y el dinero se registra en su cuenta`() = runTest {
+        every { areaTicketRepository.session.current() } returns null
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pago", receiptAccessKey = null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        abrirCobroDeVales("order-vales", listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 100)))
+
+        hayValesArmados(sesionDeVales("0.00", valeDeArea("a", "1.00")))
+        viewModel.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("order-vales", any(), any(), any(), any(), any(), ManualPaymentMethod.TRANSFER, any(), capturedVenueId = any(), lineasDelTicket = any()) }
     }
 
     /** Visto en la D3: con el aviso «saldo pendiente $100» a la vista, el carrito cobraba los $150 y al registrar la transferencia los rechazaba. */

@@ -5715,7 +5715,7 @@ class PaymentFlowViewModel @Inject constructor(
             !mesa.isProvisional && mesa.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING &&
             (!mesa.requiereLecturaServidor || mesa.cobroSinRed) && mesa.totalCents > 0 }
         when {
-            apertura != null && detenerCobroDeLosVales(amount) -> Unit // sin apertura es «Consultar» una tarjeta de regalo
+            apertura != null && detenerCobroDeLosVales() -> Unit // sin apertura es «Consultar» una tarjeta de regalo
             aperturaMixta != null && (continuacionDePagoMixto || !sinConexionDePagoMixto() ||
                 aprobadaPendiente != null || recuperarPreparacionDeMesa) ->
                 pedirLecturaDelPagoMixto(LecturaMixta.ENTRADA, cambioAnterior.takeIf { continuaMismaMesa } ?: 0, aprobadaPendiente)
@@ -5751,7 +5751,7 @@ class PaymentFlowViewModel @Inject constructor(
      * «Cobrar» antes de abrir. Lo que armar la cuenta va a rechazar de todos modos ([motivoParaNoCobrarLosVales]) se dice aquí, y no
      * después de recibir la transferencia (visto en la D3). true = todavía no se ofrece cómo pagar.
      */
-    private fun detenerCobroDeLosVales(faltaCents: Int): Boolean {
+    private fun detenerCobroDeLosVales(): Boolean {
         val sesion = areaTicketRepository.session
         val apartado = sesion.current()?.takeIf { esCobroDeVales() } ?: return false
         fun noSeCobra(motivo: String) {
@@ -5766,19 +5766,15 @@ class PaymentFlowViewModel @Inject constructor(
         viewModelScope.launch {
             val fallo = runCatching { areaTicketRepository.cancel(soloSi = apartado.id) }.exceptionOrNull()
             val codigo = (fallo as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code
-            // Otra caja ya le abonó y esta copia no lo sabía: se relee. «Pedidos» sigue por el saldo de esa cuenta; el carrito trae los vales.
-            if (codigo == "CHECKOUT_HAS_PAYMENT") runCatching { areaTicketRepository.refresh(objetivo = apartado) }
+            // Otra caja ya le abonó y esta copia no lo sabía: se relee y no se sigue, porque el importe de este cobro es de antes del abono
+            // (Codex r7 #2). El siguiente «Cobrar» (el aviso del carrito o «Pedidos», que vuelve a leer la cuenta) ya va por el saldo.
+            val conAbono = codigo == "CHECKOUT_HAS_PAYMENT"
+            if (conAbono) runCatching { areaTicketRepository.refresh(objetivo = apartado) }
             if (otraVenta(venta)) return@launch
-            val alDia = sesion.current()?.takeIf { it.id == apartado.id && it.tieneAbono() }
-            val rechazo = alDia?.let { motivoParaNoCobrarLosVales(it, createdOrderId) }
-            if (alDia != null && rechazo == null) {
-                cerradoPorElTotal = false
-                return@launch abrirSinLeer(faltaCents)
-            }
             noSeCobra(
                 when {
                     fallo == null -> com.avoqado.pos.pos.presentation.cart.COBRO_DE_VALES_SOLTADO
-                    rechazo != null -> rechazo
+                    conAbono -> VALES_CON_ABONO
                     codigo == CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
                     else -> fallo.message ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
                 },
@@ -11524,7 +11520,13 @@ class PaymentFlowViewModel @Inject constructor(
     /** Lo que suman los productos con el cambio de precio. Una venta ya cotizada (premio combo) trae ese cambio en su subtotal: no se suma dos veces. */
     private fun brutoConElCambio(cart: CartState): Int = cart.desgloseDelCombo?.subtotalCents ?: (cart.subtotalCents + ajusteDePrecio())
 
-    private fun valesDelCobro(): ValesDelCobro? = areaTicketRepository.session.current()?.takeIf { esCobroDeVales() }
+    /**
+     * 🔴 DINERO (Codex r7 #1): si el cobro continúa una cuenta, sólo valen los vales con que ABRIÓ. Los que se terminan de restaurar después
+     * (la app se reinició y «Pedidos» ganó) no pasaron por [detenerCobroDeLosVales]: armarlos aquí cancelaba la cuenta con el dinero ya
+     * recibido. Esa cuenta se cobra por su orden, como desde cualquier otra caja.
+     */
+    private fun valesDelCobro(): ValesDelCobro? = areaTicketRepository.session.current()
+        ?.takeIf { esCobroDeVales() && (createdOrderId == null || it.id == sesionDelCobro) }
         ?.let { ValesDelCobro(it, areaTicketRepository.session.materializeIdempotencyKey(), cobroDeValesId,
             createdOrderId, areaTicketRepository.session.cobroQueLaArmo) }
 
