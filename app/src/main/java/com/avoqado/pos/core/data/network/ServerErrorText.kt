@@ -36,11 +36,11 @@ object ServerErrorText {
 
     private const val SIN_PERMISO = "No tienes permiso para hacer esto. Pídele a un administrador que "
 
-    /** hz:5e806e4b:D10: el «no» que recibió [nombre], para quien lo lee después: «No tienes permiso» le hablaría a quien sí lo tiene. */
-    fun paraQuienRevisa(mensaje: String, nombre: String): String {
+    /** hz:5e806e4b:D10: un «no» que recibió otra persona, para quien lo lee después: «No tienes permiso» le hablaría a quien sí lo tiene. */
+    fun paraQuienRevisa(mensaje: String): String {
         if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
         val accion = mensaje.substringAfter('«', "").substringBefore('»')
-        return if (accion.isEmpty()) "A $nombre le falta permiso para esta acción." else "A $nombre le falta el permiso «$accion»."
+        return if (accion.isEmpty()) "Falta un permiso para esta acción." else "Falta el permiso «$accion»."
     }
 
     /** [SIN_ACCESO_A_LA_SUCURSAL] si el rechazo dice exactamente eso; si no, `null`. Para la pantalla que enseña su propio error. */

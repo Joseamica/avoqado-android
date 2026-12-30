@@ -22,6 +22,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -113,20 +114,20 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         assertTrue(q.filas.value.isEmpty())
     }
 
-    @Test fun `el gerente la pasa a carritos guardados sin esperar a Ana, y el no dice a quien le falta el permiso`() = runBlocking {
+    @Test fun `el gerente la pasa a carritos guardados sin esperar a Ana, y el no ya no le habla a el`() = runBlocking {
         val q = cola()
         q.guardar(fila("ana", "ana", conVenta = true))
         entraSinRed("beto")
         sinPermiso()
         q.drenar()
-        val leFalta = "A ana le falta el permiso «abrir una cuenta»."
+        val leFalta = "Falta el permiso «abrir una cuenta»."
         assertEquals(leFalta, detalleDePagarDespues(q.filas.value.single()))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
         assertEquals(leFalta, carritos.savedCarts.value.single().motivoPagarDespues)
         assertTrue(q.filas.value.isEmpty())
     }
 
-    @Test fun `P1 si la subio otra persona, el permiso le falta a ella y no a quien hizo la cuenta`() = runBlocking {
+    @Test fun `si la subio otra persona, el no no culpa a quien la hizo ni le abre una ventana a quien esta trabajando`() = runBlocking {
         val q = cola()
         entraSinRed("beto")
         q.guardar(fila("beto", "beto", conVenta = true))
@@ -135,8 +136,8 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         sinPermiso()
         q.drenar()
         val espera = q.filas.value.single()
-        assertEquals(listOf("A carla le falta el permiso «abrir una cuenta».", "La hizo beto"), listOf(detalleDePagarDespues(espera), quienHizoPagarDespues(espera)))
-        assertTrue("Y a Carla no le sale una ventana por lo de Beto", crear in servidor.deFondo)
+        assertEquals(listOf("Falta el permiso «abrir una cuenta».", "La hizo beto"), listOf(detalleDePagarDespues(espera), quienHizoPagarDespues(espera)))
+        assertTrue("Va de fondo", crear in servidor.deFondo)
     }
 
     @Test fun `la que rechazan con su duena en la pantalla pasa a sus carritos, como antes, y su no si se ve`() = runBlocking {
@@ -144,7 +145,8 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         q.guardar(fila("ana", "ana", conVenta = true))
         sinPermiso()
         q.drenar()
-        assertEquals("A ana le falta el permiso «abrir una cuenta».", carritos.savedCarts.value.single().motivoPagarDespues)
+        assertEquals("No tienes permiso para hacer esto. Pídele a un administrador que te active «abrir una cuenta».",
+            carritos.savedCarts.value.single().motivoPagarDespues)
         assertTrue(servidor.deFondo.isEmpty())
     }
 
@@ -248,7 +250,24 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         soltar(crear)
         reintento.await()
         assertEquals(listOf("$crear beto", "$crear/by-external-id/pay-later:ana/release beto"), servidor.atendidas.toList())
-        assertEquals("A beto le falta el permiso «abrir una cuenta».", q.filas.value.single().motivo)
+        assertEquals("Falta el permiso «abrir una cuenta».", detalleDePagarDespues(q.filas.value.single()))
+    }
+
+    @Test fun `P1 reintentar es de quien lo toco aunque entre otra persona antes de leer la fila`() = runBlocking {
+        lasCrea()
+        val q = cola()
+        q.guardar(fila("ana", "ana").copy(estado = Estado.RECHAZADA))
+        entraSinRed("beto")
+        val discoLento = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        q.io = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { discoLento += block }
+        }
+        val reintento = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { q.reintentar("pay-later:ana") }
+        entraSinRed("carla")
+        q.io = Dispatchers.IO
+        discoLento.remove().run()
+        reintento.await()
+        assertEquals(listOf("$crear beto"), servidor.atendidas.toList())
     }
 
     @Test fun `antes de soltar su sesion intenta subir lo suyo, y el plazo no retiene ni cancela`() = runBlocking {
@@ -277,19 +296,49 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         esperar(llega)
         q.vaciarAntesDeSoltar("staff-ana", plazoMs = 200)
         q.stop()
+        val salida = async(Dispatchers.IO) { q.vaciarAntesDeSoltar("staff-ana", plazoMs = 10_000) }
+        delay(100)
+        assertFalse("La que va en camino se espera", salida.isCompleted)
         soltar(crear)
-        withTimeout(10_000) { q.filas.first { it.isEmpty() } }
+        salida.await()
+        assertTrue("La respuesta quedó anotada", q.filas.value.isEmpty())
         assertEquals(listOf("$crear ana"), servidor.atendidas.toList())
     }
 
-    @Test fun `P1 antes de soltar su sesion sube primero lo suyo y luego lo de las demas`() = runBlocking {
+    @Test fun `P1 lo de quien se va no hace fila detras de lo de otra persona`() = runBlocking {
         lasCrea()
-        val q = cola()
+        val q = cola().apply { io = Dispatchers.IO }
+        q.guardar(fila("ana-1", "ana"))
+        q.guardar(fila("ana-2", "ana", creada = 2))
         entraSinRed("beto")
+        q.guardar(fila("beto", "beto", creada = 3))
+        val llega = retener(crear)
+        val pasada = async(Dispatchers.IO) { q.drenar() }
+        esperar(llega)
+        val laDeAna = soloEsaEspera(crear)
+        q.vaciarAntesDeSoltar("staff-beto", plazoMs = 10_000)
+        assertEquals("Subió la de Beto y la de Ana sigue esperando", listOf("pay-later:ana-1", "pay-later:ana-2"), q.filas.value.map { it.id })
+        laDeAna.countDown()
+        pasada.await()
+        assertTrue(q.filas.value.isEmpty())
+        assertEquals("Cada una, una sola vez", listOf("$crear ana", "$crear ana", "$crear beto"), servidor.atendidas.sorted())
+    }
+
+    @Test fun `lo de quien entra despues no espera al siguiente tic aunque la pasada anterior siga en camino`() = runBlocking {
+        lasCrea()
+        val q = cola().apply { io = Dispatchers.IO }
         q.guardar(fila("ana", "ana"))
+        val llega = retener(crear)
+        q.start()
+        esperar(llega)
+        q.stop()
+        entraSinRed("beto")
         q.guardar(fila("beto", "beto", creada = 2))
-        q.vaciarAntesDeSoltar("staff-beto")
-        assertEquals(listOf("$crear beto", "$crear ana"), servidor.atendidas.toList())
+        q.start()
+        soltar(crear)
+        withTimeout(10_000) { q.filas.first { it.isEmpty() } }
+        q.stop()
+        assertEquals(listOf("$crear ana", "$crear beto"), servidor.atendidas.sorted())
     }
 
     @Test fun `sin internet la caja lo intenta y no espera el plazo`() = runBlocking {
