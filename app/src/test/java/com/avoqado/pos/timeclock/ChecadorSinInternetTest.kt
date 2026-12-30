@@ -213,6 +213,30 @@ class ChecadorSinInternetTest {
         assertEquals("Ya está en el SERVIDOR", 0, dao.todas().size)
     }
 
+    @Test fun `la respuesta atrasada de su entrada no revive un turno que ya termino en otra tablet (Codex r9 #1 de la terminal)`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)
+        val suya = dao.todas().single().llave
+
+        contesta = {   // el reintento la encontró abierta; mientras volvía la respuesta, salió en otra tablet y se identificó aquí
+            contestaIdentify(yaAcabo = suya)
+            runBlocking { assertFalse(identificada().clockedIn) }
+            RespuestaHttp(200, """{"timeEntryId":"te-1","repetida":true}""")
+        }
+        cola.alDia("ana")
+        assertEquals("El reintento sí salió", 0, dao.todas().size)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+    }
+
+    @Test fun `si la Salida cerro otro turno que el que nombraba, no sigue trabajando en el de la mañana (Codex r10 #2 de la terminal)`() = runBlocking {
+        contestaIdentify(turno = "de-la-manana")
+        contesta = { RespuestaHttp(201, """{"timeEntryId":"de-la-tarde"}""") }
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+    }
+
     @Test fun `el turno anterior que el SERVIDOR todavia enseña no esconde la entrada de ahora (Codex r7 #1, y r8 #3 de la terminal)`() = runBlocking {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // no alcanzó a subir

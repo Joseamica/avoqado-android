@@ -105,12 +105,12 @@ class TimeEntryRepository @Inject constructor(
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
+                staff.lastEntry?.llaveEntrada?.let { cola.yaTermino(it) }
                 memoria.recordar(
                     venueId, pin,
                     PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
                     epoca,
                 )
-                staff.lastEntry?.llaveEntrada?.let { cola.yaTermino(it) }
                 val ahora = cola.turnoAhora(venueId, staff.id, turno)
                 cola.alIdentificarse(staff.id)
                 if (ahora == turno) conFirma else conFirma.conTurno(ahora)

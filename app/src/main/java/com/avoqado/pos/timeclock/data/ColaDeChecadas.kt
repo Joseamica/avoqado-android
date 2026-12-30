@@ -382,8 +382,12 @@ class ColaDeChecadas @Inject constructor(
         val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
         when (r) {
             is RespuestaDeChecada.Subio -> {
+                // Mientras se mandaba, el SERVIDOR ya dijo que ese turno acabó ([yaTermino]): esta respuesta es más vieja.
+                if (dao.porLlave(f.llave) == null) return
                 memoria.cambiarTurno(f.venueId, f.staffId) {
-                    it.tras(f, r.timeEntryId)?.takeUnless { t -> r.yaTerminada && t.timeEntryId == r.timeEntryId }
+                    // Una Salida que nombró un turno ya cerrado en otro aparato cierra el que tenía abierto: tampoco sigue el que nombró.
+                    val antes = if (f.tipo == TipoDeChecada.SALIDA.name) it.tras(f) else it
+                    antes.tras(f, r.timeEntryId)?.takeUnless { t -> r.yaTerminada && t.timeEntryId == r.timeEntryId }
                 }
                 dao.borrar(f.llave)
             }
