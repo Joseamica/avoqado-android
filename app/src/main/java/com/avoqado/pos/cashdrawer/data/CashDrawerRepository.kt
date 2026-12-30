@@ -2917,7 +2917,7 @@ class CashDrawerRepository @Inject constructor(
     private fun claveDeLaEntrada(sucursal: String, op: PendingDrawerOp) = "$sucursal|${op.localId}"
     /** Un replay se detuvo en una entrada en vuelo; al soltarla se avisa para que la cola siga ([alSoltarUnaEntrada]). */
     @Volatile private var colaDetenidaPorUnaEntrada = false
-    /** hz:fa9f0001:D2: algo soltó la cola que lo esperaba (una entrada en vuelo, o «Ya lo vi»); lo escucha `PaymentSyncService`, que pide la pasada. */
+    /** hz:fa9f0001:D2: una entrada soltó la cola que la esperaba; lo escucha `PaymentSyncService`, que pide la pasada. */
     @Volatile var alSoltarUnaEntrada: (() -> Unit)? = null
     /** hz:fa9f0001:D4: cambió la cola del cajón (p. ej. la hora de la apertura); lo escucha `PaymentSyncService`. */
     @Volatile var alCambiarLaCola: (() -> Unit)? = null
@@ -3906,9 +3906,6 @@ class CashDrawerRepository @Inject constructor(
         synchronized(candadoDeLaCola) {
             guardarPendientes(pendientes().filter { it.kind == "OPEN" || it.rechazadaEn == null || llaveDe(it) != localKey })
         }
-        // hz:29f1cd57:D2: el cierre, el turno siguiente y sus ventas en efectivo esperaban este toque: se pide la pasada que los sube
-        // (sin ella, las ventas esperaban el reloj de cobros, hasta 15 min).
-        if (rechazada != null) alSoltarUnaEntrada?.invoke()
     }
 
     /**
@@ -4510,13 +4507,6 @@ class CashDrawerRepository @Inject constructor(
         )
     }
 
-    /** hz:29f1cd57:D2: arranca el tope de una apertura que espera a un cierre. Sin tocar su backoff: nadie la ha mandado. */
-    private fun arrancarElTope(op: PendingDrawerOp, ahora: Long) = synchronized(candadoDeLaCola) {
-        val lista = pendientes()
-        if (lista.none { mismaOperacion(it, op) && it.primerReintentoEn == null }) return@synchronized
-        guardarPendientes(lista.map { if (mismaOperacion(it, op)) it.copy(primerReintentoEn = ahora) else it })
-    }
-
     /**
      * 🔴 ¿El APARATO tenía red ANTES de intentar? Pre-chequeo, nunca veredicto (R2-P2-1).
      *
@@ -4563,20 +4553,14 @@ class CashDrawerRepository @Inject constructor(
         val lista = todas.filter { it.rechazadaEn == null }
         if (lista.isEmpty()) { cierreRetenidoEnLaUltimaCorrida = null; paseSolicitado.clear(); return ResultadoDelReplay() }
         var confirmados = 0
-        // 🔴 Un movimiento RECHAZADO en una corrida ANTERIOR bloquea el cierre de SU caja: el
-        // servidor nunca lo va a tener, así que cerrar encima firmaría un faltante falso para
-        // siempre. Se siembra con `todas` —no con `lista`— porque las rechazadas se filtraron para
-        // no reintentarlas, y filtrarlas las sacaba también del bucle: en la SEGUNDA pasada el
-        // cierre ya no encontraba quién lo bloqueara y se mandaba sin nadie mirando (Codex, 4ª).
-        val cajasBloqueadas = todas.filter { it.rechazadaEn != null && it.kind != "CLOSE" }
-            .map { it.sessionId }.toMutableSet()
+        // 🔴 Un movimiento RECHAZADO no detiene nada (30-dic, delegado por el founder: hz:29f1cd57:D2, `docs/decisiones-de-producto/precedentes.md`): el
+        // «no» ya es la respuesta, su renglón dejó de contar y el aviso se queda hasta que lo cierren. Esperar a «Ya lo vi» no cambiaba el
+        // corte y dejaba abierta la caja anterior: el turno siguiente se ligaba a ella. Lo que NO tiene respuesta sí detiene la corrida.
         // 🔴 UNA APERTURA SIN CONFIRMAR ES BARRERA DE ENTRADA: mientras el servidor no conozca la
         // caja, NADA de esa caja se manda — ni un retiro (contestaría 404 y volvería a la cola) ni
         // mucho menos el cierre, que firmaría el arqueo de una caja que allá no existe. Incluye las
         // rechazadas de corridas anteriores, por el mismo motivo de arriba.
         val aperturasSinConfirmar = todas.filter { it.kind == "OPEN" }.map { it.sessionId }.toMutableSet()
-        // hz:29f1cd57:D2 (Codex r3): las cajas cuyo cierre se quedó por un movimiento rechazado (null = la principal). Su turno siguiente espera.
-        val cajasPorCerrar = mutableSetOf<String?>()
         // Adoptar la caja del servidor le cambia el id a lo que sigue en la cola, y esta lista se
         // tomó ANTES. El mapa traduce el resto de la corrida; la cola guardada ya la reapuntó
         // `adoptServerSession`.
@@ -4608,15 +4592,6 @@ class CashDrawerRepository @Inject constructor(
                     break
                 }
                 if (enVueloAun == null) continue
-            }
-
-            // 🔴 hz:29f1cd57:D2 (Codex r3): la apertura del turno siguiente no se adelanta al cierre detenido de SU caja: el SERVIDOR la ligaría a
-            // la que sigue abierta y el dinero del turno nuevo entraría al corte ya contado. Lo suyo espera por `aperturasSinConfirmar`, y sus
-            // cobros, lo que cualquier apertura detenida ([TOPE_DE_LA_BARRERA_MS]). Otra caja («Barra») sigue.
-            if (original.kind == "OPEN" && op.cajaId in cajasPorCerrar) {
-                Log.w(TAG, "⏸️ Apertura de ${original.sessionId} en espera: el cierre anterior de su caja tiene un movimiento rechazado por revisar")
-                if (hayRedDelAparato()) arrancarElTope(original, System.currentTimeMillis())
-                continue
             }
 
             if (original.kind == "OPEN") {
@@ -4734,11 +4709,6 @@ class CashDrawerRepository @Inject constructor(
                 Log.w(TAG, "⏸️ ${original.kind} de ${original.sessionId} en espera: su apertura aún no llega al server")
                 continue
             }
-            if (op.kind == "CLOSE" && original.sessionId in cajasBloqueadas) {
-                Log.w(TAG, "⏸️ Cierre de ${op.sessionId} en espera: hay movimientos sin confirmar")
-                cajasPorCerrar += dao.getSession(op.sessionId)?.cajaId
-                continue
-            }
             // 🔴 BARRERA 2 (efectivo sin red en el turno correcto, 21-oct-2026): el cierre de esta caja espera a que suban SUS
             // cobros, con tope de [PASES_DEL_CIERRE] pases con el servidor contestando. Ver [elCierreEspera]. Mientras espera, la corrida se
             // DETIENE (C1): la apertura de la caja siguiente no puede adelantársele.
@@ -4784,13 +4754,15 @@ class CashDrawerRepository @Inject constructor(
                 // y mandarlo adelantaría, por ejemplo, la apertura de la caja siguiente al cierre
                 // de ésta. Es exactamente C1.
                 DestinoDeLaOperacion.REINTENTAR -> {
-                    if (op.kind != "CLOSE") cajasBloqueadas += original.sessionId
                     Log.w(TAG, "⏸️ ${op.kind} de ${op.sessionId} sin confirmar: la corrida se detiene aquí")
                     break
                 }
-                // Un rechazo de un movimiento se MARCA y se salta: es visible, bloquea el cierre de
-                // SU caja y la apertura que va detrás de él ([cajasPorCerrar]); las demás cajas siguen.
-                DestinoDeLaOperacion.RECHAZADA -> if (op.kind != "CLOSE") cajasBloqueadas += original.sessionId
+                // Un rechazo se MARCA y se salta: queda a la vista y no detiene ni su cierre ni el turno siguiente. Sólo si el disco no
+                // guardó la marca se detiene la corrida: nadie vería el aviso y el corte saldría con un faltante sin explicación.
+                DestinoDeLaOperacion.RECHAZADA -> if (op.kind != "CLOSE" && pendientes().any { mismaOperacion(it, op) && it.rechazadaEn == null }) {
+                    Log.e(TAG, "❌ El rechazo de ${op.kind} ${op.localId} no se guardó en el disco: la corrida se detiene aquí")
+                    break
+                }
             }
         }
         if (confirmados > 0) Log.d(TAG, "✅ $confirmados movimiento(s) del cajón confirmados por el server")
@@ -4813,7 +4785,7 @@ class CashDrawerRepository @Inject constructor(
         // 🔴 UN `kind` DESCONOCIDO NUNCA SE MANDA COMO RETIRO (hallazgo M3). El `else` de abajo
         // caía en `pay-out`: una versión futura que introdujera un tipo nuevo y luego se degradara
         // publicaría esa operación —el fondo de una apertura, por ejemplo— como dinero SALIENDO
-        // del cajón. Se salta, se registra y se MUESTRA: bloquea el cierre en vez de mentir.
+        // del cajón. Se salta, se registra y se MUESTRA.
         if (op.kind != "PAY_IN" && op.kind != "PAY_OUT") {
             Log.e(TAG, "🛑 Movimiento de un tipo que esta versión no conoce: «${op.kind}». No se manda.")
             marcarRechazada(op, "Esta versión de la app no reconoce el movimiento «${op.kind}». Actualízala.")

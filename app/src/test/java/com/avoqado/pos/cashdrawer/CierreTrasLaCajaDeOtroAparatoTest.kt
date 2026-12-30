@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_YA_ABIERTA
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.runBlocking
@@ -40,7 +41,8 @@ class CierreTrasLaCajaDeOtroAparatoTest {
 
     private fun elRepo() = cashDrawerRepo(
         dao = dao,
-        client = clienteDelCierre(llamadas) { rutas },
+        // Como el SERVIDOR: ligada a la caja abierta mientras no se cierre; después, «abrir» crea la siguiente.
+        client = clienteDelCierre(llamadas) { if (llamadas.any { it.path.endsWith("/close") }) rutas + abreC else rutas },
         pendingCashSales = sinCobrosEnCola().also { coEvery { it.cajasDeCobrosPorSubir(any()) } answers { ventasPorSubir } },
         secureStorage = almacen.st,
         conectividad = conectividadDePrueba(hayRed = true),
@@ -123,15 +125,40 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         assertEquals(listOf("pay-out", "close"), recibio())
     }
 
-    @Test fun `P1 si el servidor rechaza el retiro el cierre se queda y el aviso sale`() = runBlocking {
+    /** «Ya lo vi» sólo cierra el aviso: el corte sale igual antes o después, así que nadie tiene que tocarlo para que suba. */
+    @Test fun `P1 si el servidor rechaza el retiro el cierre sale solo y el aviso se queda`() = runBlocking {
         enElAparato(abrirA, retiro(), cerrarB)
         rutas = rutas + sinPermiso
 
         repo.reproducirPendientes()
 
-        assertEquals(listOf("open", "pay-out"), recibio())
+        assertEquals(listOf("open", "pay-out", "close"), recibio())
         assertEquals("ev-retiro", repo.operacionesRechazadas().single().localKey.substringAfterLast('|'))
-        assertTrue("el cierre sigue por subir", almacen.laCola().any { it.kind == "CLOSE" && it.rechazadaEn == null })
+        assertEquals("su renglón ya no cuenta", CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name, dao.getEvent("ev-retiro")?.type)
+
+        // El toque llega cuando sea: quita el aviso y no manda nada otra vez.
+        llamadas.clear()
+        repo.descartarRechazada(repo.operacionesRechazadas().single().localKey)
+        repo.reproducirPendientes()
+        assertEquals(emptyList<String>(), recibio())
+        assertTrue(repo.operacionesRechazadas().isEmpty())
+    }
+
+    /** El disco no guardó la marca del rechazo: nadie vería el aviso. El cierre espera a que quede y sale solo en la siguiente pasada. */
+    @Test fun `P1 si el rechazo no se guarda en el disco el cierre espera`() = runBlocking {
+        enElAparato(abrirA, retiro(), cerrarB)
+        rutas = rutas + sinPermiso
+        var falla = true
+        discoQueNoGuarda { cola -> falla && cola.any { it.rechazadaEn != null } }
+
+        repo.reproducirPendientes()
+        assertEquals("saldría un faltante que nadie sabe explicar", listOf("open", "pay-out"), recibio())
+
+        falla = false
+        llamadas.clear()
+        repo.reproducirPendientes()
+        assertEquals(listOf("pay-out", "close"), recibio())
+        assertEquals(1, repo.operacionesRechazadas().size)
     }
 
     /** A propósito (hallazgo de 5-sep): lo que se hizo antes de que existiera la caja de la otra no es de ella. Se avisa y no la frena. */
@@ -156,63 +183,31 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         assertTrue("la siguiente sigue por subir", almacen.laCola().any { it.localId == "ev-open-c" && it.rechazadaEn == null })
 
         llamadas.clear()
-        rutas = rutas + retiroBien + abreC
+        rutas = rutas + retiroBien
         repo.reproducirPendientes()
         assertEquals(listOf("pay-out", "close", "open"), recibio())
     }
 
-    /** Codex r3: el SERVIDOR rechaza el retiro y el cierre se queda. Si la caja siguiente sale, se liga a la que sigue abierta y su dinero entra a ese corte. */
-    @Test fun `P1 con el retiro rechazado la caja siguiente espera al cierre`() = runBlocking {
+    /** Con el cierre detenido, el turno siguiente se ligaba a la caja que seguía abierta y su dinero entraba al corte ya contado. */
+    @Test fun `P1 con el retiro rechazado el turno siguiente sube a su propia caja sin esperar a nadie`() = runBlocking {
         enElAparato(abrirA, retiro(), cerrarB, abrirC, entradaDeC)
         rutas = rutas + sinPermiso
 
         repo.reproducirPendientes()
-        repo.reproducirPendientes()
-        assertEquals("el turno siguiente se mezcló con el que ya se contó", listOf("open", "pay-out"), recibio())
-        // Sus cobros en efectivo no esperan para siempre: corre el tope de media hora de cualquier apertura detenida.
-        assertTrue("el tope no arrancó: ${almacen.laCola()}", almacen.laCola().single { it.localId == "ev-open-c" }.primerReintentoEn != null)
 
-        // El gerente resuelve el aviso: sale el cierre y después el turno siguiente, cada quien en su caja.
-        llamadas.clear()
-        rutas = rutas + abreC
-        repo.descartarRechazada(repo.operacionesRechazadas().single().localKey)
-        repo.reproducirPendientes()
-        assertEquals(listOf("close", "open", "pay-in"), recibio())
+        assertEquals(listOf("open", "pay-out", "close", "open", "pay-in"), recibio())
         assertTrue("la entrada es de su caja: ${cuerpos("pay-in")}", cuerpos("pay-in").single().contains(cEnElServidor))
-    }
-
-    /** Visto en la CPAD: tras «Ya lo vi» nadie pedía la pasada y la venta en efectivo del turno siguiente esperaba el reloj de cobros (15 min). */
-    @Test fun `P1 al resolver el rechazo se pide subir lo que esperaba`() = runBlocking {
-        enElAparato(abrirA, retiro(), cerrarB, abrirC)
-        rutas = rutas + sinPermiso
-        repo.reproducirPendientes()
-        var pasadas = 0
-        repo.alSoltarUnaEntrada = { pasadas++; assertTrue("se pidió antes de soltar el rechazo", repo.operacionesRechazadas().isEmpty()) }
-
-        repo.descartarRechazada("una que ya no está")
-        assertEquals("no soltó nada", 0, pasadas)
-        repo.descartarRechazada(repo.operacionesRechazadas().single().localKey)
-        assertEquals(1, pasadas)
+        assertEquals("el aviso sigue a la vista", 1, repo.operacionesRechazadas().size)
     }
 
     /** Lo mismo con una sola tableta y su propia caja (ya pasaba antes de D2). */
-    @Test fun `P1 con una sola tableta la caja siguiente tambien espera al cierre`() = runBlocking {
+    @Test fun `P1 con una sola tableta el turno siguiente tampoco se mezcla`() = runBlocking {
         enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC)
-        rutas = rutas + sinPermiso + abreC
+        rutas = rutas + sinPermiso
 
         repo.reproducirPendientes()
 
-        assertEquals(listOf("pay-out"), recibio())
-    }
-
-    /** El cierre detenido es de la caja principal: la de «Barra» no tiene por qué esperarlo. */
-    @Test fun `la apertura de otra caja no espera a ese cierre`() = runBlocking {
-        enElAparato(retiro().copy(sessionId = b), cerrarB, abrirC.copy(cajaId = "cmcajabarra00000000000001"))
-        rutas = rutas + sinPermiso + abreC
-
-        repo.reproducirPendientes()
-
-        assertEquals(listOf("pay-out", "open"), recibio())
+        assertEquals(listOf("pay-out", "close", "open"), recibio())
     }
 
     private fun leer(cola: String?) = cola?.let { Json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) }.orEmpty()
