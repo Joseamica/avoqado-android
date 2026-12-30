@@ -2,8 +2,6 @@ package com.avoqado.pos.articles.presentation.creditpacks
 
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
@@ -49,6 +47,7 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
@@ -122,6 +121,10 @@ internal fun marcarRenglonNoDisponible(editando: Boolean, productId: String, dis
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
     "Tu puesto no puede ver el menú: los cambios a los productos no se pueden guardar con este puesto; quedaron como estaban."
 
+/** hz:212e7ce1:D2 (Codex r8): los productos ya viajaron y no se sabe si entraron: no se puede decir que «quedaron como estaban». */
+internal const val AVISO_PAQUETE_PRODUCTOS_EN_DUDA =
+    "Tu puesto no puede ver el menú: ya no puedes cambiar los productos. Toca «Guardar» para dejarlos como se ven aquí."
+
 // MARK: - Local state class for an item row
 
 private data class CreditPackItemState(
@@ -171,6 +174,7 @@ fun CreditPackFormSheet(
     // MARK: - Form state
     var name by remember { mutableStateOf(pack?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var description by remember { mutableStateOf(pack?.description ?: "") }
     var price by remember { mutableStateOf(pack?.price?.let {
         if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
@@ -196,17 +200,7 @@ fun CreditPackFormSheet(
         }
     }
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar paquete" else "Nuevo paquete",
@@ -239,8 +233,11 @@ fun CreditPackFormSheet(
                     validityDays = validityDays.toIntOrNull(),
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
-                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems),
+                    // Los que ya viajaron en un guardado que falló van otra vez como se ven, aunque la persona los haya regresado o ya no pueda
+                    // cambiarlos: si no, la hoja decía «Cantidad: 10» y se quedaban 12 (hz:212e7ce1:D2, Codex r7 #1).
+                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems) ?: packItems.takeIf { "items" in enDuda },
                     abiertoCon = pack,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {
@@ -321,7 +318,7 @@ fun CreditPackFormSheet(
                 OutlinedTextField(
                     value = maxPerCustomer,
                     onValueChange = { maxPerCustomer = soloDigitosDeLimite(it, maxPerCustomer) },
-                    label = { Text("Max por cliente") },
+                    label = { Text("Máx. por cliente") },
                     placeholder = { Text("Ilimitado") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -389,7 +386,11 @@ fun CreditPackFormSheet(
                     }
                 } else {
                     Text(
-                        text = if (cambiosDescartados) AVISO_PAQUETE_CAMBIOS_DESCARTADOS else avisoPaqueteSinMenu(editando = isEditing),
+                        text = when {
+                            "items" in enDuda -> AVISO_PAQUETE_PRODUCTOS_EN_DUDA
+                            cambiosDescartados -> AVISO_PAQUETE_CAMBIOS_DESCARTADOS
+                            else -> avisoPaqueteSinMenu(editando = isEditing)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

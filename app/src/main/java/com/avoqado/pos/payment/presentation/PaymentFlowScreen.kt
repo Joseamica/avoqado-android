@@ -255,6 +255,7 @@ fun PaymentFlowScreen(
     val segundoAviso by viewModel.segundoAviso.collectAsState()
     val revisionDeTarjetas by viewModel.revisionDeTarjetas.collectAsState()
     LaunchedEffect(revisionDeTarjetas) { viewModel.releerAvisosDelSelector() }
+    val avisoDeLoRevisado by viewModel.avisoDeLoRevisado.collectAsState()
     // C4: el servidor pidió el PIN de un gerente para declarar «no se cobró». El teclado sale sólo sobre la pantalla que
     // declaró (su `origen`).
     val pinDeGerente by viewModel.pidiendoPinDeGerente.collectAsState()
@@ -870,6 +871,7 @@ fun PaymentFlowScreen(
                     onRevisarAviso = viewModel::revisarCobroDeOtraVenta.takeIf { viewModel.puedeRevisarOtroCobro() },
                     onEntendidoAviso = { viewModel.descartarAvisoDeOtroCobro(it) },
                     segundoAviso = segundoAviso,
+                    avisoDeLoRevisado = avisoDeLoRevisado,
                     sinLista = currentState.sinLista,
                     onReintentar = { if (toqueDeLaFaseVigente(currentState)) viewModel.retry() },
                     alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal.takeIf { currentState.sinLista == SIN_TERMINALES_CONECTADAS },
@@ -1195,6 +1197,8 @@ fun PaymentFlowScreen(
                     onRecheck = { viewModel.recheckCardCharge() },
                     onChargeAgain = { viewModel.chargeAgainDespiteUndetermined() },
                     onSalir = { viewModel.salirDejandoPendiente() },
+                    botonSalir = if (viewModel.salirRegresaAEstaVenta()) com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_VOLVER_A_ESTA_VENTA
+                        else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_SALIR_PENDIENTE,
                     // El cobro sin confirmar de OTRA venta no se cancela desde aquí: su orden no
                     // la creó este flujo.
                     onCancelarVenta = { viewModel.cancelarVenta() }.takeIf { !currentState.fromPreviousSale },

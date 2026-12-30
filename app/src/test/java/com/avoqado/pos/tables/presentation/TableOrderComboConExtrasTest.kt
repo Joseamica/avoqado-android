@@ -110,6 +110,16 @@ class TableOrderComboConExtrasTest {
         subject.viewModelScope.cancel()
     }
 
+    @Test fun `P1 el combo guarda la hora en que entro a la mesa (hz afea9bc6 D8)`() = runTest {
+        val subject = vm()
+        val antes = java.time.Instant.now()
+        assertTrue(subject.addPromotion(combo, emptyMap(), mapOf("g-ham" to alMomento)))
+        val hora = java.time.Instant.parse(subject.pending.value.single().item.promotionAddedAt!!)
+        assertFalse(hora.isBefore(antes))
+        assertFalse(hora.isAfter(java.time.Instant.now()))
+        subject.viewModelScope.cancel()
+    }
+
     @Test fun `dos paquetes de 3 por 100 pesos mandan 200 pesos a la mesa (hz 2790c379 D4)`() = runTest {
         val tresPorCien = Promotion(
             id = "promo-tres", name = "3 por $100", pricingMode = "FIXED_TOTAL", priceCents = 10000,
