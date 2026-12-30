@@ -1358,6 +1358,13 @@ fun AccionesDeCuentaAbierta(
         consultaPedida = true
         if (pideOfertaAlRecargar(enLinea, cobroAbierto = abierta || abriendo || cobroSinRed != null)) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id)
     }
+    // hz:15ec4b14:D22 (Codex r4 #1): otra caja le quitó o le agregó algo desde que se abrió. Abajo ya se sabe y arriba seguía lo de antes
+    // («Sin pagar», su total): se vuelve a leer la ficha entera para que no diga las dos cosas. Con la ventana del cobro abierta lo hace
+    // su salida.
+    LaunchedEffect(detalle) {
+        val leida = detalle ?: return@LaunchedEffect
+        if (!abierta && (leida.pagadaConPaquete == true) != (order.pagadaConPaquete == true)) onSalioSinCobrar()
+    }
     val cents = detalle?.let(::restanteCents)
     // D12: sin red, la cuenta que respalda la copia se decide con la FILA de la copia, no con este detalle reconstruido (`payments`
     // null abriría la compuerta de abonos por accidente). Con red, todo como siempre.

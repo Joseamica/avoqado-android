@@ -149,11 +149,10 @@ class CopiaDeCuentasTest {
      * detalles (el de «Cuentas» y el del cobro). $0 no basta: con un producto gratis también es $0 y falta cerrarla.
      */
     @Test fun `la cita pagada con paquete sale de la copia, y la de cero que falta cerrar se queda`() = runTest {
-        val saldo0 = com.avoqado.pos.orders.data.model.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
-        val saldo0DelCobro = com.avoqado.pos.tables.data.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
+        val saldo0 = com.avoqado.pos.tables.data.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
         val detalles = listOf<(Boolean?) -> EvidenciaDelDetalle>(
             { OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0, pagadaConPaquete = it).comoEvidencia() },
-            { com.avoqado.pos.tables.data.OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0DelCobro, pagadaConPaquete = it).comoEvidencia() },
+            { com.avoqado.pos.tables.data.OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0, pagadaConPaquete = it).comoEvidencia() },
         )
         detalles.forEach { detalle ->
             copia.alLeer("v1", listOf(c("A").copy(total = 25.0, saldoPendienteCents = 2500), c("B")), Lectura.LISTA_COMPLETA)

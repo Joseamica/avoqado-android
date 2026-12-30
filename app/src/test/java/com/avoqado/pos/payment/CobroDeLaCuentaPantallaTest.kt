@@ -133,6 +133,36 @@ class CobroDeLaCuentaPantallaTest {
         rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
     }
 
+    // Codex r4 #1: otra caja quitó la crema de $280 después de abrir la ficha: arriba seguía «Sin pagar» y su total.
+    @Test fun `si otra caja la deja pagada con paquete, o le agrega algo, se vuelve a leer la ficha entera, una vez`() {
+        val abierta = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", total = 280.0)
+        val debe = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(28_000, 0, 28_000))
+        val pagada = debe.copy(preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true)
+        val arriba = MutableStateFlow(abierta)
+        var relecturas = 0
+        detalle.value = debe
+        every { vm.solicitudes } returns MutableStateFlow(emptyList())
+        coEvery { vm.noConfirmoEnLinea(any()) } returns null
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        rule.setContent { Column { AccionesDeCuentaAbierta(arriba.collectAsState().value, {}, {}, { relecturas++ }, viewModel = vm, agregar = agregar) } }
+        rule.waitForIdle()
+        assertEquals(0, relecturas)
+
+        detalle.value = pagada // lo que trae el toque de «Cobrar $280.00»
+        rule.waitForIdle()
+        assertEquals(1, relecturas)
+        arriba.value = abierta.copy(total = 0.0, pagadaConPaquete = true) // ya se releyó
+        rule.waitForIdle()
+        assertEquals(1, relecturas)
+
+        detalle.value = debe // y al revés: le agregan algo
+        rule.waitForIdle()
+        assertEquals(2, relecturas)
+    }
+
     // hz:15ec4b14:D22 (Codex r3 #9): desde la ficha de la cita se tocó «Cobrar $25.00» y otra caja acababa de quitar ese producto.
     @Test fun `en la ventana del cobro la que su paquete ya pago tampoco se cierra, y la que quedo gratis si`() {
         val conPaquete = OrderDetail(id = "o1", orderNumber = "RES-1", preBillBalance = PreBillBalance(0, 0, 0), pagadaConPaquete = true,
