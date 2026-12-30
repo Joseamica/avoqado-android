@@ -216,6 +216,7 @@ class TpvSettingsRepositoryExchangesTest {
             every { s.venueId } answers { venue }
             every { s.reservationsEnabled } answers { calendario }
             every { s.guardarCalendario("venue-a", any()) } answers { calendario = secondArg(); guardadas++; discoSirve }
+            every { s.guardarModoDeRedondeo(any(), any()) } returns true // relajado contesta `false`: la huella nunca se daba por recibida
             every { s.exchangesEnabled } answers { stored }
             every { s.exchangesEnabled = any() } answers { stored = firstArg() }
             every { s.storeCreditAvailable } answers { storedAvailable }
