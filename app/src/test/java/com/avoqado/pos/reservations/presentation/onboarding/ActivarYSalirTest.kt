@@ -50,7 +50,7 @@ class ActivarYSalirTest {
     private lateinit var nav: NavHostController
     private lateinit var vm: ActivateReservationsViewModel
 
-    private fun activar() {
+    private fun abrir() {
         val storage: SecureStorage = mockk(relaxed = true) {
             every { planSnapshot } returns null; every { planTier } returns "PRO"; every { planExempt } returns false; every { venueId } returns "spa"
         }
@@ -67,7 +67,13 @@ class ActivarYSalirTest {
         }
         ir("mas")
         rule.runOnUiThread { nav.navigate("activar") }
-        rule.onNode(hasText("Activar reservas") and hasClickAction()).performClick()
+        rule.waitForIdle()
+    }
+
+    private fun boton() = rule.onNode(hasText("Activar reservas") and hasClickAction())
+    private fun activar() {
+        abrir()
+        boton().performClick()
         rule.onNodeWithText("Activando...").assertExists()
     }
 
@@ -106,5 +112,18 @@ class ActivarYSalirTest {
         rule.waitForIdle()
         coVerify(exactly = 0) { cambio.cambiar(any(), any()) }
         assertEquals("cobrar", rule.runOnIdle { nav.currentDestination?.route })
+    }
+
+    @Test
+    fun `el boton que ya se esta yendo no activa nada`() {
+        abrir()
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { nav.irAPestana("cobrar") }
+        rule.mainClock.advanceTimeByFrame()
+        boton().performClick()
+        rule.mainClock.autoAdvance = true
+        contesta()
+        assertEquals(false, vm.state.value.isActivating)
+        verify(exactly = 0) { ajustes.calendarioActivado(any()) }
     }
 }

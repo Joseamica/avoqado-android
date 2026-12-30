@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.components.PlanGate
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -41,6 +42,7 @@ fun ActivateReservationsScreen(
 
     // Se detiene en cuanto se toca otra pestaña, antes de que acabe la animación que la quita de la pantalla.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.seFue = true }
+    val pantalla = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.didSucceed) {
         if (state.didSucceed) onActivated()
     }
@@ -102,7 +104,8 @@ fun ActivateReservationsScreen(
                 // sobre negro y con el texto casi negro (WINDOWS, 5-nov, hz:0cf0dda9:D2).
                 PrimaryButton(
                     text = if (state.isActivating) "Activando..." else "Activar reservas",
-                    onClick = { viewModel.activate() },
+                    // Mientras se va, el botón sigue tomando toques: ése ya no activa (Codex código r4).
+                    onClick = { if (pantalla.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.activate() },
                     enabled = !state.isActivating,
                     fullWidth = true,
                 )
