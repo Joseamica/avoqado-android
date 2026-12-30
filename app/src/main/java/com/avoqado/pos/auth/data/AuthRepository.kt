@@ -670,7 +670,13 @@ class AuthRepository @Inject constructor(
                 )
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
-                        .also { recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca) }
+                        .also {
+                            recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca)
+                            // Si mientras contestaba le cambiaron los permisos, se recuerda con los de ahora: sin internet volvería con lo que ya le
+                            // quitaron. Se mira DESPUÉS de guardar: lo que cambie más tarde lo pone al día `ponerPermisosAlDia` (Codex ANDROID r2).
+                            quienEsta()?.takeIf { it.id == titular?.id && it != titular }
+                                ?.let { recordarAcceso(venueId, pin, it, r.pinVersion, r.credencialDeRelevo, epoca) }
+                        }
                     "SWITCHED" -> {
                         recordarAcceso(venueId, pin, r.user, r.pinVersion, r.credencialDeRelevo, epoca)
                         when (val entro = instalarRelevo(r.comoLogin(), sello, derivado, conservar)) {

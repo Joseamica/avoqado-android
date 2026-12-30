@@ -143,9 +143,12 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)
-            val versiones = preguntados.associate { it.quien.id to it.pinVersion }
+            val antes = preguntados.associateBy { it.quien.id }
             val quedan = r.accesos.mapNotNull { (llave, a) ->
-                if (versiones[a.quien.id] != a.pinVersion) llave to a else vigentes[a.pinVersion]?.let { llave to a.copy(quien = it) }
+                val preguntado = antes[a.quien.id]
+                if (preguntado?.pinVersion != a.pinVersion) llave to a
+                // Si sus permisos cambiaron mientras contestaba, los de aquí son más nuevos que la respuesta (Codex ANDROID r2).
+                else vigentes[a.pinVersion]?.let { llave to if (a.quien == preguntado.quien) a.copy(quien = it) else a }
             }.toMap()
             if (quedan != r.accesos) escribir(epoca, venueId, r.copy(accesos = quedan))
         }

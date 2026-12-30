@@ -83,6 +83,23 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(listOf("beto"), servidor.aperturas.toList())
     }
 
+    @Test fun `P1 lo que le quitan mientras destapa la pantalla no vuelve al entrar sin internet`() = runBlocking {
+        val ruta = "/mobile/venues/v1/auth/screen-unlock"
+        retenidas[ruta] = java.util.concurrent.CountDownLatch(1)
+        llego[ruta] = java.util.concurrent.CountDownLatch(1)
+        val destapa = async(Dispatchers.IO) { repo.destaparPantalla("1234", puedeRelevo = false) }
+        assertTrue(llego.getValue(ruta).await(10, java.util.concurrent.TimeUnit.SECONDS))
+        // El dueño le quita algo y la caja lo recibe (como `TpvSettingsRepository`) antes de que conteste el desbloqueo.
+        assertTrue(almacen.guardarPermisosDeLaSesionSi(almacen.generacion, "v1", listOf("orders:read")))
+        memoria.ponerPermisosAlDia("v1", "staff-ana", listOf("orders:read"))
+        retenidas.getValue(ruta).countDown()
+
+        assertTrue(destapa.await() is RespuestaDelServidor.Abierto)
+        val ana = memoria.accesos("v1").single().quien
+        assertEquals("staff-ana", ana.id)
+        assertEquals(listOf("orders:read"), ana.venues.single().permissions)
+    }
+
     @Test fun `quien nunca ha entrado aqui no puede, y se lo dice`() = runBlocking {
         yaEntraronBetoYAna()
         assertEquals(NO_TE_CONOCE_SIN_INTERNET, error(repo.switchUser("1357")))
