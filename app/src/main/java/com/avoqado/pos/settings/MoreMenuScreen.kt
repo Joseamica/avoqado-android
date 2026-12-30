@@ -773,7 +773,7 @@ fun MoreMenuScreen(
                         subtitle = if (viewModel.reservationsRequireUpgrade) {
                             textoDePlan(viewModel.reservationsTierLabel) { "Incluido en el Plan $it" }
                         } else {
-                            "Permite recibir reservas. Gratis hoy."
+                            "Permite recibir reservas"
                         },
                         tierBadgeLabel = if (viewModel.reservationsRequireUpgrade) {
                             viewModel.reservationsTierLabel

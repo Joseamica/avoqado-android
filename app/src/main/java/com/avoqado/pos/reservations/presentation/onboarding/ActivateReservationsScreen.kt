@@ -91,11 +91,6 @@ fun ActivateReservationsScreen(
                         "El Calendario saldrá en todas las cajas de esta sucursal.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                Text(
-                    "Gratis hoy.",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
