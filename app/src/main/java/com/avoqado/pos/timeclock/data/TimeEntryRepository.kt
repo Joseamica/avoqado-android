@@ -101,13 +101,17 @@ class TimeEntryRepository @Inject constructor(
     /** La caja se queda con lo que dijo el SERVIDOR, y la hoja ve además lo que esa persona checó aquí y él todavía no contesta. */
     private suspend fun recordarla(venueId: String, pin: String, staff: StaffData, firma: String?, epoca: Long): StaffData {
         if (memoria == null || cola == null || firma == null) return staff
-        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, enDescanso = staff.onBreak, descanso = staff.descanso) else null
+        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, staff.llaveEntrada, enDescanso = staff.onBreak, descanso = staff.descanso) else null
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
-                val quien = PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj())
-                memoria.recordar(venueId, pin, quien, epoca)
-                val ahora = cola.turnoAhora(venueId, staff.id, turno, quien.mandaDesde())
+                memoria.recordar(
+                    venueId, pin,
+                    PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
+                    epoca,
+                )
+                staff.lastEntry?.llaveEntrada?.let { cola.yaTermino(it) }
+                val ahora = cola.turnoAhora(venueId, staff.id, turno)
                 cola.alIdentificarse(staff.id)
                 if (ahora == turno) conFirma else conFirma.conTurno(ahora)
             }
@@ -119,10 +123,6 @@ class TimeEntryRepository @Inject constructor(
         }
     }
 
-    /** Desde cuándo manda ese turno sobre una Entrada por subir. Uno de otro día no manda: el SERVIDOR lo cierra al recibirla. */
-    private fun PersonaRecordada.mandaDesde(): Long =
-        if (turno != null && turnoAcabado(turno.clockInTime, java.time.Instant.ofEpochMilli(reloj()))) 0 else vistoEn
-
     /** Quien tiene ese PIN según esta caja. null: esta caja no tiene memoria. */
     private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
         val fila = cola ?: return null
@@ -132,7 +132,7 @@ class TimeEntryRepository @Inject constructor(
             Reconocido.NoLoConoce -> return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
             is Reconocido.Espera -> return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
         }
-        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno, persona.mandaDesde()) }.getOrDefault(persona.turno)
+        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
         return Result.success(
             StaffData(
                 id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,

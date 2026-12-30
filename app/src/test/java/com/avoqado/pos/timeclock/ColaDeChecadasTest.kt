@@ -350,7 +350,7 @@ class ColaDeChecadasTest {
         servidor.contesta = { RespuestaHttp(0, "") }   // la registró, y se perdió la respuesta
         val cola = cola(arrancada = true)
         cola.checar(checada("e1").copy(ocurrioAt = NUEVE))
-        val enDescanso = TurnoRecordado("2026-12-25T14:59:59Z", timeEntryId = "te-1", enDescanso = true, descanso = "d1")
+        val enDescanso = TurnoRecordado("2026-12-25T14:59:59Z", "te-1", llaveEntrada = "e1", enDescanso = true, descanso = "d1")
         recordar(enDescanso)   // lo empezó en otra tablet y aquí se identificó
 
         servidor.contesta = { subio("te-1") }

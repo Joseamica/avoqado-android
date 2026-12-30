@@ -76,10 +76,11 @@ class ChecadorSinInternetTest {
 
     @After fun apagar() = server.shutdown()
 
-    private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana") =
+    private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana", llave: String? = null, yaAcabo: String? = null) =
         server.enqueue(MockResponse().setBody(
             """{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz","role":"WAITER","roleDisplayName":"Mesera"},"requireClockInPhoto":true,
-               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null}}""" }}
+               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null},"llaveEntrada":${llave?.let { "\"$it\"" }}}""" }},
+               "lastEntry":${yaAcabo?.let { """{"id":"te-1","clockInTime":"$desde","clockOutTime":"$desde","llaveEntrada":"$it"}""" }}
                ${firma?.let { ""","firma":"$it"""" }.orEmpty()}}""",
         ))
     private fun rechazaIdentify(status: Int, code: String? = null, mensaje: String = "PIN inválido") = server.enqueue(
@@ -180,33 +181,58 @@ class ChecadorSinInternetTest {
         val ana = identificada()
         repo.checar(ana, TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
 
+        val suya = dao.todas().single().llave
+
         ahora = ahora.plusSeconds(3_600)
-        contestaIdentify(turno = "te-1", desde = "2026-12-25T17:59:58.000Z", descanso = true)   // y salió a descanso en otra tablet
+        // Y salió a descanso en otra tablet. Esta caja está adelantada una hora: para el SERVIDOR, entró antes.
+        fun enDescanso() = contestaIdentify(turno = "te-1", desde = "2026-12-25T17:00:00.000Z", descanso = true, llave = suya)
+        enDescanso()
         val conInternet = identificada()
         assertEquals("te-1" to true, conInternet.entryId to conInternet.onBreak)
         hayRed = false
         val sinInternet = identificada()
         assertEquals("te-1" to true, sinInternet.entryId to sinInternet.onBreak)
         assertEquals("Sigue por subir", 1, dao.todas().size)
+
+        hayRed = true
+        ahora = ahora.plusSeconds(16 * 3_600)   // las 5 de la mañana
+        enDescanso()
+        assertTrue("Tampoco si pasó la noche sin subir (Codex r8 #2 de la terminal)", identificada().onBreak)
     }
 
-    @Test fun `el turno de ayer que el SERVIDOR todavia enseña no esconde la entrada de hoy (Codex r7 #1)`() = runBlocking {
+    @Test fun `una entrada que el SERVIDOR ya tiene, y ya terminada en otra tablet, no la pone a trabajar`() = runBlocking {
+        contestaIdentify()
+        repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
+        val suya = dao.todas().single().llave
+
+        ahora = ahora.plusSeconds(3_600)
+        contestaIdentify(yaAcabo = suya)
+        assertFalse(identificada().clockedIn)
+        hayRed = false
+        assertFalse(identificada().clockedIn)
+        assertEquals("Ya está en el SERVIDOR", 0, dao.todas().size)
+    }
+
+    @Test fun `el turno anterior que el SERVIDOR todavia enseña no esconde la entrada de ahora (Codex r7 #1, y r8 #3 de la terminal)`() = runBlocking {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // no alcanzó a subir
-        val deHoy = dao.todas().single().llave
+        val suya = dao.todas().single().llave
 
-        ahora = ahora.plusSeconds(60)
-        contestaIdentify(turno = "te-ayer", desde = "2026-12-24T20:00:00.000Z")   // ayer salió en otra tablet que sigue sin internet
-        assertEquals("Su salida de hoy nombra la entrada de hoy", null to deHoy, identificada().run { entryId to llaveEntrada })
-        hayRed = false
-        assertEquals(true to deHoy, identificada().run { clockedIn to llaveEntrada })
+        for (desde in listOf("2026-12-24T20:00:00.000Z", "2026-12-25T14:00:00.000Z")) {   // salió en otra tablet que sigue sin internet: ayer, o hoy mismo
+            hayRed = true
+            ahora = ahora.plusSeconds(60)
+            contestaIdentify(turno = "te-antes", desde = desde, llave = "la-de-antes")
+            assertEquals("Su salida nombra la entrada de ahora", null to suya, identificada().run { entryId to llaveEntrada })
+            hayRed = false
+            assertEquals(true to suya, identificada().run { clockedIn to llaveEntrada })
+        }
     }
 
     @Test fun `quien ya marco su salida no vuelve a estar trabajando porque su entrada siga por subir (Codex r7 #2)`() = runBlocking {
         contestaIdentify()
         repo.checar(identificada(), TipoDeChecada.ENTRADA, PIN)   // el SERVIDOR la registró, y se perdió la respuesta
         ahora = ahora.plusSeconds(60)
-        contestaIdentify(turno = "te-1", desde = "2026-12-25T17:59:58.000Z")
+        contestaIdentify(turno = "te-1", desde = "2026-12-25T17:59:58.000Z", llave = dao.todas().single().llave)
         repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
 
         ahora = ahora.plusSeconds(60)

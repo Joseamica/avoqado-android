@@ -177,7 +177,7 @@ private fun TurnoRecordado.empezoDespuesDe(f: ChecadaPendienteEntity): Boolean =
 private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String? = f.timeEntryId): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
     // La confirmación de una que ya se conoce no termina el descanso que empezó mientras tanto.
     TipoDeChecada.ENTRADA ->
-        this?.takeIf { (timeEntryId != null && it.timeEntryId == timeEntryId) || it.empezoDespuesDe(f) }
+        this?.takeIf { (timeEntryId != null && it.timeEntryId == timeEntryId) || it.llaveEntrada == f.llave || it.empezoDespuesDe(f) }
             ?: TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave)
     // Sale del que nombra; si no nombra ninguno, del que ya había empezado.
     TipoDeChecada.SALIDA -> this?.takeUnless {
@@ -191,18 +191,16 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
 
 /**
  * [turno] como quedó tras lo que la persona checó y el SERVIDOR todavía no contesta. Manda lo último que tocó: una Entrada anterior a su Salida
- * ya no se arma. [sabidoEn]: desde cuándo manda lo que dijo él; una Entrada de antes es la suya (se perdió la respuesta, y pudo salir a descanso
- * en otro aparato) o se la va a rechazar.
+ * ya no se arma.
  */
-internal fun turnoConLoGuardado(turno: TurnoRecordado?, filas: List<ChecadaPendienteEntity>, sabidoEn: Long = 0): TurnoRecordado? {
+internal fun turnoConLoGuardado(turno: TurnoRecordado?, filas: List<ChecadaPendienteEntity>): TurnoRecordado? {
     val atoradas = atoradas(filas)
     // Una Entrada que chocó puede no existir. Una Salida cuenta siempre: quien ya la marcó no la marca otra vez, más tarde.
     val suyas = filas.filter { it.tipo == TipoDeChecada.SALIDA.name || it.llave !in atoradas }
     val abierto = suyas.filter { it.tipo == TipoDeChecada.SALIDA.name }.fold(turno) { t, f -> t.tras(f) }
     val regresos = suyas.filter { it.tipo == TipoDeChecada.FIN_DESCANSO.name }
     val entrada = suyas.lastOrNull { it.tipo != TipoDeChecada.FIN_DESCANSO.name }?.takeIf { it.tipo == TipoDeChecada.ENTRADA.name }
-    val yaLoSabia = abierto != null && entrada != null && entrada.ocurrioAt < sabidoEn
-    return regresos.fold(if (entrada == null || yaLoSabia) abierto else abierto.tras(entrada)) { t, f -> t.tras(f) }
+    return regresos.fold(if (entrada == null) abierto else abierto.tras(entrada)) { t, f -> t.tras(f) }
 }
 
 /**
@@ -309,9 +307,14 @@ class ColaDeChecadas @Inject constructor(
         return !falta
     }
 
-    /** El turno de [staffId]: [turno] es lo último que dijo el SERVIDOR ([sabidoEn]), más lo que ella checó aquí y él todavía no contesta. */
-    suspend fun turnoAhora(venueId: String, staffId: String, turno: TurnoRecordado?, sabidoEn: Long = 0): TurnoRecordado? =
-        turnoConLoGuardado(turno, dao.pendientesDe(staffId).filter { it.venueId == venueId }, sabidoEn)
+    /** El turno de [staffId]: [turno] es lo último que dijo el SERVIDOR, más lo que ella checó aquí y él todavía no contesta. */
+    suspend fun turnoAhora(venueId: String, staffId: String, turno: TurnoRecordado?): TurnoRecordado? =
+        turnoConLoGuardado(turno, dao.pendientesDe(staffId).filter { it.venueId == venueId })
+
+    /** El SERVIDOR ya cerró el turno que abrió esa Entrada: subió, aunque aquí se haya perdido la respuesta. */
+    suspend fun yaTermino(llaveEntrada: String) {
+        dao.borrar(llaveEntrada)
+    }
 
     // -- «Checadas», en «Operaciones por revisar» --
 
