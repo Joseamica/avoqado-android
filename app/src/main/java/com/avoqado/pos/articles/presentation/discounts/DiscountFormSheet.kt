@@ -102,6 +102,9 @@ fun DiscountFormSheet(
             scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
             selectedTargetItemIds = discount?.targetItemIds?.toSet() ?: emptySet()
             selectedTargetCategoryIds = discount?.targetCategoryIds?.toSet() ?: emptySet()
+            // La hoja regresó sola a lo que el descuento ya tiene y promete conservarlo: lo que ya viajó no se repite, salvo que la persona vuelva
+            // a tocar el alcance. «Cuenta» sí se ve completa y viaja como se ve (hz:212e7ce1:D2, Codex r2 #6, r3 #1 y r4 #1).
+            if (scope != DiscountScope.ORDER) enDuda -= "scope"
         }
     }
     val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
@@ -144,10 +147,8 @@ fun DiscountFormSheet(
                     requiresApproval = requiresApproval,
                     targetItemIds = selectedTargetItemIds.toList(),
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
-                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían. El que ya mandó esta hoja, sólo mientras se vea: sin el
-                    // menú, la hoja promete conservar los que el descuento ya tiene (hz:212e7ce1:D2, Codex r2 #6 y r3 #1).
-                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) ||
-                        ("scope" in enDuda && scope in formScopes && (puedeLeerElMenu || !scope.pideElMenu())),
+                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían, salvo que esta hoja ya haya mandado otros.
+                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) || "scope" in enDuda,
                     abiertoCon = discount,
                     enDuda = enDuda,
                     onResult = handle,

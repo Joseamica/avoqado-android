@@ -358,8 +358,9 @@ class ArticlesRepository @Inject constructor(
     private suspend fun executeRequest(request: Request): Pair<Int, String> =
         withContext(Dispatchers.IO) {
             val response = client.newCall(request).execute()
-            // Un rechazo cuya explicación se corta sigue siendo un rechazo: no es «no sabemos» (hz:212e7ce1:D2, Codex r3 #6).
-            val cuerpo = runCatching { response.body?.string() }.getOrElse { if (response.isSuccessful) throw it else null }
+            // Ya contestó: que se corte lo demás no vuelve «no sabemos» a un rechazo ni a un guardado que entró (hz:212e7ce1:D2, Codex r3 #6 y
+            // r4 #7). Una lista cortada sí es no haberla leído.
+            val cuerpo = runCatching { response.body?.string() }.getOrElse { if (response.isSuccessful && request.method == "GET") throw it else null }
             response.code to (cuerpo ?: "")
         }
 
@@ -444,8 +445,8 @@ class ArticlesRepository @Inject constructor(
         }.getOrNull().orEmpty()
         if (productos.isEmpty()) return false
         // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro; y si ya se leyó
-        // la lista del SERVIDOR, la copia no la pisa (hz:212e7ce1:D2, Codex r3 #5).
-        if (productosNegados || !sigue(sello) || !puedeLeerElMenu() || llegoTarde(ArticleSection.PRODUCTS, turno)) return false
+        // la lista del SERVIDOR, la copia no la pisa (hz:212e7ce1:D2, Codex r3 #5). No aparta el turno: la respuesta que venga en camino sí gana.
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu() || turno < (ultimaPuesta[ArticleSection.PRODUCTS] ?: 0L)) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
         // Falló aunque haya qué enseñar: sin esto contaría como «sin leer» y cada refresco la pediría sin la pausa entre intentos.
@@ -479,7 +480,7 @@ class ArticlesRepository @Inject constructor(
                     false
                 }
                 is EnvioConLlave.Desenlace.NuncaSalio -> {
-                    _errorMessage.value = ServerErrorText.SIN_CONEXION
+                    _errorMessage.value = "Sin conexión. Revisa la red e inténtalo de nuevo."
                     false
                 }
                 is EnvioConLlave.Desenlace.Respondio -> if (desenlace.codigo in 200..299) {

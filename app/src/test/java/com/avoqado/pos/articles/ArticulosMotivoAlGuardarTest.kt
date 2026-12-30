@@ -161,21 +161,27 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         }
     }
 
-    /** Codex r3 #6: el SERVIDOR ya había dicho que no; que se corte su explicación no lo vuelve «no sabemos». */
+    /** Codex r3 #6 y r4 #7: el SERVIDOR ya había contestado; que se corte lo demás no lo vuelve «no sabemos». */
     @Test
-    fun `un rechazo cuya explicacion se corta sigue siendo un rechazo`() = runTest {
+    fun `si se corta lo que sigue al codigo, un rechazo es un rechazo y un guardado entro`() = runTest {
         val cortado = object : okhttp3.ResponseBody() {
             override fun contentType() = null
             override fun contentLength() = -1L
             override fun source(): okio.BufferedSource = throw java.io.IOException("unexpected end of stream")
         }
-        val call = mockk<Call>()
-        every { call.execute() } returns Response.Builder().request(Request.Builder().url("https://api.avoqado.io/test").build())
-            .protocol(Protocol.HTTP_1_1).code(400).message("Rechazo").body(cortado).build()
-        val repository = repositorio(mockk { every { newCall(any()) } returns call })
+        fun contesta(codigo: Int): ArticlesRepository {
+            val call = mockk<Call>()
+            every { call.execute() } returns Response.Builder().request(Request.Builder().url("https://api.avoqado.io/test").build())
+                .protocol(Protocol.HTTP_1_1).code(codigo).message("-").body(cortado).build()
+            return repositorio(mockk { every { newCall(any()) } returns call })
+        }
 
-        assertFalse(repository.updateCoupon("cupon-1", "{}"))
-        assertEquals("Error al actualizar cupón", repository.errorMessage.value)
+        val rechazo = contesta(400)
+        assertFalse(rechazo.updateCoupon("cupon-1", "{}"))
+        assertEquals("Error al actualizar cupón", rechazo.errorMessage.value)
+        val entro = contesta(200)
+        assertEquals(true, entro.updateCoupon("cupon-1", "{}"))
+        assertEquals("una lista cortada es no haberla leído", true, entro.fetchCoupons().exceptionOrNull() is java.io.IOException)
     }
 
     private fun repositorio(client: OkHttpClient) = ArticlesRepository(

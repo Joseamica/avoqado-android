@@ -31,7 +31,7 @@ import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
 import com.avoqado.pos.articles.presentation.discounts.DiscountFormSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierGroupFormSheet
-import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
@@ -43,6 +43,8 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -283,18 +285,51 @@ class FichasSoloLoQueCambioTest {
         seMando("""descuento {"scope":"CATEGORY","targetCategoryIds":["c2"]}""")
     }
 
+    /** Codex r4 #1: sin leer el menú se puede ir a «Cuenta» y arrepentirse; si aquello sí entró, no mandar el regreso lo dejaba para toda la cuenta. */
+    @Test fun `descuento - sin el menu, volver a tocar el alcance que tenia si lo manda`() {
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }
+        tocar("Cuenta")
+        guardarYFalla()
+        tocar("Categoría")
+        guardar()
+        assertEquals(2, enviados.size)
+        assertEquals("ORDER", leido(enviados[0]).second.jsonObject.getValue("scope").jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement("""{"scope":"CATEGORY","targetCategoryIds":["c1"]}"""), leido(enviados[1]).second)
+    }
+
+    @Test fun `descuento - al perder el menu, Cuenta se manda como se ve`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(buenFin, vm, cerrar) }
+        tocar("Categoría")
+        tocar("Postres")
+        guardarYFalla()
+        negadas.value = setOf(ArticleSection.CATEGORIES)
+        rule.waitForIdle()
+        guardar()
+        assertEquals(listOf("CATEGORY", "ORDER"), enviados.map { leido(it).second.jsonObject.getValue("scope").jsonPrimitive.content })
+    }
+
     // MARK: - Lo que se dice cuando no se sabe
 
-    /** Codex r3 #3: el segundo intento ni salió; del primero se sigue sin saber. */
-    @Test fun `un reintento sin red no dice que fallo lo que quedo sin confirmar`() {
-        respuestas += listOf(false, false, false)
-        motivos += listOf(ServerErrorText.SIN_CONEXION, NO_SABEMOS_SI_SE_GUARDO, ServerErrorText.SIN_CONEXION)
+    /** Codex r3 #3 y r4 #2: el segundo intento falló por otra cosa; del primero se sigue sin saber. */
+    @Test fun `otro fallo no dice que no se guardo lo que quedo sin confirmar`() {
+        val avisos = listOf(
+            "Sin conexión. Revisa la red e inténtalo de nuevo." to "No se pudo guardar",
+            NO_SABEMOS_SI_SE_GUARDO to "No se pudo confirmar",
+            "Sin conexión. Revisa la red e inténtalo de nuevo." to "No se pudo confirmar",
+            SesionSinRenovar("sin red").message!! to "No se pudo confirmar",
+            "Tu puesto no puede editar categorías." to "No se pudo confirmar",
+        )
+        respuestas += avisos.map { false }
+        motivos += avisos.map { it.first }
         abrir { vm, cerrar -> CategoryFormSheet(bebidas, vm, cerrar) }
         escribir("Descripción (opcional)", "Calientes")
-        for (titulo in listOf("No se pudo guardar", "No se pudo confirmar", "No se pudo confirmar")) {
+        for ((causa, titulo) in avisos) {
             guardar()
             rule.onNodeWithText(titulo).assertExists()
-            rule.onNodeWithText(if ("confirmar" in titulo) NO_SABEMOS_SI_SE_GUARDO else ServerErrorText.SIN_CONEXION).assertExists()
+            rule.onNodeWithText(causa).assertExists()
             tocar("Entendido")
         }
     }
@@ -316,6 +351,20 @@ class FichasSoloLoQueCambioTest {
             assertEquals(listOf(false), dijo)
             assertEquals(NO_SABEMOS_SI_SE_GUARDO, vm.errorMessage.value)
         }
+    }
+
+    /** Codex r4 #4: con la red caída un segundo, la primera lectura truena al instante; la siguiente cabe en la espera del aviso. */
+    @Test fun `si la primera lectura falla al instante se vuelve a leer antes de dar el aviso`() {
+        coEvery { repository.fetchCategories() } returnsMany listOf(Result.failure(java.io.IOException("sin red")), Result.success(Unit))
+        respuestas += false
+        motivos += NO_SABEMOS_SI_SE_GUARDO
+        val dijo = mutableListOf<Boolean>()
+        vm.updateCategory("c1", "Frías", abiertaCon = bebidas) { dijo += it }
+        ShadowLooper.idleMainLooper(900, TimeUnit.MILLISECONDS)
+        assertEquals(emptyList<Boolean>(), dijo)
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+        assertEquals(listOf(false), dijo)
+        coVerify(exactly = 2) { repository.fetchCategories() }
     }
 
     // MARK: - Paquete

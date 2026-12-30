@@ -474,10 +474,11 @@ class ArticlesViewModel @Inject constructor(
 
     /** El corte que tiró el guardado suele seguir un rato: se insiste, o la lista se queda vieja y lo que sí se creó no sale en ella. */
     private suspend fun insistirEnLeer(releer: suspend () -> Result<Unit>) {
-        // ponytail: cinco intentos cada 5 s, más lo que tarde cada uno; si el corte dura más, la lista se jala a mano.
-        repeat(5) {
+        // Los primeros caben en lo que espera el aviso ([releerTrasUnFallo]): un corte de un segundo no deja la ficha vieja (Codex r4 #4).
+        // ponytail: unos 25 s en total; si el corte dura más, la lista se jala a mano.
+        for (segundos in longArrayOf(0, 1, 2, 4, 8, 10)) {
+            delay(segundos * 1_000)
             if (releer().isSuccess) return
-            delay(5_000)
         }
     }
 

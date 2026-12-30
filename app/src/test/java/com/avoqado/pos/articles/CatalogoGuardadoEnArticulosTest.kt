@@ -14,6 +14,12 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -238,6 +244,34 @@ class CatalogoGuardadoEnArticulosTest {
         repo = ArticlesRepository(secureStorage, servidorQueContesta(0 to "", 200 to """[{"id":"p1","name":"Al día","price":480.0}]"""), PayloadCache(lento))
 
         repo.fetchProducts()
+
+        assertEquals("Al día", repo.products.value.single().name)
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
+    /** hz:212e7ce1:D2 (Codex r4 #5): dos lecturas a la vez; la segunda falla y enseña el disco, y luego contesta la primera. */
+    @Test
+    fun `la copia guardada no descarta la respuesta del servidor que venia en camino`() = runBlocking<Unit> {
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "Copia vieja", priceValue = 520.0))
+        val salio = CountDownLatch(1)
+        val yaPaso = CountDownLatch(1)
+        val lecturas = AtomicInteger()
+        val cliente = OkHttpClient.Builder().addInterceptor { chain ->
+            if (lecturas.incrementAndGet() > 1) throw IOException("sin red")
+            salio.countDown()
+            yaPaso.await(5, TimeUnit.SECONDS)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("-")
+                .body("""[{"id":"p1","name":"Al día","price":480.0}]""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val repo = ArticlesRepository(secureStorage, cliente, PayloadCache(disco))
+
+        val primera = async(Dispatchers.IO) { repo.fetchProducts() }
+        salio.await(5, TimeUnit.SECONDS)
+        repo.fetchProducts()
+        assertEquals("Copia vieja", repo.products.value.single().name)
+        yaPaso.countDown()
+        primera.await()
 
         assertEquals("Al día", repo.products.value.single().name)
         assertFalse(repo.vistaSinConexion.value)
