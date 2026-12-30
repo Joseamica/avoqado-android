@@ -1140,6 +1140,24 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertFalse("de uno que sí pasó nunca se dice que no", servicio.resolveOutcome(otra) is TerminalPaymentResult.Error)
     }
 
+    /**
+     * Codex caja r6 #1: la cancelación se reenvía sola y nadie lee lo que contesta. Si ahí venía «SÍ pasó», la caja borraba la duda y perdía
+     * el cobro: sin red después, la venta se podía cobrar otra vez.
+     */
+    @Test
+    fun `D11 si la respuesta de cancelar dice que si paso, la venta queda cobrada aunque nadie la lea`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.last()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        assertEquals("nadie contestó: se pregunta antes de cobrarla otra vez", listOf(id), servicio.porConfirmarDe("venta-1").map { it.requestId })
+        estados[id] = cobrado("pay-tarde")
+        servicio.pedirCancelacion(id, "t1", "venue-1")
+        estados.remove(id) // y ya nadie vuelve a contestar
+        assertTrue("esa venta ya se cobró", servicio.ventaYaCobrada("venta-1"))
+        assertTrue(servicio.resolveOutcome(id) is TerminalPaymentResult.Success)
+    }
+
     /** Codex caja r5 #2: con «Revisar» abierto, la consulta atrasada seguía enseñando «sin confirmar» de una tarjeta ya cancelada. */
     @Test
     fun `D11 Revisar dice que no se realizo si la cancelacion se confirmo mientras su consulta viajaba`() = runTest {

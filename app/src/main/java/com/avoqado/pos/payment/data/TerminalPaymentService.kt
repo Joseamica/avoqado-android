@@ -540,9 +540,21 @@ class TerminalPaymentService @Inject constructor(
      */
     val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
 
-    /** Lo escriben los dos caminos por los que llega el estado de un cobro: la consulta y la respuesta de «cancelar». */
-    private fun anotarSiNadieContesto(requestId: String, desenlace: CardChargeOutcome?) {
+    /**
+     * El único lugar que anota lo que el SERVIDOR contestó de un cobro. Lo llaman los dos caminos por los que llega su estado: la consulta y
+     * la respuesta de «cancelar», también la que se reenvía sola en segundo plano y nadie lee (Codex caja r6 #1).
+     *
+     * 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
+     * ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que este
+     * proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se reconoció o
+     * adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
+     */
+    private fun anotarLoQueContesto(requestId: String, estado: ChargeStatusProbe) {
+        val desenlace = (CardChargeDecision.decide(estado, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome
         synchronized(attemptLock) {
+            if (desenlace is CardChargeOutcome.Charged &&
+                (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
+            ) marcarCobrado(requestId)
             if (desenlace is CardChargeOutcome.NotCharged && desenlace.nadieContesto) {
                 (pendientes().firstOrNull { it.requestId == requestId } ?: soltado(requestId))?.takeIf { !it.cobrado }?.let { nadieContesto[requestId] = it }
             } else if (desenlace != null && desenlace !is CardChargeOutcome.Undetermined) {
@@ -1196,15 +1208,7 @@ class TerminalPaymentService @Inject constructor(
             Log.e("💳", "Error fetching payment status: ${e.message}")
             ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
         }
-        // 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
-        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que
-        // este proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se
-        // reconoció o adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
-        val desenlace = (CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome
-        if (desenlace is CardChargeOutcome.Charged &&
-            (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
-        ) marcarCobrado(requestId)
-        anotarSiNadieContesto(requestId, desenlace)
+        anotarLoQueContesto(requestId, consulta.probe)
         return consulta
     }
 
@@ -1417,7 +1421,7 @@ class TerminalPaymentService @Inject constructor(
             Log.d("💳", "Cancel payment response: $code (intent=${dto?.cancelIntent}, emitido=${dto?.cancelEmitted})")
             // D11: ANTES de que la cancelación suelte la llave: quien canceló vuelve al carrito, y esa venta también se puede volver a cobrar.
             val estado = dto?.payment?.aProbe()
-            if (estado != null) anotarSiNadieContesto(requestId, (CardChargeDecision.decide(estado, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome)
+            if (estado != null) anotarLoQueContesto(requestId, estado)
             RespuestaDeCancelacion(
                 http = code,
                 success = dto?.success,

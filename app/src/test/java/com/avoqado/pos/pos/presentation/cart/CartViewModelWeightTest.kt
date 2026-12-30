@@ -515,6 +515,31 @@ class CartViewModelWeightTest {
         assertNull("ni de esa clienta", vm.selectedCustomer.value)
     }
 
+    /** Codex caja r6 #2: quita dos vales de un jalón, el primero ya deja la venta vacía y el segundo sigue esperando. */
+    @Test
+    fun `D11 si el primer vale que se quita ya deja la venta vacia, lo que se agrega mientras tanto es de la siguiente`() = runTest {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val dudas = mutableSetOf<String>()
+        every { terminal.hayDudaDe(any()) } answers { firstArg<String>() in dudas }
+        every { terminal.ventaYaCobrada(any()) } returns false
+        val vacio = sesionReal(checkoutConVales("linea-a" to "10.00", "linea-b" to "12.00")).current()!!.copy(tickets = emptyList())
+        val segunda = kotlinx.coroutines.CompletableDeferred<AreaTicketCheckout>()
+        var quitados = 0
+        coEvery { areaTicketRepository.removeTicket(any()) } coAnswers { if (quitados++ == 0) vacio else segunda.await() }
+        val vm = createViewModel(terminal).apply { traerValesDeLaSesion(); setSelectedCustomer("ana", "Ana") }
+        val anterior = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
+
+        vm.quitarMarcados(vm.cartState.value.items.map { it.id }.toSet())
+        runCurrent()
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        segunda.complete(vacio)
+        runCurrent()
+
+        assertEquals(listOf("Agua"), vm.cartState.value.items.map { it.name })
+        assertTrue("no es la venta de esa tarjeta", anterior != vm.cartState.value.llaveParaLaMaquina)
+        assertNull("ni de esa clienta", vm.selectedCustomer.value)
+    }
+
     // Al abrir no hay apartado todavía (se restaura después): eso no es «se soltó» y no toca el carrito.
     @Test
     fun `sin apartado desde el principio el carrito no se toca`() {
