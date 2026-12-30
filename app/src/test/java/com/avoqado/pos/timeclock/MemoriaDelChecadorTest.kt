@@ -127,6 +127,19 @@ class MemoriaDelChecadorTest {
         assertNull(memoria.de(VENUE, "ana"))
     }
 
+    /** «Cambiar usuario» rechaza el PIN mientras el checador todavía espera una respuesta de cuando servía; aunque la caja no conozca a nadie. */
+    @Test fun `un PIN rechazado al cambiar de usuario no vuelve a servir porque llegue una respuesta anterior (Codex r6 #2)`() {
+        for (yaConoceA in listOf(null, "beto")) {
+            yaConoceA?.let { recordar("1357", persona(it)) }
+            val pregunta = memoria.momento()
+            memoria.olvidar(VENUE, "2468")
+
+            memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), pregunta)
+
+            assertNull("Conoce a $yaConoceA", buscar(VENUE, "2468"))
+        }
+    }
+
     @Test fun `cerrar la sesion del aparato la borra, y lo que venia en camino ya no escribe`() {
         recordar("2468", persona("ana"))
         val antes = memoria.epoca()

@@ -711,6 +711,29 @@ class ColaDeChecadasTest {
         assertEquals("No se esconde otras 48 h de quien la está viendo", EstadoDeChecada.REVISION, dao.todas().single().estado)
     }
 
+    /** Entró, salió y volvió a entrar sin internet, con la hora de la tablet adelantada; el gerente las reintenta después, en cualquier orden. */
+    @Test fun `la ultima entrada es la que toco al ultimo, no la que se reintento al ultimo (Codex r6 #1)`() = runTest {
+        for (primero in listOf("e1", "e2")) {
+            val despues = if (primero == "e1") "e2" else "e1"
+            servidor.contesta = { rechazo(400, "HORA_FUERA_DE_RANGO", "Fuera de rango.") }
+            val cola = cola()
+            for (c in listOf(checada("e1"), checada("s1", SALIDA), checada("e2"))) cola.checar(c)
+            servidor.contesta = { subio("te-1") }
+            cola.reintentar(primero)
+            servidor.contesta = { RespuestaHttp(0, "") }
+            cola.reintentar(despues)
+
+            for ((caso, laCola) in listOf("viva" to cola, "reiniciada" to cola())) {
+                laCola.checar(checada("s2", SALIDA, turno = "te-1"))
+                val nombra = dao.todas().single { it.llave == "s2" }.llaveEntrada
+                // Si «e2» ya subió, reiniciada sólo sabe de su turno, que es el mismo.
+                if (primero == "e1" || caso == "viva") assertEquals("$primero primero, $caso", "e2", nombra) else assertNull(nombra)
+                dao.borrar("s2")
+            }
+            dao.todas().forEach { dao.borrar(it.llave) }
+        }
+    }
+
     @Test fun `lo que lee quien revisa`() {
         assertEquals("Entrada de Persona ana", tituloDeChecada(checada("e1")))
         assertEquals("Inicio de descanso de Persona ana", tituloDeChecada(checada("d1", INICIO_DESCANSO)))
