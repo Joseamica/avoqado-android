@@ -62,6 +62,8 @@ fun TerminalSelectionScreen(
     onEntendidoAviso: (requestId: String) -> Unit,
     /** I-2: la duda vigente más nueva de otra venta, debajo de un «SÍ pasó» — nunca la tapa. */
     segundoAviso: AvisoDeOtroCobro? = null,
+    /** hz:afea9bc6:D10: cómo quedó el cobro que se fue a revisar desde «Terminal ocupada»; va primero y siempre con «Entendido». */
+    avisoDeLoRevisado: AvisoDeOtroCobro? = null,
     /** B7b-5 / N6: la lista no cargó (sin red —estado normal, no error— o error del servidor) o vino vacía. Se dice con «Reintentar». */
     sinLista: String? = null,
     onReintentar: () -> Unit = {},
@@ -114,11 +116,13 @@ fun TerminalSelectionScreen(
         if (!enLinea) Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED)
 
         // Arriba de la lista: se lee ANTES de tocar una terminal.
-        listOfNotNull(avisoDeOtroCobro, segundoAviso).forEach { aviso ->
+        listOfNotNull(avisoDeLoRevisado, avisoDeOtroCobro, segundoAviso).distinctBy { it.requestId }.forEach { aviso ->
+            val resuelto = aviso.yaCobrado || aviso == avisoDeLoRevisado
             AvisoDeOtroCobroLinea(
                 aviso = aviso,
-                enabled = aviso.yaCobrado || enLinea,
-                onClick = (if (aviso.yaCobrado) onEntendidoAviso else onRevisarAviso)?.let { accion -> { accion(aviso.requestId) } },
+                boton = if (resuelto) "Entendido" else "Revisar",
+                enabled = resuelto || enLinea,
+                onClick = (if (resuelto) onEntendidoAviso else onRevisarAviso)?.let { accion -> { accion(aviso.requestId) } },
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
         }
@@ -187,7 +191,7 @@ fun TerminalSelectionScreen(
  * «Revisar» abre la pantalla de siempre sobre ese cobro; «Entendido» cierra el de un cobro que SÍ pasó.
  */
 @Composable
-private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, enabled: Boolean, onClick: (() -> Unit)?) {
+private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, boton: String, enabled: Boolean, onClick: (() -> Unit)?) {
     Surface(
         onClick = onClick ?: {},
         enabled = enabled && onClick != null,
@@ -215,7 +219,7 @@ private fun AvisoDeOtroCobroLinea(aviso: AvisoDeOtroCobro, enabled: Boolean, onC
                 modifier = Modifier.weight(1f),
             )
             if (onClick != null) Text(
-                text = if (aviso.yaCobrado) "Entendido" else "Revisar",
+                text = boton,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = Warning,

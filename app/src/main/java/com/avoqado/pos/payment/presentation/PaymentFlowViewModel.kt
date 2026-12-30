@@ -2669,8 +2669,28 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var cobroQueSiPasoPorReconocer: String? = null
 
+    /**
+     * 🔴 DINERO (hz:afea9bc6:D10). ¿Este cobro ya creó su venta y nadie la ha cobrado? Entonces de revisar otro cobro se REGRESA a ella: cerrar
+     * la dejaba por cobrar sin que nadie la cancelara. La conservada (D1) se borra sola al salir y la de vales la guarda su sesión.
+     */
+    private fun hayVentaPorTerminar(): Boolean =
+        ordenCreadaPorEsteFlujo && createdOrderId != null && cobroConservado == null && !esCobroDeVales()
+
+    /** D10: «Salir» de la revisión de un cobro de OTRA venta regresa a ésta. Con uno de ésta no: su tarjeta sigue en duda y se queda pendiente. */
+    fun salirRegresaAEstaVenta(): Boolean = hayVentaPorTerminar() && revisaCobroDeOtraVenta()
+
     /** El mensaje de un cobro anterior resuelto; si SÍ pasó, trae su `requestId` para que «Entendido» lo quite (H2). */
     private fun resolverCobroAnterior(mensaje: String, cobroQueSiPaso: String? = null) {
+        // D10: si SÍ pasó y era de ESTA venta ya tiene su dinero: no se vuelve a ofrecer la terminal.
+        val revisado = cobroEnRevision?.requestId?.takeIf { hayVentaPorTerminar() && (cobroQueSiPaso == null || revisaCobroDeOtraVenta()) }
+        if (revisado != null) {
+            val siPaso = cobroQueSiPaso != null
+            ofrecerTerminales(
+                currentBaseAmount() + currentTipCents,
+                AvisoDeOtroCobro(revisado, if (siPaso) textoCobroQueSiPaso(null) else OTRO_COBRO_NO_SE_REALIZO, yaCobrado = siPaso),
+            )
+            return
+        }
         entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3
         borrarLaVentaConservada() // D1 (Codex r5 #1): con este mensaje el flujo se cierra; es salir sin cobro nuevo
         cobroQueSiPasoPorReconocer = cobroQueSiPaso
@@ -2694,12 +2714,18 @@ class PaymentFlowViewModel @Inject constructor(
     private val _segundoAviso = MutableStateFlow<AvisoDeOtroCobro?>(null)
     val segundoAviso: StateFlow<AvisoDeOtroCobro?> = _segundoAviso.asStateFlow()
 
+    /** hz:afea9bc6:D10: cómo quedó el cobro que se fue a revisar, en el selector de terminal al que se regresa. «Entendido» lo quita. */
+    private val _avisoDeLoRevisado = MutableStateFlow<AvisoDeOtroCobro?>(null)
+    val avisoDeLoRevisado: StateFlow<AvisoDeOtroCobro?> = _avisoDeLoRevisado.asStateFlow()
+
     /**
      * «Entendido» sobre el aviso de un cobro de otra venta que SÍ pasó: sale de la lista durable SÓLO ése (H2), y el
      * siguiente confirmado —si hay— toma su lugar. Un aviso SIN confirmar no se descarta: su dinero todavía no consta.
      */
     fun descartarAvisoDeOtroCobro(requestId: String) {
-        if (_avisoDeOtroCobro.value?.let { it.requestId == requestId && it.yaCobrado } != true) return
+        val revisado = _avisoDeLoRevisado.value?.takeIf { it.requestId == requestId }
+        if (revisado != null) _avisoDeLoRevisado.value = null
+        if (listOfNotNull(revisado, _avisoDeOtroCobro.value).none { it.requestId == requestId && it.yaCobrado }) return
         terminalPaymentService.reconocerCobro(requestId)
         publicarAviso(terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()))
     }
@@ -6589,9 +6615,10 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * A elegir terminal. TODA entrada a esta pantalla pasa por aquí, para que ninguna llegue sin el aviso de las otras
-     * ventas — también la que viene de resolver el cobro de ésta.
+     * ventas — también la que viene de resolver el cobro de ésta. [loRevisado] (D10): cómo quedó el que se fue a revisar; sólo en esta entrada.
      */
-    private fun ofrecerTerminales(total: Int) {
+    private fun ofrecerTerminales(total: Int, loRevisado: AvisoDeOtroCobro? = null) {
+        _avisoDeLoRevisado.value = loRevisado
         _state.value = PaymentFlowState.SelectingTerminal(total)
         fetchTerminals()
         revisarPendientesDeOtrasVentas()
@@ -6679,9 +6706,9 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     /**
-     * hz:afea9bc6:D5: de «Revisar» no se regresa a esta venta. Si ya nació (el aviso del total nuevo, un error de la terminal) quedaría por
-     * cobrar sin que nadie la cancele: ahí el aviso va sin botón, y la cajera la cobra o la cierra con la ✕. En el siguiente «Cobrar» está.
-     * Tampoco mientras nace: la respuesta del otro cobro cerraría éste. Con la venta conservada sí: al salir se borra sola.
+     * hz:afea9bc6:D5: con la venta ya creada (el aviso del total nuevo, un error de la terminal) el aviso va sin botón, y la cajera la cobra o la
+     * cierra con la ✕; en el siguiente «Cobrar» está. Tampoco mientras nace: la respuesta del otro cobro cerraría éste. Con la venta
+     * conservada sí: al salir se borra sola. («Revisar ese cobro», de «Terminal ocupada», sí regresa: [hayVentaPorTerminar].)
      */
     fun puedeRevisarOtroCobro(): Boolean =
         !isProcessingPayment && (!ordenCreadaPorEsteFlujo || cobroConservado != null || esCobroDeVales())
@@ -9797,6 +9824,12 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun salirDejandoPendiente() {
         if (ultimoPagoEnCurso()) return
+        if (salirRegresaAEstaVenta()) {
+            descartarEsperaDelPin()
+            paymentGeneration++ // lo que conteste esa revisión ya no gobierna esta pantalla
+            ofrecerTerminales(currentBaseAmount() + currentTipCents)
+            return
+        }
         // D1: nadie se queda para «Reintentar tarjeta»: si la terminal acepta el cancel, se borra como hoy.
         cancelacionObservada?.let(cancelacionDeCobro::olvidarConservar)
         dejarDeObservarLaCancelacion()
@@ -11930,6 +11963,9 @@ class PaymentFlowViewModel @Inject constructor(
          * dividida, o sin importe registrado). Decir «de otra venta» ahí sería falso.
          */
         private const val SAME_SALE_CHARGE_PREFIX = "Quedó un cobro sin confirmar de esta venta."
+
+        /** D10: en «Seleccionar terminal», al regresar de revisar un cobro que no pasó. */
+        private const val OTRO_COBRO_NO_SE_REALIZO = "El otro cobro no se realizó. Ya puedes cobrar esta venta."
 
         /**
          * El texto de una revisión se COMPONE del encabezado y del mensaje del momento: antes era una copia literal
