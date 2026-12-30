@@ -65,7 +65,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     private val faltaSuImporte = "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
     private val hayCambios = "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
     private val sinConfirmar = "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo."
-    private val yaPagada = "Esta cuenta ya está pagada: falta subirla. Se sube sola cuando vuelva la conexión; no la cobres otra vez."
+    private val yaPagada = "Esta cuenta ya está pagada: falta sincronizarla. Se envía sola, no la cobres otra vez."
     private val POSTRE = OrderDetailItem("i4", "p4", "Postre", 1, 50.0, 50.0, parteCents = 4950)
 
     // MARK: - Lo que lee y lo que toca el MESERO

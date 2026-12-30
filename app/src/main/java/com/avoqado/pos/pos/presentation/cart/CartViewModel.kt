@@ -2314,7 +2314,7 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes con cada una (D15). */
+    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes (D15) y «Cobrar», las promociones (D11). */
     private val _recargasDelCatalogo = MutableStateFlow(0)
     val recargasDelCatalogo: StateFlow<Int> = _recargasDelCatalogo.asStateFlow()
 

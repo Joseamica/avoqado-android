@@ -283,7 +283,7 @@ private fun DiscountRow(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "${discount.formattedValue} · ${discount.discountScope.label}",
+                text = "${discount.formattedValue} · ${discount.alcanceEnTexto}",
                 style = if (denseMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -310,7 +310,9 @@ fun CheckoutScreen(
     val comboCourses by promotionsViewModel.serviceCourses.collectAsState()
     val comboCourseNotice by promotionsViewModel.courseNotice.collectAsState()
     val ajustePanelPromos by promotionsViewModel.ajustePanelCajero.collectAsState()
-    LaunchedEffect(Unit) { promotionsViewModel.refresh() }
+    // Al entrar y con cada ⟳ (o un aviso de precio cambiado): una promoción retirada en el panel ya no se queda a la venta (hz:afea9bc6:D11).
+    val recargasDelCatalogo by cartViewModel.recargasDelCatalogo.collectAsState()
+    LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh() }
     // Extras de cada pieza de un combo: sólo con un SERVIDOR que los entiende (si no, null = se vende como hoy).
     val gruposDeLaPieza: (com.avoqado.pos.pos.data.model.PromotionOption) -> List<com.avoqado.pos.pos.data.model.ProductModifierGroup>? = { opcion ->
         com.avoqado.pos.pos.presentation.promotions.gruposDeLaPieza(opcion, cartViewModel.products.value, promociones.componentModifiers)
