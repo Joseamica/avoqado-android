@@ -13,6 +13,7 @@ import com.avoqado.pos.payment.data.IntencionDeCancelarCobro
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.data.TerminalPaymentService
+import com.avoqado.pos.payment.data.textosDeLaCancelacion
 import com.avoqado.pos.settings.paraElRelevo
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import io.mockk.coEvery
@@ -115,19 +116,25 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         assertEquals(listOf("$anular beto"), servidor.atendidas.toList())
     }
 
-    @Test fun `P1 un 403 al alto no cuenta como mandado - la terminal lo recibe con la sesion de Ana`() = runBlocking {
+    @Test fun `P1 Beto lo toca sin permiso de cobrar - la terminal recibe el alto en la siguiente vuelta, con la sesion de Ana`() = runBlocking {
         noSeCobro()
         val comoSiempre = servidor.respuesta
+        var loRecibio = false
         servidor.respuesta = { ruta, quien, cuerpo ->
-            if (ruta == pedirAlto && quien == "beto") json(403, """{"message":"Permission 'payments:create' required"}""") else comoSiempre(ruta, quien, cuerpo)
+            when {
+                ruta == pedirAlto && quien == "beto" -> json(403, """{"message":"Permission 'payments:create' required"}""")
+                ruta == preguntar && !loRecibio -> json(200, """{"status":"SENT","inProgress":true}""")
+                else -> comoSiempre(ruta, quien, cuerpo).also { if (ruta == pedirAlto) loRecibio = true }
+            }
         }
         val c = coordinador()
         c.registrar(intencion("ana"))
         c.procesar("req-1", selloDeQuienToca = entraSinRed("beto"))
-        assertEquals("Beto tocó «Volver a consultar» sin el permiso de cobrar", listOf("$pedirAlto beto"), servidor.atendidas.toList())
-        assertEquals("Falta mandarlo", FaseDeCancelacion.PEDIR_CANCEL, store.leer("req-1")!!.faseActual)
+        assertEquals(setOf("$pedirAlto beto", "$preguntar beto"), servidor.atendidas.toSet())
+        assertTrue("«Falta el permiso…»: ${textosDeLaCancelacion(store.todas().single())}", textosDeLaCancelacion(store.todas().single()).any { it.startsWith("Falta el permiso") })
+        servidor.atendidas.clear()
         c.procesar("req-1")
-        assertEquals(listOf("$pedirAlto beto") + los3De("ana"), servidor.atendidas.toList())
+        assertEquals(listOf("$preguntar ana") + los3De("ana"), servidor.atendidas.toList())
         assertTrue(store.todas().isEmpty())
     }
 
@@ -215,9 +222,19 @@ class CancelarUnCobroConSuSesionTest : CajaConVariasSesiones() {
         c.registrar(intencion("ana"))
         assertEquals(listOf(true, false), listOf("ana", "beto").map { c.faltaSubirDe("staff-$it") })
         assertTrue("Al reabrir la app también", coordinador().faltaSubirDe("staff-ana"))
+        entraSinRed("beto")
+        assertTrue("Ya guardada", c.faltaSubirDe("staff-ana"))
         assertEquals(ParaElRelevo(conservar = true), relevo())
 
         store.actualizar(intencion("ana", fase = FaseDeCancelacion.SE_COBRO))
         assertEquals("El aviso de un cobro que sí pasó no manda nada", false, coordinador().faltaSubirDe("staff-ana"))
+    }
+
+    @Test fun `una cancelacion de otra sucursal no conserva una sesion que no la puede terminar`() {
+        val c = coordinador()
+        c.registrar(intencion("ana").copy(venueId = "v2"))
+        assertEquals("La de Ana es de v1", false, c.faltaSubirDe("staff-ana"))
+        entraSinRed("beto")
+        assertEquals("Ya guardada", false, c.faltaSubirDe("staff-ana"))
     }
 }

@@ -235,21 +235,37 @@ class CancelacionDeCobroCoordinatorTest {
         assertEquals(transporte.llamadas.toString(), 1, transporte.llamadasBorrar.size)
     }
 
-    // hz:7f6c365e:D1: a quien lo mandó le faltaba el permiso. El alto sigue pendiente y, cuando sale, su «Falta el permiso…» se va.
+    // hz:7f6c365e:D1: a quien lo mandó le faltaba el permiso. Se sigue mandando mientras el cobro viva, la fila dice qué falta y, cuando sale, se quita.
     @Test
-    fun `P1 un 403 al pedir el alto lo deja pendiente y al mandarse su motivo ya no se queda`() = runTest {
+    fun `un 403 al pedir el alto se vuelve a mandar, dice que permiso falta y al mandarse ya no lo dice`() = runTest {
+        val sinPermiso = RespuestaDeCancelacion(http = 403, mensaje = "sin permiso")
+        val transporte = CancelacionTransportFalso().apply { programarCancels(sinPermiso) }
+        val c = coordinador(transporte)
+        c.registrar(intencion())
+
+        c.procesar("req-1")
+        assertEquals("sin permiso", store.leer("req-1")!!.motivo)
+        val antes = transporte.llamadasCancel.size
+        assertTrue("Se volvió a mandar", antes > 1)
+
+        transporte.programarCancels(RespuestaDeCancelacion(http = 200, success = true))
+        c.procesar("req-1")
+        assertTrue(transporte.llamadasCancel.size > antes)
+        assertEquals(null, store.leer("req-1")!!.motivo)
+    }
+
+    @Test
+    fun `P1 un 403 al pedir el alto no impide enterarse de que la terminal ya termino sin cobrar`() = runTest {
         val transporte = CancelacionTransportFalso().apply {
-            programarCancels(RespuestaDeCancelacion(http = 403, mensaje = "sin permiso"), RespuestaDeCancelacion(http = 200, success = true))
+            programarCancels(RespuestaDeCancelacion(http = 403, mensaje = "sin permiso"))
+            programarEstados(ChargeStatusProbe.Known("CANCELLED", inProgress = false, cancelDisposition = "ACCEPTED"))
         }
         val c = coordinador(transporte)
         c.registrar(intencion())
 
         c.procesar("req-1")
-        assertEquals(FaseDeCancelacion.PEDIR_CANCEL to "sin permiso", store.leer("req-1")!!.let { it.faseActual to it.motivo })
-        assertEquals("todavía no hay nada que preguntar", emptyList<String>(), transporte.llamadasEstado)
-
-        c.procesar("req-1")
-        assertEquals(FaseDeCancelacion.ESPERAR_DESENLACE to null, store.leer("req-1")!!.let { it.faseActual to it.motivo })
+        assertEquals(1, transporte.llamadasBorrar.size)
+        assertTrue(store.todas().isEmpty())
     }
 
     @Test
