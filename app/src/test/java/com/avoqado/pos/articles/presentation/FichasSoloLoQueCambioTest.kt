@@ -267,6 +267,19 @@ class FichasSoloLoQueCambioTest {
     // Sin el menú la selección no se ve y la hoja dice «conserva las categorías que ya tiene»: viaja el alcance sin ella, y el SERVIDOR conserva las suyas.
 
     /** Codex r2 #6: mandar las de cuando se abrió quitaba las que sí entraron. */
+    @Test fun `descuento - uno de todos los productos que se limito en un guardado que fallo vuelve a ser de todos`() {
+        respuestas += false
+        abrir { vm, cerrar -> DiscountFormSheet(AdminDiscount("d1", "Martes", value = 10.0, scope = "ITEM", targetItemIds = emptyList()), vm, cerrar) }
+        rule.onNodeWithText("Lagree").performClick()
+        guardarYFalla()
+        rule.onNodeWithText("Lagree").performClick()
+        guardar()
+        assertEquals(
+            listOf("""descuento {"scope":"ITEM","targetItemIds":["lagree"]}""", """descuento {"scope":"ITEM","targetItemIds":[]}"""),
+            enviados,
+        )
+    }
+
     @Test fun `descuento - si el servidor deja de ensenar el menu, el alcance que viajo se repite sin su seleccion`() {
         respuestas += false
         abrir { vm, cerrar -> DiscountFormSheet(buenFin.copy(scope = "CATEGORY", targetCategoryIds = listOf("c1")), vm, cerrar) }

@@ -56,7 +56,7 @@ class DescuentoDeTodosLosProductosTest {
     private fun toca(texto: String) = rule.onNodeWithText(texto).performClick()
 
     private fun guardado(productos: List<String>, enviarAlcance: Boolean) = verify(exactly = 1) {
-        vm.updateDiscount(any(), any(), any(), any(), any(), any(), any(), productos, any(), enviarAlcance, any())
+        vm.updateDiscount(any(), any(), any(), any(), any(), any(), any(), productos, any(), enviarAlcance, any(), any(), any())
     }
 
     @Test fun `cambiarle el nombre se guarda y sigue siendo de todos`() {
