@@ -4507,6 +4507,13 @@ class CashDrawerRepository @Inject constructor(
         )
     }
 
+    /** hz:29f1cd57:D2: arranca el tope de una apertura que espera a un cierre. Sin tocar su backoff: nadie la ha mandado. */
+    private fun arrancarElTope(op: PendingDrawerOp, ahora: Long) = synchronized(candadoDeLaCola) {
+        val lista = pendientes()
+        if (lista.none { mismaOperacion(it, op) && it.primerReintentoEn == null }) return@synchronized
+        guardarPendientes(lista.map { if (mismaOperacion(it, op)) it.copy(primerReintentoEn = ahora) else it })
+    }
+
     /**
      * 🔴 ¿El APARATO tenía red ANTES de intentar? Pre-chequeo, nunca veredicto (R2-P2-1).
      *
@@ -4565,6 +4572,8 @@ class CashDrawerRepository @Inject constructor(
         // mucho menos el cierre, que firmaría el arqueo de una caja que allá no existe. Incluye las
         // rechazadas de corridas anteriores, por el mismo motivo de arriba.
         val aperturasSinConfirmar = todas.filter { it.kind == "OPEN" }.map { it.sessionId }.toMutableSet()
+        // hz:29f1cd57:D2 (Codex r3): las cajas cuyo cierre se quedó por un movimiento rechazado (null = la principal). Su turno siguiente espera.
+        val cajasPorCerrar = mutableSetOf<String?>()
         // Adoptar la caja del servidor le cambia el id a lo que sigue en la cola, y esta lista se
         // tomó ANTES. El mapa traduce el resto de la corrida; la cola guardada ya la reapuntó
         // `adoptServerSession`.
@@ -4596,6 +4605,15 @@ class CashDrawerRepository @Inject constructor(
                     break
                 }
                 if (enVueloAun == null) continue
+            }
+
+            // 🔴 hz:29f1cd57:D2 (Codex r3): la apertura del turno siguiente no se adelanta al cierre detenido de SU caja: el SERVIDOR la ligaría a
+            // la que sigue abierta y el dinero del turno nuevo entraría al corte ya contado. Lo suyo espera por `aperturasSinConfirmar`, y sus
+            // cobros, lo que cualquier apertura detenida ([TOPE_DE_LA_BARRERA_MS]). Otra caja («Barra») sigue.
+            if (original.kind == "OPEN" && op.cajaId in cajasPorCerrar) {
+                Log.w(TAG, "⏸️ Apertura de ${original.sessionId} en espera: el cierre anterior de su caja tiene un movimiento rechazado por revisar")
+                if (hayRedDelAparato()) arrancarElTope(original, System.currentTimeMillis())
+                continue
             }
 
             if (original.kind == "OPEN") {
@@ -4713,7 +4731,11 @@ class CashDrawerRepository @Inject constructor(
                 Log.w(TAG, "⏸️ ${original.kind} de ${original.sessionId} en espera: su apertura aún no llega al server")
                 continue
             }
-            if (op.kind == "CLOSE" && original.sessionId in cajasBloqueadas) { Log.w(TAG, "⏸️ Cierre de ${op.sessionId} en espera: hay movimientos sin confirmar"); continue }
+            if (op.kind == "CLOSE" && original.sessionId in cajasBloqueadas) {
+                Log.w(TAG, "⏸️ Cierre de ${op.sessionId} en espera: hay movimientos sin confirmar")
+                cajasPorCerrar += dao.getSession(op.sessionId)?.cajaId
+                continue
+            }
             // 🔴 BARRERA 2 (efectivo sin red en el turno correcto, 21-oct-2026): el cierre de esta caja espera a que suban SUS
             // cobros, con tope de [PASES_DEL_CIERRE] pases con el servidor contestando. Ver [elCierreEspera]. Mientras espera, la corrida se
             // DETIENE (C1): la apertura de la caja siguiente no puede adelantársele.
@@ -4764,7 +4786,7 @@ class CashDrawerRepository @Inject constructor(
                     break
                 }
                 // Un rechazo de un movimiento se MARCA y se salta: es visible, bloquea el cierre de
-                // SU caja, y no tiene por qué congelar las cajas siguientes.
+                // SU caja y la apertura que va detrás de él ([cajasPorCerrar]); las demás cajas siguen.
                 DestinoDeLaOperacion.RECHAZADA -> if (op.kind != "CLOSE") cajasBloqueadas += original.sessionId
             }
         }
