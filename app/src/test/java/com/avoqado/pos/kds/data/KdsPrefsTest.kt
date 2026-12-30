@@ -40,6 +40,20 @@ class KdsPrefsTest {
         assertNull(kds.estacion("venue-norte"))
     }
 
+    /** Codex código r2 #8 (29-dic): el teléfono del cliente se ve mientras la comanda está en pantalla; no se queda escrito en el aparato. */
+    @Test
+    fun `P1 la foto del tablero no guarda el nombre ni el telefono del cliente`() {
+        val kds = KdsPrefs(context)
+        val o = com.avoqado.pos.kds.domain.KDSOrder(
+            id = "k1", orderNumber = "1", orderType = "Delivery", items = emptyList(), createdAt = 1L,
+            status = com.avoqado.pos.kds.domain.KDSOrderStatus.NEW, customerName = "Ana", customerContact = "+52 55 0000 0000", canCancelDelivery = true,
+        )
+        kds.guardarFoto("v", "s", listOf(o), tomadaEnMillis = 1_000L)
+        val escrito = guardado["board_v_s"] as String
+        assertFalse(escrito, "Ana" in escrito || "0000 0000" in escrito)
+        assertEquals(o.copy(customerName = null, customerContact = null), kds.foto("v", "s", ahora = 2_000L)!!.single())
+    }
+
     @Test
     fun `la foto del tablero conserva impresionReparto y una foto vieja sin el campo se lee con null`() {
         val kds = KdsPrefs(context)
