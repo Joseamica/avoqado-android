@@ -163,4 +163,20 @@ class AreaTicketPrintTest {
         assertEquals("\$108.19", t.formattedTotal)
         assertTrue(render(t).contains("108.19"))
     }
+
+    // hz:2790c379:D9: renglón $36.74 y TOTAL $33.07 sin nada en medio parecía una suma mal hecha.
+    @Test
+    fun `el descuento sale entre los renglones y el TOTAL, y sin descuento el papel no cambia`() {
+        for (paper in listOf(PaperWidth.MM58, PaperWidth.MM80)) {
+            val sin = ticket()
+            val con = sin.copy(totalCents = 3307, discountCents = 367)
+            val filas = render(con, paper).split('\n')
+            val descuento = filas.indexOfFirst { it.startsWith("Descuento:") && it.endsWith(" -\$3.67") }
+            assertTrue("falta el descuento en $paper", descuento > filas.indexOfFirst { "36.74" in it })
+            assertTrue("va antes del TOTAL en $paper", descuento < filas.indexOfFirst { "TOTAL" in it })
+            assertTrue("cabe en $paper", filas[descuento].length <= paper.charsPerLine)
+            assertFalse(render(sin, paper).contains("Descuento"))
+            assertFalse("sin precios no se filtra la rebaja", render(con.copy(showPrices = false), paper).contains("Descuento"))
+        }
+    }
 }

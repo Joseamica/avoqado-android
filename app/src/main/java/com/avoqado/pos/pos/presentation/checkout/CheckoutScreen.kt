@@ -73,6 +73,7 @@ import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.tituloDelPremio
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
+import com.avoqado.pos.areatickets.presentation.valePendienteDeImpresionMessage
 import com.avoqado.pos.core.util.formatMoney
 
 import com.avoqado.pos.customers.presentation.CreateCustomerView
@@ -95,6 +96,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.PaymentFlowScreen
 import com.avoqado.pos.payment.presentation.SplitConfig
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
+import com.avoqado.pos.printing.data.PDF_DEL_VALE_DISPONIBLE
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -2489,10 +2491,11 @@ fun CheckoutScreen(
         }
     }
 
-    if (areaOperationsState.error == null && areaOperationsState.pendingReprintCode != null) {
+    val valePorReimprimir = areaOperationsState.pendingReprintCode
+    if (areaOperationsState.error == null && valePorReimprimir != null) {
         AvoqadoDialog(
             title = "Vale pendiente de impresión",
-            description = "El vale ${areaOperationsState.pendingReprintCode} ya existe y no se emitirá otro. Reimprímelo o guárdalo como PDF con el mismo código.",
+            description = valePendienteDeImpresionMessage(valePorReimprimir),
             onDismiss = {
                 if (!areaOperationsState.submitting && !areaOperationsState.preparingPdf) {
                     areaTicketOperations.dismissPendingReprint()
@@ -2512,16 +2515,19 @@ fun CheckoutScreen(
                 )
             },
         ) {
-            PrimaryButton(
-                text = if (areaOperationsState.preparingPdf) {
-                    "Preparando PDF…"
-                } else {
-                    "Guardar PDF y continuar"
-                },
-                onClick = areaTicketOperations::preparePendingPdf,
-                enabled = !areaOperationsState.submitting && !areaOperationsState.preparingPdf,
-                fullWidth = true,
-            )
+            // WINDOWS no sabe hacer el PDF (hz:2790c379:D10): sin botón, queda «Reimprimir».
+            if (PDF_DEL_VALE_DISPONIBLE) {
+                PrimaryButton(
+                    text = if (areaOperationsState.preparingPdf) {
+                        "Preparando PDF…"
+                    } else {
+                        "Guardar PDF y continuar"
+                    },
+                    onClick = areaTicketOperations::preparePendingPdf,
+                    enabled = !areaOperationsState.submitting && !areaOperationsState.preparingPdf,
+                    fullWidth = true,
+                )
+            }
         }
     }
 
