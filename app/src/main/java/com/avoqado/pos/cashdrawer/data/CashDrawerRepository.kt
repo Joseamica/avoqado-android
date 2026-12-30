@@ -3842,9 +3842,7 @@ class CashDrawerRepository @Inject constructor(
             horaDeLaFila = horaDeLaFila,
         )
         if (nueva == lista) return@synchronized
-        // hz:29f1cd57:D2 (Codex r1 #2): sin guardarse, su apertura saldría de la cola y el retiro viajaría para siempre con una caja que el
-        // SERVIDOR no conoce. La adopción no sigue: se deshace y se reintenta, como cuando no se guarda el alias.
-        if (!guardarPendientes(nueva)) error("La cola de la caja $deSesion no se guardó en el disco: no se adopta")
+        guardarPendientes(nueva)
         Log.d(TAG, "🔀 Cola del cajón reapuntada: $deSesion → $aSesion (ventana=$ventana)")
     }
 
@@ -4642,6 +4640,12 @@ class CashDrawerRepository @Inject constructor(
                             Log.w(TAG, "🔗 La caja adoptada (${adoptada.id}) no es la de esta apertura: lo de ${original.sessionId} no viaja con su id")
                         }
                         adoptadas[original.sessionId] = adoptada
+                        // hz:29f1cd57:D2 (Codex r1 #2): el disco no guardó que lo suyo ya es de la otra caja. Sin su apertura viajaría para
+                        // siempre con una caja que el SERVIDOR no conoce (404): la apertura se queda y se reintenta, como con su llave.
+                        if (!resultado.esLaPropia && pendientes().any { it.sessionId == original.sessionId && it.kind != "OPEN" && it.rechazadaEn == null }) {
+                            Log.e(TAG, "❌ Lo de ${original.sessionId} no quedó con la caja ${adoptada.id} en el disco: su apertura sigue en la cola")
+                            break
+                        }
                         // La entrada se localiza por su `localId`, que el renombre no toca (M1).
                         quitar(op)
                         confirmados++

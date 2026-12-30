@@ -153,38 +153,54 @@ class CierreTrasLaCajaDeOtroAparatoTest {
         assertEquals(listOf("pay-out", "close", "open"), recibio())
     }
 
-    /** El disco lleno no deja sacar la apertura de la cola: la corrida se detiene. Ni da vueltas ni manda el cierre sin el retiro. */
+    private fun leer(cola: String?) = cola?.let { Json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) }.orEmpty()
+
+    /** El disco no guarda la cola que cumpla [falla]; las demás sí. */
+    private fun discoQueNoGuarda(falla: (List<PendingDrawerOp>) -> Boolean) =
+        every { almacen.st.setPendingDrawerOpsJson(any(), any()) } answers {
+            val nueva = secondArg<String?>()
+            if (falla(leer(nueva))) throw IllegalStateException("disco lleno")
+            almacen.cola = nueva
+        }
+
+    /** El disco no deja sacar la apertura de la cola: la corrida se detiene. Ni da vueltas ni manda el cierre sin el retiro. */
     @Test fun `P1 si la apertura no sale de la cola la corrida se detiene`() = runBlocking {
         enElAparato(abrirA, retiro(), cerrarB)
-        every { almacen.st.setPendingDrawerOpsJson(any(), any()) } throws IllegalStateException("disco lleno")
+        discoQueNoGuarda { cola -> cola.none { it.kind == "OPEN" } }
 
         repo.reproducirPendientes()
 
         assertEquals(listOf("open"), recibio())
+        assertEquals("el retiro ya quedó con la caja de la otra", b, almacen.laCola().single { it.kind == "PAY_OUT" }.sessionId)
     }
 
     /** Codex r1 #2: el disco no guardó que el retiro ya es de B. La apertura no sale de la cola: si saliera, el retiro daría 404 para siempre. */
     @Test fun `P1 si el disco no guarda el cambio de caja del retiro no se pierde su destino`() = runBlocking {
         enElAparato(abrirA, retiro(), cerrarB)
         var falla = true
-        every { almacen.st.setPendingDrawerOpsJson(any(), any()) } answers {
-            val nueva = secondArg<String?>()
-            val yaEsDeB = nueva != null && Json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), nueva).any { it.kind == "PAY_OUT" && it.sessionId == b }
-            if (falla && yaEsDeB) throw IllegalStateException("disco lleno")
-            almacen.cola = nueva
-        }
+        discoQueNoGuarda { cola -> falla && cola.any { it.kind == "PAY_OUT" && it.sessionId == b } }
 
         repo.reproducirPendientes()
         assertEquals(listOf("open"), recibio())
         assertTrue("la apertura sigue por subir: ${almacen.laCola()}", almacen.laCola().any { it.kind == "OPEN" && it.rechazadaEn == null })
 
-        // El disco vuelve y la app se abre otra vez, pasada la espera de 30 s de la apertura.
+        // El disco vuelve y la app se abre otra vez.
         falla = false
         llamadas.clear()
-        almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
         elRepo().reproducirPendientes()
         assertEquals(listOf("open", "pay-out", "close"), recibio())
         assertTrue("el retiro va a la caja que se cierra", cuerpos("pay-out").single().contains("\"$b\""))
+    }
+
+    /** Codex r2 #1 y #2: una falla que dura una sola escritura se recupera en la misma corrida, sin volver a preguntar por la caja. */
+    @Test fun `P1 una falla pasajera del disco no detiene nada`() = runBlocking {
+        enElAparato(abrirA, retiro(), cerrarB)
+        var fallas = 0
+        discoQueNoGuarda { cola -> cola.any { it.kind == "PAY_OUT" && it.sessionId == b } && fallas++ == 0 }
+
+        repo.reproducirPendientes()
+
+        assertEquals(listOf("open", "pay-out", "close"), recibio())
     }
 
     /** Codex r1 #4: con un cierre anterior en la misma cola, su «espera a que suba 1 venta» se quita aunque la corrida vuelva a empezar. */
