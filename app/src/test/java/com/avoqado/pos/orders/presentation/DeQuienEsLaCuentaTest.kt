@@ -45,6 +45,14 @@ class DeQuienEsLaCuentaTest {
         assertNull("no es de una cita, o el SERVIDOR es anterior", cuenta.copy(citaAt = null).horaDeSuCita("cita"))
     }
 
+    /** Quien llega sin cita queda guardado como «Sin cita»: el renglón decía «Sin cita · Cita 2:02 p. m.». */
+    @Test fun `de quien llego sin cita dice solo la hora`() {
+        val sinCita = cuenta.copy(customerName = "Sin cita")
+        assertEquals("4:30 p. m.", sinCita.horaDeSuCita("cita"))
+        assertEquals("4:30 p. m.", sinCita.copy(customerName = "Sin reserva ").horaDeSuCita("reserva"))
+        assertEquals("28 de abril, 4:30 p. m.", sinCita.copy(citaAt = "2026-04-28T22:30:00.000Z").horaDeSuCita("cita"))
+    }
+
     @Test fun `si la cuenta se abrio otro dia, dice de que dia era la cita`() =
         assertEquals("Cita 28 de abril, 4:30 p. m.", cuenta.copy(citaAt = "2026-04-28T22:30:00.000Z").horaDeSuCita("cita"))
 

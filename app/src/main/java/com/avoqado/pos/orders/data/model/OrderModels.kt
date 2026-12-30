@@ -229,11 +229,19 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada,
 )
 
-/** hz:15ec4b14:D20: si la cuenta nació de una cita, de qué hora: «Cita 4:30 p. m.». [cosa]: cita o reserva, según el giro. */
+/**
+ * hz:15ec4b14:D20: si la cuenta nació de una cita, de qué hora: «Cita 4:30 p. m.». [cosa]: cita o reserva, según el giro.
+ * Quien llegó sin ella se llama «Sin cita»: ahí va sólo la hora, o el renglón decía «Sin cita · Cita 2:02 p. m.».
+ */
 fun OrderSummary.horaDeSuCita(cosa: String): String? = VenueDateTimeFormatter.parseIso(citaAt)?.let { VenueTimeZone.at(it) }?.let { hora ->
     val otroDia = VenueDateTimeFormatter.parseIso(createdAt)?.let { VenueTimeZone.at(it).toLocalDate() } != hora.toLocalDate()
     val dia = if (otroDia) hora.format(DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("es", "MX"))) + ", " else ""
-    "${if (citaDeClase == true) "Reserva" else cosa.replaceFirstChar { it.uppercase() }} $dia${hora.hora12()}"
+    val que = when {
+        citaDeClase == true -> "Reserva "
+        customerName?.trim().equals("Sin $cosa", ignoreCase = true) -> ""
+        else -> cosa.replaceFirstChar { it.uppercase() } + " "
+    }
+    "$que$dia${hora.hora12()}"
 }
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
