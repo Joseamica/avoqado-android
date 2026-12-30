@@ -99,6 +99,15 @@ class MemoriaDelChecadorTest {
         assertEquals("Ya preguntó después de esa salida", turno, memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca()))
     }
 
+    @Test fun `su salida no se olvida mientras la pregunta siga en camino, aunque suban muchas mas (Codex r5 #1)`() {
+        val pregunta = memoria.momento()
+        memoria.cambiarTurno(VENUE, "ana") { null }
+        repeat(60) { memoria.cambiarTurno(VENUE, "otra-$it") { t -> t } }
+
+        val abierto = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
+        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = abierto), memoria.epoca(), pregunta))
+    }
+
     @Test fun `la respuesta atrasada de quien tenia ese PIN no se lo quita a quien lo tiene ahora (Codex r4 #3)`() {
         val pregunta = memoria.momento()
         recordar("2468", persona("beto"))
