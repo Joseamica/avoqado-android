@@ -17,6 +17,7 @@ import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
 import kotlin.random.Random
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -144,9 +145,10 @@ class ChecadorAlAzarTest {
             }
         }
 
-        fun registrarJuntas(c: JsonObject) = buildJsonObject {
+        /** [cuantas]: truena en la que sigue, y ahí se detiene. */
+        fun registrarJuntas(c: JsonObject, cuantas: Int) = buildJsonObject {
             putJsonArray("checadas") {
-                for (checada in c["checadas"]!!.jsonArray.map { it.jsonObject }) {
+                for (checada in c["checadas"]!!.jsonArray.map { it.jsonObject }.take(cuantas)) {
                     val (status, cuerpo) = registrar(checada)
                     add(buildJsonObject { put("llave", checada["llave"]!!); put("status", status); put("cuerpo", cuerpo) })
                 }
@@ -198,16 +200,19 @@ class ChecadorAlAzarTest {
             servidor.ahora += azar.nextLong(3_000)
             if (red == Red.NO_HAY || suerte == 0) throw IOException("no llegó")
             if (suerte == 1) return@Interceptor respuesta(chain, 503, """{"message":"Mantenimiento"}""")
-            val dicho = if (esPin) servidor.identificar() else servidor.registrarJuntas(cuerpo)
+            val dicho = if (esPin) servidor.identificar() else servidor.registrarJuntas(cuerpo, if (suerte == 3) azar.nextInt(3) else Int.MAX_VALUE)
             val quedo = servidor.estado()
             servidor.ahora += azar.nextLong(3_000)
             if (suerte == 2) throw IOException("no regresó")
-            dicho["checadas"]?.jsonArray?.map { it.jsonObject }?.forEach {
+            val contestadas = dicho["checadas"]?.jsonArray.orEmpty().map { it.jsonObject }
+            contestadas.forEach {
                 contestada(it["llave"]!!.jsonPrimitive.content, it["status"]!!.jsonPrimitive.content.toInt(), it["cuerpo"]!!.jsonObject)
             }
             // Lo que contesta el PIN sólo vale si ya cuenta todo lo de esta caja; lo que contesta a sus checadas cuenta hasta la última.
-            contesto = sinContestar.values.none { !it.choco }
-            if (!esPin || contesto) base = quedo
+            if (esPin || contestadas.isNotEmpty()) {
+                contesto = sinContestar.values.none { !it.choco }
+                if (!esPin || contesto) base = quedo
+            }
             respuesta(chain, 200, dicho.toString())
         }).build()
 
@@ -235,11 +240,14 @@ class ChecadorAlAzarTest {
             repo = TimeEntryRepository(mockk<SecureStorage> { every { venueId } returns "venue-1" }, cliente, memoria, cola).apply { this.reloj = reloj }
         }
 
-        suspend fun subeSola() { cola.alDia("venue-1", "ana") }
+        /** Lo que quedó subiendo acaba antes de que pase el tiempo: si no, una app ya cerrada seguiría subiendo junto a la que se abrió. */
+        private suspend fun acabaLoQueSube() { cola.alcance.coroutineContext[Job]!!.children.forEach { it.join() } }
+
+        suspend fun subeSola() { cola.alDia("venue-1", "ana"); acabaLoQueSube() }
 
         /** Pone su PIN y mira la hoja. null: esta caja no la conoce y no hay internet. */
         suspend fun ponSuPin(): StaffData? {
-            val hoja = repo.identifyStaff(PIN).getOrNull() ?: return null
+            val hoja = repo.identifyStaff(PIN).getOrNull().also { acabaLoQueSube() } ?: return null
             // Una Salida que choca se reintenta 48 h, y mientras cuenta: quien ya la marcó no la marca otra vez, más tarde (hz:5930cb52:D2).
             val falta = sinContestar.values.filter { !contesto || it.tipo == TipoDeChecada.SALIDA }
             val debe = falta.fold(base) { e, t -> e.tras(t) }
@@ -261,6 +269,7 @@ class ChecadorAlAzarTest {
             sinContestar[llave] = Toque(llave, tipo, servidor.ahora, veia)
             anota("$nombre toca $tipo ${llave.take(4)}")
             val rechazo = repo.checar(hoja, tipo, PIN, llave = llave).exceptionOrNull() as? ErrorDelServidor
+            acabaLoQueSube()
             // La hoja se lo dice y la saca de la fila (`EstadoDelChecador.checar`).
             rechazo?.llave?.let { repo.olvidarChecada(it); sinContestar -= it }
             anota("   ${rechazo?.code ?: "ok"} · el SERVIDOR: ${servidor.estado()}")

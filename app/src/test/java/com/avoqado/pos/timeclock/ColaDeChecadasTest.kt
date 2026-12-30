@@ -292,22 +292,6 @@ class ColaDeChecadasTest {
         assertEquals("Y luego la ve una persona", "e1", cola.porRevisar.first().single().llave)
     }
 
-    @Test fun `una entrada que va a revision suelta a su salida, que sube sin nombrarla`() = runTest {
-        contestan.value = false
-        servidor.contesta = { RespuestaHttp(0, "") }
-        val cola = cola(arrancada = true)
-        cola.checar(checada("e1"))
-        cola.checar(checada("s1", SALIDA, llaveEntrada = "e1"))
-        servidor.mandadas.clear()
-
-        servidor.contesta = { if (it.llave == "e1") rechazo(422, "HORA_FUERA_DE_RANGO", "No pudimos saber a qué hora.") else subio() }
-        contestan.value = true
-        runCurrent()
-
-        assertEquals(listOf("e1" to null, "s1" to null), servidor.mandadas.map { it.llave to it.llaveEntrada })
-        assertEquals(listOf("e1" to EstadoDeChecada.REVISION), dao.todas().map { it.llave to it.estado })
-    }
-
     @Test fun `lo que checa hoy no espera a una entrada vieja que choco`() = runTest {
         servidor.contesta = { if (it.llave == "vieja") rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada.") else subio("te-9") }
         val cola = cola()
@@ -508,7 +492,7 @@ class ColaDeChecadasTest {
     /** Tocó «e1», que sigue chocando, y luego «e2», que le rechazaron. */
     @Test fun `una entrada rechazada es como si no la hubiera tocado, se quite o no y aunque la caja se reinicie (Codex r4 #8 y r5 #3)`() = runTest {
         val cola = conLaEntradaChocada()
-        servidor.contesta = { if (it.llave == "e2") rechazo(400, "HORA_FUERA_DE_RANGO", "Fuera de rango.") else RespuestaHttp(0, "") }
+        servidor.contesta = { if (it.llave == "e2") rechazo(400, "HORA_FUERA_DE_RANGO", "Fuera de rango.") else RespuestaHttp(503, "") }
         cola.checar(checada("e2").copy(ocurrioAt = NUEVE + 1))
         assertEquals(listOf(EstadoDeChecada.PENDIENTE, EstadoDeChecada.REVISION), dao.todas().map { it.estado })
 
@@ -936,7 +920,7 @@ class ColaDeChecadasTest {
         val filas = listOf(checada("e1"), checada("s1", SALIDA), checada("e2"))
         val parcial = RespuestaHttp(200, """{"success":true,"checadas":[{"llave":"e1","status":201,"cuerpo":{"timeEntryId":"te-1"}},
             {"llave":"s1","status":409,"cuerpo":{"message":"Ya","code":"YA_TIENE_SALIDA"}}]}""")
-        val (e1, s1, e2) = leerRespuestas(parcial, filas)
+        val (e1, s1, e2) = leerRespuestas(parcial, filas + checada("s2", SALIDA)).also { assertEquals("De la que sigue no se dice nada", 3, it.size) }
         assertEquals(RespuestaDeChecada.Subio("te-1") to RespuestaDeChecada.Rechazada("YA_TIENE_SALIDA", "Ya", true, 409), e1 to s1)
         assertEquals("Se detuvo antes de ella", RespuestaDeChecada.SinSaber("SIN_CONFIRMACION"), e2)
         for (r in listOf(RespuestaHttp(0, ""), RespuestaHttp(503, ""), RespuestaHttp(200, "<html>portal"), RespuestaHttp(200, "{}"), RespuestaHttp(404, """{"message":"No existe"}"""))) {

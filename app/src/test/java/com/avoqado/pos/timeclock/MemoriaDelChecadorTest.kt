@@ -90,7 +90,7 @@ class MemoriaDelChecadorTest {
     /** hz:5930cb52:D2, Codex r4 #2: la confirmación llegó antes de que la caja la conociera. Desde hz:47a60776:D7 lo dice el SERVIDOR. */
     @Test fun `de dos respuestas vale la que el SERVIDOR leyo despues, lleguen como lleguen`() {
         val turno = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
-        fun contesta(pin: String, de: String, leidoEn: Long?) = memoria.recordar(VENUE, pin, persona(de, turno = turno), memoria.epoca(), leidoEn = leidoEn)
+        fun contesta(pin: String, de: String, leidoEn: Long?) = memoria.recordar(VENUE, pin, persona(de, turno = turno), memoria.epoca(), leidoEn = leidoEn).turno
         memoria.quedo(VENUE, "ana", ComoQuedo(null, leidoEn = 20))   // subió su salida; a su PIN le contestan lo que él leyó antes
         repeat(60) { memoria.quedo(VENUE, "otra-$it", ComoQuedo(turno, leidoEn = 30L + it)) }
 
@@ -111,7 +111,7 @@ class MemoriaDelChecadorTest {
         val vieja = memoria.momento()
         memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), leidoEn = 10)
 
-        assertEquals(turno, memoria.recordar(VENUE, "9753", persona("ana", turno = turno), memoria.epoca(), vieja, leidoEn = 11))
+        assertEquals(turno, memoria.recordar(VENUE, "9753", persona("ana", turno = turno), memoria.epoca(), vieja, leidoEn = 11).turno)
         assertEquals(turno, buscar(VENUE, "2468")!!.turno)
         assertNull("Su PIN de antes", buscar(VENUE, "9753"))
     }

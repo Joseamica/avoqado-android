@@ -158,17 +158,25 @@ private fun JsonObject.comoQuedo(): ComoQuedo? {
     return ComoQuedo(turno, leidoEn)
 }
 
-/** Lo que contestó el SERVIDOR a cada una de [filas]. La que no viene en su respuesta no se sabe cómo quedó: ahí se detuvo. */
+/**
+ * Lo que contestó el SERVIDOR a cada una de [filas], hasta la primera que no se sabe cómo quedó: ahí se detuvo, y de las que siguen no se dice
+ * nada (no esperan por ella: si ésa ya había chocado, suben en la siguiente petición). Si no contestó él, no se sabe de ninguna.
+ */
 internal fun leerRespuestas(r: RespuestaHttp, filas: List<ChecadaPendienteEntity>): List<RespuestaDeChecada> {
     val dichas = if (r.code !in 200..299) null else runCatching { (json.parseToJsonElement(r.body) as? JsonObject)?.get("checadas") as? JsonArray }.getOrNull()
     // Un 2xx sin la lista no confirma nada: es el portal del WiFi o un proxy.
     val porLlave = dichas?.mapNotNull { it as? JsonObject }?.associateBy { it.texto("llave") }
         ?: return filas.map { RespuestaDeChecada.SinSaber(if (r.code in 200..299) "SIN_CONFIRMACION" else "HTTP_${r.code}") }
-    return filas.map { f ->
-        val dicha = porLlave[f.llave]
-        val status = dicha?.dato("status")?.intOrNull
-        if (dicha == null || status == null) RespuestaDeChecada.SinSaber("SIN_CONFIRMACION")
-        else leerRespuestaDeChecada(RespuestaHttp(status, dicha["cuerpo"].toString()), TipoDeChecada.valueOf(f.tipo))
+    return buildList {
+        for (f in filas) {
+            val dicha = porLlave[f.llave]
+            val status = dicha?.dato("status")?.intOrNull
+            add(
+                if (dicha == null || status == null) RespuestaDeChecada.SinSaber("SIN_CONFIRMACION")
+                else leerRespuestaDeChecada(RespuestaHttp(status, dicha["cuerpo"].toString()), TipoDeChecada.valueOf(f.tipo)),
+            )
+            if (last() is RespuestaDeChecada.SinSaber) break
+        }
     }
 }
 

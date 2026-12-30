@@ -627,7 +627,7 @@ class ChecadorSinInternetTest {
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
         assertTrue(identificada().onBreak)
 
-        contesta = { if (it.tipo == "ENTRADA") subio(quedo("te-1", it.llave, desde = "2026-12-25T18:45:00.000Z")) else RespuestaHttp(0, "") }
+        contesta = { if (it.tipo == "ENTRADA") subio(quedo("te-1", it.llave, desde = "2026-12-25T18:45:00.000Z")) else RespuestaHttp(503, "") }
         cola.alDia("venue-1", "ana")
         assertTrue("El descanso sigue por subir", cola.leFalta("venue-1", "ana"))
         assertEquals(listOf("k-9"), dao.todas().map { it.llave })

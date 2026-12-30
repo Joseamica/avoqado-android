@@ -115,12 +115,13 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         version.map { leer(ChecadasPendientesSql.EN_REVISION, "venueId" to venueId, fila = ::aFila) }
 }
 
-/** Como `registrar-juntas`: contesta en orden, y se detiene en la primera que no se sabe cómo quedó. */
+/** Como `registrar-juntas`: contesta en orden, y se detiene en la primera que no se sabe cómo quedó. Un 0 es la red: no llegó ninguna respuesta. */
 internal suspend fun contestaJuntas(filas: List<ChecadaPendienteEntity>, contesta: suspend (ChecadaPendienteEntity) -> RespuestaHttp): RespuestaHttp {
     val dichas = mutableListOf<String>()
     for (f in filas) {
         val r = contesta(f)
-        if (r.code !in 200..499) { if (dichas.isEmpty()) return r else break }
+        if (r.code == 0) return r
+        if (r.code >= 500) break
         dichas += """{"llave":"${f.llave}","status":${r.code},"cuerpo":${r.body}}"""
     }
     return RespuestaHttp(200, """{"success":true,"checadas":[${dichas.joinToString(",")}]}""")
