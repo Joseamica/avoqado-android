@@ -2889,7 +2889,7 @@ class CartViewModel @Inject constructor(
         val error = runCatching {
             if (cambio is CambioDeVale.Piezas) areaTicketRepository.fijarPiezas(valeId, cambio.renglonId, cambio.quedan)
             else areaTicketRepository.removeTicket(valeId)
-        }.onSuccess { replaceAreaTicketLines(it, venta, soltarSiQuedaVacia = false) }.exceptionOrNull() ?: return null
+        }.onSuccess { replaceAreaTicketLines(it, venta) }.exceptionOrNull() ?: return null
         if (error is kotlinx.coroutines.CancellationException) throw error
         Log.e("🎟️", "No se pudo cambiar el vale: ${error.message}")
         return when ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code) {
@@ -3893,8 +3893,9 @@ class CartViewModel @Inject constructor(
      * ella y el apartado es suyo (sin dueño, tras reiniciar, lo adopta). La respuesta atrasada de una venta que ya se fue no
      * mete sus vales en la siguiente.
      *
-     * [soltarSiQuedaVacia] (hz:15ec4b14:D11): el apartado puede volver abierto y ya sin vales (se quitó el último y su respuesta se perdió
-     * o sigue en camino). Sólo [pedirCambioDeVale] pasa false: [cambiarVales] la suelta al final, después de decir qué pasó.
+     * [soltarSiQuedaVacia] (hz:15ec4b14:D11): el apartado puede volver abierto y ya sin vales, y se suelta en ese momento: la CAJERA puede
+     * agregar lo del siguiente cliente aunque falten vales por quitar. Sólo la relectura de un vale que ya no estaba pasa false:
+     * [cambiarVales] la suelta enseguida, sin esperar nada, después de decirlo.
      */
     private fun replaceAreaTicketLines(checkout: AreaTicketCheckout, venta: String, soltarSiQuedaVacia: Boolean = true): Boolean {
         // 🔴 D10 (Codex r1 #1): tampoco por la restauración al entrar a Cobrar. Mientras «Pagar después» manda esta venta, sus
