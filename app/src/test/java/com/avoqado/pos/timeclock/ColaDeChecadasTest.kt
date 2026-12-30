@@ -809,6 +809,11 @@ class ColaDeChecadasTest {
         val deHoy = TurnoRecordado("2026-12-26T14:00:00Z", timeEntryId = "te-2")
         assertEquals("El de ayer, que sigue por subir, no la saca a descanso hoy", deHoy, turnoConLoGuardado(deHoy, listOf(inicio("i1", NUEVE))))
 
+        // Sin internet la hoja enseñaba el de la mañana; al volver la red el SERVIDOR dice que ya va en el segundo. Es de éste, por su hora.
+        val deLaMannana = inicio("i1", java.time.Instant.parse("2026-12-26T18:00:00Z").toEpochMilli()).copy(timeEntryId = "te-1")
+        assertEquals("El turno que enseñaba la hoja pudo ser uno viejo: no basta con que sea otro (Codex, codigo r3 #3)", deHoy.copy(enDescanso = true, descanso = "i1"),
+            turnoConLoGuardado(deHoy, listOf(deLaMannana)))
+
         val e1 = checada("e1").copy(ocurrioAt = NUEVE)
         assertEquals("Entró y salió a descanso sin internet", true to "i1",
             turnoConLoGuardado(null, listOf(e1, inicio("i1", NUEVE + 1)))?.run { enDescanso to descanso })

@@ -63,7 +63,7 @@ sealed interface RespuestaDeChecada {
      * [cerradoA]: la Salida llegó a un turno que ya estaba cerrado a esa hora y no lo cambió; quedó anotada para el gerente.
      * [yaTerminada]: ya tenía esa Entrada y su turno ya acabó. [hora]: la que quedó en Avoqado; la del toque pudo salir de un reloj corrido.
      * En un «Iniciar descanso», [yaTerminada] es que ya regresó, en otro aparato que subió primero. Sin [timeEntryId]: es de un descanso, y su
-     * Entrada no ha llegado.
+     * Entrada no ha llegado. [descanso]: el que terminó ese regreso; quien lo tocó pudo no saber cuál era.
      */
     data class Subio(
         val timeEntryId: String?,
@@ -72,6 +72,7 @@ sealed interface RespuestaDeChecada {
         val cerradoA: String? = null,
         val yaTerminada: Boolean = false,
         val hora: Instant? = null,
+        val descanso: String? = null,
     ) : RespuestaDeChecada
 
     /** La rechazó. [definitivo]: no se arregla sola. Si no, otra checada puede venir en camino y se reintenta [PLAZO_DE_UN_CHOQUE_MS]. */
@@ -139,6 +140,7 @@ internal fun leerRespuestaDeChecada(r: RespuestaHttp, tipo: TipoDeChecada): Resp
             cerradoA = cuerpo.texto("hora").takeIf { cuerpo.dato("salidaNoUsada")?.booleanOrNull == true },
             yaTerminada = cuerpo.dato("yaTerminada")?.booleanOrNull == true,
             hora = cuerpo.texto("hora")?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            descanso = cuerpo.texto("descanso"),
         )
     }
     val codigo = cuerpo?.texto("code")
@@ -469,6 +471,7 @@ class ColaDeChecadas @Inject constructor(
                     val deOtro = r.timeEntryId != null && it?.timeEntryId != null && r.timeEntryId != it.timeEntryId
                     if (f.tipo == TipoDeChecada.INICIO_DESCANSO.name && (r.yaTerminada || deOtro)) it.sinElDescanso(f.llave)
                     else it.tras(quedo, r.timeEntryId)?.takeUnless { t -> acabo && t.timeEntryId == r.timeEntryId }
+                        .let { t -> if (r.descanso == null) t else t.sinElDescanso(r.descanso) }
                 }
                 if (f.tipo == TipoDeChecada.ENTRADA.name) {
                     suUltimaEntrada(f)   // antes de que se borre: con la app recién abierta sólo lo sabe el disco

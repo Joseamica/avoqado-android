@@ -585,8 +585,7 @@ class ChecadorSinInternetTest {
     @Test fun `tampoco si ya la recordaba en ese descanso (Codex, codigo r2 #4)`() = runBlocking {
         contestaIdentify(turno = "te-1")
         repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")   // el SERVIDOR lo guardó y su respuesta se perdió
-        identify(MockResponse().setBody("""{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz"},"firma":"firma-ana","currentEntry":{"id":"te-1",
-            "status":"ON_BREAK","isOnBreak":true,"clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"k-9"}}}"""))
+        contestaEnDescanso("k-9")
         assertTrue(identificada().onBreak)
 
         contesta = { RespuestaHttp(200, """{"timeEntryId":"te-1","yaTerminada":true}""") }   // regresó en otra tablet
@@ -594,6 +593,37 @@ class ChecadorSinInternetTest {
         assertEquals(0, dao.todas().size)
         hayRed = false
         assertEquals("Sigue trabajando", true to false, identificada().run { clockedIn to onBreak })
+    }
+
+    private fun contestaEnDescanso(llave: String) = identify(MockResponse().setBody("""{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz"},"firma":"firma-ana",
+        "currentEntry":{"id":"te-1","status":"ON_BREAK","isOnBreak":true,"clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"$llave"}}}"""))
+
+    @Test fun `un regreso que no sabia de cual descanso era suelta el que termino, y no otro (Codex, codigo r3 #2)`() = runBlocking {
+        for ((termino, sigue) in listOf("k-9" to false, "k-1" to true)) {
+            contestaIdentify(turno = "te-1")
+            val ana = identificada()
+            hayRed = false
+            repo.checar(ana, TipoDeChecada.FIN_DESCANSO, PIN)   // «¿Regresas de un descanso?»: lo inició en otra tablet que no ha subido
+            assertNull(dao.todas().single().descanso)
+
+            hayRed = true
+            contestaEnDescanso("k-9")   // ya subió el inicio
+            contesta = { hayRed = false; RespuestaHttp(200, """{"timeEntryId":"te-1","descanso":"$termino"}""") }   // y se cae otra vez al volver a preguntar
+            val despues = identificada()
+            assertEquals(0, dao.todas().size)
+            assertEquals("El SERVIDOR dice que terminó $termino", true to sigue, despues.run { clockedIn to onBreak })
+            hayRed = true
+            contesta = { RespuestaHttp(0, "") }
+        }
+    }
+
+    @Test fun `con la app recien abierta, la salida nombra su entrada aunque haya un descanso en medio (hz 5930cb52 D2)`() = runBlocking {
+        contestaIdentify()
+        val ana = identificada()
+        hayRed = false
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN, llave = "e-1")
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN, llave = "k-9")
+        assertEquals("e-1", dao.ultimaDe("venue-1", "ana")?.llave)
     }
 
     @Test fun `al confirmarse su entrada con otra hora, el descanso que sigue por subir no se pierde de la hoja (Codex, codigo r2 #5)`() = runBlocking {
