@@ -32,6 +32,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -94,6 +95,13 @@ class BorrarAlEditarTest {
     private fun json(texto: String) = Json.parseToJsonElement(texto)
 
     private fun campo(etiqueta: String) = rule.onNode(hasSetTextAction() and hasText(etiqueta))
+
+    /** Toca cada texto de la lista, bajando hasta él. */
+    private fun elegir(vararg textos: String) = textos.forEachIndexed { i, texto ->
+        if (i == 0) rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(texto))
+        rule.onNodeWithText(texto).performClick()
+        rule.waitForIdle()
+    }
 
     /** 0 = «Rastrear inventario», 1 = «Activo». */
     private fun interruptor(cual: Int): SemanticsNodeInteraction {
@@ -194,10 +202,35 @@ class BorrarAlEditarTest {
     @Test fun `prender el inventario por receta no manda una unidad que no se ve`() {
         val json = guardar(conTodo.copy(trackInventory = false, inventoryMethod = null)) {
             interruptor(0).performClick()
-            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Por receta"))
-            rule.onNodeWithText("Por receta").performClick()
+            elegir("Por receta")
         }
         assertEquals(json("""{"trackInventory":true,"inventoryMethod":"RECIPE"}"""), json)
+    }
+
+    /** Codex r2 #1: «Litro» quedó en duda y luego se escondió con «Por receta»; reenviarla devolvía la unidad de antes sin enseñarla. */
+    @Test fun `lo que quedó en duda y ya no se ve no se vuelve a mandar`() {
+        abrir(conTodo.copy(inventoryMethod = "QUANTITY", unit = "PIECE"), false, true)
+        elegir("Pieza (pza)", "Litro (L)")
+        tocarGuardar()
+        rule.onNodeWithText("Entendido").performClick()
+        elegir("Por receta")
+        tocarGuardar()
+
+        assertEquals("LITER", json(enviados.first()).jsonObject["unit"]?.jsonPrimitive?.content)
+        assertEquals(json("""{"trackInventory":true,"inventoryMethod":"RECIPE"}"""), json(enviados.last()))
+    }
+
+    @Test fun `la duración en duda no se vuelve a mandar si dejó de ser un servicio de cita`() {
+        abrir(conTodo.copy(type = "APPOINTMENTS_SERVICE", trackInventory = false), false, true)
+        campo("Duración (minutos)").performTextReplacement("45")
+        tocarGuardar()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNodeWithText("Servicio de cita").performClick()
+        rule.onNodeWithText("Regular").performClick()
+        tocarGuardar()
+
+        assertEquals(json("""{"durationMinutes":45}"""), json(enviados.first()))
+        assertEquals(json("""{"type":"REGULAR"}"""), json(enviados.last()))
     }
 
     @Test fun `vaciar el SKU no se puede guardar, y lo dice`() {

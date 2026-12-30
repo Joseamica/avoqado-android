@@ -386,14 +386,17 @@ class ArticlesViewModel @Inject constructor(
             try {
                 repository.clearError()
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
+                // Lo que no se enseña (inventario apagado, unidad por receta, duración de lo que no es servicio) no viaja, tampoco si quedó en duda.
+                val ocultos = setOfNotNull(
+                    "inventoryMethod".takeIf { inventoryMethod == null },
+                    "unit".takeIf { unit == null },
+                    "durationMinutes".takeIf { type != ProductType.APPOINTMENTS_SERVICE },
+                )
                 val enPantalla = (abiertaCon ?: ArticleProduct(id = productId)).copy(
                     name = name, description = description, type = type.name, categoryId = categoryId, sku = sku, gtin = gtin,
                     price = price, cost = cost, active = isActive, trackInventory = trackInventory,
-                    // Lo que no se enseña (inventario apagado, unidad por receta, duración de lo que no es servicio) se queda como llegó.
-                    inventoryMethod = inventoryMethod ?: abiertaCon?.inventoryMethod,
-                    unit = unit ?: abiertaCon?.unit,
-                    durationMinutes = if (type == ProductType.APPOINTMENTS_SERVICE) durationMinutes else abiertaCon?.durationMinutes,
-                ).comoLaEnsenaLaFicha()
+                    inventoryMethod = inventoryMethod, unit = unit, durationMinutes = durationMinutes,
+                ).comoLaEnsenaLaFicha() - ocultos
                 val alAbrir = abiertaCon?.comoLaEnsenaLaFicha().orEmpty()
                 // ponytail: cualquier fallo cuenta como duda, también un rechazo claro del SERVIDOR; volver a mandar lo que se ve no daña.
                 val llaves = enPantalla.keys.filterTo(mutableSetOf()) { it in enDuda || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
