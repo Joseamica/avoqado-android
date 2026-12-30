@@ -38,6 +38,7 @@ object ServerErrorText {
 
     /** hz:5e806e4b:D10: un «no» guardado, que puede leer cualquiera de la sucursal: «No tienes permiso» le hablaría a quien sí lo tiene. */
     fun paraQuienRevisa(mensaje: String): String {
+        if (mensaje == SIN_ACCESO_A_LA_SUCURSAL) return "Quien la mandó ya no tiene acceso a esta sucursal."
         if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
         val accion = mensaje.substringAfter('«', "").substringBefore('»')
         return if (accion.isEmpty()) "Falta un permiso para esta acción." else "Falta el permiso «$accion»."

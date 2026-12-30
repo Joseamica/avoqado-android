@@ -122,6 +122,8 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         val leFalta = "Falta el permiso «abrir una cuenta»."
         assertEquals(leFalta, detalleDePagarDespues(q.filas.value.single()))
         assertEquals(true, q.pasarACarritosGuardados("pay-later:ana"))
+        assertEquals("Quien la mandó ya no tiene acceso a esta sucursal.", ServerErrorText.paraQuienRevisa(ServerErrorText.SIN_ACCESO_A_LA_SUCURSAL))
+        assertEquals("Lo demás se dice igual", "El producto ya no existe", ServerErrorText.paraQuienRevisa("El producto ya no existe"))
         assertEquals("El carrito lo ve toda la sucursal", leFalta, ServerErrorText.paraQuienRevisa(carritos.savedCarts.value.single().motivoPagarDespues!!))
         assertTrue(q.filas.value.isEmpty())
     }
