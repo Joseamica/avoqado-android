@@ -155,14 +155,15 @@ class AreaTicketQuitarRenglonTest {
         coVerify(exactly = 1) { api.createAreaTicketCheckout(any(), any()) }
     }
 
+    /** hz:4683c57c:D1: si revive o si murió lo prueba `ValesVencidosTest`. */
     @Test
-    fun `con vales adentro, vencida se dice como siempre`() = runTest {
+    fun `con vales adentro, vencida y sin poder preguntar no se olvida ni se abre otra`() = runTest {
         session.update(VENUE, venta("A", 3, "10"))
         coEvery { api.addAreaTicketToCheckout(VENUE, "A", any()) } throws rechazo(409, "CHECKOUT_SESSION_STALE")
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "A", any()) } throws IOException("sin red")
 
-        val error = runCatching { repo.addTicket("9000000000017") }.exceptionOrNull() as AreaTicketException
+        assertTrue(runCatching { repo.addTicket("9000000000017") }.isFailure)
 
-        assertEquals(SESION_VENCIDA, error.code)
         assertEquals("A", session.current()?.id)
         coVerify(exactly = 0) { api.createAreaTicketCheckout(any(), any()) }
     }

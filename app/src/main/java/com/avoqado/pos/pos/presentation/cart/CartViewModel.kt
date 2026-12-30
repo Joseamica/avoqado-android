@@ -248,6 +248,11 @@ data class CartState(
      * reemplazado al suyo (founder, 18-ago: «capturar siempre»). Se va con la clienta, con el código y con la venta.
      */
     val referido: ReferidoDeLaVenta? = null,
+    /**
+     * hz:4683c57c:D1: la cuenta de vales venció y sus vales salieron solos de esta venta: lo que lee la cajera. Se queda hasta «Entendido» (puede
+     * no haber nadie enfrente) y se va con la venta.
+     */
+    val valesVencidos: String? = null,
 ) {
     /** Las de la hoja «Dividir»: sólo si se debe exactamente lo que quedó. Si la venta cambió, se vuelve a preguntar (founder, 16-dic). */
     val personasQueFaltan: Int? get() = restoDeLaDivision?.takeIf { it.saldoCents == totalCents }?.personas
@@ -1764,13 +1769,7 @@ class CartViewModel @Inject constructor(
         _avisoDeVales.value = null
     }
 
-    /** hz:4683c57c:D1: la cuenta de vales venció y sus vales salieron solos del carrito. Se queda hasta «Entendido»: puede no haber nadie enfrente. */
-    private val _valesVencidos = MutableStateFlow<String?>(null)
-    val valesVencidos: StateFlow<String?> = _valesVencidos.asStateFlow()
-
-    fun consumeValesVencidos() {
-        _valesVencidos.value = null
-    }
+    fun consumeValesVencidos() = _cartState.update { it.copy(valesVencidos = null) }
 
     /** Regla 10: la venta de vales con abono que el carrito no trae (el aviso fijo «Cobrar saldo»), o `null`. */
     val saldoDeVales: StateFlow<SaldoDeVales?> by lazy {
@@ -2074,7 +2073,11 @@ class CartViewModel @Inject constructor(
         areaTicketRepository.session.checkout
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
-                    _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
+                    val vencio = areaTicketRepository.session.terminoVencida
+                    _cartState.update { state ->
+                        state.conRenglones(state.items.filter { it.areaTicketId == null })
+                            .copy(valesVencidos = avisoDeValesVencidos(state.items).takeIf { vencio } ?: state.valesVencidos)
+                    }
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2858,7 +2861,7 @@ class CartViewModel @Inject constructor(
             val faltaron = cambios.drop(hechos.size)
             // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
             val sinSesion = areaTicketRepository.session.current() == null
-            aviso?.let {
+            aviso?.takeUnless { sinSesion && areaTicketRepository.session.terminoVencida }?.let { // si venció, lo dice `valesVencidos`
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
@@ -3356,7 +3359,6 @@ class CartViewModel @Inject constructor(
         }
         _cartState.value = defaultCartState()
         _avisoDelCarrito.value = null
-        _valesVencidos.value = null
         // Referral capture state is per-order, so wiping the cart must wipe
         // the code + validation too. The discount referenced by the validation
         // already lives on cartState.orderDiscount and is dropped above.
@@ -3605,14 +3607,9 @@ class CartViewModel @Inject constructor(
             //
             // iOS ya lo hacía bien con `try?` (CheckoutView.swift): esto es el
             // espejo, con log para que el fallo no quede invisible.
-            val antes = _cartState.value
-            val venta = antes.identidadDeVenta
-            val habiaApartado = areaTicketRepository.session.current() != null
+            val venta = _cartState.value.identidadDeVenta
             runCatching { areaTicketRepository.restore(venta) }
-                .onSuccess { checkout ->
-                    if (checkout != null) proyectarOSoltar(checkout, venta)
-                    else if (habiaApartado && areaTicketRepository.session.current() == null) decirQueSalieron(antes)
-                }
+                .onSuccess { checkout -> checkout?.let { proyectarOSoltar(it, venta) } }
                 .onFailure { Log.w("🎟️", "No se pudo restaurar la sesión de vales: ${it.message}") }
         }
     }
@@ -3662,14 +3659,8 @@ class CartViewModel @Inject constructor(
      * pero tampoco queremos tragarnos el error en silencio aquí.
      */
     suspend fun heartbeatAreaTicketSession() {
-        val antes = _cartState.value
-        val cuenta = areaTicketRepository.preguntarComoQuedo() ?: return
-        if (cuenta.status == "EXPIRED") decirQueSalieron(antes) else replaceAreaTicketLines(cuenta, antes.identidadDeVenta)
-    }
-
-    /** Los vales de [antes] salieron porque su cuenta venció, no porque alguien los quitara. Si ya es otra venta, no hay nada que decir. */
-    private fun decirQueSalieron(antes: CartState) {
-        if (_cartState.value.identidadDeVenta == antes.identidadDeVenta) _valesVencidos.value = avisoDeValesVencidos(antes.items) ?: return
+        val venta = _cartState.value.identidadDeVenta
+        areaTicketRepository.preguntarComoQuedo()?.let { replaceAreaTicketLines(it, venta) }
     }
 
     /** @param lecturaUs la misma lectura de la pistola con el teclado de EE. UU. ([com.avoqado.pos.pos.data.CodigoLeido]); la cámara no la trae. */

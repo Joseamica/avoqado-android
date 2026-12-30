@@ -298,9 +298,13 @@ class AreaTicketSession @Inject constructor(
         }
 
     /** Olvida la sesión sólo si sigue siendo [checkoutId]: la respuesta tardía de la sesión A nunca borra la B (regla 3). */
-    fun clearIf(checkoutId: String) {
-        if (_checkout.value?.id == checkoutId) clear()
+    fun clearIf(checkoutId: String, vencida: Boolean = false) {
+        if (_checkout.value?.id == checkoutId) clear(vencida)
     }
+
+    /** hz:4683c57c:D1: la última sesión terminó porque venció, no porque se cobró o se canceló. Lo lee el carrito al sacar sus vales. */
+    var terminoVencida = false
+        private set
 
     /**
      * Pone al día la sesión sólo si sigue siendo la misma; `false` si ya es otra (regla 3) o si la respuesta es más vieja que
@@ -320,7 +324,8 @@ class AreaTicketSession @Inject constructor(
         return true
     }
 
-    fun clear() {
+    fun clear(vencida: Boolean = false) {
+        terminoVencida = vencida
         cobroQueLaArmo = null
         ventaDuena = null
         refDelDueno = null
@@ -507,9 +512,10 @@ class AreaTicketRepository @Inject constructor(
         // el mismo error, sólo que sin reinicio de por medio.
         session.current()?.let { current ->
             if (isAreaTicketCheckoutUsable(current.status, current.expiresAt)) return current
-            // hz:4683c57c:D1: con sus vales en la cuenta no la tira el reloj de la tablet. Tras 5 min en otra pantalla el SERVIDOR todavía la revive
-            // con el latido, que sale al volver a «Cobrar»; si ya no, el latido lo dice.
-            val laDecideElLatido = venta != null && current.status == "OPEN" && current.tickets.isNotEmpty() && !current.pudoArmarse()
+            // hz:4683c57c:D1: con sus vales en la cuenta de ESTA venta no la tira el reloj de la tablet. Tras 5 min en otra pantalla el SERVIDOR
+            // todavía la revive con el latido, que sale al volver a «Cobrar»; si ya no, el latido lo dice.
+            val laDecideElLatido = venta != null && venta == (session.ventaDuena ?: venta) &&
+                current.status == "OPEN" && current.tickets.isNotEmpty() && !current.pudoArmarse()
             return if (laDecideElLatido) current else descartarVencida(current)
         }
         val checkoutId = session.persistedCheckoutId(venueId) ?: return null
@@ -540,10 +546,10 @@ class AreaTicketRepository @Inject constructor(
      */
     private suspend fun descartarVencida(checkout: AreaTicketCheckout): AreaTicketCheckout? {
         if (checkout.status in AREA_TICKET_TERMINAL_STATUSES || !checkout.pudoArmarse()) {
-            session.clearIf(checkout.id)
+            session.clearIf(checkout.id, vencida = true)
             return null
         }
-        runCatching { cancel(soloSi = checkout.id) }
+        runCatching { cancel(soloSi = checkout.id, porVencida = true) }
             .onFailure { Log.w(TAG, "No se pudo soltar el apartado vencido ${checkout.id}: ${it.message}") }
         return null
     }
@@ -559,15 +565,16 @@ class AreaTicketRepository @Inject constructor(
 
     /**
      * hz:310453f8:D2: quitar el último vale deja la sesión abierta y sin latido, y a los 2 min vence. El siguiente escaneo la olvida y
-     * abre otra, una sola vez. Con vales adentro no: esos están en la cuenta y la cajera tiene que saber que vencieron.
+     * abre otra, una sola vez. hz:4683c57c:D1: con vales adentro se pregunta antes: el SERVIDOR no agrega a una vencida que el latido
+     * todavía revive; si de verdad murió, sus vales salen con su aviso y el escaneado empieza otra.
      */
     suspend fun addTicket(code: String): AreaTicketCheckout = try {
         agregarVale(code)
     } catch (error: AreaTicketException) {
-        val vacia = session.current()?.takeIf { error.code == SESION_VENCIDA && it.tickets.isEmpty() } ?: throw error
+        val vencida = session.current()?.takeIf { error.code == SESION_VENCIDA } ?: throw error
         val duena = session.ventaDuena
-        session.clearIf(vacia.id)
-        duena?.let(session::anotarVentaDuena)
+        if (vencida.tickets.isEmpty()) session.clearIf(vencida.id) else preguntarComoQuedo()
+        if (session.current() == null) duena?.let(session::anotarVentaDuena)
         agregarVale(code)
     }
 
@@ -678,7 +685,6 @@ class AreaTicketRepository @Inject constructor(
     suspend fun preguntarComoQuedo(): AreaTicketCheckout? =
         try { heartbeat() } catch (error: AreaTicketException) { if (error.code == SESION_VENCIDA) heartbeat() else throw error }
 
-    /** Cómo está la cuenta, también si ya terminó (como [refresh]); null si aquí ya hay algo más nuevo. */
     suspend fun heartbeat(): AreaTicketCheckout? {
         val venueId = venueId()
         val checkout = session.current() ?: return null
@@ -691,8 +697,8 @@ class AreaTicketRepository @Inject constructor(
         }.checkout
         // Terminada (pagada, cancelada o vencida): se olvida y el carrito saca sus vales; proyectarla los volvía a meter.
         if (updated.status in AREA_TICKET_TERMINAL_STATUSES) {
-            session.clearIf(checkout.id)
-            return updated
+            session.clearIf(checkout.id, vencida = updated.status == "EXPIRED")
+            return null
         }
         return updated.takeIf { session.updateIf(checkout.id, venueId, it) }
     }
@@ -754,7 +760,7 @@ class AreaTicketRepository @Inject constructor(
         val checkout = objetivo ?: return null
         val updated = request { api.getAreaTicketCheckout(venueId, checkout.id) }.checkout
         if (updated.status in AREA_TICKET_TERMINAL_STATUSES) {
-            session.clearIf(checkout.id)
+            session.clearIf(checkout.id, vencida = updated.status == "EXPIRED")
             return updated
         }
         session.updateIf(checkout.id, venueId, updated)
@@ -762,7 +768,7 @@ class AreaTicketRepository @Inject constructor(
     }
 
     /** [soloSi]: suelta sólo si el apartado vigente sigue siendo ése (regla 9: un cobro nunca suelta el apartado de otro). */
-    suspend fun cancel(soloSi: String? = null): AreaTicketCheckout? {
+    suspend fun cancel(soloSi: String? = null, porVencida: Boolean = false): AreaTicketCheckout? {
         val venueId = venueId()
         val checkout = session.current() ?: return null
         if (soloSi != null && checkout.id != soloSi) return null
@@ -773,7 +779,7 @@ class AreaTicketRepository @Inject constructor(
                 IdempotentRequest(UUID.randomUUID().toString()),
             )
         }.checkout
-        session.clearIf(checkout.id)
+        session.clearIf(checkout.id, vencida = porVencida)
         return updated
     }
 

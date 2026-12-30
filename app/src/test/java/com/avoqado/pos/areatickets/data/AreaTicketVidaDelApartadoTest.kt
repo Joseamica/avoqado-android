@@ -259,8 +259,7 @@ class AreaTicketVidaDelApartadoTest {
         session.update(VENUE, checkout("A"))
         coEvery { api.heartbeatAreaTicketCheckout(VENUE, "A", any()) } returns envelope(checkout("A", status = "CANCELLED"))
 
-        // hz:4683c57c:D1: dice cómo terminó; que el carrito no la proyecte lo prueba `ValesVencidosTest`.
-        assertEquals("CANCELLED", repo.heartbeat()?.status)
+        assertNull(repo.heartbeat())
         assertNull(session.current())
     }
 

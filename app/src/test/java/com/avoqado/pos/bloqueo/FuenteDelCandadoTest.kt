@@ -49,7 +49,7 @@ class FuenteDelCandadoTest {
         assertTrue("El resultado de la tarjeta de regalo espera",
             navegacion.contains("if (avisosEsperan) return@LaunchedEffect"))
         assertTrue("El aviso de los vales que vencieron espera (hz:4683c57c:D1)",
-            fuente("com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").contains("valesVencidos?.takeUnless { avisosEsperan }"))
+            fuente("com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").contains("cartState.valesVencidos?.takeUnless { avisosEsperan }"))
         assertTrue("El cobro recuperado espera", navegacion.contains("otraPantallaAbierta = avisosEsperan ||"))
         // Que espere a que se destape lo prueba `VentanaDeRechazoTest`; aquí, que la raíz le diga cuándo está tapada.
         assertTrue("El aviso global de 403 sabe si está tapada", Regex("""VentanaDeRechazo\(.*, sesionActual, tapada\)""").containsMatchIn(navegacion))

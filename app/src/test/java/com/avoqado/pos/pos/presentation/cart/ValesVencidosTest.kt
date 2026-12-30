@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -69,6 +70,7 @@ class ValesVencidosTest {
     private var muerta = false
     private var sinRed = false
     private var estado = "OPEN"
+    private val orden = AreaTicketCheckoutOrder(id = "orden", orderNumber = "1", paymentStatus = "PENDING", status = "PENDING", paidAmount = "0.00", total = "130.00")
 
     @Before
     fun setup() {
@@ -82,7 +84,7 @@ class ValesVencidosTest {
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } coAnswers {
             if (sinRed) throw IOException("sin red")
-            if (muerta && estado == "OPEN") { estado = "EXPIRED"; throw yaVencio() }
+            if (muerta && estado == "OPEN") { estado = "EXPIRED"; throw rechazo("CHECKOUT_SESSION_STALE") }
             ok(cuenta(vence = VIVA).copy(status = estado, version = 2))
         }
     }
@@ -95,12 +97,12 @@ class ValesVencidosTest {
         advanceUntilIdle()
 
         assertEquals(listOf("Refresco" to 3_000), vm.renglones())
-        assertEquals(AVISO, vm.valesVencidos.value)
+        assertEquals(AVISO, vm.aviso)
 
         advanceUntilIdle()
-        assertEquals("no se quita solo", AVISO, vm.valesVencidos.value)
+        assertEquals("no se quita solo", AVISO, vm.aviso)
         vm.consumeValesVencidos()
-        assertNull(vm.valesVencidos.value)
+        assertNull(vm.aviso)
     }
 
     @Test
@@ -114,7 +116,7 @@ class ValesVencidosTest {
         vm.heartbeatAreaTicketSession()
         advanceUntilIdle()
         assertEquals(3, vm.renglones().size)
-        assertNull(vm.valesVencidos.value)
+        assertNull(vm.aviso)
     }
 
     @Test
@@ -132,21 +134,20 @@ class ValesVencidosTest {
         vm.heartbeatAreaTicketSession()
         advanceUntilIdle()
         assertEquals(listOf("Refresco" to 3_000), vm.renglones())
-        assertEquals(AVISO, vm.valesVencidos.value)
+        assertEquals(AVISO, vm.aviso)
     }
 
     /** Salió del cobro sin red con la cuenta ya armada: al volver, vencida, se suelta en el SERVIDOR y los vales también salían callados. */
     @Test
     fun `volver a Cobrar con la cuenta armada y vencida la suelta y lo dice`() = runTest {
         val vm = caja()
-        val orden = AreaTicketCheckoutOrder(id = "orden", orderNumber = "1", paymentStatus = "PENDING", status = "PENDING", paidAmount = "0.00", total = "130.00")
         session.update(VENUE, cuenta(vence = VENCIDA).copy(status = "MATERIALIZED", order = orden))
         coEvery { api.cancelAreaTicketCheckout(VENUE, "S", any()) } returns ok(cuenta(VENCIDA).copy(status = "CANCELLED"))
         vm.restoreAreaTicketSession()
         advanceUntilIdle()
 
         assertEquals(listOf("Refresco" to 3_000), vm.renglones())
-        assertEquals(AVISO, vm.valesVencidos.value)
+        assertEquals(AVISO, vm.aviso)
     }
 
     @Test
@@ -157,7 +158,7 @@ class ValesVencidosTest {
             vm.heartbeatAreaTicketSession()
             advanceUntilIdle()
             assertEquals(final, listOf("Refresco" to 3_000), vm.renglones())
-            assertNull(final, vm.valesVencidos.value)
+            assertNull(final, vm.aviso)
             estado = "OPEN"
         }
     }
@@ -170,7 +171,7 @@ class ValesVencidosTest {
         advanceUntilIdle()
 
         assertEquals(listOf("Refresco" to 3_000), vm.renglones())
-        assertNull(vm.valesVencidos.value)
+        assertNull(vm.aviso)
     }
 
     /** Una venta recuperada trae sus renglones de vale sin apartado: siguen en la cuenta y el cobro la detiene. Decir «salieron» sería mentira. */
@@ -186,7 +187,121 @@ class ValesVencidosTest {
         advanceUntilIdle()
 
         assertEquals(3, vm.renglones().size)
-        assertNull(vm.valesVencidos.value)
+        assertNull(vm.aviso)
+    }
+
+    // MARK: - Codex r1
+
+    /** #1: vaciada sin red, el apartado de la venta anterior quedó en la caja. Conservarlo no dejaba escanear ningún vale en la siguiente. */
+    @Test
+    fun `la cuenta vencida de otra venta se olvida como siempre y no avisa en ésta`() = runTest {
+        val vm = caja()
+        session.anotarVentaDuena("otra-venta")
+        session.update(VENUE, cuenta(vence = VENCIDA))
+        vm.restoreAreaTicketSession()
+        advanceUntilIdle()
+
+        assertNull(session.current())
+    }
+
+    /** #2: dos vales al salir la pregunta, uno al llegar la respuesta: se cuenta lo que de verdad sale. */
+    @Test
+    fun `el aviso cuenta los vales que salen y no los que habia al preguntar`() = runTest {
+        val vm = caja()
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { api.heartbeatAreaTicketCheckout(VENUE, "S", any()) } coAnswers { respuesta.await(); ok(cuenta(VENCIDA).copy(status = "EXPIRED")) }
+        coEvery { api.removeAreaTicketFromCheckout(VENUE, "S", "a", any()) } returns ok(cuenta(VIVA).copy(version = 2, tickets = listOf(vale("b"))))
+        val latido = async { vm.heartbeatAreaTicketSession() }
+        runCurrent()
+        vm.cambiarVales(listOf(quitarElVale(vm.cartState.value.items, "a")))
+        runCurrent()
+        check(vm.renglones().size == 2)
+        respuesta.complete(Unit)
+        latido.await()
+        advanceUntilIdle()
+
+        assertEquals(
+            "Esta venta estuvo abierta demasiado tiempo y salió de la cuenta 1 vale por $50.00. Vuelve a escanearlo antes de cobrar.",
+            vm.aviso,
+        )
+    }
+
+    /** #3: otra caja la cobró mientras ésta la soltaba. */
+    @Test
+    fun `si al soltarla resulta pagada no se dice vencida`() = runTest {
+        val vm = caja()
+        session.update(VENUE, cuenta(vence = VENCIDA).copy(status = "MATERIALIZED", order = orden))
+        val soltar = CompletableDeferred<Unit>()
+        coEvery { api.cancelAreaTicketCheckout(VENUE, "S", any()) } coAnswers { soltar.await(); throw rechazo("CHECKOUT_HAS_PAYMENT") }
+        vm.restoreAreaTicketSession()
+        runCurrent()
+        estado = "PAID"
+        vm.heartbeatAreaTicketSession()
+        soltar.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Refresco" to 3_000), vm.renglones())
+        assertNull(vm.aviso)
+    }
+
+    /** #4: quitar un vale descubre que la cuenta venció y salen todos: el mismo aviso, no uno que se quita a los 6 segundos. */
+    @Test
+    fun `quitar un vale con la cuenta vencida deja el aviso con todos los que salieron`() = runTest {
+        val vm = caja()
+        coEvery { api.removeAreaTicketFromCheckout(VENUE, "S", any(), any()) } throws rechazo("CHECKOUT_SESSION_STALE")
+        muerta = true
+        estado = "EXPIRED"
+        vm.cambiarVales(listOf(quitarElVale(vm.cartState.value.items, "a")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Refresco" to 3_000), vm.renglones())
+        assertEquals(AVISO, vm.aviso)
+        assertNull("un solo aviso", vm.avisoDeVales.value)
+    }
+
+    /** #5: tras unos minutos en otra pantalla, el SERVIDOR no deja agregar a la vencida que el latido todavía revive. */
+    @Test
+    fun `escanear otro vale con la cuenta por revivir la revive y lo agrega`() = runTest {
+        caja()
+        session.update(VENUE, cuenta(vence = VENCIDA))
+        var veces = 0
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } coAnswers {
+            if (++veces == 1) throw rechazo("CHECKOUT_SESSION_STALE") else ok(cuenta(VIVA).copy(version = 3, tickets = listOf(vale("a"), vale("b"), vale("c"))))
+        }
+
+        assertEquals(listOf("a", "b", "c"), vales.addTicket("V-c").tickets.map { it.id })
+    }
+
+    @Test
+    fun `escanear otro vale con la cuenta muerta saca los de antes con su aviso y empieza otra con el nuevo`() = runTest {
+        val vm = caja()
+        val venta = vm.cartState.value.identidadDeVenta
+        muerta = true
+        coEvery { api.addAreaTicketToCheckout(VENUE, "S", any()) } throws rechazo("CHECKOUT_SESSION_STALE")
+        coEvery { api.createAreaTicketCheckout(VENUE, any()) } coAnswers { yield(); ok(cuenta(VIVA).copy(id = "N", tickets = emptyList())) }
+        coEvery { api.addAreaTicketToCheckout(VENUE, "N", any()) } returns ok(cuenta(VIVA).copy(id = "N", version = 2, tickets = listOf(vale("c"))))
+
+        val nueva = vales.addTicket("V-c")
+        advanceUntilIdle()
+
+        assertEquals(listOf("c"), nueva.tickets.map { it.id })
+        assertEquals("sigue siendo de esta venta", venta, session.ventaDuena)
+        assertEquals(listOf("Refresco" to 3_000), vm.renglones())
+        assertEquals(AVISO, vm.aviso)
+    }
+
+    /** #7: el aviso es de SU venta: cualquier camino que empiece otra se lo lleva. */
+    @Test
+    fun `el aviso no pasa a la venta siguiente`() = runTest {
+        val vm = caja()
+        muerta = true
+        vm.heartbeatAreaTicketSession()
+        advanceUntilIdle()
+        check(vm.aviso == AVISO)
+        vm.clearCart()
+        advanceUntilIdle()
+
+        assertNull(vm.aviso)
     }
 
     @Test
@@ -204,7 +319,7 @@ class ValesVencidosTest {
         advanceUntilIdle()
 
         assertEquals(listOf("Café" to 4_000), vm.renglones())
-        assertNull(vm.valesVencidos.value)
+        assertNull(vm.aviso)
     }
 
     /** Un producto normal de $30 y dos vales de $50, como en la CPAD. */
@@ -232,6 +347,8 @@ class ValesVencidosTest {
         check(it.renglones().size == 3)
     }
 
+    private val CartViewModel.aviso get() = cartState.value.valesVencidos
+
     private fun CartViewModel.renglones() = cartState.value.items.map { it.name to it.totalPrice }
 
     private fun vale(id: String) = AreaTicket(
@@ -247,8 +364,8 @@ class ValesVencidosTest {
 
     private fun ok(c: AreaTicketCheckout) = AreaTicketEnvelope(success = true, data = CheckoutData(c))
 
-    private fun yaVencio() = HttpException(
-        Response.error<Unit>(409, """{"success":false,"error":{"code":"CHECKOUT_SESSION_STALE","message":"venció"}}""".toResponseBody()),
+    private fun rechazo(codigo: String) = HttpException(
+        Response.error<Unit>(409, """{"success":false,"error":{"code":"$codigo","message":"no"}}""".toResponseBody()),
     )
 
     private companion object {

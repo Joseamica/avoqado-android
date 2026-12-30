@@ -2302,9 +2302,8 @@ fun CheckoutScreen(
     }
 
     // hz:4683c57c:D1: sale solo, también encima del cobro abierto, y sólo lo quita «Entendido»: un toque que ya iba a «Cobrar» lo cerraba sin leer.
-    val valesVencidos by cartViewModel.valesVencidos.collectAsState()
     val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
-    valesVencidos?.takeUnless { avisosEsperan }?.let { aviso ->
+    cartState.valesVencidos?.takeUnless { avisosEsperan }?.let { aviso ->
         AvoqadoWarningToast(
             message = "Salieron los vales de la cuenta",
             subtitle = aviso,
