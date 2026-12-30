@@ -37,21 +37,21 @@ object TextosPedidosEnLinea {
     /** Motivo recibido (`rejectReason` del servidor) en texto; null si no hay o es un código que no conocemos. */
     fun textoDelMotivo(rejectReason: String?): String? = when (rejectReason) {
         "PAYMENT_FAILED" -> MOTIVO_PAGO_FALLIDO
-        "OUT_OF_ITEMS" -> MOTIVO_SIN_INGREDIENTES
+        "OUT_OF_ITEMS" -> MOTIVO_AGOTADO
         "CLOSED" -> MOTIVO_CERRADO
         "TOO_BUSY" -> MOTIVO_MUY_OCUPADOS
         "OTHER" -> MOTIVO_OTRO
         else -> null
     }
 
-    const val MOTIVO_SIN_INGREDIENTES = "Sin ingredientes"
+    const val MOTIVO_AGOTADO = "Agotado"
     const val MOTIVO_CERRADO = "Cerrado"
     const val MOTIVO_MUY_OCUPADOS = "Muy ocupados"
     const val MOTIVO_OTRO = "Otro"
 
     /** Texto -> código que espera el servidor. */
     val MOTIVOS: List<Pair<String, String>> = listOf(
-        MOTIVO_SIN_INGREDIENTES to "OUT_OF_ITEMS",
+        MOTIVO_AGOTADO to "OUT_OF_ITEMS",
         MOTIVO_CERRADO to "CLOSED",
         MOTIVO_MUY_OCUPADOS to "TOO_BUSY",
         MOTIVO_OTRO to "OTHER",
