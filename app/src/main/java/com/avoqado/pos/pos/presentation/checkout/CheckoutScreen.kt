@@ -115,6 +115,7 @@ import com.avoqado.pos.pos.presentation.product.NoteSubView
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
 import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.product.WeightCapturePanel
+import com.avoqado.pos.pos.presentation.product.productoDeLaFicha
 import com.avoqado.pos.pos.presentation.promotions.PromotionSheet
 import com.avoqado.pos.pos.presentation.promotions.PromotionsPanel
 import com.avoqado.pos.pos.presentation.promotions.PromotionsPanelViewModel
@@ -1362,7 +1363,8 @@ fun CheckoutScreen(
     }
 
     // Product detail panel overlay
-    selectedProduct?.let { product ->
+    selectedProduct?.let { elegido ->
+        val product = productoDeLaFicha(elegido)
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()

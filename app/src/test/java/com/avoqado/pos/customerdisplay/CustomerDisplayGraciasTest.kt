@@ -93,4 +93,42 @@ class CustomerDisplayGraciasTest {
         state.idle()
         assertEquals(CustomerContent.Idle, state.content.value)
     }
+
+    // hz:2eb4740a:D8: con «Mesas» a la vista, el cliente de enfrente es el de la mesa.
+
+    @Test
+    fun `al ir a Mesas la venta a medias de Cobrar deja de verse, y lo que cambie en ella tampoco se le ensena`() {
+        val state = CustomerDisplayState()
+        state.showCart(carritoConUnProducto())
+        state.atiendeMesas(true)
+        assertEquals(CustomerContent.Idle, state.content.value)
+        state.showCart(carritoConUnProducto())
+        assertEquals(CustomerContent.Idle, state.content.value)
+        state.atiendeMesas(false)
+        state.showCart(carritoConUnProducto())
+        assertTrue(state.content.value is CustomerContent.Cart)
+    }
+
+    @Test
+    fun `al ir a Mesas la sugerencia de otra venta tampoco se queda`() {
+        val state = CustomerDisplayState()
+        state.show(CustomerContent.Upsell(emptyList(), 5000))
+        state.atiendeMesas(true)
+        assertEquals(CustomerContent.Idle, state.content.value)
+    }
+
+    @Test
+    fun `al ir a Mesas el gracias conserva su tiempo y el cobro de la mesa se sigue pintando`() = runTest {
+        val state = CustomerDisplayState()
+        state.show(gracias)
+        state.atiendeMesas(true)
+        assertEquals(gracias, state.content.value)
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(CustomerContent.Idle, state.content.value)
+        val cobro = CustomerContent.Charging(9200, "Acerca tu tarjeta")
+        state.show(cobro)
+        state.atiendeMesas(true)
+        assertEquals(cobro, state.content.value)
+    }
 }

@@ -417,7 +417,7 @@ class SelloDeLaVentaTest {
     fun `D4 venta en 0 encolada sin red con cliente no promete el sello - dice que no suma`() = runTest {
         every { orderRepository.programaDeSellosActivo("venue-1") } returns true
         coEvery {
-            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns Result.failure(java.net.UnknownHostException("sin red"))
         val enCero = otroImporte().copy(
             orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),
@@ -438,7 +438,7 @@ class SelloDeLaVentaTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
         every { orderRepository.programaDeSellosActivo("venue-1") } returns true
         coEvery {
-            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns Result.failure(java.net.UnknownHostException("sin red"))
         val enCero = otroImporte().copy(
             orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),

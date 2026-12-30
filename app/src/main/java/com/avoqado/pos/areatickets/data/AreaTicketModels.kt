@@ -311,6 +311,16 @@ data class IssueAreaTicketLineRequest(
     /** D4 (18-nov): el SERVIDOR los congela en el renglón del vale y la fila espejo los copia al cobrar («Descuentos»). */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /**
+     * 🔴 hz:2790c379:D8: el precio de catálogo que enseñaba la tablet (centavos), el de sus extras y la hora de esa lista, como en
+     * Mostrador y Mesas: el papel sale con lo que vio el cliente aunque el dueño lo haya subido. Sin la hora no viaja ninguno.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedUnitPrice: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedModifierPrices: Map<String, Int>? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val catalogAt: String? = null,
 )
 
 @Serializable
@@ -359,6 +369,8 @@ private fun mercancia(lineas: List<IssueAreaTicketLineRequest>) =
         it.copy(
             clientLineId = "", modifierIds = it.modifierIds.sorted(), modifierNotes = it.modifierNotes?.toSortedMap(),
             discountReason = null, discountReasonComment = null,
+            // hz:2790c379:D8: el mismo carrito armado otra vez trae la lista de ahora: es la misma mercancía, no un segundo vale.
+            displayedUnitPrice = null, displayedModifierPrices = null, catalogAt = null,
         )
     }
         // D40 (Codex r4 #2): se ordena por su JSON, que escapa el texto: una nota que contenga «, b=…» ya no empata con otra línea.

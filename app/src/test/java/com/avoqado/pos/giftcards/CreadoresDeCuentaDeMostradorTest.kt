@@ -70,7 +70,7 @@ class CreadoresDeCuentaDeMostradorTest {
         // C4 manda el payload durable directamente: no vuelve a tomar el carrito.
         val cola = java.io.File("src/main/java/com/avoqado/pos/payment/data/PaymentSyncService.kt").readText()
         assertTrue(cola.contains("private suspend fun resolveMissingOrderId("))
-        assertTrue(cola.contains(".post(pedidoConLaCaja(orderRequestJson, cajaParaElServidor).toRequestBody(JSON_MEDIA))"))
+        assertTrue(cola.contains(".post(pedidoConLaCaja(orderRequestJson, cajaParaElServidor, quienCobro(payment)).toRequestBody(JSON_MEDIA))"))
     }
 }
 

@@ -2122,6 +2122,17 @@ class CartViewModel @Inject constructor(
         customerDisplay.showCart(_cartState.value)
     }
 
+    /**
+     * hz:2eb4740a:D8: la caja regresa a «Cobrar». Si la pantalla del cliente quedó en la marca o en el «Gracias» (venía de «Mesas»), enseña
+     * otra vez la venta que quedó a medias: el carrito no cambió, así que nadie más la pinta. El cobro y la sugerencia pintan lo suyo.
+     */
+    fun alVolverACobrar() {
+        val c = customerDisplay.content.value
+        val quedoSuelta = c is com.avoqado.pos.customerdisplay.CustomerContent.Idle || c is com.avoqado.pos.customerdisplay.CustomerContent.Done
+        // Si su tarjeta se aprobó tarde, esa venta ya está pagada: el cliente no la vuelve a ver por cobrar.
+        if (!cobroAbierto && quedoSuelta && yaCobradoConTarjeta() == null) refreshCustomerDisplay()
+    }
+
     /** El catálogo completo, para buscar por id o por código. Lo que se OFRECE es [enVenta]. */
     val products = productsRepository.products
 
@@ -4639,8 +4650,15 @@ class CartViewModel @Inject constructor(
 
     private fun cobradaEn(venta: String): Long? = terminalPaymentService?.takeIf { it.ventaYaCobrada(venta) }?.ventaCobradaEn(venta)
 
-    /** Por qué no se puede cobrar (ni dejar para después) la venta en pantalla, y qué hacer; null = sí se puede. */
-    fun avisoDeYaCobrado(): String? = yaCobradoConTarjeta()?.let(::textoVentaYaCobrada)
+    /**
+     * Por qué no se puede cobrar (ni dejar para después) la venta en pantalla, y qué hacer; null = sí se puede. Al decírselo a la cajera, el
+     * cliente deja de verla por cobrar (hz:2eb4740a:D8): aquí y no en quien preguntó, porque la aprobación tardía la confirma cualquiera.
+     */
+    fun avisoDeYaCobrado(): String? = yaCobradoConTarjeta()?.let {
+        val laVe = customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Cart
+        if (!cobroAbierto && laVe) customerDisplay.idle()
+        textoVentaYaCobrada(it)
+    }
 
     /**
      * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
@@ -5159,6 +5177,7 @@ class CartViewModel @Inject constructor(
                 stampRewardVersion = premio?.let { venta.pendingStampReward?.versionSiEsCombo() },
                 isOfflineReplay = reenvio,
                 createdAtLocal = capturadaEn.takeIf { reenvio },
+                operadorId = secureStorage.userId,
             )
             val s = VentaSeparada(venta.copy(llavePagarDespues = llave), cliente, _referralCode.value, _referralValidation.value)
             val idDeLaCopia = venta.carritoGuardadoId ?: UUID.randomUUID().toString()
