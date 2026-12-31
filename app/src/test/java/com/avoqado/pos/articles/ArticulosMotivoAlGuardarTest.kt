@@ -3,6 +3,10 @@ package com.avoqado.pos.articles
 import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_AGREGO
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_CREO
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
+import com.avoqado.pos.articles.data.SIN_SABER
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -112,16 +116,72 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         }
     }
 
+    /** hz:212e7ce1:D2: la petición salió y no hubo respuesta: pudo quedar guardado, así que nunca dice «error» ni «sin conexión». */
     @Test
-    fun `una respuesta que no es de la API cae al texto propio`() = runTest {
-        guardados.forEach { (respaldo, guardar) ->
-            val repository = repositorio(clientQueResponde(502, "<html>Bad Gateway</html>"))
+    fun `si se corta a media peticion dice que no sabemos si quedo`() = runTest {
+        val cortes = listOf(
+            java.io.IOException("unexpected end of stream on http://127.0.0.1:3079/..."),
+            java.net.SocketException("Connection reset"),
+            java.net.SocketTimeoutException("timeout"),
+        )
+        for (corte in cortes) {
+            guardados.forEach { (respaldo, guardar) ->
+                val call = mockk<Call>()
+                every { call.timeout() } returns okio.Timeout()
+                every { call.execute() } throws corte
+                val repository = repositorio(mockk { every { newCall(any()) } returns call })
+
+                assertFalse(respaldo, guardar(repository))
+                val aviso = repository.errorMessage.value.orEmpty()
+                if ("eliminar" in respaldo) return@forEach
+                assertEquals("$respaldo · $corte · $aviso", true, aviso in SIN_SABER)
+                assertEquals("$respaldo · $aviso", "actualizar" in respaldo, "Toca «Guardar» otra vez" in aviso)
+            }
+        }
+    }
+
+    /** Un 5xx con su mensaje tampoco prueba nada: el SERVIDOR pudo fallar después de guardar (Codex r3 #4). */
+    @Test
+    fun `un 408 o un 5xx no ensena su pagina ni dice que fallo lo que pudo guardarse`() = runTest {
+        for (code in listOf(408, 500, 502, 503, 504)) for (cuerpo in listOf("<html>Bad Gateway</html>", """{"message":"Gateway Timeout"}""")) guardados.forEach { (respaldo, guardar) ->
+            if ("eliminar" in respaldo && code != 502) return@forEach
+            val repository = repositorio(clientQueResponde(code, cuerpo))
 
             assertFalse(respaldo, guardar(repository))
-            // hz:310453f8:D14: el alta de producto no puede decir «error» si el SERVIDOR pudo haberla guardado.
-            val esperado = if (respaldo == "Error al crear producto") ProductoSinConfirmar.message else respaldo
-            assertEquals(respaldo, esperado, repository.errorMessage.value)
+            if ("eliminar" in respaldo && "html" !in cuerpo) return@forEach
+            // hz:310453f8:D14 y hz:212e7ce1:D2: no puede decir «error» si el SERVIDOR pudo haberlo guardado.
+            val esperado = when {
+                respaldo == "Error al crear producto" -> ProductoSinConfirmar.message
+                "crear" in respaldo -> NO_SABEMOS_SI_SE_CREO
+                "actualizar" in respaldo -> NO_SABEMOS_SI_SE_GUARDO
+                "agregar" in respaldo -> NO_SABEMOS_SI_SE_AGREGO
+                else -> respaldo
+            }
+            assertEquals("$respaldo · $code · $cuerpo", esperado, repository.errorMessage.value)
         }
+    }
+
+    /** Codex r3 #6 y r4 #7: el SERVIDOR ya había contestado; que se corte lo demás no lo vuelve «no sabemos». */
+    @Test
+    fun `si se corta lo que sigue al codigo, un rechazo es un rechazo y un guardado entro`() = runTest {
+        val cortado = object : okhttp3.ResponseBody() {
+            override fun contentType() = null
+            override fun contentLength() = -1L
+            override fun source(): okio.BufferedSource = throw java.io.IOException("unexpected end of stream")
+        }
+        fun contesta(codigo: Int): ArticlesRepository {
+            val call = mockk<Call>()
+            every { call.execute() } returns Response.Builder().request(Request.Builder().url("https://api.avoqado.io/test").build())
+                .protocol(Protocol.HTTP_1_1).code(codigo).message("-").body(cortado).build()
+            return repositorio(mockk { every { newCall(any()) } returns call })
+        }
+
+        val rechazo = contesta(400)
+        assertFalse(rechazo.updateCoupon("cupon-1", "{}"))
+        assertEquals("Error al actualizar cupón", rechazo.errorMessage.value)
+        val entro = contesta(200)
+        assertEquals(true, entro.updateCoupon("cupon-1", "{}"))
+        assertEquals("una lista cortada es no haberla leído", true, entro.fetchCoupons().exceptionOrNull() is java.io.IOException)
     }
 
     private fun repositorio(client: OkHttpClient) = ArticlesRepository(
@@ -178,7 +238,7 @@ class ArticulosMotivoAlGuardarViewModelTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true; every { ocultaCostos } returns false })
     }
 
     @Test

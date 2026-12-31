@@ -69,6 +69,10 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         esperarHasta("subir la cola") { tablet.enLaCola().none { it.endsWith("PENDING") } && tablet.planoAlDia(planos + 1) }
     }
 
+    /** La cola guarda la fila contestada antes de avisarle a la pantalla: ya se enteró cuando pidió otra vez la cuenta. */
+    private fun TestScope.seEntera(pantalla: TableOrderViewModel, lecturas: Int) =
+        esperarHasta("pedir otra vez la cuenta") { tablet.lecturas.get() > lecturas && quieta(pantalla) }
+
     /** Lo que diría su comanda, ya leída la cola (la lee aparte del resto). */
     private fun TestScope.dice(tipo: String, pantalla: TableOrderViewModel) = esperarHasta("decir $tipo (dice ${pantalla.tipoDeLaCuenta()})") { pantalla.tipoDeLaCuenta() == tipo }
 
@@ -193,11 +197,11 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
     @Test fun `una lectura pedida antes de confirmarse no lo borra`() = runTest {
         val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
         elige(pantalla, "PICKUP")
-        val puerta = CompletableDeferred<Unit>()
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } coAnswers { puerta.await(); OrderDetailResponse(order = mesa4(version = 9).copy(orderType = "DINE_IN")) }
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } coAnswers { llego.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4(version = 9).copy(orderType = "DINE_IN")) }
         tablet.conRed.value = true
         pantalla.loadCheck()
-        esperarHasta("pedir la cuenta") { pantalla.isLoadingCheck.value }
+        esperarHasta("pedir la cuenta") { llego.isCompleted } // «cargando» se prende antes: todavía lee el disco
         tablet.disco.alResolver = {
             laCuentaNoSePuedeLeer() // las que se pidan desde aquí
             puerta.complete(Unit)
@@ -623,8 +627,9 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         tablet.conRed.value = true
         tablet.cuentas["o1"] = mesa4(total = 200.0, version = 4).copy(orderType = "PICKUP")
         laCuentaNoSePuedeLeer()
+        val lecturas = tablet.lecturas.get()
         subeLaCola { _, _ -> confirmado() }
-        esperarHasta("acabar") { quieta(pantalla) }
+        seEntera(pantalla, lecturas)
         tablet.conRed.value = false
         assertEquals(listOf("UPDATE_DETAILS ACKED"), tablet.enLaCola())
         assertFalse(abreElCobro(pantalla))
@@ -674,8 +679,9 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         elige(pantalla, "PICKUP")
         tablet.conRed.value = true
         laCuentaNoSePuedeLeer()
+        val lecturas = tablet.lecturas.get()
         subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada") }
-        esperarHasta("enterarse") { quieta(pantalla) }
+        seEntera(pantalla, lecturas)
         tablet.conRed.value = false
         tablet.cola.dismissRejected(SUCURSAL, tablet.disco.filas.single().id)
         assertFalse(abreElCobro(pantalla))
@@ -723,8 +729,9 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         pantalla.loadCheck()
         esperarHasta("leer la cuenta") { pantalla.check.value?.id == "o9" && quieta(pantalla) }
         laCuentaNoSePuedeLeer()
+        val lecturas = tablet.lecturas.get()
         subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada") }
-        esperarHasta("enterarse") { quieta(pantalla) }
+        seEntera(pantalla, lecturas)
         tablet.conRed.value = false
         tablet.cola.dismissRejected(SUCURSAL, tablet.disco.filas.last().id)
         assertFalse(abreElCobro(pantalla))

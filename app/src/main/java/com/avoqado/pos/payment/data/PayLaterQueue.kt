@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.firmes
+import com.avoqado.pos.core.data.network.CargaDeFondo
+import com.avoqado.pos.core.data.network.PasadaConSello
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.SavedCartsRepository
@@ -30,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -95,6 +99,12 @@ data class PayLaterRow(
     val totalRegistradoCents: Int? = null,
     /** [Estado.RECUPERAR]: la venta entera, como se guarda en «Carritos guardados» (con su llave). */
     val venta: com.avoqado.pos.pos.data.model.SavedCart? = null,
+    /**
+     * hz:5e806e4b:D10: quién tenía la sesión al tocar (no es [staffId], el vendedor elegido) y su nombre. La cuenta sube con su sesión.
+     * Nulos en las que guardó una versión anterior: suben con la de quien está, como antes.
+     */
+    val operadorId: String? = null,
+    val operadorNombre: String? = null,
 ) {
     /**
      * - [RECUPERAR] (Codex ANDROID r1 A-4): el servidor NO la creó en línea y la venta no se pudo poner a salvo (carrito ocupado y
@@ -120,11 +130,21 @@ const val PAGAR_DESPUES_IMPORTE_DESCONOCIDO = "Se registró, pero no se pudo lee
 fun tituloDePagarDespues(fila: PayLaterRow): String =
     "Pagar después · ${fila.customerName} · ${formatMoneyFromCents(fila.totalEsperadoCents)}"
 
+/** hz:5e806e4b:D10: quien la revisa puede no ser quien la hizo. */
+fun quienHizoPagarDespues(fila: PayLaterRow): String? = fila.operadorNombre?.takeIf { it.isNotBlank() }?.let { "La hizo $it" }
+
+/** Lo que se dice antes de descartarla. RECHAZADA: su llave no se pudo cerrar, así que la cuenta pudo crearse con la respuesta perdida. */
+fun alDescartarPagarDespues(fila: PayLaterRow): String = when (fila.estado) {
+    PayLaterRow.Estado.REVISAR -> "La cuenta ya está en el servidor: descartarla sólo la quita de este aparato."
+    PayLaterRow.Estado.RECHAZADA -> "No se sabe si esta cuenta llegó al servidor. Antes de descartarla, búscala en Más › Cuentas: aquí se borra para siempre."
+    else -> "Esta cuenta no llegó al servidor: si la descartas, se borra de este aparato."
+}
+
 fun detalleDePagarDespues(fila: PayLaterRow): String? = when (fila.estado) {
     PayLaterRow.Estado.REVISAR -> fila.motivo ?: fila.totalRegistradoCents
         ?.let { "Se registró por ${formatMoneyFromCents(it)}, no por ${formatMoneyFromCents(fila.totalEsperadoCents)}" }
         ?: PAGAR_DESPUES_IMPORTE_DESCONOCIDO
-    else -> fila.motivo
+    else -> fila.motivo?.let(ServerErrorText::paraQuienRevisa)
 }
 
 /**
@@ -174,7 +194,20 @@ class PayLaterQueue @Inject constructor(
     /** `AppState` la llama cada vez que cambia la sesión (entrar, salir, cambiar de sucursal). */
     fun alCambiarLaSesion() {
         sucursal.value = secureStorage.venueId
+        // hz:5e806e4b:D10: volvió quien hizo una venta que el SERVIDOR rechazó: pasa ya a sus «Carritos guardados», no a los 15 min.
+        if (filas.value.any { it.estado == PayLaterRow.Estado.RECUPERAR }) CoroutineScope(SupervisorJob() + io).launch { mantenimientoLocal(soloPorRecuperar = true) }
     }
+
+    /**
+     * hz:5e806e4b:D10: con qué sesión sale [fila]: la de quien la hizo mientras la caja la tenga; si ya no (o es de una versión anterior),
+     * la de quien está (founder, 21-nov: docs/audit/2026-12-25-checador-y-relevo-sin-red).
+     */
+    private fun selloPara(fila: PayLaterRow): Long = secureStorage.selloDe(fila.operadorId, secureStorage.generacion, en = fila.venueId)
+
+    private fun esDeOtraPersona(fila: PayLaterRow): Boolean = fila.operadorId != null && fila.operadorId != secureStorage.userId
+
+    /** ¿Todavía va a subir sola alguna cuenta que hizo [staffId]? Entonces su sesión se queda en la caja. Lo rechazado espera a una persona. */
+    fun faltaSubirDe(staffId: String): Boolean = filas.value.any { it.operadorId == staffId && it.porSubir }
 
     /** Las de la sucursal de la sesión que una persona tiene que ver (cuarentena). */
     val porRevisarEnLaSucursal: Flow<List<PayLaterRow>> =
@@ -341,17 +374,22 @@ class PayLaterQueue @Inject constructor(
     /**
      * Al arrancar y en cada pasada, sin red y SIN mandar nada: retira las copias de las cuentas vivas, borra las filas cuyo
      * retiro ya se confirmó y pasa a «Carritos guardados» las ventas por recuperar. Nunca toca una fila en curso.
+     *
+     * hz:5e806e4b:D10: la que hizo otra persona se queda en «Operaciones por revisar», con su nombre, hasta que ella vuelva o un gerente la
+     * pase: en los carritos de quien está nadie se enteraría de que esa clienta ya no debe.
      */
-    suspend fun mantenimientoLocal() {
+    suspend fun mantenimientoLocal(soloPorRecuperar: Boolean = false) {
         for (foto in filas.value) {
-            if (!marcarEnCurso(foto.id)) continue
+            // [soloPorRecuperar]: a la vez puede ir una pasada; con la marca de una por subir, la pasada se la saltaría.
+            if (soloPorRecuperar && foto.estado != PayLaterRow.Estado.RECUPERAR || !marcarEnCurso(foto.id)) continue
             try {
                 val fila = leer(foto.id)
                 when {
                     fila == null -> Unit
                     fila.estado == PayLaterRow.Estado.RETIRO_PENDIENTE -> if (retirarCopia(fila.carritoGuardadoId)) borrar(fila.id)
                     fila.ligaSuCopia -> retirarCopia(fila.carritoGuardadoId)
-                    fila.estado == PayLaterRow.Estado.RECUPERAR && fila.venueId == secureStorage.venueId -> aCarritosGuardados(fila)
+                    fila.estado == PayLaterRow.Estado.RECUPERAR && fila.venueId == secureStorage.venueId && !esDeOtraPersona(fila) ->
+                        aCarritosGuardados(fila)
                 }
             } finally {
                 soltar(foto.id)
@@ -430,7 +468,8 @@ class PayLaterQueue @Inject constructor(
                 // la cajera la veía en «Operaciones por revisar». La fila sigue marcada en curso por quien la mandó. Si no se puede
                 // escribir, queda RECUPERAR y la pasa [mantenimientoLocal], como antes.
                 // La sucursal se revisa DESPUÉS de releer (Codex D1 r1 #1): leer() suspende y la sesión pudo cambiar mientras.
-                leer(fila.id)?.takeIf { it.estado == PayLaterRow.Estado.RECUPERAR && it.venueId == secureStorage.venueId }
+                // hz:5e806e4b:D10: la de otra persona no: espera a la vista ([mantenimientoLocal]).
+                leer(fila.id)?.takeIf { it.estado == PayLaterRow.Estado.RECUPERAR && it.venueId == secureStorage.venueId && !esDeOtraPersona(it) }
                     ?.let { aCarritosGuardados(it) }
             }
             // La cortesía de una cuenta que no creó ESTE envío no se puede comprobar: la revisa una persona, como en el 201.
@@ -470,40 +509,59 @@ class PayLaterQueue @Inject constructor(
     }
 
     /**
-     * Sube las filas de la sucursal de la sesión, viejas primero. Sin respuesta o con la sesión vencida, la pasada se corta;
-     * una respuesta que no sirve (5xx) deja esa fila pendiente y sigue con la siguiente (un 500 fijo no detiene la cola).
+     * Sube las filas de la sucursal de la sesión, viejas primero, cada una con la sesión de quien la hizo ([selloPara]). Sin respuesta o
+     * con la sesión vencida, en esta pasada se saltan las demás de ESA sesión y lo de otra persona sigue: sin red, `RendirseRapido` la
+     * contesta al instante. Una respuesta que no sirve (5xx) deja esa fila pendiente y sigue con la siguiente (un 500 fijo no detiene la cola).
      */
     suspend fun drenar() {
         if (!drenando.tryLock()) return
         try {
-            mantenimientoLocal()
-            val venue = secureStorage.venueId ?: return
-            for (foto in filas.value.filter { it.porSubir && it.venueId == venue }) {
-                if (secureStorage.venueId != venue) return
-                if (!marcarEnCurso(foto.id)) continue
-                val desenlace = try {
-                    // Codex A-1: mientras se mandaba otra, un intento en línea pudo rechazarla y soltar su marca. Se relee
-                    // con la marca ya puesta: si ya no está por subir (o es de otra sucursal), no se manda.
-                    leer(foto.id)?.takeIf { it.porSubir && it.venueId == venue }?.let { procesar(it) }
-                } finally {
-                    soltar(foto.id)
-                }
-                if (desenlace == DesenlacePagarDespues.SinRespuesta || desenlace is DesenlacePagarDespues.SesionVencida) return
-            }
+            pasada()
         } finally {
             drenando.unlock()
         }
     }
 
+    private suspend fun pasada() {
+        mantenimientoLocal()
+        val venue = secureStorage.venueId ?: return
+        val sinContestar = mutableSetOf<Long>()
+        for (foto in filas.value.filter { it.porSubir && it.venueId == venue }) {
+            if (secureStorage.venueId != venue) return
+            if (selloPara(foto) in sinContestar || !marcarEnCurso(foto.id)) continue
+            try {
+                // Codex A-1: mientras se mandaba otra, un intento en línea pudo rechazarla y soltar su marca. Se relee
+                // con la marca ya puesta: si ya no está por subir (o es de otra sucursal), no se manda.
+                val fila = leer(foto.id)?.takeIf { it.porSubir && it.venueId == venue } ?: continue
+                val sello = selloPara(fila)
+                if (!sinSubir(conSuSesion(fila, sello))) continue
+                // La caja soltó esa sesión mientras salía (le cambiaron el PIN, se cerró): una vez más, con la de quien está. Con la misma
+                // llave: si la anterior sí llegó, el SERVIDOR contesta esa misma cuenta.
+                val ahora = selloPara(fila)
+                if (ahora == sello || secureStorage.venueId != venue || sinSubir(conSuSesion(fila, ahora))) sinContestar += ahora
+            } finally {
+                soltar(foto.id)
+            }
+        }
+    }
+
+    private fun sinSubir(d: DesenlacePagarDespues) = d == DesenlacePagarDespues.SinRespuesta || d is DesenlacePagarDespues.SesionVencida
+
+    /** El «no» a lo que hizo otra persona va de fondo: a quien está trabajando no le sale «No tienes permiso» por algo que no hizo. */
+    private suspend fun conSuSesion(fila: PayLaterRow, sello: Long): DesenlacePagarDespues =
+        withContext(PasadaConSello(sello) + if (esDeOtraPersona(fila)) CargaDeFondo.enElContexto else EmptyCoroutineContext) { procesar(fila) }
+
     /**
      * «Reintentar» de la cuarentena: la misma llave. null si ya se está mandando, ya no existe, es de otra sucursal (A-8) o no
-     * se puede mandar (REVISAR ya existe; RECUPERAR nunca se manda).
+     * se puede mandar (REVISAR ya existe; RECUPERAR nunca se manda). Sale entero con la sesión de quien lo toca, aunque entre otra persona
+     * a la mitad (hz:5e806e4b:D10).
      */
     suspend fun reintentar(id: String): DesenlacePagarDespues? {
+        val deQuienLoToca = PasadaConSello(secureStorage.generacion)
         if (!marcarEnCurso(id)) return null
         return try {
             leer(id)?.takeIf { (it.porSubir || it.estado == PayLaterRow.Estado.RECHAZADA) && it.venueId == secureStorage.venueId }
-                ?.let { procesar(it) }
+                ?.let { withContext(deQuienLoToca) { procesar(it) } }
         } finally {
             soltar(id)
         }

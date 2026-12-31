@@ -132,6 +132,9 @@ class OrdersViewModel @Inject constructor(
     private val reloj: RelojDeRecarga = RelojDeRecarga(),
 ) : ViewModel() {
 
+    /** hz:15ec4b14:D20: cómo se llama aquí lo que se agenda: «cita», o «reserva» en un restaurante. */
+    val cosa: String get() = com.avoqado.pos.reservations.domain.cosaQueSeReserva(secureStorage.venueType)
+
     // MARK: - Refresco (spec estrategia-de-refresco)
 
     private val gate = refreshGateFactory.create(viewModelScope)

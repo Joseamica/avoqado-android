@@ -24,7 +24,7 @@ class NombreDelPuestoTest {
     ).toStoredVenue()
 
     private fun entrar(sucursales: List<StoredVenue>) = VerificadorDePinTest.AlmacenDePrueba.nuevo().first.also { s ->
-        assertTrue(s.guardarSucursales(sucursales))
+        assertTrue(s.guardarSucursales(sucursales, conPin = false))
         val v = sucursales.first()
         assertTrue(s.saveLogin("staff-1", "a@x.com", "Ana", null, v.id, v.name, null, v.role, "t", "r"))
     }

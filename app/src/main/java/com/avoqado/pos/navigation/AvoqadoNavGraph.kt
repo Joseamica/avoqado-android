@@ -411,10 +411,13 @@ private fun MainScaffold(
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:d4b40380:D1: los permisos y el plan llegan solos, a media venta. El permiso decide qué pestañas se ven, nunca qué rutas existen, y
     // el inicio espera a que «Cobrar» quede sin venta: con otro número de rutas u otro inicio, Navigation vacía la pila y borra el carrito.
-    val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab, hayVentaEnCobrar)
+    val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab, permitida = { it in allowedTabs }, hayVenta = hayVentaEnCobrar)
+    // A cuál vuelve «atrás»: si quitaron de la barra la de inicio («Calendario»), a la que hoy sería la de inicio (hz:d3f49dab:D1).
+    val pestanaDeRegreso = if (startTab in graphVisibleTabs) startTab else graphSnapshot.startTab
 
-    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
-    val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
+    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que se puede abrir, también la que acaba de salir de
+    // la barra con ella abierta: el dueño quitó «Calendario» en el panel y la agenda seguía a la vista sin pedir el PIN (hz:d3f49dab:D1).
+    val enRaizDePestana = allowedTabs.any { it.route == currentDestination?.route }
     // El destino ya está compuesto (con lo que se restauró dentro) cuando `currentDestination` deja de ser null: hasta entonces la ruta
     // del arranque en frío no se conoce (Codex bloqueo r1 #3).
     val rutaConocida = currentDestination != null
@@ -444,7 +447,7 @@ private fun MainScaffold(
     val papelDelAparato = LocalPapelDelAparato.current
     if (papelDelAparato?.irAlInicio?.collectAsState()?.value == true) {
         LaunchedEffect(Unit) {
-            navigateToTab(startTab)
+            navigateToTab(graphSnapshot.startTab)
             papelDelAparato?.yaFueAlInicio()
         }
     }
@@ -567,7 +570,7 @@ private fun MainScaffold(
         currentDestination?.hierarchy?.any { it.route == tab.route } == true
     }
     LaunchedEffect(pestanaDeLaRuta) { if (pestanaDeLaRuta != null) ultimaPestana = pestanaDeLaRuta }
-    val pestanaMarcada = PestanaDeLaBarra.marcada(pestanaDeLaRuta, ultimaPestana, graphVisibleTabs, startTab)
+    val pestanaMarcada = PestanaDeLaBarra.marcada(pestanaDeLaRuta, ultimaPestana, graphVisibleTabs, pestanaDeRegreso)
     // «Ver» del banner de «Pedidos en línea»: debe abrir la bandeja desde CUALQUIER pantalla. Aquí (siempre compuesto) se lleva
     // a la pestaña «Más»; allí `MoreMenuScreen` abre la superposición y llama `bandejaAtendida()`. Es un StateFlow, no un evento,
     // para que el toque no se pierda si «Más» todavía no está compuesta.
@@ -628,7 +631,10 @@ private fun MainScaffold(
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
         // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
-        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, volver = { navigateToTab(startTab) }, contenido = contenido)
+        pestana(
+            navController, tab.route, cobrando = { cobrandoEn(tab.route) }, regreso = { pestanaDeRegreso.route },
+            volver = { navigateToTab(pestanaDeRegreso) }, contenido = contenido,
+        )
     }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
     // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).
@@ -771,7 +777,7 @@ private fun MainScaffold(
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
                             // uno sin destino).
-                            if (tab in allowedTabs) navigateToTab(tab)
+                            if (graphSnapshot.abreDesdeUnAviso(tab)) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
@@ -819,11 +825,11 @@ private fun MainScaffold(
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable("activate-reservations") {
+                composable("activate-reservations") { esta ->
                     com.avoqado.pos.reservations.presentation.onboarding.ActivateReservationsScreen(
                         onActivated = {
                             onTabsShouldRefresh()
-                            navController.popBackStack()
+                            navController.cierraDesde(esta)
                         },
                         onBack = { navController.popBackStack() },
                     )
@@ -1131,7 +1137,7 @@ private fun MainScaffold(
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
                             // uno sin destino).
-                            if (tab in allowedTabs) navigateToTab(tab)
+                            if (graphSnapshot.abreDesdeUnAviso(tab)) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
@@ -1179,11 +1185,11 @@ private fun MainScaffold(
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable("activate-reservations") {
+                composable("activate-reservations") { esta ->
                     com.avoqado.pos.reservations.presentation.onboarding.ActivateReservationsScreen(
                         onActivated = {
                             onTabsShouldRefresh()
-                            navController.popBackStack()
+                            navController.cierraDesde(esta)
                         },
                         onBack = { navController.popBackStack() },
                     )

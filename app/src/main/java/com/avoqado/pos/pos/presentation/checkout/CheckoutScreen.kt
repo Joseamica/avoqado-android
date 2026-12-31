@@ -266,7 +266,8 @@ fun CheckoutScreen(
     // en el repositorio SIN un solo llamador: la sesión moría a los 30 minutos
     // aunque el cajero estuviera trabajando en ella, y el error salía al cobrar.
     val hasAreaTicketLines = cartState.items.any { it.locked }
-    LaunchedEffect(hasAreaTicketLines) {
+    val latidoPedido by cartViewModel.latidoPedido.collectAsState()
+    LaunchedEffect(hasAreaTicketLines, latidoPedido) {
         if (!hasAreaTicketLines) return@LaunchedEffect
         val ttl = areaOperationsState.settings?.areaTickets?.claimTtlSeconds ?: 120
         val intervalMs = (ttl / 2).coerceIn(15, 60) * 1_000L
@@ -1072,6 +1073,7 @@ fun CheckoutScreen(
                                         tierRequerido = promosTierRequerido,
                                         puedeAplicar = promosPuedeAplicar,
                                         onPromotionTap = onPromotionTap,
+                                        onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                     )
                                 }
                                 InputTab.MOSAIC -> {
@@ -1119,6 +1121,7 @@ fun CheckoutScreen(
                             tierRequerido = promosTierRequerido,
                             puedeAplicar = promosPuedeAplicar,
                             onPromotionTap = onPromotionTap,
+                            onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                         )
                     }
 
@@ -1341,6 +1344,7 @@ fun CheckoutScreen(
                                     tierRequerido = promosTierRequerido,
                                     puedeAplicar = promosPuedeAplicar,
                                     onPromotionTap = onPromotionTap,
+                                    onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                 )
                             }
                             InputTab.MOSAIC -> {
@@ -2294,12 +2298,26 @@ fun CheckoutScreen(
 
     // Vales (D5 y rediseño r7): por qué no se dejó algo, o qué hacer para cobrar el saldo.
     val avisoDeVales by cartViewModel.avisoDeVales.collectAsState()
-    avisoDeVales?.let { aviso ->
+    avisoDeVales?.takeIf { cartState.valesVencidos == null }?.let { aviso -> // de uno en uno: el que se quita solo espera a «Entendido»
         AvoqadoWarningToast(
             message = com.avoqado.pos.pos.presentation.cart.tituloDelAviso(aviso),
             subtitle = aviso,
             durationMs = 6000L,
             onDismiss = cartViewModel::consumeAvisoDeVales,
+        )
+    }
+
+    // hz:4683c57c:D1: sale solo, también encima del cobro abierto, y sólo lo quita «Entendido»: un toque que ya iba a «Cobrar» lo cerraba sin leer.
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    cartState.valesVencidos?.takeUnless { avisosEsperan }?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Salieron los vales de la cuenta",
+            subtitle = aviso,
+            primaryLabel = "Entendido",
+            onPrimary = cartViewModel::consumeValesVencidos,
+            onDismiss = cartViewModel::consumeValesVencidos,
+            onCerrarSinResolver = {},
+            dejaBloquear = true,
         )
     }
 
@@ -2332,7 +2350,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
+            description = com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(message),
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null

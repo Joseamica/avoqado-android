@@ -3,8 +3,17 @@ package com.avoqado.pos.payment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import com.avoqado.pos.payment.data.OnlineTerminal
 import com.avoqado.pos.payment.data.model.PaymentContext
+import com.avoqado.pos.payment.presentation.AvisoDeOtroCobro
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.payment.presentation.SIN_TERMINALES_CONECTADAS
 import com.avoqado.pos.payment.presentation.TerminalSelectionScreen
@@ -63,5 +72,42 @@ class TerminalQueVuelvePantallaTest {
         aviso = "Error al buscar terminales (429)"; debeBuscar("es un error, no una lista vacía", false)
         aviso = SIN_TERMINALES_CONECTADAS; debeBuscar("volvió a decir que no hay", true)
         abierto = false; debeBuscar("CAJERA salió", false)
+    }
+
+    /** Visto en la N86 (360×598 dp útiles): las líneas de otros cobros empujaban «Reintentar», «Cancelar» y las terminales fuera de la pantalla. */
+    @Test @Config(qualifiers = "w360dp-h598dp-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // medidas de texto reales
+    fun `P1 D10 - en un aparato chico, con dos lineas de otros cobros, Cancelar se ve y todo lo demas se alcanza`() {
+        var cancelado = 0; var reintentos = 0; val elegidas = mutableListOf<String>()
+        var sinLista by mutableStateOf<String?>("Sin conexión: el cobro con tarjeta necesita internet. Cobra en efectivo o espera a que vuelva la red.")
+        rule.setContent {
+            com.avoqado.pos.designsystem.theme.AvoqadoTheme {
+                TerminalSelectionScreen(
+                    terminals = List(3) { OnlineTerminal(terminalId = "t$it", name = "Caja $it") }, onTerminalSelected = { elegidas += it },
+                    onCancel = { cancelado++ }, onRevisarAviso = {}, onEntendidoAviso = {}, onReintentar = { reintentos++ }, sinLista = sinLista,
+                    avisoDeOtroCobro = AvisoDeOtroCobro("req-2", "El cobro de \$50.00 de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.", yaCobrado = true),
+                    avisoDeLoRevisado = AvisoDeOtroCobro("req-1", "Quedó un cobro sin confirmar en otra venta. Si es esta misma venta, no la cobres otra vez.", yaCobrado = false),
+                )
+            }
+        }
+        rule.onNodeWithText("Cancelar").assertIsDisplayed().assertHeightIsAtLeast(40.dp).performClick()
+        rule.onNodeWithText("Reintentar").performScrollTo().assertIsDisplayed().performClick()
+        rule.runOnIdle { sinLista = null }
+        rule.onNodeWithText("Cancelar").assertIsDisplayed().assertHeightIsAtLeast(40.dp).performClick()
+        rule.onNodeWithText("Caja 2").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(Triple(2, 1, listOf("t2")), Triple(cancelado, reintentos, elegidas.toList()))
+    }
+
+    /** Con lugar de sobra, el aviso de sin red sigue a media pantalla, como antes. */
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun `en una tableta el aviso de sin red sigue centrado`() {
+        rule.setContent {
+            TerminalSelectionScreen(
+                terminals = emptyList(), onTerminalSelected = {}, onCancel = {}, avisoDeOtroCobro = null, onRevisarAviso = null,
+                onEntendidoAviso = {}, sinLista = "Sin conexión",
+            )
+        }
+        val y = rule.onNodeWithText("Sin conexión").getUnclippedBoundsInRoot().top.value
+        org.junit.Assert.assertTrue("quedó pegado arriba: $y dp", y > 380f)
     }
 }

@@ -96,11 +96,19 @@ class TarjetaEnLineaTest {
 
     @Test fun `the received reject reason texts`() {
         assertEquals("No se pudo cobrar la tarjeta", TextosPedidosEnLinea.textoDelMotivo("PAYMENT_FAILED"))
-        assertEquals("Sin ingredientes", TextosPedidosEnLinea.textoDelMotivo("OUT_OF_ITEMS"))
+        assertEquals("Agotado", TextosPedidosEnLinea.textoDelMotivo("OUT_OF_ITEMS"))
         assertEquals("Cerrado", TextosPedidosEnLinea.textoDelMotivo("CLOSED"))
         assertEquals("Muy ocupados", TextosPedidosEnLinea.textoDelMotivo("TOO_BUSY"))
         assertEquals("Otro", TextosPedidosEnLinea.textoDelMotivo("OTHER"))
         assertNull(TextosPedidosEnLinea.textoDelMotivo(null))
         assertNull(TextosPedidosEnLinea.textoDelMotivo("ALGO_NUEVO"))
+    }
+
+    /** hz:15ec4b14:D12: en «Hoy», un pedido rechazado seguía diciendo «Cobrar al recoger $10.00» junto al motivo. */
+    @Test fun `a closed pay at pickup order no longer asks to be charged`() {
+        for (s in listOf(OnlineOrderStatus.REJECTED, OnlineOrderStatus.EXPIRED, OnlineOrderStatus.CANCELLED_BY_CUSTOMER, OnlineOrderStatus.CANCELLED_BY_STAFF))
+            assertEquals("No se cobró", textoDeDinero(pedido(modo = "PAY_AT_PICKUP", status = s, cardStatus = null)))
+        assertEquals("con un abono no se afirma que no se cobró", "Cobrar al recoger ${formatoPesos(5000)}",
+            textoDeDinero(pedido(modo = "PAY_AT_PICKUP", status = OnlineOrderStatus.REJECTED, pago = "PARTIAL", restante = 5000, cardStatus = null)))
     }
 }

@@ -162,5 +162,10 @@ class TerminalStartDestinationTest {
         assertTrue("Mesas y table-order dependen del mismo acceso POS", MainTab.TABLES in snapshot.allowedTabs)
         assertTrue("Calendario conserva links desde Más y notificaciones", MainTab.CALENDAR in snapshot.allowedTabs)
         assertEquals(MainTab.CHECKOUT, snapshot.startTab)
+        // hz:d3f49dab:D1 (Codex código r2 #3): el dueño quitó «Calendario» de la caja; el aviso de una inasistencia lo volvía a abrir.
+        assertFalse("un aviso no abre el Calendario que quitaron", snapshot.abreDesdeUnAviso(MainTab.CALENDAR))
+        assertTrue(snapshot.copy(visibleTabs = snapshot.visibleTabs + MainTab.CALENDAR).abreDesdeUnAviso(MainTab.CALENDAR))
+        assertTrue("lo demás sigue por permiso", snapshot.abreDesdeUnAviso(MainTab.TABLES))
+        assertFalse(snapshot.abreDesdeUnAviso(MainTab.INVENTORY))
     }
 }

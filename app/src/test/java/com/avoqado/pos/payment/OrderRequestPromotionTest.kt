@@ -211,6 +211,24 @@ class OrderRequestPromotionTest {
     }
 
     @Test
+    fun `P1 el combo viaja con la hora en que se agrego - asi conserva su precio aunque termine antes de cobrar (hz afea9bc6 D8)`() {
+        val hora = "2026-12-30T18:00:00Z"
+        fun refDe(items: List<CartItem>) = kotlinx.serialization.json.Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = CreateOrderRequest(items = buildOrderItemRequests(items), subtotal = 9900, total = 9900, paymentMethod = "CASH"),
+                staffId = "staff-1",
+            ),
+        ).jsonObject.getValue("items").jsonArray.single().jsonObject.getValue("promotionRef").jsonObject
+
+        assertEquals(
+            kotlinx.serialization.json.JsonPrimitive(hora),
+            refDe(lineasDelCombo().map { it.copy(promotionAddedAt = hora) })["addedAt"],
+        )
+        // Un carrito guardado antes no la trae: la llave no viaja y decide la llegada, como hoy.
+        assertFalse(refDe(lineasDelCombo()).containsKey("addedAt"))
+    }
+
+    @Test
     fun `las selections se reconstruyen con un par groupId optionId por grupo`() {
         val ref = buildOrderItemRequests(lineasDelCombo()).single().promotionRef!!
 
