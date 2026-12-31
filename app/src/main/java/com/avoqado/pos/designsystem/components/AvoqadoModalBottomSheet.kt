@@ -6,9 +6,11 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -80,8 +82,8 @@ fun AvoqadoModalBottomSheet(
     containerColor: Color = BottomSheetDefaults.ContainerColor,
     dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
     /**
-     * La hoja ya trae su propia X en la cabecera: en Windows no se le agrega otra (salían dos, 19-oct). En Android no
-     * cambia nada.
+     * La hoja ya trae su propia X en la cabecera: en Windows no se le agrega otra (salían dos, 19-oct), sólo un margen arriba, salvo
+     * que pida `dragHandle = null` porque trae el suyo. En Android no cambia nada.
      */
     conXPropia: Boolean = false,
     /**
@@ -149,7 +151,8 @@ fun AvoqadoModalBottomSheet(
         shape = forma,
         containerColor = containerColor,
         properties = propiedades,
-        dragHandle = if (conXPropia) null else ({
+        // Sin barrita, su espacio se queda: si no, la X de la hoja sale pegada al borde de arriba o cortada (hz:2d85d6fc:D4).
+        dragHandle = if (conXPropia) dragHandle?.let { { Spacer(enLaCabecera.fillMaxWidth().height(20.dp)) } } else ({
             Box(enLaCabecera.fillMaxWidth().padding(top = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 IconButton(
                     enabled = !xApagada,
