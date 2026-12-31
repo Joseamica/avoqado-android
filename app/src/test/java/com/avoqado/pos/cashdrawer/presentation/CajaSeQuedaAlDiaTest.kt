@@ -22,7 +22,9 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -44,14 +46,23 @@ class CajaSeQuedaAlDiaTest {
     private val hayRed = MutableStateFlow(true)
     private val contestaElServidor = MutableStateFlow(true)
 
+    /** hz:054be7fb:D1: con esto prendido el SERVIDOR contesta (sin cajas) y aquí queda de a cuántas se pidió el historial. */
+    @Volatile private var contestaBien = false
+    private val historiales = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     /** Cuenta los `/current`; todo contesta «sin red» (aquí sólo importa si se vuelve a preguntar). */
     private fun cliente(): OkHttpClient = mockk {
         every { newCall(any()) } answers {
-            val ruta = firstArg<okhttp3.Request>().url.encodedPath
+            val peticion = firstArg<okhttp3.Request>()
+            val ruta = peticion.url.encodedPath
             llamadaFalsa().also { call ->
                 every { call.execute() } answers {
                     if (ruta.endsWith("/cash-drawer/current")) preguntas.incrementAndGet()
-                    throw IOException("sin red")
+                    if (!contestaBien) throw IOException("sin red")
+                    if (ruta.endsWith("/history")) historiales += peticion.url.queryParameter("pageSize") ?: "20"
+                    val cuerpo = if (ruta.endsWith("/history")) """{"success":true,"sessions":[],"pagination":{"total":0}}""" else """{"success":true,"data":null}"""
+                    okhttp3.Response.Builder().request(peticion).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(cuerpo.toResponseBody("application/json".toMediaType())).build()
                 }
             }
         }
@@ -98,6 +109,21 @@ class CajaSeQuedaAlDiaTest {
             pasan(31_000)
             preguntas.get() >= alEntrar + 2
         }
+    }
+
+    @Test
+    fun `cada 30 segundos pide una caja cerrada, y las 20 al entrar y al volver la red`() {
+        contestaBien = true
+        entrar()
+        rule.waitUntil(5_000) { historiales.size == 1 }
+        rule.waitUntil(5_000) { pasan(31_000); historiales.size >= 2 }
+        assertEquals(listOf("20", "1"), historiales.take(2))
+        hayRed.value = false
+        rule.waitForIdle()
+        val antes = historiales.size
+        hayRed.value = true
+        rule.waitUntil(5_000) { rule.waitForIdle(); historiales.size > antes }
+        assertEquals("20", historiales[antes])
     }
 
     @Test
