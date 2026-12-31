@@ -90,6 +90,8 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.domain.PermissionLabels
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
+import com.avoqado.pos.designsystem.components.campoQueManda
+import com.avoqado.pos.designsystem.components.correoCompleto
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 
@@ -734,6 +736,7 @@ private fun ReceiptInputDialog(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
+            modifier = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled && correoCompleto(value), enviar = onConfirm),
             enabled = !isSending,
             keyboardType = keyboardType,
         )
@@ -796,6 +799,7 @@ private fun WhatsAppReceiptDialog(
             onDigitsChange = onDigitsChange,
             enabled = !isSending,
             placeholder = "Número",
+            campo = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled, enviar = onConfirm),
         )
     }
 }
