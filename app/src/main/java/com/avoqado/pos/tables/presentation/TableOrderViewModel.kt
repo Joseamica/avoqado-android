@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.codigoDeNegocio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.sync.AlPedirLaCuenta
@@ -4198,7 +4199,7 @@ class TableOrderViewModel @Inject constructor(
 
     fun reprintComandas() {
         if (_isReprinting.value) return
-        tableSession.current() ?: return
+        val alTocar = tableSession.current() ?: return
         val vId = venueId ?: return
         // Como el papel de su primer envío: un tiempo moderno retenido (STANDARD) no sale en papel hasta marcharlo.
         fun retenida(line: PendingLine) = line.item.serviceCourse?.preparationVersion == 1 && line.item.serviceCourse?.kind == "STANDARD"
@@ -4207,14 +4208,16 @@ class TableOrderViewModel @Inject constructor(
             showMessage("No hay productos enviados para reimprimir")
             return
         }
-        viewModelScope.launch {
+        // Lee antes de imprimir: si en eso entra otra persona y esta pantalla se cierra, la hoja sale igual, de la mesa que se tocó, y un
+        // 403 de estas lecturas no le abre el PIN a quien entró (hz:7f6c365e:D4).
+        viewModelScope.launch { withContext(NonCancellable + CargaDeFondo.enElContexto) {
             _isReprinting.value = true
             printConfigRepository.refresh(vId)
             // «Anular producto», decisión 2 = A (founder por delegación, 20-nov) y Codex r4–r7: lo que el SERVIDOR ya tiene sale SÓLO de
             // la cuenta leída AHORA (5 s), nunca de la copia en pantalla ni de la cola: otra caja pudo anular algo en ese minuto. Sin esa
             // lectura (sin internet) lo ya enviado no sale y la pantalla lo dice; puede faltar una copia hasta que vuelva el internet.
             // La sesión se lee después del refresco de impresoras: la mesa abierta sin red pudo volverse real mientras (Codex r7 #4).
-            val session = tableSession.current() ?: run { _isReprinting.value = false; return@launch }
+            val session = alTocar.alDia(tableSession.current())
             // Codex r9 #2: qué rondas de la cola estaban SIN confirmar ANTES de leer la cuenta. Si el acuse llega mientras se lee, la
             // lectura pudo no traerla todavía: sigue contando como «por llegar» (no «No hay artículos»).
             val pendientesAntes = _queued.value.mapNotNull { rondaDe(it.externalId) }.distinct()
@@ -4249,6 +4252,8 @@ class TableOrderViewModel @Inject constructor(
             // Codex r7 #6 y r8 #4: si otra caja movió la cuenta, la comanda dice la mesa donde está ahora. Con la cuenta leída (hay internet)
             // se relee el plano (3 s) antes de buscarla; si no aparece, la de la sesión.
             if (fresca != null) withTimeoutOrNull(3_000L) { runCatching { repository.refresh(vId) } }
+            // Las impresoras de abajo son las de la sucursal abierta: si cambió mientras se leía, la hoja no sale en la otra.
+            if (venueId != vId) { _isReprinting.value = false; return@withContext }
             // Cuenta con nombre: en una ficha, la etiqueta de SU cuenta («Juan»); en una mesa, «Mesa N» como siempre.
             val mesaAhora = repository.tables.value.firstOrNull { mesa ->
                 mesa.currentOrder?.id == session.orderId || mesa.openOrders.any { it.id == session.orderId }
@@ -4262,7 +4267,7 @@ class TableOrderViewModel @Inject constructor(
                     rondaPorLlegar -> showMessage(REIMPRIMIR_RONDA_POR_LLEGAR)
                     else -> showMessage("No hay productos enviados para reimprimir")
                 }
-                return@launch
+                return@withContext
             }
             val config = printConfigRepository.getCurrentConfig()
             // Sin estaciones NO se aborta: el motor de ruteo es fail-open (los
@@ -4277,7 +4282,7 @@ class TableOrderViewModel @Inject constructor(
                     "No hay ninguna impresora de cocina configurada",
                     "Agrega una en Más → Impresoras y asígnale el rol de Cocina.$nota",
                 )
-                return@launch
+                return@withContext
             }
             // 🔴 El resultado se MIRA. Esta es una acción manual: el mesero la
             // pidió y está esperando el papel. Cantar "reimpresas" sin haber
@@ -4412,7 +4417,7 @@ class TableOrderViewModel @Inject constructor(
                         conAviso(motivoImpresora(ultimoError)),
                     )
             }
-        }
+        } }
     }
 
     /**

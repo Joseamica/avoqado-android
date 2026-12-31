@@ -35,6 +35,7 @@ import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -511,14 +513,14 @@ class ReservationDetailViewModel @Inject constructor(
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.
-            // Sólo si la reserva es de la sucursal abierta (Codex A4 #5) y con la ficha abierta: corre en la vida de la pantalla,
-            // como en `develop`, así que salir de ella (o cambiar de sucursal) la corta (Codex A5 #3).
+            // Sólo si la reserva es de la sucursal abierta (Codex A4 #5). Cerrar la ficha, o que entre otra persona, no la corta: no hay
+            // cómo repetirla (hz:7f6c365e:D4). Cambiar de sucursal sí: se vuelve a mirar antes de imprimir.
             val marcada = r.getOrNull()
             if (
                 action == ReservationAction.CHECK_IN && !cerrado && marcada != null &&
                 marcada.outcome != ReservationRepository.REPETIDA && marcada.venueId == secureStorage.venueId
             ) {
-                viewModelScope.launch { printCheckInComandas(marcada) }
+                viewModelScope.launch { withContext(NonCancellable) { printCheckInComandas(marcada) } }
             }
         }
     }
@@ -600,7 +602,9 @@ class ReservationDetailViewModel @Inject constructor(
 
             // Warm the product cache so categoryId resolves below; safe no-op if already loaded,
             // and if it fails/stays empty the mapper falls back to the venue default station.
-            productsRepository.fetchProducts(venueId)
+            // De fondo: si en eso entró otra persona, un 403 no le abre el teclado del PIN.
+            productsRepository.fetchProducts(venueId, enSegundoPlano = true)
+            if (secureStorage.venueId != venueId) return
 
             val services = reservation.services
             val items = if (!services.isNullOrEmpty()) {

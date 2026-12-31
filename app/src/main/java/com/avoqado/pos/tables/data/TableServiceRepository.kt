@@ -1021,7 +1021,7 @@ class TableServiceRepository @Inject constructor(
 
     /** Full check (items + modifiers + send times) for the table order panel. */
     suspend fun getOrderDetail(venueId: String, orderId: String): Result<OrderDetail> = runCatching {
-        val response = apiService.getOrderDetail(venueId, orderId)
+        val response = if (CargaDeFondo.activa()) apiService.getOrderDetailEnSegundoPlano(venueId, orderId) else apiService.getOrderDetail(venueId, orderId)
         response.order ?: error("Respuesta sin orden")
     }.onFailure { Log.e(TAG, "❌ getOrderDetail failed: ${it.message}") }
 
