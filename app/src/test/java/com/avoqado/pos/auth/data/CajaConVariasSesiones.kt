@@ -179,6 +179,8 @@ abstract class CajaConVariasSesiones {
                 val ruta = request.path!!.removePrefix("/api/v1")
                 if (request.getHeader(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER) != null) servidor.deFondo += ruta
                 val r = servidor.contestar(ruta, request.getHeader("Authorization")?.removePrefix("Bearer "), request.body.readUtf8())
+                // Como el SERVIDOR: devuelve el folio de la petición. Sin él, la caja no cree que contestó Avoqado (`soloDeAvoqado`).
+                request.getHeader("X-Correlation-ID")?.let { r.setHeader("X-Correlation-ID", it) }
                 val espera = retenidas[ruta]
                 llego[ruta]?.countDown()
                 espera?.await(20, TimeUnit.SECONDS)
