@@ -19,6 +19,8 @@ internal class BancoDeEscritorio(private val nombre: String) {
 
     fun preparar() {
         if (datos != null) return
+        // Una prueba que levantó la app sin este banco deja ahí su AppState sin sesión, y ésta abriría en «Iniciar sesión».
+        RaizDeEscritorio.viewModelStore.clear()
         instaladaAntes = runCatching { Escritorio.contexto to Escritorio.inyector }.getOrNull()
         val carpeta = Files.createTempDirectory(nombre)
         datos = carpeta
