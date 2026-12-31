@@ -419,6 +419,20 @@ class ComandasPendientesStore @Inject constructor(
         return Hoja(encabezado, marcha, enTurno)
     }
 
+    /**
+     * hz:0555ee15:D28: los renglones cuya comanda la cocina todavía NO tiene en papel y nadie está imprimiendo: cuando salga, saldrá sin lo cancelado
+     * ([LoCancelado]). No cuentan una hoja «¡MARCHAR!» ni la segunda copia de una comanda: ésas son de algo que la cocina ya leyó.
+     */
+    fun renglonesPorSalir(venueId: String): Set<String> = synchronized(cerrojo) {
+        asegurarLeido(System.currentTimeMillis())
+        entradas.filter { !it.enCurso && it.venueId == venueId }.mapNotNull { it.estado.trabajo }.filter { it.marcha == null }.flatMap { trabajo ->
+            trabajo.planes.filter { plan ->
+                val faltan = trabajo.copiasPendientes[plan.stationId] ?: return@filter true
+                faltan >= (trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.copies ?: 1)
+            }.flatMap { plan -> plan.lines.flatMap { it.piezas.orEmpty().keys } }
+        }.toSet()
+    }
+
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
         plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
     }.toSet()

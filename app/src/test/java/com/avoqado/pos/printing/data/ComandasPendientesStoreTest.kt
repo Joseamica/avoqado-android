@@ -99,6 +99,20 @@ class ComandasPendientesStoreTest {
         assertEquals(3, almacen.dicen().size)
     }
 
+    /** hz:0555ee15:D28: sólo lo que la cocina no ha leído se salva de la hoja «CANCELADO». */
+    @Test
+    fun `por salir es la comanda que no salio, no un MARCHAR ni la segunda copia`() {
+        fun trabajo(llave: String, marcha: String? = null, faltan: Int? = null, copias: Int = 1) = fallo.copy(trabajo = fallo.trabajo!!.copy(
+            marcha = marcha, copiasPendientes = faltan?.let { mapOf<String?, Int>("st_barra" to it) }.orEmpty(),
+            config = config.copy(stations = config.stations.map { it.copy(copies = copias) }),
+            planes = listOf(plan.copy(lines = plan.lines.map { it.copy(piezas = mapOf(llave to 1)) }))))
+        fun porSalir(f: EstadoDeComanda.NoSalio) = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(f, System.currentTimeMillis()) }.renglonesPorSalir("venue-1")
+        assertEquals(setOf("sync:r:0"), porSalir(trabajo("sync:r:0")))
+        assertEquals(setOf("sync:r:0"), porSalir(trabajo("sync:r:0", faltan = 2, copias = 2)))
+        assertEquals(emptySet<String>(), porSalir(trabajo("sync:r:0", faltan = 1, copias = 2)))
+        assertEquals(emptySet<String>(), porSalir(trabajo("sync:r:0", marcha = "Entradas")))
+    }
+
     @Test
     fun `P1 el aviso vuelve COMPLETO tras morir la app, con su trabajo reenviable`() {
         val almacen = AlmacenFalso()

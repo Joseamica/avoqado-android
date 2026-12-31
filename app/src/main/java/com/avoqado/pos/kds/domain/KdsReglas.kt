@@ -101,10 +101,11 @@ fun idsParaMarcarTodas(comandas: List<KDSOrder>, avisando: Set<String>): List<St
 
 /**
  * La cocina ya terminó su parte de una comanda por producto (v1): ningún producto tiene algo retenido, pendiente ni
- * preparando. Espejo de `cocinaTermino` del SERVIDOR. Una comanda vieja (v0) o con un producto sin avance no cuenta.
+ * preparando. Espejo de `cocinaTermino` del SERVIDOR. Una comanda vieja (v0) o con un producto sin avance no cuenta, ni la que la caja
+ * canceló y espera su «Enterado» (hz:0555ee15:D28).
  */
 fun terminadaEnCocina(comanda: KDSOrder): Boolean =
-    comanda.preparationVersion == 1 && comanda.items.isNotEmpty() &&
+    comanda.preparationVersion == 1 && !comanda.cancelNotice && comanda.items.isNotEmpty() &&
         comanda.items.all { item -> item.preparation?.let { it.unfinished == 0 } == true }
 
 /**
@@ -149,12 +150,13 @@ fun seTerminaAqui(comanda: KDSOrder, sinConexion: Boolean): Boolean = (sinConexi
 /**
  * Se enseña en una comanda con tiempos del SERVIDOR (regla C: una `lan:` no tiene id que terminar), sin reparto por aceptar, con algo
  * vigente sin terminar, a quien puede marcar listo y si el SERVIDOR lo sabe hacer. En gris sin red, o si algo de la comanda espera
- * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar». La excepción es [seTerminaAqui].
+ * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar». La excepción es [seTerminaAqui]. Con `cancelNotice` es el
+ * mismo botón, que dice «Enterado».
  */
 fun botonTerminar(comanda: KDSOrder, capacidades: PreparationCapabilities, puedeMarcarListo: Boolean, sinConexion: Boolean): BotonTerminar {
     if (seTerminaAqui(comanda, sinConexion)) return if (puedeMarcarListo && capacidades.enabled) BotonTerminar.HABILITADO else BotonTerminar.OCULTO
     val algoSinTerminar = comanda.items.any { it.removedAt == null && (it.preparation?.unfinished ?: 0) > 0 }
-    if (comanda.preparationVersion != 1 || esLocal(comanda.id) || comanda.needsAcceptance || !algoSinTerminar ||
+    if (comanda.preparationVersion != 1 || esLocal(comanda.id) || comanda.needsAcceptance || !(algoSinTerminar || comanda.cancelNotice) ||
         !puedeMarcarListo || !capacidades.enabled || capacidades.finishVersion < 1) return BotonTerminar.OCULTO
     if (sinConexion) return BotonTerminar.GRIS_SIN_RED
     if (comanda.items.any { it.pendingPreparation }) return BotonTerminar.GRIS_PENDIENTE
@@ -351,6 +353,8 @@ object TextosDeCocina {
     fun terminadaTarde(enEspera: Int) = if (enEspera == 0) COMANDA_TERMINADA else "Listo. " + quedanEnEspera(enEspera)
     // hz:6ee38407:D2 «Terminar comanda»
     const val TERMINAR_COMANDA = "Terminar comanda"
+    const val ENTERADO = "Enterado"
+    const val ENTERADO_SIN_RED = "Sin conexión: quítala cuando regrese la red"
     const val TERMINAR_SIN_RED = "Sin conexión: márcala producto por producto o espera a que regrese la red"
     const val TERMINAR_PENDIENTE = "Espera a que se sincronice"
     const val TERMINAR_DETALLE = "Todo lo que falta queda listo, también lo que espera su tiempo."

@@ -16,6 +16,12 @@ class RenglonQuitadoTest {
     @Test fun `retirado por la plataforma usa su etiqueta`() =
         assertEquals(RenglonQuitado("RETIRADO", "Tacos"), item("RETIRADO · Tacos", "2026-11-20T18:00:00.000Z").quitado())
 
+    @Test fun `D28 el de una cuenta cancelada completa llega sin removedAt y tambien se tacha`() {
+        val cancelado = item("Agua", null).copy(quantity = 2, preparation = PreparationCounts(CANCELLED = 2))
+        assertEquals(RenglonQuitado("CANCELADO", "Agua"), cancelado.quitado())
+        assertNull("una ya se entregó", cancelado.copy(preparation = PreparationCounts(CANCELLED = 1, DELIVERED = 1)).quitado())
+    }
+
     @Test fun `un avance guardado sin red no repinta pendiente lo que el servidor ya anulo`() {
         val anulada = PreparationLine(id = "l", productName = "ANULADO · Agua", quantity = 1,
             preparation = PreparationCounts(CANCELLED = 1), preparationRevision = 1, removedAt = "2026-11-20T18:00:00.000Z")
