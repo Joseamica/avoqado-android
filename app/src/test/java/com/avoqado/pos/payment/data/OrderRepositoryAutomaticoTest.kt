@@ -57,8 +57,8 @@ class OrderRepositoryAutomaticoTest {
         assertEquals(enElCable, renglon(OrderRepository.buildCreateOrderPayload(venta(delCarrito(limonada)), "staff-1"))["autoDiscount"])
     }
 
-    @Test
-    fun `P1 la fila sin red guarda ya escrito lo que va a mandar`() = runTest {
+    /** Lo que queda escrito en la fila sin red: `PaymentSyncService` reenvía este texto tal cual, también tras reiniciar o actualizar la app. */
+    private suspend fun enLaFila(item: CartItem): String {
         val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
         val fila = slot<PendingPaymentEntity>()
         val dao = mockk<PendingPaymentDao>(relaxed = true) {
@@ -67,10 +67,23 @@ class OrderRepositoryAutomaticoTest {
             coEvery { insert(capture(fila)) } returns Unit
         }
 
-        CashPaymentRepository(storage, dao).queueCashPayment(venta(delCarrito(limonada)), "staff-1", 10_000, 1_500, null)
+        CashPaymentRepository(storage, dao).queueCashPayment(venta(delCarrito(item)), "staff-1", 10_000, 1_500, null)
+        return fila.captured.orderRequestJson!!
+    }
 
-        // `PaymentSyncService` reenvía este texto tal cual: tras actualizar la app o reintentar, la firma y la hora son las mismas.
-        assertEquals(enElCable, renglon(fila.captured.orderRequestJson!!)["autoDiscount"])
+    @Test
+    fun `P1 la fila sin red guarda ya escrito lo que va a mandar`() = runTest {
+        assertEquals(enElCable, renglon(enLaFila(limonada))["autoDiscount"])
+    }
+
+    /** hz:2eb4740a:D14: el importe nunca viaja; el SERVIDOR lo calcula con la regla que firmó. */
+    @Test
+    fun `P1 un monto viaja como un porcentaje, en linea y en la fila, sin decir cuanto es`() = runTest {
+        val corte = limonada.copy(unitPrice = 5_000, quantity = 3, automatico = auto.copy(porcentaje = 0.0, montoCents = 1_000))
+        listOf(OrderRepository.buildCreateOrderPayload(venta(delCarrito(corte)), "staff-1"), enLaFila(corte)).forEach { cuerpo ->
+            assertEquals(enElCable, renglon(cuerpo)["autoDiscount"])
+            assertFalse(cuerpo, "montoCents" in cuerpo)
+        }
     }
 
     @Test

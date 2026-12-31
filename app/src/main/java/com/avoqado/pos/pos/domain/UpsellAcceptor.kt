@@ -78,6 +78,9 @@ class CounterUpsellAcceptor(
                 unavailable += card
                 return@forEach
             }
+            // hz:2eb4740a:D14: con montos, el precio decide qué automático gana; si es otro, el de la tarjeta ya no es el que toca.
+            val cambioElPrecio = card.precioConQueSeArmo != null && card.precioConQueSeArmo != product.priceValue
+            val automatico = if (cambioElPrecio) cartViewModel.automaticoDe(product) else card.automatico
             // Se agrega con el precio VIVO del producto, no con el de la tarjeta:
             // cobrar un precio viejo porque la pantalla lo dijo es la misma clase de
             // bug que el snapshot congelado.
@@ -99,10 +102,10 @@ class CounterUpsellAcceptor(
                     discount = descuento,
                     // f998c8: el descuento lo trae la sugerencia que configuró el negocio, no una persona: no pide motivo.
                     descuentoSugerido = true,
-                    automatico = card.automatico,
+                    automatico = automatico,
                 )
             } else {
-                cartViewModel.addProduct(product, card.automatico)
+                cartViewModel.addProduct(product, automatico)
             }
             added += card
         }

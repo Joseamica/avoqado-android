@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -1391,7 +1392,7 @@ fun CheckoutScreen(
                     if (!cartState.isEmpty) {
                         IPhoneCartBar(
                             itemCount = cartState.itemCount,
-                            total = cartState.subtotalDisplay,
+                            total = cartState.totalDisplay, // lo mismo que «Cobrar» adentro (hz:2eb4740a:D14)
                             onClick = { showIPhoneCart = true },
                         )
                     }
@@ -3546,6 +3547,8 @@ private fun CartItemDetailContent(
     HojaConAtajo(Key.Escape, activo = true, accion = onDismiss)
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Con la letra grande, un nombre largo o muchos extras no cabe todo: se desplaza, y sólo «Quitar producto» se queda (hz:2eb4740a:D14).
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         // Header
         Row(
             modifier = Modifier
@@ -3746,8 +3749,7 @@ private fun CartItemDetailContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        Spacer(modifier = Modifier.weight(1f))
+        } // fin de lo que se desplaza
 
         // Delete button at bottom
         HorizontalDivider()

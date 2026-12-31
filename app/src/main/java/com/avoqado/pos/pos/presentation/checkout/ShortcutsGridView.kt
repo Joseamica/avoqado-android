@@ -1299,6 +1299,9 @@ internal fun VoidItemRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            item.modifiersSummaryEnCaja?.let {
+                Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             // En gris: el verde no se lee bien sobre estos fondos (4.46:1).
             LineaDelAutomatico(item, colorDelImporte = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -1313,7 +1316,7 @@ internal fun VoidItemRow(
 // MARK: - Cortesia Sub View (whole-order 100% discount, matching iOS)
 
 @Composable
-private fun CortesiaSubView(
+internal fun CortesiaSubView(
     cartViewModel: CartViewModel,
     onBack: () -> Unit,
 ) {
@@ -1399,22 +1402,26 @@ private fun CortesiaSubView(
 
     // Confirmation dialog
     if (showConfirmation) {
+        val discount = remember {
+            Discount(
+                id = "${com.avoqado.pos.pos.presentation.cart.CORTESIA_DE_CUENTA_PREFIJO}${System.currentTimeMillis()}",
+                name = "Cortesía",
+                value = 100.0,
+                type = "PERCENTAGE",
+                scope = "ORDER",
+            )
+        }
+        // Lo que baja de verdad: el subtotal todavía trae lo que ya rebajaron los productos (hz:2eb4740a:D14).
+        val rebajaCents = cartState.copy(orderDiscount = discount, descuentoDeCuentaCongelado = null).orderDiscountCents
         AvoqadoDialog(
             title = "Confirmar cortesía",
-            description = "Se aplicará un descuento del 100% (${cartState.subtotalDisplay}) a la cuenta.",
+            description = "Se aplicará un descuento del 100% (${com.avoqado.pos.core.util.formatMoneyFromCents(rebajaCents)}) a la cuenta.",
             onDismiss = { showConfirmation = false },
             actionButton = {
                 PrimaryButton(
                     text = "Confirmar",
                     onClick = {
                         showConfirmation = false
-                        val discount = Discount(
-                            id = "${com.avoqado.pos.pos.presentation.cart.CORTESIA_DE_CUENTA_PREFIJO}${System.currentTimeMillis()}",
-                            name = "Cortesía",
-                            value = 100.0,
-                            type = "PERCENTAGE",
-                            scope = "ORDER",
-                        )
                         // f998c8 (Codex r2 #2): la cortesía trae su propia razón y no pide otra de la lista. Antes la razón escrita
                         // se tiraba; ahora viaja como su motivo (y sale en Reportes → Descuentos).
                         val escrita = cortesiaReason.trim().takeIf { it.isNotEmpty() }

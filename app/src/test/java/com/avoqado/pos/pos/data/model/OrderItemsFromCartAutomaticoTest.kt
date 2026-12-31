@@ -36,6 +36,19 @@ class OrderItemsFromCartAutomaticoTest {
         assertEquals("firma-1", pedido(limonada.copy(unitPrice = 7)).single().autoDiscount?.firma)
     }
 
+    /** hz:2eb4740a:D14: el importe no viaja; lo calcula el SERVIDOR con su regla. Lo que vio el cliente sí, ya rebajado. */
+    @Test
+    fun `P1 un monto viaja igual, con su firma y su hora, y si no rebaja nada no viaja`() {
+        val menos = auto.copy(porcentaje = 0.0, montoCents = 1_000)
+        val cafes = pedido(limonada.copy(unitPrice = 5_000, quantity = 3, automatico = menos)).single()
+        assertEquals(AutoDiscountRequest("firma-1", "2026-12-29T00:30:00Z"), cafes.autoDiscount)
+        assertEquals(12_000, cafes.lineaQueVioElCliente)
+
+        val unGramo = limonada.copy(unitPrice = 18_000, weightKg = 0.001, automatico = menos.copy(montoCents = 100))
+        assertNull("un gramo con $1/kg", pedido(unGramo).single().autoDiscount)
+        assertNull("no cuesta nada", pedido(limonada.copy(unitPrice = 0, automatico = menos)).single().autoDiscount)
+    }
+
     @Test
     fun `P1 nunca junto a cortesia, a otro descuento ni a un precio a mano`() {
         val conCortesia = pedido(limonada.copy(isCortesia = true, cortesiaReason = "Cumpleaños")).single()
@@ -71,5 +84,8 @@ class OrderItemsFromCartAutomaticoTest {
         assertNull(pedido(limonada).single().discountReason)
         // Ni con un 100 %: el renglón queda en $0 sin que nadie lo regale a mano.
         assertFalse(CartState(items = listOf(limonada.copy(automatico = auto.copy(porcentaje = 100.0)))).regalaUnProducto)
+        val enCero = CartState(items = listOf(limonada.copy(unitPrice = 800, automatico = auto.copy(porcentaje = 0.0, montoCents = 1_000))))
+        assertEquals(0, enCero.totalCents)
+        assertFalse(enCero.regalaUnProducto || enCero.descuentoDeCuentaRegala || enCero.pideAprobacionDeGerente)
     }
 }

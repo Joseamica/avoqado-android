@@ -9,6 +9,7 @@ import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.tables.presentation.tresConDiezMenos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -40,6 +41,20 @@ class DesgloseAutomaticoTest {
 
         compose.runOnIdle { pantalla.show(desgloseDelCobro(venta, tipCents = 0, premioCents = 0, esPagoCompleto = true, montoACobrarCents = 4_000)) }
         compose.onNodeWithText("Hora feliz −$10.00").assertIsDisplayed()
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `P1 un monto en 3 piezas se lee como 30 pesos menos y un total de 120`() {
+        val pantalla = CustomerDisplayState().apply { setPresenting(true) }
+        compose.setContent { AvoqadoTheme { CustomerDisplayScreen(pantalla, onTip = {}) } }
+        val venta = CartState(items = listOf(tresConDiezMenos))
+
+        compose.runOnIdle { pantalla.showCart(venta) }
+        listOf("Promo de la tarde −$30.00", "$120.00").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+
+        compose.runOnIdle { pantalla.show(desgloseDelCobro(venta, tipCents = 0, premioCents = 0, esPagoCompleto = true, montoACobrarCents = 12_000)) }
+        compose.onNodeWithText("Promo de la tarde −$30.00").assertIsDisplayed()
     }
 
     @Test

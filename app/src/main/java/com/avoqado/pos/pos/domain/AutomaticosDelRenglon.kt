@@ -5,6 +5,7 @@ import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
 import com.avoqado.pos.cashdrawer.data.instanteMonotonicoAhora
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.core.util.aCentavosLong
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.AutomaticosGuardados
@@ -44,19 +45,19 @@ class PonAutomaticos @Inject constructor(
         return bajados?.let { horaDelServidor(it, ahora.arranque, ahora.ms, reloj()) } ?: Instant.ofEpochMilli(reloj())
     }
 
-    fun para(producto: Product): AutomaticoDelRenglon? = para(producto.id, producto.categoryId ?: producto.category?.id)
+    fun para(producto: Product): AutomaticoDelRenglon? = para(producto.id, producto.categoryId ?: producto.category?.id, producto.priceValue.aCentavosLong())
 
     /** Lo que le toca ahora a un renglón que se repite, aunque su producto ya no esté en el catálogo. */
     fun para(renglon: CartItem): AutomaticoDelRenglon? =
-        (renglon.type as? CartItemType.ProductItem)?.let { para(it.productId, renglon.categoryId) }
+        (renglon.type as? CartItemType.ProductItem)?.let { para(it.productId, renglon.categoryId, renglon.unitPrice.toLong()) }
 
-    private fun para(productId: String, categoryId: String?): AutomaticoDelRenglon? {
+    private fun para(productId: String, categoryId: String?, precioCents: Long): AutomaticoDelRenglon? {
         // Lo primero, si hay reglas: casi ningún negocio tiene, y un toque no debe costar nada de más.
         val bajados = productos.automaticos.value?.takeIf { it.reglas.isNotEmpty() } ?: return null
         if (bajados.venueId != secureStorage.venueId || emiteVales(bajados.venueId)) return null
         val hora = hora(bajados)
-        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, hora, zona)
-            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value, it.firma, hora.toString()) }
+        return AutomaticosDeCaja.elegir(bajados.reglas, productId, categoryId, precioCents, hora, zona)
+            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value ?: 0.0, it.firma, hora.toString(), it.montoCents) }
     }
 
     /**
@@ -70,8 +71,8 @@ class PonAutomaticos @Inject constructor(
 /**
  * Si otra pieza igual ([nueva]) se suma a este renglón. El descuento es del RENGLÓN: «+», «−» y la cantidad tecleada nunca lo cambian ni lo
  * parten; sólo agregar otra vez (tocar, escanear, la ficha) mira la hora de ese momento. Una línea de combo, por peso, de cortesía o rebajada a mano nunca se junta, de
- * ninguno de los dos lados; otro precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % y el mismo
- * nombre; si a este renglón se le quitó, la otra pieza sigue sin él, y «Volver a poner» se lo regresa a las dos.
+ * ninguno de los dos lados; otro precio, otra nota u otros extras, tampoco. Con el automático: sólo la misma regla, el mismo % o monto y el
+ * mismo nombre; si a este renglón se le quitó, la otra pieza sigue sin él, y «Volver a poner» se lo regresa a las dos.
  */
 internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
     type is CartItemType.ProductItem && type == nueva.type &&
@@ -84,7 +85,8 @@ internal fun CartItem.seJuntaCon(nueva: CartItem): Boolean =
         automatico.esElMismoQue(nueva.automatico) && (automaticoQuitado || !nueva.automaticoQuitado)
 
 private fun AutomaticoDelRenglon?.esElMismoQue(otro: AutomaticoDelRenglon?): Boolean =
-    this?.id == otro?.id && this?.porcentaje == otro?.porcentaje && this?.nombre == otro?.nombre
+    this?.id == otro?.id && this?.porcentaje == otro?.porcentaje && this?.montoCents == otro?.montoCents &&
+        this?.nombre == otro?.nombre
 
 /** Suma [nuevo] al primer renglón igual, que conserva su descuento y su hora, o lo agrega al final. */
 fun List<CartItem>.agregarOJuntar(nuevo: CartItem): List<CartItem> {

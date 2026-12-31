@@ -5,6 +5,7 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.receiptlayout.ReceiptDiscount
+import com.avoqado.pos.tables.presentation.tresConDiezMenos
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -25,6 +26,14 @@ class DescuentosDelTicketAutomaticoTest {
     @Test
     fun `dos productos con el mismo descuento salen en un renglon con su suma`() {
         assertEquals(listOf(ReceiptDiscount("Hora feliz", 3_000)), delTicket(producto("a", 5_000), producto("b", 10_000), producto("c", 2_000, null)))
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos»: 3 cafés son $30 y medio kilo de grano, $5. */
+    @Test
+    fun `P1 un monto en 3 piezas y por kilo sale con su nombre y su suma`() {
+        val grano = tresConDiezMenos.copy(id = "grano", name = "Café en grano", unitPrice = 36_000, quantity = 1, weightKg = 0.5)
+        assertEquals(listOf(ReceiptDiscount("Promo de la tarde", 3_000)), delTicket(tresConDiezMenos))
+        assertEquals(listOf(ReceiptDiscount("Promo de la tarde", 3_500)), delTicket(tresConDiezMenos, grano))
     }
 
     @Test

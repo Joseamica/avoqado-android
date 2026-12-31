@@ -58,12 +58,16 @@ import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Modifier as Extra
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.presentation.cart.AccionesDelCombo
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.cart.ConfirmacionSinPartes
 import com.avoqado.pos.pos.presentation.cart.PremioDeCartillaRow
@@ -316,6 +320,25 @@ class TecladoEnLaCapaDeArribaTest {
         tecladoSoloEn(hoja, "carrito angosto")
         abrirDetalle()
         tecladoSoloEn(detalle, "detalle sobre el carrito angosto")
+    }
+
+    /** hz:2eb4740a:D14, en un celular: decía «Ver carrito $50.00» y, al abrirlo, «Cobrar $40.00». */
+    @Test fun `en la ventana angosta Ver carrito dice el mismo importe que Cobrar`() = runDesktopComposeUiTest(500, 800) {
+        cobrar(ancho = 500)
+        val cafe = CartItem(id = "cafe", type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 5_000)
+        val regla = AutomaticoDelRenglon("regla", "Promo de la tarde", porcentaje = 15.0, firma = "firma", agregadoEn = "2026-12-29T00:30:00Z")
+        val casos = listOf(cafe.copy(automatico = regla.copy(porcentaje = 0.0, montoCents = 1_000)) to "$40.00", cafe.copy(automatico = regla) to "$42.50", cafe to "$50.00")
+        @Suppress("UNCHECKED_CAST")
+        val venta = CartViewModel::class.java.getDeclaredField("_cartState").apply { isAccessible = true }.get(carrito) as MutableStateFlow<CartState>
+        fun enCadaCaso(revisar: (importe: String) -> Unit) = casos.forEach { (renglon, importe) ->
+            runOnIdle { venta.value = CartState(items = listOf(renglon)) }
+            waitForIdle()
+            revisar(importe)
+        }
+        val barra = hasClickAction() and hasText("Ver carrito")
+        enCadaCaso { assertEquals(listOf("1", "Ver carrito", it), nodos(barra).single().config[SemanticsProperties.Text].map { t -> t.text }) }
+        tocar("Ver carrito")
+        enCadaCaso { assertEquals(1, nodos(hasClickAction() and hasText("Cobrar $it")).size, "«Cobrar $it»") }
     }
 
     @Test fun `el cobro de un pedido en linea`() = runDesktopComposeUiTest(1280, 800) {

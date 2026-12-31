@@ -16,8 +16,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -33,6 +36,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.designsystem.theme.ActionRed
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.llegaA
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.DiscountsRepository
@@ -43,8 +47,10 @@ import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.presentation.checkout.CartItemDetailPanel
+import com.avoqado.pos.pos.presentation.checkout.CortesiaSubView
 import com.avoqado.pos.pos.presentation.checkout.VoidItemRow
 import io.mockk.coEvery
 import io.mockk.every
@@ -130,6 +136,22 @@ class RenglonAutomaticoPantallaTest {
         leer("$50.00").assertExists() // el precio del renglón sigue bruto, como hoy
     }
 
+    /** hz:2eb4740a:D14: un monto dice pesos por pieza o por kilo, nunca «0 %», también en el detalle ya quitado. */
+    @Test fun `un monto se lee en pesos en el renglon y en el detalle`() {
+        val menos = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        suelto = corte.copy(quantity = 3, automatico = menos)
+        detalleSuelto()
+        cabe("Hora feliz ($10 c/u)")
+        cabe("−$30.00")
+        suelto = suelto.copy(automaticoQuitado = true)
+        cabe("Hora feliz ($10 c/u)")
+
+        suelto = corte.copy(unitPrice = 18_000, weightKg = 0.5, automatico = menos)
+        cabe("Hora feliz ($10/kg)")
+        cabe("−$5.00")
+        noSeLee("0 %")
+    }
+
     @Test fun `sin rebaja automatica el renglon se ve como hoy`() {
         carrito()
         (sinRebajaAutomatica + corte.copy(automaticoQuitado = true)).forEach {
@@ -145,10 +167,85 @@ class RenglonAutomaticoPantallaTest {
         venta = CartState(items = listOf(corte.copy(unitPrice = 1_285_000, automatico = largo)))
         carrito()
         completo("−$2,570.00")
-        leer(largo.etiqueta).assertIsDisplayed()
+        leer(largo.etiqueta(porKilo = false)).assertIsDisplayed()
 
         venta = CartState(items = listOf(corte.copy(automatico = largo)))
         cabe("−$10.00")
+    }
+
+    /** hz:2eb4740a:D14 · 117.571 kg con «$10.50 menos por kilo»: el nombre más largo que se espera, con su monto, y un importe de miles. */
+    private val porKilo = corte.copy(name = "Crema a granel", unitPrice = 18_000, weightKg = 117.571,
+        automatico = horaFeliz.copy(nombre = "Descuento de temporada larguísimo", porcentaje = 0.0, montoCents = 1_050))
+    private val deTemporada = "Descuento de temporada larguísimo ($10.50/kg)"
+
+    @Test fun `con la letra grande un nombre largo con su monto por kilo se lee entero en el renglon`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        venta = CartState(items = listOf(porKilo))
+        carrito()
+        listOf(deTemporada, "−$1,234.50").forEach(::cabe)
+    }
+
+    /** Al doble, junto a «$21,162.78», el nombre sólo cabría partiendo sus palabras: como con el %, lo que nunca se pierde es el importe. */
+    @Test fun `con la letra al maximo un nombre largo con su monto por kilo deja el importe a la vista en el renglon`() {
+        RuntimeEnvironment.setFontScale(2f)
+        venta = CartState(items = listOf(porKilo))
+        carrito()
+        completo("−$1,234.50")
+        assertEquals("nada lo tapa", leer("−$1,234.50").getUnclippedBoundsInRoot(), leer("−$1,234.50").getBoundsInRoot())
+    }
+
+    @Test fun `con la letra al maximo un nombre largo con su monto por kilo se lee entero en el detalle y no empuja Quitar`() {
+        RuntimeEnvironment.setFontScale(2f)
+        suelto = porKilo
+        detalleSuelto()
+        listOf(deTemporada, "−$1,234.50", "Quitar", "Cortesía", "Quitar producto").forEach(::cabe)
+        suelto = porKilo.copy(automaticoQuitado = true)
+        listOf("Volver a poner", "Cortesía", "Quitar producto").forEach(::cabe)
+    }
+
+    /** hz:2eb4740a:D14 · El detalle más alto: por pieza trae «Cantidad» y, en un negocio de comida, «+ Para llevar». */
+    @Test fun `con la letra al maximo un nombre largo con su monto por pieza deja Quitar producto completo y se puede tocar`() {
+        RuntimeEnvironment.setFontScale(2f)
+        var quitados = 0
+        suelto = porKilo.copy(name = "Café de olla", unitPrice = 5_000, weightKg = null, quantity = 3,
+            automatico = porKilo.automatico!!.copy(montoCents = 1_000))
+        detalleSuelto(tipo = "DINE_IN", alQuitarProducto = { quitados++ })
+        assertEquals("renglones del nombre", 4, leer("Descuento de temporada larguísimo ($10 c/u)").medida().lineCount)
+        listOf("Cantidad", "+ Para llevar").forEach { leer(it).assertExists() }
+        cabe("Quitar producto")
+        compose.onNodeWithText("Quitar producto").performClick()
+        assertEquals(1, quitados)
+
+        // Con una nota larga ya no cabe todo: se desplaza, y sólo «Quitar producto» no se mueve.
+        suelto = suelto.copy(itemNote = "Sin azúcar, con la leche aparte y la canela en la mesa")
+        listOf("Cortesía", "Quitar").forEach {
+            compose.llegaA(leer(it))
+            assertEquals("«$it»: nada lo tapa", leer(it).getUnclippedBoundsInRoot(), leer(it).getBoundsInRoot())
+            listOf(it, "Quitar producto").forEach(::cabe)
+        }
+    }
+
+    /** hz:2eb4740a:D14 · Con el encabezado fijo, 8 extras largos dejaban sin alto a todo lo de abajo. */
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun `en un celular acostado, con 8 extras largos y la letra al maximo, se llega a todos los botones`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val tocados = mutableListOf<String>()
+        suelto = corte.copy(selectedModifiers = (1..8).map { SelectedModifier("g", "Extras", "m$it", "Tratamiento hidratante de la casa número $it", 1_000) })
+        detalleSuelto(onCambiar = { tocados += if (it) "quitar" else "poner" }, alQuitarProducto = { tocados += "producto" }, alCerrar = { tocados += "cerrar" })
+        fun seToca(boton: String) {
+            // Sin juntar: el fondo del detalle junta a sus hijos, y toda la pantalla pasaría por lo que se desplaza.
+            val nodo = compose.llegaA(compose.onNodeWithContentDescription(boton, useUnmergedTree = true)).assertIsDisplayed()
+            assertEquals("«$boton»: nada lo tapa", nodo.getUnclippedBoundsInRoot(), nodo.getBoundsInRoot())
+            cabe("Quitar producto")
+            nodo.performClick()
+        }
+        seToca("Quitar Hora feliz")
+        suelto = suelto.copy(automaticoQuitado = true)
+        compose.waitForIdle()
+        listOf("Volver a poner Hora feliz", "Cerrar").forEach(::seToca)
+        compose.onNodeWithText("Quitar producto").performClick()
+        assertEquals(listOf("quitar", "poner", "cerrar", "producto"), tocados)
     }
 
     // MARK: - El detalle, con el carrito de verdad
@@ -249,13 +346,16 @@ class RenglonAutomaticoPantallaTest {
 
     private var suelto by mutableStateOf(corte)
 
-    private fun detalleSuelto(oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, fondo: (Color) -> Unit = {}) =
+    private fun detalleSuelto(
+        oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, tipo: String? = null, alQuitarProducto: () -> Unit = {}, alCerrar: () -> Unit = {},
+        fondo: (Color) -> Unit = {},
+    ) =
         compose.setContent {
             AvoqadoTheme(darkTheme = oscuro) {
                 fondo(MaterialTheme.colorScheme.surface)
                 CartItemDetailPanel(
-                    item = suelto, isTablet = false, tipoDeLaVenta = null, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
-                    onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = {}, onCambiarAutomatico = onCambiar,
+                    item = suelto, isTablet = false, tipoDeLaVenta = tipo, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
+                    onUpdatePriceAdjustment = {}, onDelete = alQuitarProducto, onDismiss = alCerrar, onCambiarAutomatico = onCambiar,
                 )
             }
         }
@@ -290,7 +390,7 @@ class RenglonAutomaticoPantallaTest {
             suelto = corte.copy(automatico = largo, automaticoQuitado = quitado)
             if (i == 0) detalleSuelto()
             compose.waitForIdle()
-            assertEquals("renglones del nombre", 3, leer(largo.etiqueta).medida().lineCount)
+            assertEquals("renglones del nombre", 3, leer(largo.etiqueta(porKilo = false)).medida().lineCount)
             listOf(boton, "Cortesía", "Quitar producto").forEach(::completo)
         }
     }
@@ -370,6 +470,34 @@ class RenglonAutomaticoPantallaTest {
         listOf("Corte x1", "Hora feliz (20 %)", "−$10.00", "$50.00", "Cera x1", "$30.00").forEach { leer(it).assertExists() }
     }
 
+    // MARK: - Dos iguales con extras distintos (hz:2eb4740a:D14)
+
+    private val dosCafes = listOf("Vainilla", "Caramelo").map { ultimo ->
+        CartItem(id = ultimo, type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 5_000,
+            selectedModifiers = listOf("Leche de avena", "Una carga extra de café", "Jarabe de $ultimo").map { SelectedModifier("g", "Extras", it, it, 0) })
+    }
+    private val susExtras = listOf("Vainilla", "Caramelo").map { "Leche de avena, Una carga extra de café, Jarabe de $it" }
+
+    @Test fun `en el carrito dos iguales se distinguen por su ultimo extra`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        venta = CartState(items = dosCafes)
+        carrito()
+        susExtras.forEach(::cabe)
+    }
+
+    @Test fun `al dividir por producto dos iguales se distinguen por su ultimo extra`() {
+        compose.setContent { AvoqadoTheme { SplitPaymentSheet(totalCents = 10_000, items = dosCafes, onDismiss = {}, onConfirm = {}) } }
+        compose.onNodeWithText("Por producto").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        // La hoja es otra ventana: `completo` busca una sola.
+        susExtras.forEach { assertTrue("«$it» sale cortado", !leer(it).assertIsDisplayed().medida().multiParagraph.didExceedMaxLines) }
+    }
+
+    @Test fun `al cancelar productos dos iguales se distinguen por su ultimo extra`() {
+        compose.setContent { AvoqadoTheme { Column { dosCafes.forEach { VoidItemRow(it, isSelected = false, onClick = {}) } } } }
+        susExtras.forEach(::cabe)
+    }
+
     // MARK: - Cancelar productos
 
     private fun filaDeCancelar(marcada: Boolean, oscuro: Boolean, fondo: (Color, Color) -> Unit = { _, _ -> }) = compose.setContent {
@@ -397,6 +525,19 @@ class RenglonAutomaticoPantallaTest {
     @Test fun `en claro la fila marcada de cancelar se lee`() = cancelarSeLeeBien(marcada = true, oscuro = false)
     @Test fun `en oscuro la fila de cancelar se lee`() = cancelarSeLeeBien(marcada = false, oscuro = true)
     @Test fun `en oscuro la fila marcada de cancelar se lee`() = cancelarSeLeeBien(marcada = true, oscuro = true)
+
+    // MARK: - Cortesía de toda la cuenta
+
+    /** hz:2eb4740a:D14 · Prometía «($50.00)» cuando sólo quedaban $40.00 por regalar. */
+    @Test fun `P1 la cortesia de la cuenta dice lo que de verdad va a rebajar`() {
+        ahora = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        val vm = caja()
+        compose.setContent { AvoqadoTheme { CortesiaSubView(vm, onBack = {}) } }
+        compose.llegaA(compose.onNode(hasText("Aplicar cortesía") and hasClickAction())).assertIsDisplayed().performClick()
+        leer("Se aplicará un descuento del 100% ($40.00) a la cuenta.").assertExists()
+        compose.onNodeWithText("Confirmar").performClick()
+        assertEquals(4_000 to 0, vm.cartState.value.run { orderDiscountCents to totalCents })
+    }
 
     // MARK: - La pantalla de Cobrar
 

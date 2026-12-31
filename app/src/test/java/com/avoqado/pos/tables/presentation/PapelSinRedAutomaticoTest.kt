@@ -29,6 +29,13 @@ class PapelSinRedAutomaticoTest {
         assertEquals(enCola, renglonesDelPapelSinRed(sinRed, enCola, subtotalCents = 8000 + 2000))
     }
 
+    /** hz:2eb4740a:D14 */
+    @Test fun `P1 un monto en 3 piezas sale en el papel como 30 pesos y los 3 cafes a su precio`() {
+        val enCola = listOf(tresConDiezMenos)
+        assertEquals(3000 to listOf("Promo de la tarde" to 3000), rebaja(sinRed, null, enCola, 12000))
+        assertEquals(enCola, renglonesDelPapelSinRed(sinRed, enCola, subtotalCents = 12000 + 3000))
+    }
+
     @Test fun `lo que ya tiene el SERVIDOR y lo que falta subir se suman, y el mismo nombre sale una vez`() {
         val enCola = listOf(limonada().copy(quantity = 2), agua)
         assertEquals(6000 to listOf("Hora feliz" to 6000), rebaja(null, enviada, enCola, 8000 + 16000 + 3000))

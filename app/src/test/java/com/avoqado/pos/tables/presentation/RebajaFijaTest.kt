@@ -77,7 +77,7 @@ class RebajaFijaCopiaYCableadoTest {
     @Test
     fun `D15 el dialogo Descuentos usa la regla para el boton, la nota y la razon`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
-        val dialogo = pantalla.substring(pantalla.indexOf("private fun OrderDiscountsDialog("))
+        val dialogo = pantalla.substring(pantalla.indexOf("internal fun OrderDiscountsDialog("))
         val aplicados = dialogo.substring(0, dialogo.indexOf("Text(\"Disponibles\""))
         assertTrue(aplicados.contains("val quitar = quitarDeLaRebaja(d)"))
         // hz:26a49023:D5: además de la regla de vales, el botón se apaga mientras otro envío va en camino.
