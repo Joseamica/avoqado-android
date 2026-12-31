@@ -2966,8 +2966,13 @@ class CartViewModel @Inject constructor(
      */
     private fun soltarVentaYaCobrada() {
         if (cobroAbierto || hayVentaAMedias() || !_cartState.value.isEmpty) return
-        if (yaCobradoConTarjeta() == null && !tieneCobroEnDuda()) return
-        val vencidos = _cartState.value.valesVencidos // que sus vales vencieron se sigue leyendo aunque la venta termine
+        val pagadaEn = yaCobradoConTarjeta()
+        if (pagadaEn == null && !tieneCobroEnDuda()) return
+        // Que sus vales vencieron se sigue leyendo aunque la venta termine, con lo de la tarjeta primero: ese aviso pide escanearlos y cobrar,
+        // y la venta que sigue ya no pregunta por ella (auditoría caja r7 #1). Pagada, no hay nada que volver a cobrar.
+        val vencidos = _cartState.value.valesVencidos?.let { vales ->
+            pagadaEn?.let(::textoVentaYaCobrada) ?: listOfNotNull(avisoDeTarjetaSinConfirmar(), vales).joinToString("\n\n")
+        }
         vaciar()
         if (vencidos != null) _cartState.update { it.copy(valesVencidos = vencidos) }
     }
