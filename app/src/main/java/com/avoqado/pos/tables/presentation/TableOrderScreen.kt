@@ -1807,6 +1807,7 @@ fun TableOrderScreen(
             productName = com.avoqado.pos.pos.data.model.nombreConPeso(target.productName ?: "Producto", target.weightQuantity),
             sinAnular = motivoParaNoAnular(target, check),
             onDismiss = { compTarget = null },
+            extras = target.extras,
             onAnular = { reason ->
                 compTarget = null
                 viewModel.voidSentItem(target.id, reason)
