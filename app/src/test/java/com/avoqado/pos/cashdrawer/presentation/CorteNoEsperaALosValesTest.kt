@@ -505,6 +505,16 @@ class CorteNoEsperaALosValesTest {
         assertEquals(1, papeles.size)
     }
 
+    /** hz:f6af617a:D1: un rollo de 58 mm en una impresora de 80; sin su margen el corte sale mocho de la izquierda. */
+    @Test
+    fun `el corte sale con el margen que el negocio le puso a su impresora`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+        val vm = vm()
+        impresora = impresora!!.copy(paperWidthMm = 58, leftMarginChars = 5)
+        imprimir(vm)
+        assertTrue(papeles.single().contains("\u001DL\u003C\u0000")) // GS L, 5 columnas de 12 puntos
+    }
+
     @Test
     fun `el dia de hoy es el dia de negocio, de 4 00 a 4 00 en la hora del negocio`() {
         // Zona por defecto de las pruebas: America/Mexico_City (UTC-6). Las 4:00 de allá son las 10:00 UTC.

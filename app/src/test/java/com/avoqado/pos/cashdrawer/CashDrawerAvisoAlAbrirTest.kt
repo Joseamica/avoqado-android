@@ -168,7 +168,7 @@ class CashDrawerAvisoAlAbrirTest {
                 ),
         )
 
-        vm.openSession(200_000) // el cajero tecleo $2,000
+        vm.openSession(200_000, SIN_PAPEL) // el cajero tecleo $2,000
 
         esperar("el aviso de adopcion no llego a la pantalla al abrir") { vm.cajasAdoptadas.value.isNotEmpty() }
         val avisos = vm.cajasAdoptadas.value
@@ -191,7 +191,7 @@ class CashDrawerAvisoAlAbrirTest {
             "/cash-drawer/open" to (201 to sesionJson("srv-1", cajaCreada = false, startingAmount = 500.00)),
         )
 
-        vm.openSession(200_000)
+        vm.openSession(200_000, SIN_PAPEL)
 
         // El aviso se escribe DESPUES del esperado: cuando aparece, `openSession` ya termino.
         esperar("la apertura nunca llego al servidor falso") { vm.cajasAdoptadas.value.isNotEmpty() }
@@ -210,7 +210,7 @@ class CashDrawerAvisoAlAbrirTest {
             "/cash-drawer/open" to (201 to sesionJson("srv-1", cajaCreada = true, startingAmount = 2000.00)),
         )
 
-        vm.openSession(200_000)
+        vm.openSession(200_000, SIN_PAPEL)
 
         esperar("la apertura nunca llego al servidor falso") { vm.currentSession.value?.id == "srv-1" }
         // `openSession` publica la sesion ANTES de calcular el esperado: leerlo justo despues era una carrera.
@@ -233,7 +233,7 @@ class CashDrawerAvisoAlAbrirTest {
             "/cash-drawer/open" to (400 to """{"message":"El fondo inicial no es valido."}"""),
         )
 
-        vm.openSession(200_000)
+        vm.openSession(200_000, SIN_PAPEL)
 
         esperar("el rechazo de la apertura no llego a la pantalla") { vm.rechazadas.value.isNotEmpty() }
         val rechazadas = vm.rechazadas.value

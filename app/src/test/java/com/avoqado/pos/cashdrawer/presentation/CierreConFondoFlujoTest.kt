@@ -177,7 +177,7 @@ class CierreConFondoFlujoTest {
         val antes = PreferenciasDelCierre(true, 100000)
         conPreferencias(antes)
         val vm = vm()
-        vm.openSession(100000)
+        vm.openSession(100000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         vm.esperarSuTrabajo()
         assertEquals(antes, vm.preferenciasDelCierre.value)
         assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))

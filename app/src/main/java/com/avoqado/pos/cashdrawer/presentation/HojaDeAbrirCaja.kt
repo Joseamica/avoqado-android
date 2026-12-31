@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer.presentation
 import android.util.Log
 import com.avoqado.pos.cashdrawer.data.AperturaEnNinguna
 import com.avoqado.pos.cashdrawer.data.AperturaNoGuardada
+import com.avoqado.pos.cashdrawer.data.PedidoDelPapel
 import com.avoqado.pos.cashdrawer.data.PuertaDelCobro
 import com.avoqado.pos.cashdrawer.domain.DecisionDeCaja
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
@@ -48,6 +49,8 @@ class HojaDeAbrirCaja(
              * sin línea). Mientras, el botón dice «Revisando…» y no abre: la CAJERA no puede meter en el fondo lo que se suma solo.
              */
             val revisando: Boolean = true,
+            /** El interruptor del papel del monto inicial, como lo dejó este aparato (hz:308c6202:D1). */
+            val imprimir: Boolean = false,
         ) : Estado {
             val titulo: String get() = PuertaDeLaCaja.tituloAbrir(nombre)
         }
@@ -106,7 +109,7 @@ class HojaDeAbrirCaja(
                 this.alAbrir = alAbrir
                 cajaQueSeAbre = revision.cajaDelCobro
                 decidirDeNuevo = decidir
-                _estado.value = Estado.Pidiendo(llave, d.nombre)
+                _estado.value = Estado.Pidiendo(llave, d.nombre, imprimir = puerta.imprimeAlAbrir())
                 cargarLoDeAntes(llave)
                 null
             }
@@ -158,13 +161,13 @@ class HojaDeAbrirCaja(
         false
     }
 
-    fun abrir(fondoCents: Int) {
+    fun abrir(fondoCents: Int, pedido: PedidoDelPapel) {
         val pidiendo = _estado.value as? Estado.Pidiendo ?: return
         if (pidiendo.abriendo || pidiendo.revisando) return
         _estado.value = pidiendo.copy(abriendo = true, error = null)
         scope.launch {
             val error = try {
-                puerta.abrir(fondoCents)
+                puerta.abrir(fondoCents, pedido)
                 null
             } catch (e: CancellationException) {
                 throw e

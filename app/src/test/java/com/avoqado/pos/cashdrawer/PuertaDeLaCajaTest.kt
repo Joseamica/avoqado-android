@@ -600,7 +600,7 @@ class PuertaDeLaCajaTest {
         val puerta = PuertaDelCobro(repo, roles(true))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
 
-        puerta.abrir(50_000) // sin red: la gaveta nueva se guarda y se encola
+        puerta.abrir(50_000, SIN_PAPEL) // sin red: la gaveta nueva se guarda y se encola
         val nueva = repo.sesionVigenteDelCobro("PRINCIPAL")
         assertTrue("la gaveta nueva no es s1: $nueva", nueva != null && nueva != "s1")
         repo.closeSession(nueva!!, 50_000, null) // sin red: su cierre queda en la cola
@@ -666,7 +666,7 @@ class PuertaDeLaCajaTest {
         val puerta = PuertaDelCobro(repo, roles(true))
         assertTrue("sin gaveta no hay nada que esperar", puerta.aperturaEnElServidor("PRINCIPAL"))
 
-        puerta.abrir(50_000)
+        puerta.abrir(50_000, SIN_PAPEL)
         assertTrue("la apertura sigue en la cola", repo.sesionVigenteDelCobro("PRINCIPAL") != null)
         assertFalse(puerta.aperturaEnElServidor("PRINCIPAL"))
 

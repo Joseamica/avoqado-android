@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer.presentation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.avoqado.pos.cashdrawer.data.PedidoDelPapel
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 
@@ -14,7 +15,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 @Composable
 fun PuertaDeLaCajaUi(
     estado: HojaDeAbrirCaja.Estado?,
-    onAbrir: (fondoCents: Int) -> Unit,
+    onAbrir: (fondoCents: Int, papel: PedidoDelPapel) -> Unit,
     onCerrar: () -> Unit,
 ) {
     when (estado) {
@@ -24,6 +25,7 @@ fun PuertaDeLaCajaUi(
             onDismiss = { if (!estado.abriendo) onCerrar() },
             antes = estado.antes,
             revisando = estado.revisando,
+            imprimir = estado.imprimir,
             titulo = estado.titulo,
             abriendo = estado.abriendo,
             error = estado.error,

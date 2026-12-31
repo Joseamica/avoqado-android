@@ -18,9 +18,11 @@ object RetiroTicketBuilder {
         paperWidth: PaperWidth,
         switchToSingleByteFirst: Boolean = false,
         tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
+        /** El corrimiento que el negocio le puso a su impresora: sin él, en un rollo angosto sale mocho de la izquierda. */
+        leftMarginChars: Int = 0,
     ): ByteArray {
-        val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, tablaDeAcentos = tablaDeAcentos)
-        val ancho = paperWidth.charsPerLine
+        val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, leftMarginChars, tablaDeAcentos = tablaDeAcentos)
+        val ancho = p.columnas
 
         // «Etiqueta   valor» en una línea; si no cabe, la etiqueta sola y el valor partido en renglones del ancho del papel.
         fun fila(etiqueta: String, valor: String) {

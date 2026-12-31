@@ -630,7 +630,7 @@ class CajaCargandoMientrasPreguntaTest {
         hasta("le pregunte al SERVIDOR") { cajas.isNotEmpty() }
         sinCaja(cajas[0])
         hasta("ofrezca abrir la caja") { ofreceAbrir() }
-        rule.runOnIdle { vm.openSession(50_000) }
+        rule.runOnIdle { vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL) }
         hasta("diga que se está abriendo") { cuantos("Abriendo caja…") > 0 }
         sale()
         entra()

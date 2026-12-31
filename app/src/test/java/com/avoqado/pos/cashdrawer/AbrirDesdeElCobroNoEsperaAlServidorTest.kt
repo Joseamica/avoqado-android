@@ -44,7 +44,7 @@ class AbrirDesdeElCobroNoEsperaAlServidorTest {
         val puerta = PuertaDelCobro(repo, mockk<RoleManager>(relaxed = true))
 
         runBlocking {
-            val abrir = async(Dispatchers.Default) { puerta.abrir(50_000) }
+            val abrir = async(Dispatchers.Default) { puerta.abrir(50_000, SIN_PAPEL) }
             try {
                 assertNotNull("la hoja no espera al servidor", withTimeoutOrNull(3_000) { abrir.await() })
                 assertEquals("la caja quedó guardada en el aparato", 50_000, dao.sessions.values.single().startingAmountCents)

@@ -79,6 +79,15 @@ class ESCPOSPrinter(
 ) {
     private val buffer = ByteArrayOutputStream()
 
+    /** «Recorrer a la derecha», con su tope. */
+    private val margen = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS)
+
+    /**
+     * Las columnas que caben en un renglón de ESTA impresora. El rollo de 58 mm se recorre dentro de un cabezal más ancho y conserva las
+     * suyas; el que ya llena el cabezal pierde las del margen, y lo que se arme más largo la impresora lo parte en dos (hz:f6af617a:D1).
+     */
+    val columnas: Int = if (paperWidth == PaperWidth.MM58) paperWidth.charsPerLine else paperWidth.charsPerLine - margen
+
     // MARK: - ESC/POS Commands
 
     companion object {
@@ -361,7 +370,7 @@ class ESCPOSPrinter(
      * área real, la impresora recorta sola el ancho (spec de `GS W`), así que
      * pedir de más nunca es un error duro.
      */
-    private val marginDots: Int get() = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS) * CHAR_WIDTH_DOTS
+    private val marginDots: Int get() = margen * CHAR_WIDTH_DOTS
 
     private fun applyPrintArea() {
         appendCommand(setLeftMargin(marginDots))
@@ -432,7 +441,7 @@ class ESCPOSPrinter(
      * Letra normal COMPLETA le gana a letra grande PARTIDA.
      */
     fun printTitle(text: String, bold: Boolean = false) {
-        setLargeText(text.length * 2 <= paperWidth.charsPerLine)
+        setLargeText(text.length * 2 <= columnas)
         if (bold) setBold(true)
         printLine(text)
         if (bold) setBold(false)
@@ -618,7 +627,7 @@ class ESCPOSPrinter(
     // MARK: - Formatting Helpers
 
     fun printDivider(char: Char = '-') {
-        printLine(String(CharArray(paperWidth.charsPerLine) { char }))
+        printLine(String(CharArray(columnas) { char }))
     }
 
     fun printDoubleDivider() {
@@ -640,7 +649,7 @@ class ESCPOSPrinter(
      * si la regla empieza en 0, la impresora está bien calibrada.
      */
     private fun calibrationRuler(tens: Boolean): String =
-        (0 until paperWidth.charsPerLine).joinToString("") { i ->
+        (0 until columnas).joinToString("") { i ->
             when {
                 !tens -> ('0' + i % 10).toString()
                 i < 10 -> " "
@@ -650,7 +659,7 @@ class ESCPOSPrinter(
 
     /** Print two columns (left and right aligned) */
     fun printTwoColumns(left: String, right: String) {
-        val maxWidth = paperWidth.charsPerLine
+        val maxWidth = columnas
         val rightLen = right.length
         // No cabe ni solo («Mesa 10 · ¡MARCHAR Plato fuerte!» en un rollo de 58 mm): va abajo, en los renglones que ocupe. Antes
         // `take` con un número negativo tronaba y la hoja entera no salía, en cada reintento (hz:d97109a2:D4).
@@ -670,7 +679,7 @@ class ESCPOSPrinter(
 
     /** Print three columns (quantity, name, price) */
     fun printThreeColumns(qty: String, name: String, price: String) {
-        val maxWidth = paperWidth.charsPerLine
+        val maxWidth = columnas
         val qtyWidth = 4
         // Un importe de 11 o más («$123,456.78») le quita el sitio al nombre, no parte el renglón.
         val priceWidth = maxOf(10, price.length)
@@ -759,7 +768,7 @@ class ESCPOSPrinter(
             timezone = VenueTimeZone.timeZoneFor().id,
             appVersion = null,
         )
-        val lines = ReceiptLayoutInterpreter.interpret(CanonicalLayout.BLOCKS, input, paperWidth.charsPerLine)
+        val lines = ReceiptLayoutInterpreter.interpret(CanonicalLayout.BLOCKS, input, columnas)
         return renderReceipt(lines) { ref, _ -> if (ref == ImageRef.LOGO) receipt.venueLogoRaster else receipt.poweredByAvoqadoRaster }
     }
 
@@ -791,7 +800,7 @@ class ESCPOSPrinter(
         setBold(false)
         printTwoColumns("Hora:", ticket.formattedTime)
         // hz:0dc01bdd:D1: «Mesa 5 · Para llevar · Postres» ya no cabe junto a su título: baja entera, sin cortarlo ni partir palabras.
-        ReceiptText.twoColumnLines("Tipo:", ticket.orderType, paperWidth.charsPerLine).forEach { printLine(it) }
+        ReceiptText.twoColumnLines("Tipo:", ticket.orderType, columnas).forEach { printLine(it) }
 
         ticket.tableName?.let {
             setDoubleHeight(true)
@@ -1138,7 +1147,7 @@ class ESCPOSPrinter(
     /** Recibo de una compra del kiosco (D4): negocio, paquete, folio, fecha, teléfono de quien compró (si lo hay), total y vigencia. Sin nombre ni correo (r4 #31). */
     fun generateKioskPurchaseReceipt(r: ReciboDeCompraDelKiosco): ByteArray {
         reset()
-        fun envuelto(text: String) = ReceiptText.wrap(ReceiptText.force(text), paperWidth.charsPerLine).forEach { printLine(it) }
+        fun envuelto(text: String) = ReceiptText.wrap(ReceiptText.force(text), columnas).forEach { printLine(it) }
         setAlignment(TextAlignment.CENTER)
         r.negocio?.let(::envuelto)
         printTitle("Compra de paquete", bold = true)
@@ -1164,7 +1173,7 @@ class ESCPOSPrinter(
     fun generateGiftCardCertificate(c: CertificadoDeTarjeta): ByteArray {
         reset()
         fun printWrapped(text: String) {
-            ReceiptText.wrap(ReceiptText.force(text), paperWidth.charsPerLine).forEach { printLine(it) }
+            ReceiptText.wrap(ReceiptText.force(text), columnas).forEach { printLine(it) }
         }
         setAlignment(TextAlignment.CENTER)
         c.negocio?.let(::printWrapped)
@@ -1230,7 +1239,7 @@ class ESCPOSPrinter(
 
         setAlignment(TextAlignment.LEFT)
         printLine("Ancho de papel: ${paperWidth.displayName}")
-        printLine("Caracteres por línea: ${paperWidth.charsPerLine}")
+        printLine("Caracteres por línea: ${columnas}")
         printLine()
 
         printLine("Texto normal")

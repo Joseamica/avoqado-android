@@ -110,7 +110,7 @@ class HojasQueGuardanConAtrasTest {
         conElDedo()
         val fondos = mutableListOf<Int>()
         rule.setContent {
-            AvoqadoTheme { OpenDrawerSheet(onConfirm = { fondos += it }, onDismiss = {}, antes = null, revisando = false) }
+            AvoqadoTheme { OpenDrawerSheet(onConfirm = { cents, _ -> fondos += cents }, onDismiss = {}, antes = null, revisando = false, imprimir = false) }
         }
         rule.onNodeWithText("Monto inicial ($)").performTextInput("500")
         rule.onNodeWithText("Monto inicial ($)").assertIsFocused()

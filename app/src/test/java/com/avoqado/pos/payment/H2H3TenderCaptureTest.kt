@@ -116,6 +116,7 @@ class H2H3TenderCaptureTest {
         coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(null, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
         coEvery { p.sesionDelCobro(any()) } coAnswers { cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() } }
         coEvery { p.efectivoAntesDeAbrir() } returns null
+        every { p.imprimeAlAbrir() } returns false
     }
     private val kdsRepository = mockk<KDSRepository>(relaxed = true)
     private val kdsOrderBus = mockk<KDSOrderBus>(relaxed = true)
@@ -860,7 +861,7 @@ class H2H3TenderCaptureTest {
      */
     @Test fun `P1 con la caja cerrada pide abrirla, no crea nada, no pregunta dos veces y al abrir la venta sigue`() = runTest {
         coEvery { puerta.revisar() } returns pedirAbrir
-        coEvery { puerta.abrir(any()) } just Runs
+        coEvery { puerta.abrir(any(), any()) } just Runs
         assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
         val hoja = viewModel.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Pidiendo
         assertEquals("Abrir caja «Caja principal»", hoja.titulo)
@@ -873,9 +874,9 @@ class H2H3TenderCaptureTest {
         assertTrue(rows.isEmpty())
 
         coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
-        viewModel.abrirCajaDesdeElCobro(50_000)
+        viewModel.abrirCajaDesdeElCobro(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         advanceUntilIdle()
-        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        coVerify(exactly = 1) { puerta.abrir(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL) }
         assertEquals("la pantalla vuelve a arrancar el cobro", 1, viewModel.cajaAbiertaDesdeElCobro.value)
         assertNull(viewModel.puertaDeLaCajaEnPantalla.value)
         assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
@@ -895,9 +896,9 @@ class H2H3TenderCaptureTest {
 
     @Test fun `P1 si no se pudo guardar la apertura la hoja lo dice y no arranca el cobro`() = runTest {
         coEvery { puerta.revisar() } returns pedirAbrir
-        coEvery { puerta.abrir(any()) } throws com.avoqado.pos.cashdrawer.data.AperturaNoGuardada()
+        coEvery { puerta.abrir(any(), any()) } throws com.avoqado.pos.cashdrawer.data.AperturaNoGuardada()
         assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
-        viewModel.abrirCajaDesdeElCobro(50_000)
+        viewModel.abrirCajaDesdeElCobro(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         advanceUntilIdle()
         val hoja = viewModel.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Pidiendo
         assertEquals("No se pudo guardar la apertura. Intenta de nuevo.", hoja.error)
@@ -909,7 +910,7 @@ class H2H3TenderCaptureTest {
         assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
         viewModel.cerrarPuertaDeLaCaja()
         assertNull(viewModel.puertaDeLaCajaEnPantalla.value)
-        coVerify(exactly = 0) { puerta.abrir(any()) }
+        coVerify(exactly = 0) { puerta.abrir(any(), any()) }
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
         assertTrue(rows.isEmpty())
         assertEquals(0, viewModel.cajaAbiertaDesdeElCobro.value)

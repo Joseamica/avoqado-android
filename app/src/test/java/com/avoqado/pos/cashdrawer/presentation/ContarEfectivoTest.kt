@@ -216,10 +216,11 @@ class ContarEfectivoTest {
         rule.setContent {
             AvoqadoTheme {
                 OpenDrawerSheet(
-                    onConfirm = { fondos += it },
+                    onConfirm = { cents, _ -> fondos += cents },
                     onDismiss = {},
                     antes = EfectivoAntesDeAbrir(cents = 146_100, desdeMillis = 0, hastaMillis = 1),
                     revisando = false,
+                    imprimir = false,
                 )
             }
         }
@@ -260,7 +261,7 @@ class ContarEfectivoTest {
     /** Codex r1 #4: si no se sabe cuánto se cobró antes de abrir (sin red, o todavía preguntando), también se avisa. */
     @Test
     fun `al abrir sin saber lo ya cobrado, la cuenta pide solo el fondo`() {
-        rule.setContent { AvoqadoTheme { OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = null, revisando = true) } }
+        rule.setContent { AvoqadoTheme { OpenDrawerSheet(onConfirm = { _, _ -> }, onDismiss = {}, antes = null, revisando = true, imprimir = false) } }
         tocar(CONTAR_BILLETES)
         assertTrue(hay("sólo el fondo con el que empieza la caja, sin lo que ya se cobró"))
     }
@@ -293,7 +294,7 @@ class ContarEfectivoTest {
     fun `con algo contado sale Cancelar y al salir no queda nada`() {
         var abierta by mutableStateOf(true)
         rule.setContent {
-            AvoqadoTheme { if (abierta) OpenDrawerSheet(onConfirm = {}, onDismiss = { abierta = false }, antes = null, revisando = false) }
+            AvoqadoTheme { if (abierta) OpenDrawerSheet(onConfirm = { _, _ -> }, onDismiss = { abierta = false }, antes = null, revisando = false, imprimir = false) }
         }
         assertFalse("sin contar, la hoja es la de siempre", hay("Cancelar"))
         tocar(CONTAR_BILLETES)
