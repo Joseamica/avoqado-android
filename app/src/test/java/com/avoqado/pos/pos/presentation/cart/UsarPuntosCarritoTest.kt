@@ -69,7 +69,7 @@ class UsarPuntosCarritoTest {
         every { secureStorage.selloYAccess() } returns (7L to "token")
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
         every { secureStorage.venuePermissions } returns listOf("loyalty:read", "orders:update", "orders:create")
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
         coEvery { mesas.getCustomerLoyalty("venue-1", "cli-1", null) } returns Result.success(saldo(200))
     }
 

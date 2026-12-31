@@ -93,7 +93,7 @@ class CartViewModelVariantesTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns "venue-1"
-        io.mockk.coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        io.mockk.coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
     }
 
     private fun createViewModel(): CartViewModel = CartViewModel(

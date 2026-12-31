@@ -75,7 +75,7 @@ class CartViewModelOutOfStockTest {
         every { secureStorage.venueId } returns "venue-1"
         // El init llama fetchStaff(): un mock relaxed devuelve Object y truena
         // el cast a Result<List<StaffMember>> — hay que dárselo explícito.
-        io.mockk.coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        io.mockk.coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
     }
 
     private fun createViewModel(): CartViewModel = CartViewModel(

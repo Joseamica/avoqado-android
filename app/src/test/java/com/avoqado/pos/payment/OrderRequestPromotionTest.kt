@@ -1005,7 +1005,7 @@ class OrderRequestPromotionTest {
         every { classCheckoutSeed.consume() } returns null
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(
             listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")),
         )
 

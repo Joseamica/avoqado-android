@@ -99,7 +99,7 @@ class CartViewModelTarjetaEscaneadaTest {
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"
         coEvery { wallet.escanear(any()) } returns LecturaDeTarjeta.SinLeer(TarjetaSinLeer.NO_ENCONTRADA)
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(
             listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")),
         )
         coEvery { areaTicketRepository.settings() } returns AreaTicketSettingsData(

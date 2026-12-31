@@ -66,7 +66,7 @@ class TopeDeDescuentoEnElCarritoTest {
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
     }
 
     private fun carrito(repo: SavedCartsRepository): CartViewModel = CartViewModel(

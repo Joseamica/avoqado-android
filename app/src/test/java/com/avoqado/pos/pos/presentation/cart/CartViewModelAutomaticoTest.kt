@@ -118,7 +118,7 @@ class CartViewModelAutomaticoTest {
         secureStorage = secureStorage,
         activeCartState = mockk(relaxed = true),
         orderRepository = mockk(relaxed = true),
-        staffRepository = mockk<StaffRepository>(relaxed = true).also { coEvery { it.getActiveStaff() } returns Result.success(emptyList()) },
+        staffRepository = mockk<StaffRepository>(relaxed = true).also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
         classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
         validateReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),

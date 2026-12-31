@@ -74,7 +74,7 @@ class CartSplitContinuidadTest {
         every { secureStorage.venueId } returns "venue-1"
         // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
         every { secureStorage.venuePermissions } returns listOf("discounts:apply")
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
     }
 
     private fun createViewModel(): CartViewModel = CartViewModel(
@@ -414,7 +414,7 @@ class CartSplitContinuidadTest {
      */
     @Test
     fun `P1 si quitan al vendedor de una venta a medias, el carrito conserva su folio y su saldo`() = runTest {
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
         every { secureStorage.userId } returns "user-1"
         val vm = createViewModel()
         vm.setSelectedCustomer("cli-1", "Ana Cliente")

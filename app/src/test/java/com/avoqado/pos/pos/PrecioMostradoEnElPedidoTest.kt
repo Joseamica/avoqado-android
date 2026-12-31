@@ -380,7 +380,7 @@ class PrecioMostradoEnElPedidoTest {
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
         coEvery { areaTicketRepository.settings() } returns AreaTicketSettingsData(
             venueId = "venue-1",
             areaTickets = AreaTicketModuleSettings(entitled = true, enabled = true),

@@ -82,7 +82,7 @@ class QuitarDelValeTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns VENUE
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
         coEvery { api.setAreaTicketLineQuantity(VENUE, "S", any(), any(), any()) } coAnswers {
             servidor.piezas(arg(2), arg(3), arg<PiezasDelRenglonRequest>(4).quantity)
         }

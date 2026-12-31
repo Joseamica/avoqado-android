@@ -2088,7 +2088,7 @@ class CartViewModel @Inject constructor(
                 Log.d("🛒", "Venue switched — clearing cart")
                 delCobro { finalizarVenta() }   // D9 (Codex r2 #9): el cambio de sucursal termina la venta aunque quedara la marca
                 refreshCustomerDisplay()        // D9 (Codex r3 #8): aunque la marca del cobro tape el espejo del carrito
-                fetchStaff()
+                fetchStaff(enFondo = true)
             }
         }
 
@@ -2210,11 +2210,15 @@ class CartViewModel @Inject constructor(
         loadData()
     }
 
+    /**
+     * Lo que «Cobrar» pide solo. En fondo (hz:7f6c365e:D3): con el servidor sin contestar, esta fila termina cuando ya entró otra persona, y
+     * su 403 le abría el PIN de gerente a la de cocina («Para ver al equipo») sin haber tocado nada.
+     */
     private fun loadData() {
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            discountsRepository.fetchDiscounts()
-            fetchStaff()
+            discountsRepository.fetchDiscounts(enFondo = true)
+            fetchStaff(enFondo = true)
         }
     }
 
@@ -2237,11 +2241,12 @@ class CartViewModel @Inject constructor(
             (secureStorage.selectedStaffNameForCurrentVenue ?: loggedInStaffName)
     }
 
-    fun fetchStaff() {
+    /** @param enFondo la pide la caja sola: sin permiso no pide el PIN de gerente y usa la copia guardada. La que toca la persona, sí lo pide. */
+    fun fetchStaff(enFondo: Boolean = false) {
         viewModelScope.launch {
             _isStaffLoading.value = true
             _staffError.value = null
-            staffRepository.getActiveStaff().fold(
+            staffRepository.getActiveStaff(deFondo = enFondo).fold(
                 onSuccess = { todos ->
                     // Vendedor = roles con la perilla "aparece como vendedor"
                     // prendida (default todos; el venue apaga p.ej. "Investor"

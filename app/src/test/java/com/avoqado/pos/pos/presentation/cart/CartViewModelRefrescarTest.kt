@@ -64,7 +64,7 @@ class CartViewModelRefrescarTest {
         every { secureStorage.giftCardRequestsJson } returns null
         every { monitor.isConnected } returns MutableStateFlow(true)
         every { monitor.isServerReachable } returns MutableStateFlow(true)
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
     }
 
     private fun carrito(): CartViewModel = CartViewModel(
@@ -92,11 +92,11 @@ class CartViewModelRefrescarTest {
     fun `P2 el boton de refrescar de Cobrar tambien vuelve a pedir los descuentos`() {
         val vm = carrito()
         // Al nacer pide una vez cada lista (loadData).
-        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any()) }
+        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), any()) }
 
         vm.refreshProducts()
 
-        coVerify(exactly = 2) { discountsRepository.fetchDiscounts(any()) }
+        coVerify(exactly = 2) { discountsRepository.fetchDiscounts(any(), any()) }
     }
 
     @Test
@@ -107,6 +107,28 @@ class CartViewModelRefrescarTest {
         vm.refreshProducts()
 
         coVerify(exactly = 2) { productsRepository.fetchProducts(any(), any()) }
+    }
+
+    /**
+     * hz:7f6c365e:D3: con el servidor sin contestar, lo que «Cobrar» pide solo (productos, luego descuentos, luego equipo) termina cuando
+     * ya entró otra persona, y a la de cocina le salía «Se necesita autorización · Para ver al equipo». Lo que alguien toca sí lo pide.
+     */
+    @Test
+    fun `P2 lo que Cobrar pide solo no abre el PIN de gerente, y lo que alguien toca si`() {
+        val cambioDeSucursal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        every { authRepository.venueSwitched } returns cambioDeSucursal
+
+        val vm = carrito()
+        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), enFondo = true) }
+        coVerify(exactly = 1) { staffRepository.getActiveStaff(deFondo = true) }
+        cambioDeSucursal.tryEmit(Unit)
+        coVerify(exactly = 2) { staffRepository.getActiveStaff(deFondo = true) }
+        coVerify(exactly = 0) { staffRepository.getActiveStaff(deFondo = false) }
+
+        vm.fetchStaff()       // tocar «Vendiendo: …»
+        vm.refreshProducts()  // el ⟳
+        coVerify(exactly = 1) { staffRepository.getActiveStaff(deFondo = false) }
+        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), enFondo = false) }
     }
 
     /** hz:23ae0a89:D3: la sucursal se dice sólo a quien tiene varias, y cambia con la sucursal y con la persona. */

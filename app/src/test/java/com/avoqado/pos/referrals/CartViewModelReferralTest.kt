@@ -95,7 +95,7 @@ class CartViewModelReferralTest {
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"
 
         // StaffRepository.getActiveStaff is called from init
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(
             listOf(
                 StaffMember(
                     id = "staff-99",

@@ -103,7 +103,7 @@ class CartViewModelDescuentoDelClienteTest {
         every { secureStorage.managerPinOverrideEnabled } answers { pinPrendido }
         every { monitor.isConnected } returns conectado
         every { monitor.isServerReachable } returns MutableStateFlow(true)
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
+        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")))
     }
 
     private fun carrito(
