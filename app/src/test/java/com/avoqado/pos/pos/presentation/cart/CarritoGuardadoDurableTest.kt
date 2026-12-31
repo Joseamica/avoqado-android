@@ -248,7 +248,7 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
-    fun `la baja del vendedor no vincula la venta siguiente a la copia anterior`() = kotlinx.coroutines.test.runTest {
+    fun `la baja del vendedor deja la venta en su copia guardada, y la siguiente nace aparte`() = kotlinx.coroutines.test.runTest {
         val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
         assertTrue(repo.saveCart(carrito("A")))
         val staff = io.mockk.mockk<com.avoqado.pos.pos.data.StaffRepository>()
@@ -260,8 +260,9 @@ class CarritoGuardadoDurableTest {
         io.mockk.coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
         vm.fetchStaff()
         advanceUntilIdle()
-        assertTrue(vm.cartState.value.isEmpty)
-        assertNull(vm.cartState.value.carritoGuardadoId)
+        // hz:7f6c365e:D5: la venta ya no se vacía; sigue siendo la de su copia.
+        assertEquals("A", vm.cartState.value.carritoGuardadoId)
+        assertTrue(vm.saveCurrentCart())
         vm.addCustomAmount(name = "Venta nueva", amountCents = 700)
         assertTrue(vm.saveCurrentCart())
         val despues = SavedCartsRepository(prefs.reiniciarProceso().context).savedCarts.value

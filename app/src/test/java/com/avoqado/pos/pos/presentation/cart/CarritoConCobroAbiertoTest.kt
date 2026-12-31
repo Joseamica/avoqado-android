@@ -230,6 +230,49 @@ class CarritoConCobroAbiertoTest {
         assertEquals("user-1", vm.cartState.value.selectedStaffId)
     }
 
+    /**
+     * hz:7f6c365e:D5: el dueño apagó «Aparece como vendedor en el punto de venta» para el puesto de quien cobra. Tocar «Vendiendo: …»
+     * le borraba la venta completa y le quitaba el cliente (visto en la tablet, 30-dic).
+     */
+    @Test
+    fun `P1 abrir Vendiendo no borra la venta de quien cobra sin aparecer como vendedor`() {
+        every { secureStorage.selectedStaffIdForCurrentVenue } returns null
+        every { secureStorage.selectedStaffNameForCurrentVenue } returns null
+        val vm = carrito()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        val antes = vm.cartState.value
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(
+            StaffMember(id = "user-1", firstName = "Dueño", showAsSeller = false), StaffMember(id = "otro", firstName = "Eva", lastName = "Q")))
+
+        vm.fetchStaff()
+
+        assertEquals("ni un producto menos, y sigue vendiendo quien cobra", antes, vm.cartState.value)
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+        assertEquals("la lista no lo ofrece", listOf("otro"), vm.staffOptions.value.map { it.id })
+    }
+
+    @Test
+    fun `P1 si dan de baja a quien vende, la venta sigue completa a nombre de quien cobra`() {
+        var elegido: String? = "staff-99"
+        every { secureStorage.selectedStaffIdForCurrentVenue } answers { elegido }
+        every { secureStorage.selectedStaffNameForCurrentVenue } answers { elegido?.let { "Jose Tester" } }
+        every { secureStorage.clearSelectedStaffForCurrentVenue() } answers { elegido = null }
+        val vm = carrito()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        val antes = vm.cartState.value
+        assertEquals("montaje: vende otra persona", "staff-99", antes.selectedStaffId)
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "otro", firstName = "Eva", lastName = "Q")))
+
+        vm.fetchStaff()
+
+        val despues = vm.cartState.value
+        assertEquals("user-1", despues.selectedStaffId)
+        assertEquals("sólo cambió quien vende", antes, despues.copy(selectedStaffId = antes.selectedStaffId, selectedStaffName = antes.selectedStaffName))
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+    }
+
     @Test
     fun `cambiar de sucursal termina la venta aunque quedara el cobro abierto`() {
         val vm = carrito()
