@@ -3036,7 +3036,8 @@ class TableOrderViewModel @Inject constructor(
         val eligiendo = if (orderType == null && notes == null) null else GuardandoTipo(session.orderId,
             orderType ?: guardandoTipo?.takeIf { it.cuenta in session.idsDeLaOrden }?.tipo).also { guardandoTipo = it }
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
-        suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
+        val seVeTodo = session.isProvisional || cuentaAlDiaAqui // antes de `mutar`, que la deja «por releer»
+        suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, seVeTodo, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
         suspend fun guardar() = repository.updateOrderDetails(
             vId, session.orderId,
@@ -4531,17 +4532,21 @@ class TableOrderViewModel @Inject constructor(
      * La pantalla de cocina la lee sola del SERVIDOR, pero lo que salió en papel de RESPALDO ya no lo enseña: una estación «sólo pantalla» recibe
      * la hoja donde sale ese respaldo. Sin en qué sacarlo tampoco hubo papel que corregir.
      *
+     * [seVeTodo] = false: este aparato no ha leído la cuenta, o su copia es vieja, y no sabe qué mandó otra caja. Va a cada estación que lleva
+     * comanda: más vale una hoja de más que una alergia sin avisar (Codex, código r4).
+     *
      * [rechazada]: el SERVIDOR no aceptó la que la cocina ya leyó. La que vale es la suya, que pudo cambiarla otra caja: no la que se veía aquí
      * (Codex, código r2). Si no contesta, la hoja pide preguntar.
      */
-    private fun avisarLaNotaACocina(vId: String, session: TableSession.Active, rechazada: Boolean = false) {
+    private fun avisarLaNotaACocina(vId: String, session: TableSession.Active, seVeTodo: Boolean, rechazada: Boolean = false) {
+        val vigente = printConfigRepository.getCurrentConfig()
         fun enviado(productId: String?, categoryId: String?) =
             RoutableItem(orderItemId = RENGLON_DE_NOTA + session.orderId, productId = productId, categoryId = categoryId, productName = "", quantity = 1)
         val enCocina = _check.value?.items.orEmpty().filter { it.productId != null && it.quantity > 0 }.map { item ->
             enviado(item.productId, item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } })
-        } + porSincronizar().map { conCategoriaDelCatalogo(it).item }.map { enviado((it.type as? CartItemType.ProductItem)?.productId, it.categoryId) }
+        } + porSincronizar().map { conCategoriaDelCatalogo(it).item }.map { enviado((it.type as? CartItemType.ProductItem)?.productId, it.categoryId) } +
+            if (seVeTodo) emptyList() else vigente.productOverrides.map { enviado(it.productId, null) } + vigente.categoryRouting.map { enviado(null, it.categoryId) } + enviado(null, null)
         if (enCocina.isEmpty()) return
-        val vigente = printConfigRepository.getCurrentConfig()
         val soloPantalla = vigente.stations.filter(KitchenDeliveryPolicy::esSoloPantalla).map { it.id }.toSet()
         val hayRespaldo = soloPantalla.isEmpty() || hayEnQueSacarRespaldo(printerService.savedPrinters.value, vigente)
         val config = KitchenDeliveryPolicy.conRespaldo(vigente, soloPantalla)

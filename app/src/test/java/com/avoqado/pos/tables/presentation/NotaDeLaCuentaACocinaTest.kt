@@ -9,6 +9,7 @@ import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.data.model.SavedPrinter
+import com.avoqado.pos.printing.routing.CategoryRoute
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.StationInfo
@@ -224,6 +225,23 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         val plan = PrintRoutingMapper.rutear(aviso.lines, aviso.configCongelada!!, omitirSinComanda = true).plans.single()
         assertEquals("s" to listOf("$nuez 1"), plan.stationId to plan.lines.map { it.productName.removePrefix(MARCA_SIN_CANTIDAD) })
         assertTrue(aviso.configCongelada!!.stations.single().respaldoLocal)
+    }
+
+    /** Codex r4: otra caja mandó la ronda y ésta, sin internet, nunca ha leído la mesa. No sabe qué estación la recibió: le avisa a todas las que llevan comanda. */
+    @Test fun `sin haber leido la cuenta la nota le llega a todas las estaciones`() = runTest {
+        tablet.estaciones = PrintConfig(
+            stations = listOf(StationInfo("c", "Cocina"), StationInfo("b", "Barra"), StationInfo("e", "Empaque", sendsComanda = false)), defaultStationId = "c",
+            categoryRouting = listOf(CategoryRoute("bebidas", "b"), CategoryRoute("cervezas", "b"), CategoryRoute("bolsas", "e")),
+        )
+        abrirMesa4(); tablet.conRed.value = false
+        val pantalla = tablet.pantalla().also { it.loadCheck() }
+        esperarHasta("no poder leer la cuenta") { quieta(pantalla) }
+        escribe(pantalla, nuez)
+        esperarHasta("avisar") { avisos().size == 1 }
+        val aviso = avisos().single()
+        val planes = PrintRoutingMapper.rutear(aviso.lines, aviso.configCongelada!!, omitirSinComanda = true).plans
+        assertEquals("una hoja por estación", setOf("c", "b"), planes.map { it.stationId }.toSet())
+        planes.forEach { assertEquals(listOf(nuez), it.lines.map { l -> l.productName.removePrefix(MARCA_SIN_CANTIDAD) }) }
     }
 
     /** La hoja pendiente de antes de que la cuenta subiera se reconoce por su id local: la nueva los lleva todos, en un solo renglón. */
