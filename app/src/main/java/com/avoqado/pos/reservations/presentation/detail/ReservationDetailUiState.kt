@@ -5,6 +5,7 @@ import com.avoqado.pos.reservations.data.ToqueEnLaCaja
 import com.avoqado.pos.reservations.data.model.AnticipoPorPedir
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.PersonaFija
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -137,6 +138,13 @@ data class ReservationDetailUiState(
         get() = reservation?.noShowCorrection?.takeIf { it.isOpen }?.pending
             ?.map { UndoNoShowTexts.pending(it, cita = reservation.noEsDeClase) }.orEmpty()
 
+    /** hz:db4e970e:D1: ya llegó, y por qué ya no se cambia quién la atendió. Sólo a quien sí la podría cambiar, y si el SERVIDOR lo dijo. */
+    val personaFija: PersonaFija?
+        get() = reservation?.staffLocked?.takeIf {
+            it != PersonaFija.NO_SE_SABE && capability.canUpdate && reservation.noEsDeClase &&
+                ReservationStateMachine.canExecute(reservation.status, ReservationAction.CHANGE_STAFF)
+        }
+
     /** Sin «Reagendar» en una reserva de clase, se dice dónde se cambia a quien la podría cambiar. */
     val seCambiaEnElPanel: Boolean get() = reservation?.noEsDeClase == false && isAllowed(ReservationAction.UPDATE)
 
@@ -147,6 +155,7 @@ data class ReservationDetailUiState(
             ReservationAction.CANCEL -> capability.canCancel
             // hz:4088e050:D4: la hora de una clase es la de su clase; el SERVIDOR pide moverla a otra, y eso hoy sólo lo hace el panel.
             ReservationAction.RESCHEDULE -> capability.canUpdate && r.noEsDeClase
+            ReservationAction.CHANGE_STAFF -> capability.canUpdate && r.noEsDeClase && r.staffLocked == null
             else -> capability.canUpdate
         }
     }

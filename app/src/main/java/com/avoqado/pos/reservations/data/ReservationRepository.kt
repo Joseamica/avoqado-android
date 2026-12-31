@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -152,13 +153,15 @@ class ReservationRepository @Inject constructor(
         // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
         // hz:0e9fdf20:D23: también mandar la liga. El SERVIDOR ya no la manda dos veces en el mismo minuto; con la llave de antes, pasado ese
         // minuto repetía «enviada» sin mandarla.
+        // hz:db4e970e:D1: y quién la atendió: repetida con la de antes diría «listo» aunque entre medio alguien la hubiera regresado. Repetirla no
+        // hace nada dos veces, y no pisa a otra persona: va con a quién enseñaba la ficha.
         val mueve = payload as? ActionPayload.EnLaCaja
         val pregunta = payload as? ActionPayload.ComoQuedoEnLaCaja
         val enLaCaja = mueve?.toque ?: pregunta?.toque
         if (mueve != null && !this.enLaCaja.empezar(mueve.toque)) return Result.failure(AvisoNeutro(NO_SE_PUDO_GUARDAR_AQUI))
         val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
             action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED ||
-            action == ReservationAction.DEPOSIT_SEND
+            action == ReservationAction.DEPOSIT_SEND || action == ReservationAction.CHANGE_STAFF
         val llave = if (enLaCaja != null) enLaCaja.llave to 0L else if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
         val r = conLlave(toque.takeUnless { porSuDinero || enLaCaja != null }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             if (pregunta != null) {
@@ -209,6 +212,10 @@ class ReservationRepository @Inject constructor(
                     (payload as ActionPayload.Reschedule).toRequest(),
                     llave,
                 ).map { it as Reservation? }
+                ReservationAction.CHANGE_STAFF -> (payload as ActionPayload.QuienLaAtendio).let { p ->
+                    val cambio = UpdateReservationRequest(assignedStaffId = JsonPrimitive(p.staffId), expectedStaffId = JsonPrimitive(p.antes))
+                    api.update(reservationId, cambio, llave).map { it as Reservation? }
+                }
                 ReservationAction.CREATE -> error("CREATE is not a runAction transition; call createReservation()")
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
@@ -470,6 +477,9 @@ class ReservationRepository @Inject constructor(
         /** hz:0e9fdf20:D1: contesta «¿Qué pasó en la caja?». Aparte de decírselo al SERVIDOR, su llave no es la del botón de la barra. */
         data object ContestaElAnticipo : ActionPayload
 
+        /** hz:db4e970e:D1 · [antes]: a quién enseñaba la ficha; null, a nadie. */
+        data class QuienLaAtendio(val staffId: String, val antes: String?) : ActionPayload
+
         /**
          * «No se presentó» con dinero de por medio. [deposit]: qué se hace con él; null si quien la marca no puede decidirlo. [contestaElAnticipo]:
          * salió de «No vino».
@@ -616,6 +626,7 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.RESCHEDULE -> "reagendar"
                 ReservationAction.CREATE -> "agendar"
                 ReservationAction.UPDATE -> "editar"
+                ReservationAction.CHANGE_STAFF -> "cambiar quién atendió"
                 ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el $palabra"
                 ReservationAction.DEPOSIT_REFUND -> "devolver el $palabra"
                 ReservationAction.DEPOSIT_KEEP -> "decir qué hacer con su dinero"

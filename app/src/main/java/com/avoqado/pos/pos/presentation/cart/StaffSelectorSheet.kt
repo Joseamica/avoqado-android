@@ -40,6 +40,9 @@ fun StaffSelectorSheet(
     error: String?,
     onStaffSelected: (StaffMember) -> Unit,
     onDismiss: () -> Unit,
+    titulo: String = "Vendedor",
+    /** Debajo del título, un renglón por dato. */
+    detalle: List<String> = emptyList(),
 ) {
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -53,10 +56,13 @@ fun StaffSelectorSheet(
                 .padding(bottom = AvoqadoTheme.spacing.xl),
         ) {
             Text(
-                text = "Vendedor",
+                text = titulo,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+            detalle.forEach {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
+            }
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
             when {

@@ -97,6 +97,7 @@ class LaFichaSePoneAlDiaTest {
             ReservationRepository(api, dao, red), { ReservationsCapability(true, true, true, true) }, almacen, mockk(relaxed = true),
             mockk(relaxed = true), mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red,
             mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) }, mockk(relaxed = true),
+            mockk(relaxed = true),
         )
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides vida) {

@@ -6,6 +6,9 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus.*
 enum class ReservationAction {
     CONFIRM, CHECK_IN, UNDO_CHECK_IN, COMPLETE, NO_SHOW, CANCEL, RESCHEDULE, CREATE, UPDATE,
 
+    /** hz:db4e970e:D1: ya llegó y la atendió otra persona. Desde «Personal» en la ficha, no en la barra. */
+    CHANGE_STAFF,
+
     /** hz:0e9fdf20:D1: sólo desde «¿Qué pasó en la caja?»; nunca en la barra de botones (por eso no están en la tabla de abajo). */
     DEPOSIT_SETTLED, DEPOSIT_REFUND,
 
@@ -31,6 +34,7 @@ object ReservationStateMachine {
         ReservationAction.CANCEL to setOf(PENDING, CONFIRMED),
         ReservationAction.RESCHEDULE to setOf(PENDING, CONFIRMED),
         ReservationAction.UPDATE to setOf(PENDING, CONFIRMED),  // igual: con «Llegó», «Guardar» siempre se rechazaba (hz:b0318b41:D6)
+        ReservationAction.CHANGE_STAFF to setOf(CHECKED_IN, COMPLETED), // antes de llegar va con «Editar»
     )
 
     fun canExecute(current: ReservationStatus, action: ReservationAction): Boolean =

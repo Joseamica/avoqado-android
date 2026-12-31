@@ -11,6 +11,8 @@ import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.StaffMember
+import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -63,6 +65,7 @@ class ReservationDetailViewModel @Inject constructor(
     connectivity: ConnectivityMonitor,
     private val modo: PosModeManager,
     private val caja: CashDrawerRepository,
+    private val equipo: StaffRepository,
 ) : ViewModel() {
 
     /** ¿Este aparato tiene la pestaña «Mesas»? */
@@ -456,7 +459,13 @@ class ReservationDetailViewModel @Inject constructor(
                             else it.copy(depositQuestion = current.reservation?.depositQuestion, depositDecision = current.reservation?.depositDecision)
                         },
                     ).copy(pendingAction = null, error = quedoMal)
-                    r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
+                    r.isSuccess -> current.conLaMasNueva(
+                        // Su respuesta no trae la cuenta ni si se puede volver a cambiar: sin esto, «Cobrar» se iría hasta la siguiente lectura.
+                        if (action != ReservationAction.CHANGE_STAFF) r.getOrNull()
+                        else r.getOrNull()?.let { nueva ->
+                            current.reservation?.copy(assignedStaffId = nueva.assignedStaffId, assignedStaff = nueva.assignedStaff, updatedAt = nueva.updatedAt)
+                        },
+                    ).copy(
                         pendingAction = null,
                         justCompletedAction = action.takeUnless { it == ReservationAction.DEPOSIT_PAY_BACK },
                         sinRespuesta = false,
@@ -521,6 +530,22 @@ class ReservationDetailViewModel @Inject constructor(
                 viewModelScope.launch { printCheckInComandas(marcada) }
             }
         }
+    }
+
+    /** hz:db4e970e:D1: a quién se le puede poner. Null mientras se lee. */
+    private val _personal = MutableStateFlow<Result<List<StaffMember>>?>(null)
+    val personal: StateFlow<Result<List<StaffMember>>?> = _personal.asStateFlow()
+
+    /** Al abrir la lista: el equipo activo completo, también quien no vende o no hace ese servicio (ya pasó, no se está agendando). */
+    fun alElegirQuienAtendio() {
+        refrescar()
+        _personal.value = null
+        viewModelScope.launch { _personal.value = equipo.getActiveStaff() }
+    }
+
+    fun cambiarQuienAtendio(staffId: String) {
+        val antes = _state.value.reservation?.assignedStaffId
+        if (staffId != antes) runAction(ReservationAction.CHANGE_STAFF, ReservationRepository.ActionPayload.QuienLaAtendio(staffId, antes))
     }
 
     /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */

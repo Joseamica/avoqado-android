@@ -130,6 +130,7 @@ class ReservationDetailViewModelTest {
         connectivity = connectivity,
         modo = mockk { every { currentMode } returns modo },
         caja = mockk(),
+        equipo = mockk(relaxed = true),
     ) }
 
     /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */
