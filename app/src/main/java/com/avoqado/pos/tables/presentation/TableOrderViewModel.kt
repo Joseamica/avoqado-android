@@ -3036,7 +3036,8 @@ class TableOrderViewModel @Inject constructor(
         val eligiendo = if (orderType == null && notes == null) null else GuardandoTipo(session.orderId,
             orderType ?: guardandoTipo?.takeIf { it.cuenta in session.idsDeLaOrden }?.tipo).also { guardandoTipo = it }
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
-        val seVeTodo = session.isProvisional || cuentaAlDiaAqui // antes de `mutar`, que la deja «por releer»
+        // Antes de `mutar`, que la deja «por releer». Sin internet, lo que otra caja mande a esta mesa ya no se ve, aunque la cuenta se haya leído bien.
+        val seVeTodo = session.isProvisional || cuentaAlDiaAqui && hayConexionParaPagar
         suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, seVeTodo, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
         suspend fun guardar() = repository.updateOrderDetails(
@@ -4532,8 +4533,8 @@ class TableOrderViewModel @Inject constructor(
      * La pantalla de cocina la lee sola del SERVIDOR, pero lo que salió en papel de RESPALDO ya no lo enseña: una estación «sólo pantalla» recibe
      * la hoja donde sale ese respaldo. Sin en qué sacarlo tampoco hubo papel que corregir.
      *
-     * [seVeTodo] = false: este aparato no ha leído la cuenta, o su copia es vieja, y no sabe qué mandó otra caja. Va a cada estación que lleva
-     * comanda: más vale una hoja de más que una alergia sin avisar (Codex, código r4).
+     * [seVeTodo] = false: este aparato no ha leído la cuenta, o está sin internet, y no sabe qué mandó otra caja. Va a cada estación que lleva
+     * comanda: más vale una hoja de más que una alergia sin avisar (Codex, código r4 y r5).
      *
      * [rechazada]: el SERVIDOR no aceptó la que la cocina ya leyó. La que vale es la suya, que pudo cambiarla otra caja: no la que se veía aquí
      * (Codex, código r2). Si no contesta, la hoja pide preguntar.

@@ -227,21 +227,44 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         assertTrue(aviso.configCongelada!!.stations.single().respaldoLocal)
     }
 
-    /** Codex r4: otra caja mandó la ronda y ésta, sin internet, nunca ha leído la mesa. No sabe qué estación la recibió: le avisa a todas las que llevan comanda. */
-    @Test fun `sin haber leido la cuenta la nota le llega a todas las estaciones`() = runTest {
+    /**
+     * Codex r4 y r5: otra caja mandó algo a Barra y ésta, sin internet, no lo sabe: nunca ha leído la mesa, o la tenía abierta cuando se cayó la red.
+     * Le avisa a todas las estaciones que llevan comanda. Con internet y la cuenta leída, sólo a la que ya recibió algo.
+     */
+    @Test fun `sin internet la nota le llega a todas las estaciones, y con internet solo a la suya`() = runTest {
         tablet.estaciones = PrintConfig(
             stations = listOf(StationInfo("c", "Cocina"), StationInfo("b", "Barra"), StationInfo("e", "Empaque", sendsComanda = false)), defaultStationId = "c",
             categoryRouting = listOf(CategoryRoute("bebidas", "b"), CategoryRoute("cervezas", "b"), CategoryRoute("bolsas", "e")),
         )
+        fun sale(): Set<String?> = avisos().last().let { aviso ->
+            val planes = PrintRoutingMapper.rutear(aviso.lines, aviso.configCongelada!!, omitirSinComanda = true).plans
+            planes.forEach { assertEquals(listOf(nuez), it.lines.map { l -> l.productName.removePrefix(MARCA_SIN_CANTIDAD) }) }
+            planes.map { it.stationId }.toSet()
+        }
+        val abierta = mesa4EnPantalla(sinRed = false)
+        fun cambia(nota: String) {
+            val antes = avisos().size
+            abierta.updateDetails(notes = nota)
+            esperarHasta("avisar") { avisos().size > antes && quieta(abierta) }
+        }
+        cambia(nuez)
+        assertEquals(setOf("c"), sale())
+        cambia("")
+        assertTrue("sigue leída y con internet", abierta.cuentaCompletaAqui)
+        tablet.conRed.value = false
+        cambia(nuez)
+        assertEquals("la tenía abierta al caerse la red", setOf("c", "b"), sale())
+    }
+
+    @Test fun `sin haber leido nunca la cuenta tambien sale en todas`() = runTest {
+        tablet.estaciones = PrintConfig(stations = listOf(StationInfo("c", "Cocina"), StationInfo("b", "Barra")), defaultStationId = "c",
+            categoryRouting = listOf(CategoryRoute("bebidas", "b")))
         abrirMesa4(); tablet.conRed.value = false
         val pantalla = tablet.pantalla().also { it.loadCheck() }
         esperarHasta("no poder leer la cuenta") { quieta(pantalla) }
         escribe(pantalla, nuez)
         esperarHasta("avisar") { avisos().size == 1 }
-        val aviso = avisos().single()
-        val planes = PrintRoutingMapper.rutear(aviso.lines, aviso.configCongelada!!, omitirSinComanda = true).plans
-        assertEquals("una hoja por estación", setOf("c", "b"), planes.map { it.stationId }.toSet())
-        planes.forEach { assertEquals(listOf(nuez), it.lines.map { l -> l.productName.removePrefix(MARCA_SIN_CANTIDAD) }) }
+        assertEquals(setOf("c", "b"), PrintRoutingMapper.rutear(avisos().single().lines, avisos().single().configCongelada!!, omitirSinComanda = true).plans.map { it.stationId }.toSet())
     }
 
     /** La hoja pendiente de antes de que la cuenta subiera se reconoce por su id local: la nueva los lleva todos, en un solo renglón. */
