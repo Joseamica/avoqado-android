@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.conUnaSolaSesion
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.AuthInterceptor
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
@@ -117,6 +118,18 @@ class MesasConPinEnLaRedTest {
 
     @Test fun `pedir fichas con PIN manda autorizacion y localOrderId, y con error de red no encola nada`() = runBlocking {
         revisa("POST tab-slots/ensure", """{"autorizacion":"tok","localOrderId":"local-1"}""") { fichas() }
+    }
+
+    /** hz:7f6c365e:D3: al subir la cola la caja relee el plano sola; a la de cocina, que no ve mesas, le abría «Para ver las mesas». */
+    @Test fun `P2 releer el plano en fondo no abre el PIN de gerente, y abrir Mesas si`() = runBlocking {
+        responde = { json("""{"error":"Forbidden","message":"Permission 'tables:read' required","required":"tables:read","userRole":"KITCHEN","overridable":true}""", 403) }
+
+        kotlinx.coroutines.withContext(CargaDeFondo.enElContexto) { assertTrue(repo.refresh("v").isFailure) }
+        assertEquals(listOf("GET tables"), llegaron().map { it.linea() })
+        assertEquals("nadie tocó nada", 0, tecladosViejos)
+
+        repo.refresh("v")
+        assertTrue("quien abre Mesas sí puede pedirlo", tecladosViejos > 0)
     }
 
     @Test fun `sin PIN el cuerpo es idéntico al de develop`() = runBlocking {

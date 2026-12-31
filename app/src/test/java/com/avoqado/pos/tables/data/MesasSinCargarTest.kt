@@ -4,7 +4,6 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
@@ -76,16 +75,5 @@ class MesasSinCargarTest {
         r.refresh("B")
         r.refresh("A")
         assertNull(r.falloSinMesas.value)
-    }
-
-    /** hz:7f6c365e:D3: la relectura que nadie pidió lleva la marca de fondo (su 403 no abre el PIN); la de la pantalla de Mesas, no. */
-    @Test
-    fun `P2 solo la relectura de fondo del plano lleva la marca`() = runTest {
-        coEvery { api.getTables("B", any()) } returns TablesResponse(data = emptyList())
-        val r = repo()
-        r.refresh("B")
-        coVerify(exactly = 1) { api.getTables("B", null) }
-        kotlinx.coroutines.withContext(com.avoqado.pos.core.data.network.CargaDeFondo.enElContexto) { r.refresh("B") }
-        coVerify(exactly = 1) { api.getTables("B", "1") }
     }
 }
