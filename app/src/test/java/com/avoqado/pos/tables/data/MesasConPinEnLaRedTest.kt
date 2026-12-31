@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.data
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.conUnaSolaSesion
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.CargaDeFondo
@@ -15,6 +16,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.di.NetworkModule
 import com.avoqado.pos.core.domain.RoleManager
 import io.mockk.Called
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -75,7 +77,9 @@ class MesasConPinEnLaRedTest {
         val borradores = mockk<TableRoundDraftStore> {
             every { loadResolved("v", any()) } answers { secondArg<String>().replace("local-1", "o1") to TableRoundDraftStore.Snapshot() }
         }
-        TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), roles, borradores, coloresDeMesaEnMemoria())
+        // Sin esto el mock contesta un plano guardado con el JSON vacío, y releer el plano truena antes de salir a la red.
+        val sinPlanoGuardado = mockk<CachedPayloadDao>(relaxed = true) { coEvery { get(any()) } returns null }
+        TableServiceRepository(api, PayloadCache(sinPlanoGuardado), cola, TableSession(), roles, borradores, coloresDeMesaEnMemoria())
     }
 
     private fun json(cuerpo: String, codigo: Int = 200) =
