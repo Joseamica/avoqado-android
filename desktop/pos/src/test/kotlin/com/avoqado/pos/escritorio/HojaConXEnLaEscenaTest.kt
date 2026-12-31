@@ -24,8 +24,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -226,6 +228,29 @@ class HojaConXEnLaEscenaTest {
     }
     @Test fun `sin pantalla completa la hoja sigue igual en Windows`() = hojaComun(enWindows = true)
     @Test fun `sin pantalla completa la hoja sigue igual en Android`() = hojaComun(enWindows = false)
+
+    /** hz:2d85d6fc:D4: al quitar la barrita se iba también su espacio, y la X de la hoja quedaba pegada al borde o cortada. */
+    private fun laXPropiaSeVeEntera(hoja: @Composable () -> Unit) = runDesktopComposeUiTest(1280, 800) {
+        setContent { CompositionLocalProvider(LocalEsEscritorio provides true) { MaterialTheme { hoja() } } }
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(1)
+        val hastaArriba = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot().top
+        val aire = onNodeWithContentDescription("Cerrar").getUnclippedBoundsInRoot().top - hastaArriba
+        assertTrue(aire >= 8.dp, "la X quedó a $aire del borde de arriba de la hoja")
+    }
+    @Test fun `en Windows la X de Dividir cuenta se ve entera`() = laXPropiaSeVeEntera {
+        com.avoqado.pos.payment.presentation.SplitPaymentSheet(totalCents = 13000, items = emptyList(), onDismiss = {}, onConfirm = {})
+    }
+    @Test fun `en Windows la X de Monto recibido se ve entera`() = laXPropiaSeVeEntera {
+        com.avoqado.pos.payment.presentation.CustomCashSheet(totalCents = 13000, onConfirm = {}, onDismiss = {})
+    }
+    /** La que pide `dragHandle = null` trae su propio margen: no se le agrega otro. */
+    @Test fun `en Windows la hoja sin barrita empieza en su borde`() = hoja(enWindows = true, aPantallaCompleta = false, contenido = {
+        Box(Modifier.fillMaxWidth().height(300.dp).testTag("comun"))
+    }) {
+        assertEquals(500.dp, bordes("comun").top)
+        assertEquals(500.dp, onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot().top)
+    }
 
     /** hz:7bbc2870:D1 (Codex r3): mientras se abre la caja la X la bajaba sin preguntar y un error quedaba en una hoja invisible. */
     @Test fun `en Windows Abrir caja no lleva X mientras abre y si fallo la recupera`() = runDesktopComposeUiTest(1280, 800) {
