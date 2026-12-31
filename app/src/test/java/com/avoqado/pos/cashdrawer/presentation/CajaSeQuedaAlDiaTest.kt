@@ -135,6 +135,21 @@ class CajaSeQuedaAlDiaTest {
         hasta { pasan(31_000); "20" in historiales.drop(antes) }
     }
 
+    /** hz:054be7fb:D1 (auditoría r1 #2): mientras no se veía, la red pudo irse y volver sin que nadie lo notara. */
+    @Test
+    fun `al volver a la pantalla la primera vuelta pide las 20 y luego sólo la última`() {
+        contestaBien = true
+        entrar()
+        hasta { pasan(31_000); "1" in historiales }
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        rule.waitForIdle()
+        val antes = historiales.size
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+        hasta { pasan(31_000); historiales.size >= antes + 2 }
+        assertEquals(listOf("20", "1"), historiales.drop(antes).take(2))
+    }
+
     @Test
     fun `sin red no pregunta y al volver pregunta sin esperar los 30 segundos`() {
         entrar()

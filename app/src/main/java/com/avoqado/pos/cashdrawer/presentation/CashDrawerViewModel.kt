@@ -582,8 +582,10 @@ class CashDrawerViewModel @Inject constructor(
      */
     suspend fun seguirAlDia() {
         var volvioLaRed = false
-        // hz:054be7fb:D1: al volver la red se baja el historial entero; las demás vueltas, sólo la última caja cerrada.
-        var historialEntero = false
+        // hz:054be7fb:D1: la primera vuelta de cada visita y la de volver la red bajan el historial entero; las demás, sólo la última caja
+        // cerrada. Empieza en `true` porque esto arranca de cero al volver a la pantalla (WINDOWS minimizada, tableta bloqueada), y ahí
+        // nadie más pregunta: la red pudo irse y volver sin que se viera.
+        var historialEntero = true
         combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
             .distinctUntilChanged()
             .collectLatest { enLinea ->
