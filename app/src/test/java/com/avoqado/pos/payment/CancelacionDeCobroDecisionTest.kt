@@ -349,7 +349,7 @@ class CancelacionDeCobroDecisionTest {
             motivo = "Permission 'orders:cancel-unpaid' required",
         )
         assertEquals(
-            listOf("No se cobró. Falta cancelar la venta.", "Falta el permiso «cancelar una cuenta sin cobrar».", "La canceló Ana"),
+            listOf("Falta cancelar la venta.", "Falta el permiso «cancelar una cuenta sin cobrar».", "La canceló Ana"),
             com.avoqado.pos.payment.data.textosDeLaCancelacion(fila),
         )
         assertEquals("Cancelar la venta", com.avoqado.pos.payment.data.botonDeLaCancelacion(fila))
