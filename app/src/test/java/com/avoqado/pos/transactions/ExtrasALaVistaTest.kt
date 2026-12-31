@@ -66,7 +66,7 @@ class ExtrasALaVistaTest {
         rule.setContent {
             AvoqadoTheme {
                 Column(androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
-                    ItemsBody(Transaction(id = "p1", items = cafes), setOf("i1"), emptyMap(), emptySet(), null, true, true, {}, { _, _ -> }, {})
+                    ItemsBody(Transaction(id = "p1", items = cafes), setOf("i1"), emptyMap(), emptySet(), null, true, true, null, {}, { _, _ -> }, {})
                 }
             }
         }
