@@ -1,6 +1,7 @@
 package com.avoqado.pos.areatickets.data
 
 import com.avoqado.pos.areatickets.presentation.intentoDeVale
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -99,5 +100,16 @@ class MotivoDelValeTest {
         val renglon = sueltosDeLosVales(listOf(conAjuste)).single()
         assertEquals(8000, renglon.adjustedUnitPrice)
         assertEquals("Producto dañado" to "Bajé a $80", renglon.discountReason to renglon.discountReasonComment)
+    }
+
+    @Test
+    fun `hz 2eb4740a D14 - un suelto dice cuando se agrego y los automaticos que se le quitaron, como en Cobrar`() {
+        val hora = AutomaticoDelRenglon("regla-1", "Hora feliz", 20.0, "firma-hora", "2026-12-29T00:30:00Z")
+        val suelto = linea("s", descuento = null).copy(agregadoEn = "2026-12-29T00:30:00Z", automatico = hora)
+        val (con, sin) = sueltosDeLosVales(listOf(suelto, suelto.copy(id = "t", automaticoQuitado = true)))
+        assertEquals(Triple("2026-12-29T00:30:00Z", null, "firma-hora"), Triple(con.addedAt, con.removedAutoDiscounts, con.autoDiscount?.firma))
+        assertEquals(Triple("2026-12-29T00:30:00Z", listOf("regla-1"), null), Triple(sin.addedAt, sin.removedAutoDiscounts, sin.autoDiscount?.firma))
+        val deAntes = Json { encodeDefaults = true }.encodeToString(sueltosDeLosVales(listOf(linea("s"))))
+        assertTrue(deAntes, "addedAt" !in deAntes && "removedAutoDiscounts" !in deAntes)
     }
 }

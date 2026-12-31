@@ -32,7 +32,12 @@ private const val TOPE_BASE_DE_LA_COLA = 500
 enum class Aplicado { AHORA, AL_SINCRONIZAR }
 
 /** hz:d8f737a3:D3: cómo quedó editar la cuenta y, si el SERVIDOR lo aplicó ya, qué descuentos quitó por ser sólo de la clienta anterior. */
-data class DetallesGuardados(val aplicado: Aplicado, val descuentosQuitados: List<String> = emptyList())
+data class DetallesGuardados(
+    val aplicado: Aplicado,
+    val descuentosQuitados: List<String> = emptyList(),
+    /** hz:2eb4740a:D14: por qué el SERVIDOR no movió lo ya enviado ([OrderDetailsResult.sentItemsKept]). */
+    val seQuedoIgual: String? = null,
+)
 
 /** hz:14c40593:D4: cómo quedó separar y, si el SERVIDOR ya la hizo, la cuenta que nació (en la cola nace con la llave que se mandó). */
 data class Separada(val aplicado: Aplicado, val creada: CuentaSeparada? = null)
@@ -1697,10 +1702,14 @@ class TableServiceRepository @Inject constructor(
      * hz:0dc01bdd:D1 y hz:15ec4b14:D25: el tipo de pedido y la nota se escriben en la cola ANTES de tocar la red ([alGuardarse]): de ahí los leen
      * la comanda y la pantalla, se salga el mesero de la mesa o se cierre la app.
      */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {}): Result<DetallesGuardados> {
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {},
+        customerGroupId: String? = null): Result<DetallesGuardados> {
         val cambios = (cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request) as kotlinx.serialization.json.JsonObject)
-            .filterValues { it !is kotlinx.serialization.json.JsonNull }
-        suspend fun mandar() = DetallesGuardados(Aplicado.AHORA, apiService.updateOrderDetails(venueId, orderId, request).data?.removedDiscounts.orEmpty().map { it.name })
+            .filterValues { it !is kotlinx.serialization.json.JsonNull } +
+            // hz:2eb4740a:D14: sólo a la cola, de donde lo vuelve a leer esta tablet; el SERVIDOR sabe solo el grupo de su cliente.
+            listOfNotNull(customerGroupId?.let { "customerGroupId" to kotlinx.serialization.json.JsonPrimitive(it) })
+        suspend fun mandar() = apiService.updateOrderDetails(venueId, orderId, request).data
+            .let { DetallesGuardados(Aplicado.AHORA, it?.removedDiscounts.orEmpty().map { d -> d.name }, it?.sentItemsKept) }
         // Con el tipo o la nota, otro toque no espera al primero: los dos van a la cola en su orden y gana el último.
         if (request.orderType != null || request.notes != null) return elegirElTipo(venueId, orderId, cambios, alGuardarse, ::mandar)
         // hz:dcc82294:D6: el freno es por lo que cambia: con la red lenta, el nombre y en seguida los comensales salen los dos.

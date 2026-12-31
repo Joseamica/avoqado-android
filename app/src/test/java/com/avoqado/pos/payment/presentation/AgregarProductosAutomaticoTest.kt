@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.customers.data.model.GrupoDelCliente
 import com.avoqado.pos.payment.data.model.AutoDiscountRequest
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.data.ProductsRepository
@@ -16,6 +17,7 @@ import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
+import com.avoqado.pos.pos.data.model.ReglaAutomatica
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.VariantOption
 import com.avoqado.pos.tables.data.AddOrderItemRequest
@@ -31,6 +33,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -38,6 +41,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import retrofit2.HttpException
+import retrofit2.Response
 
 /** hz:3d4be3d8:D3 · «Agregar productos» en la cuenta de una cita: el producto entra con su descuento automático y el servicio no cambia. */
 @RunWith(RobolectricTestRunner::class)
@@ -196,6 +201,50 @@ class AgregarProductosAutomaticoTest {
         rule.onNodeWithContentDescription("Quitar Hora feliz").assertDoesNotExist()
         vm.quitarAutomatico(vm.estado.value.lineas.single().id)
         assertEquals("ya va en camino", 8_000, vm.estado.value.totalCents)
+    }
+
+    // MARK: - El grupo de la clienta (hz:2eb4740a:D14)
+
+    private val lupita = cuenta.copy(customerId = "lupita", customerGroup = GrupoDelCliente("grupo-a", "Socias"))
+    private val conGrupo = HoraFelizDePrueba("v1", listOf(
+        ReglaAutomatica(id = "hora", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "18:00", timeUntil = "19:59", firma = "firma-hora"),
+        ReglaAutomatica(id = "socias", name = "Socias", porcentaje = 30.0, customerGroupId = "grupo-a", requiere = listOf("GRUPO"), scope = "ITEM", firma = "firma-socias"),
+    ))
+
+    @Test fun `el producto entra con el descuento del grupo de la clienta, y dice cuando se agrego`() {
+        val vm = caja(conGrupo).apply { abrir(lupita) }
+        assertEquals("Socias", vm.automaticoDe(shampoo)?.nombre)
+        vm.tocar(shampoo)
+        vm.agregarConOpciones(shampoo, 1, emptyList(), "para regalo")
+        vm.quitarAutomatico(vm.estado.value.lineas.last().id)
+        assertEquals(listOf(7_000, 10_000), vm.estado.value.lineas.map { it.totalPrice })
+        conGrupo.termina()
+        vm.agregar()
+        rule.waitForIdle()
+        assertEquals(listOf(HoraFelizDePrueba.AGREGADO to null, HoraFelizDePrueba.AGREGADO to listOf("socias")), enviados.single().map { it.addedAt to it.removedAutoDiscounts })
+    }
+
+    @Test fun `sin grupo, o con un SERVIDOR que no lo dice, entra como a cualquiera`() {
+        listOf(cuenta.copy(customerId = "zoe", customerGroup = null), cuenta.copy(customerId = "lupita")).forEach { de ->
+            val vm = caja(conGrupo).apply { abrir(de); tocar(shampoo) }
+            assertEquals(8_000, vm.estado.value.totalCents)
+        }
+    }
+
+    /** Otra caja le quitó la clienta mientras se elegía: el SERVIDOR no agrega nada, y lo que se ve ya es de la cuenta de ahora. */
+    @Test fun `si la cuenta cambio de clienta, lo elegido se decide otra vez antes de volver a enviarlo`() {
+        val vm = caja(conGrupo).apply { abrir(lupita); tocar(shampoo) }
+        conGrupo.termina() // se decide con la hora en que se agregó, no con la de ahora
+        coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } returns cuenta.copy(version = 4, customerGroup = null)
+        respuesta.complete(Result.failure(HttpException(Response.error<Any>(409, """{"code":"VERSION_CONFLICT"}""".toResponseBody()))))
+        vm.agregar()
+        rule.waitForIdle()
+        assertEquals("montaje", 4, vm.estado.value.cuenta?.version)
+        assertEquals(8_000, vm.estado.value.totalCents)
+        vm.agregar()
+        rule.waitForIdle()
+        assertEquals(listOf("firma-socias", "firma-hora"), enviados.map { it.single().autoDiscount?.firma })
+        assertEquals("la hora de cuando se agregó", listOf(HoraFelizDePrueba.AGREGADO, HoraFelizDePrueba.AGREGADO), enviados.map { it.single().addedAt })
     }
 
     @Test fun `sin reglas entra a precio completo, como hoy`() {

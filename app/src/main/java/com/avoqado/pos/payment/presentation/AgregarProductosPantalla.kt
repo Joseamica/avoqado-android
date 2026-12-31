@@ -233,7 +233,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                 val producto = productoDeLaFicha(elegido)
                 BackHandler { fichaDe = null }
                 // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
-                val automatico = remember(producto.id) { viewModel.automaticoDe(producto) }
+                val automatico = remember(producto.id, estado.cuenta?.grupoId) { viewModel.automaticoDe(producto) }
                 ProductDetailPanel(
                     product = producto, isTablet = tableta, soloOpciones = true, automatico = automatico,
                     onAddToCart = { cantidad, opciones, nota, _, _, _, _, _ ->

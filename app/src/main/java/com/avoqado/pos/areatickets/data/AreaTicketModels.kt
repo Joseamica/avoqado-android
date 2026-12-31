@@ -256,6 +256,11 @@ data class NormalCheckoutItem(
     /** hz:3d4be3d8:D3: el descuento automático del producto suelto, como en Mostrador. El vale nunca lo lleva. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val autoDiscount: com.avoqado.pos.payment.data.model.AutoDiscountRequest? = null,
+    /** hz:2eb4740a:D14: cuándo se agregó y los automáticos que se le quitaron a mano, como en Mostrador. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val addedAt: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val removedAutoDiscounts: List<String>? = null,
     /** hz:afea9bc6:D2: un combo viaja SOLO con su referencia, como en Cobrar: el SERVIDOR pone su precio y sus productos. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val promotionRef: com.avoqado.pos.payment.data.model.PromotionRefRequest? = null,
@@ -413,6 +418,8 @@ internal fun sueltosDeLosVales(items: List<CartItem>): List<NormalCheckoutItem> 
             discountReason = item.discountReason,
             discountReasonComment = item.discountReasonComment,
             autoDiscount = item.autoDiscount,
+            addedAt = item.addedAt,
+            removedAutoDiscounts = item.removedAutoDiscounts,
             adjustedUnitPrice = item.adjustedUnitPrice,
             isCortesia = item.isCortesia,
             cortesiaReason = item.cortesiaReason,

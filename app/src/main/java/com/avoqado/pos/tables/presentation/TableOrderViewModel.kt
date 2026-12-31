@@ -59,6 +59,7 @@ import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.AddOrderItemRequest
+import com.avoqado.pos.tables.data.GrupoDecidido
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
@@ -556,6 +557,7 @@ class TableOrderViewModel @Inject constructor(
     private var rondaEnVuelo: String? = null
     /** D55: los renglones que «Enviar» capturó. Mientras se envía son de esa ronda (D16) y su desenlace los quita por id. */
     private var renglonesEnVuelo: Set<String> = emptySet()
+    private var grupoAlEnviar: String? = null
     private fun vaEnLaRonda(lineItemId: String) = _isSending.value && lineItemId in renglonesEnVuelo
     /** D55: lo que ya se está mandando no se quita ni se cambia (se perdería o la ronda iría distinta de lo que se ve); lo dice. */
     private fun renglonEnVuelo(ids: Collection<String>): Boolean =
@@ -910,10 +912,35 @@ class TableOrderViewModel @Inject constructor(
 
     private var pendingLines: List<PendingLine>
         get() = _pending.value
-        set(value) {
-            try { persistDraft(value); _pending.value = value }
-            catch (_: Exception) { showError("No se pudo guardar la cuenta en este aparato", "Libera espacio e intenta de nuevo.") }
-        }
+        set(value) { guardarPendientes(value) }
+
+    /** Con su [grupo] en la misma escritura (hz:2eb4740a:D14): un cierre en medio no deja uno sin lo otro. `false` = el disco no dejó, y nada cambió. */
+    private fun guardarPendientes(lineas: List<PendingLine>, grupo: GrupoDecidido? = null): Boolean =
+        try { persistDraft(lineas, grupo = grupo); _pending.value = lineas; true }
+        catch (_: Exception) { showError("No se pudo guardar la cuenta en este aparato", "Libera espacio e intenta de nuevo."); false }
+
+    /** hz:2eb4740a:D14: (cuenta, con qué cliente y grupo se decidió lo que falta por enviar). Se guarda con esos renglones: reabrir no decide de nuevo. */
+    private var decididoPara by mutableStateOf<Pair<String, GrupoDecidido>?>(null)
+    private val decidido: GrupoDecidido
+        get() = decididoPara?.takeIf { it.first in tableSession.current()?.idsDeLaOrden.orEmpty() }?.second ?: GrupoDecidido()
+
+    /** El grupo del cliente de esta cuenta, con el que entra lo nuevo. */
+    val grupoDeLaCuenta: String? get() = decidido.grupoId
+
+    /**
+     * 🔴 DINERO (hz:2eb4740a:D14). La única puerta por la que lo que falta por enviar se vuelve a decidir, y sólo si el grupo es OTRO. Lo que ya
+     * va en la ronda en vuelo no se toca: lo decide el SERVIDOR, o [finishDraftRound] si regresa.
+     */
+    private fun seguirAlGrupo(nuevo: GrupoDecidido) {
+        val antes = decidido
+        val orderId = tableSession.current()?.orderId ?: return
+        if (nuevo == antes) return
+        val lineas = if (nuevo.grupoId == antes.grupoId) _pending.value
+            else _pending.value.map { if (vaEnLaRonda(it.item.id)) it else it.conElGrupo(nuevo.grupoId) }
+        if (guardarPendientes(lineas, nuevo)) decididoPara = orderId to nuevo
+    }
+
+    private fun PendingLine.conElGrupo(grupoId: String?) = copy(item = ponAutomaticos?.alCambiarDeCliente(item, grupoId) ?: item)
 
     /**
      * Offline-first: rondas ya "enviadas" SIN red — impresas en cocina y
@@ -1287,11 +1314,12 @@ class TableOrderViewModel @Inject constructor(
 
     private var draftRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap()
     private fun persistDraft(lines: List<PendingLine> = _pending.value, rounds: Map<String, List<PendingLine>> = draftRounds, detail: OrderDetail? = null,
-        routing: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false, tipo: TipoVisto? = null) { // [detail]: recién leída
+        routing: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false, tipo: TipoVisto? = null,
+        grupo: GrupoDecidido? = null) { // [detail]: recién leída
         check(!draftRecoveryFailed) { "No se pudo recuperar la cuenta guardada" }
         val scope = draftScope ?: return
         val snapshot = draftStore?.save(scope.first, scope.second, lines, rounds,
-            detail ?: chequeLeido?.takeIf { it.id == scope.second }, preparationRouting = routing, tomadaAqui = tomadaAqui, tipoVisto = tipo)
+            detail ?: chequeLeido?.takeIf { it.id == scope.second }, preparationRouting = routing, tomadaAqui = tomadaAqui, tipoVisto = tipo, grupo = grupo)
         draftDates = snapshot?.createdAtLocal ?: emptyMap()
         draftRouting = snapshot?.preparationRouting ?: emptyMap()
     }
@@ -1335,7 +1363,12 @@ class TableOrderViewModel @Inject constructor(
     private fun finishDraftRound(key: String, keepPending: Boolean = false): Boolean {
         val lines = draftRounds[key].orEmpty()
         val ids = lines.map { it.item.id }.toSet()
-        val next = if (keepPending) _pending.value else _pending.value.filterNot { it.item.id in ids }
+        val next = when {
+            !keepPending -> _pending.value.filterNot { it.item.id in ids }
+            // hz:2eb4740a:D14: cambió el cliente mientras viajaba: lo que regresa se decide con el de ahora.
+            grupoDeLaCuenta != grupoAlEnviar -> _pending.value.map { if (it.item.id in ids) it.conElGrupo(grupoDeLaCuenta) else it }
+            else -> _pending.value
+        }
         return try {
             persistDraft(next, draftRounds - key)
             draftRounds = draftRounds - key; _pending.value = next
@@ -1391,6 +1424,7 @@ class TableOrderViewModel @Inject constructor(
             draftRouting = snapshot.preparationRouting
             separados = snapshot.separados; separadaAqui = snapshot.separadaDe
             tipoVisto = snapshot.tipoVisto?.let { canonicalId to it }
+            decididoPara = canonicalId to (snapshot.grupo ?: GrupoDecidido())
             ponerCheque(snapshot.cachedCheck?.takeIf { it.id == canonicalId })
             // D16: la ronda que «Enviar» está guardando es SUYA (ver [rondaEnVuelo]): sus productos siguen en pantalla hasta su desenlace,
             // ni se pinta «Por sincronizar» ni se recupera aquí. Su desenlace la encola o la deshace.
@@ -1454,7 +1488,7 @@ class TableOrderViewModel @Inject constructor(
         venueId?.let { restoreDraft(it, session) }
         if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
         cuentaDeLosDescuentos = session.orderId
-        venueId?.let { v -> val s = session; viewModelScope.launch { leerTipos(v, s); leerDescuentosEnLaCola(v, s); leerLoQueFrenaSeparar(v, s) } } // en paralelo: la cuenta no espera al disco
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerTipos(v, s); leerDescuentosEnLaCola(v, s); leerLoQueFrenaSeparar(v, s); seguirAlGrupoDeLaCola(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1497,6 +1531,10 @@ class TableOrderViewModel @Inject constructor(
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
                     viewModelScope.launch { anotarElTipo(vId, session, detail, alPedir) } // hz:0dc01bdd:D1: después, y sin que nada de aquí lo espere
+                    // Si algo cambió la cuenta o se volvió a pedir mientras se lee la cola, esta lectura ya no dice de quién es: la que sigue, sí.
+                    if (alPedir != null) viewModelScope.launch {
+                        seguirAlGrupoLeido(vId, session, detail, alPedir) { generation == checkLoadGeneration && generacionAlSalir == generacion }
+                    }
                     // hz:6e59ff68:D3: sólo las rondas de ESTA cuenta (su borrador); la lectura de otra no dice nada de lo que ésta trae.
                     tableSession.rondasYaLeidas += confirmadasAlPedir.filter { it in draftRounds }
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
@@ -1677,7 +1715,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Grid tap without modifiers. Dedupe is COURSE-aware: the same product on
      *  two courses must stay two lines (they fire at different moments). */
-    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)) {
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, grupoDeLaCuenta)) {
         if (product.soldByWeight) return pedirPeso(product) // hz:a9657299:D1: nunca entra sin sus kilos
         invalidateBlockedNotice()
         if (cuentaCerrada()) return
@@ -1701,7 +1739,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Como en Cobrar: el que se pide al enseñar un precio es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
-    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product, grupoDeLaCuenta)
 
     /** Detail-panel add (modifiers/notes/cortesía). Always its own line. */
     fun addProductWithModifiers(
@@ -1711,7 +1749,7 @@ class TableOrderViewModel @Inject constructor(
         note: String?,
         isCortesia: Boolean = false,
         cortesiaReason: String? = null,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, grupoDeLaCuenta),
     ) {
         if (product.soldByWeight) return pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (cuentaCerrada()) return
@@ -1735,6 +1773,7 @@ class TableOrderViewModel @Inject constructor(
                 serviceCourse = selectedSnapshot(),
                 catalogAt = product.catalogAt,
                 automatico = automatico,
+                agregadoEn = horaDeAgregar(automatico),
             ),
             course = _selectedCourse.value,
         )
@@ -1783,7 +1822,7 @@ class TableOrderViewModel @Inject constructor(
     fun agregarPesada(
         apertura: Long,
         weightKg: Double,
-        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product, null /* D14-T3 */) },
+        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product, grupoDeLaCuenta) },
     ) {
         val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
         if (_isSending.value) {
@@ -1804,7 +1843,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
-    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product, null /* D14-T3 */))
+    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product, grupoDeLaCuenta))
 
     private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine, automatico: AutomaticoDelRenglon?) {
         // A 3 decimales y sólo lo que acepta el SERVIDOR (0.001–99.999 kg).
@@ -1813,10 +1852,13 @@ class TableOrderViewModel @Inject constructor(
         if (product.isOutOfStock) avisarAgotado(product)
         // «Repetir» pudo quedarse en fila: el automático es el que enseñó su ventana, no el de cuando se repitió.
         pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg,
-            automatico = automatico))
+            automatico = automatico, agregadoEn = horaDeAgregar(automatico)))
     }
 
-    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)) = PendingLine(
+    /** hz:2eb4740a:D14: cuándo se agrega, lleve o no descuento: con esa hora se decide otra vez si cambia el cliente. */
+    private fun horaDeAgregar(automatico: AutomaticoDelRenglon?): String? = automatico?.agregadoEn ?: ponAutomaticos?.horaDeAgregar()
+
+    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, grupoDeLaCuenta)) = PendingLine(
         item = CartItem(
             type = CartItemType.ProductItem(product.id),
             name = product.name,
@@ -1827,6 +1869,7 @@ class TableOrderViewModel @Inject constructor(
             serviceCourse = selectedSnapshot(),
             catalogAt = product.catalogAt,
             automatico = automatico,
+            agregadoEn = horaDeAgregar(automatico),
         ),
         course = _selectedCourse.value,
     )
@@ -2007,6 +2050,7 @@ class TableOrderViewModel @Inject constructor(
               catch (_: IllegalStateException) { onDone(false, IMPORTE_RONDA_FUERA_DE_LIMITE); return }
         }
         renglonesEnVuelo = lines.map { it.item.id }.toSet()
+        grupoAlEnviar = grupoDeLaCuenta
         _isSending.value = true
         viewModelScope.launch {
             bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { _isSending.value = false; onDone(false, it); return@launch }
@@ -2967,6 +3011,32 @@ class TableOrderViewModel @Inject constructor(
         return visto
     }
 
+    /** hz:2eb4740a:D14: los grupos de los clientes que se eligieron aquí («» = sin grupo), como [leerTipos]. Aparte: lo que sale a cocina no los espera. */
+    private suspend fun leerGrupos(vId: String, s: TableSession.Active, leida: OrderDetail? = chequeLeido): List<TipoElegido>? =
+        try { syncOutbox.gruposElegidos(vId, llavesDeSuTipo(s, leida)) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** Manda el cliente que se eligió aquí mientras la lectura no lo traiga; si no, el de la lectura. */
+    private suspend fun seguirAlGrupoLeido(vId: String, s: TableSession.Active, leida: OrderDetail, alPedir: AlPedirLaCuenta, sigueVigente: () -> Boolean) {
+        val grupos = leerGrupos(vId, s, leida) ?: return
+        if (!sigueVigente() || venueId != vId || tableSession.current()?.orderId != leida.id) return
+        val porLlegar = tipoDelPedido(grupos, alPedir.leidaHasta(grupos), null)
+        val hasta = grupos.maxOfOrNull { it.seq } ?: 0L
+        seguirAlGrupo(when {
+            porLlegar != null -> GrupoDecidido(decidido.clienteId, porLlegar.ifEmpty { null }, hasta)
+            // Un SERVIDOR anterior no dice el grupo: vale el que ya se sabía de ESE cliente.
+            leida.customerGroup == com.avoqado.pos.loyalty.data.FichaDelEscaneo.SIN_LEER ->
+                GrupoDecidido(leida.customerId, decidido.grupoId.takeIf { leida.customerId == decidido.clienteId }, hasta)
+            else -> GrupoDecidido(leida.customerId, leida.grupoId, hasta)
+        })
+    }
+
+    /** Lo que se eligió sin internet y la pantalla no alcanzó a ver: se salió de la mesa, o la app se cerró, antes de quedar en la cola. */
+    private suspend fun seguirAlGrupoDeLaCola(vId: String, s: TableSession.Active) {
+        val grupos = leerGrupos(vId, s) ?: return
+        if (venueId != vId || s.orderId !in tableSession.current()?.idsDeLaOrden.orEmpty()) return
+        grupos.lastOrNull { it.seq > decidido.hasta }?.let { seguirAlGrupo(decidido.copy(grupoId = it.tipo.ifEmpty { null }, hasta = it.seq)) }
+    }
+
     private fun vistoEn(s: TableSession.Active, leida: OrderDetail?): TipoVisto = tipoVisto?.takeIf { it.first in s.idsDeLaOrden }?.second
         ?: TipoVisto(leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType, 0)
 
@@ -3031,7 +3101,8 @@ class TableOrderViewModel @Inject constructor(
      * Detalles del cheque (nombre/notas/comensales/cliente/tipo de pedido). null = sin cambio. [notes] sólo si de verdad cambió: con algo ya en
      * cocina, sale su hoja «CAMBIÓ LA NOTA» ([avisarLaNotaACocina]).
      */
-    fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
+    fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null,
+        customerGroupId: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         if (orderType != null && !puedeCambiarElTipo()) return // la pudieron cobrar en otra caja con la ventana abierta
@@ -3047,6 +3118,7 @@ class TableOrderViewModel @Inject constructor(
         val seVeTodo = session.isProvisional || cuentaAlDiaAqui && relojMs() - cuentaVistaEnMs < 2 * VIGIA_DE_OTROS_APARATOS_MS
         suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, seVeTodo, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
+        var otroGrupo = false
         suspend fun guardar() = repository.updateOrderDetails(
             vId, session.orderId,
             com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
@@ -3056,7 +3128,17 @@ class TableOrderViewModel @Inject constructor(
                 leerTipos(vId, session); yaEscrito()
                 if (notes != null) { avisar(); avisada = true }
             },
+            customerGroupId = customerGroupId,
         ).also {
+            // hz:2eb4740a:D14: hasta aquí se decide lo que falta por enviar: ya lo aceptó el SERVIDOR, o quedó en la cola. Si lo rechazó, nada se movió.
+            if (customerGroupId != null && it.isSuccess) {
+                val hasta = leerGrupos(vId, session)?.maxOfOrNull { g -> g.seq }
+                if (venueId == vId && session.orderId in tableSession.current()?.idsDeLaOrden.orEmpty()) {
+                    val nuevo = GrupoDecidido(customerId?.ifEmpty { null }, customerGroupId.ifEmpty { null }, hasta ?: decidido.hasta)
+                    otroGrupo = nuevo.grupoId != grupoDeLaCuenta
+                    seguirAlGrupo(nuevo)
+                }
+            }
             // El SERVIDOR ya contestó, lo haya aceptado o no: se vuelve a leer cuánto se debe, como con cualquier cambio.
             if (soloElTipo && it.getOrNull()?.aplicado != com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR && viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == session.orderId) {
                 marcarCambio(); loadCheck()
@@ -3078,9 +3160,11 @@ class TableOrderViewModel @Inject constructor(
                     // un éxito todavía (Ola 8): aviso gris; su resultado llega con la cola.
                     if (tableSession.current()?.orderId == session.orderId) {
                         if (guardado.aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                            mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                            showSinRed(if (otroGrupo && renglonesDeLaCuenta().isNotEmpty()) com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_SIN_RED
+                                else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                         } else {
-                            showMessage(com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(guardado.descuentosQuitados) ?: "Cuenta actualizada")
+                            showMessage(listOfNotNull(com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(guardado.descuentosQuitados),
+                                com.avoqado.pos.tables.domain.avisoDeLoEnviadoIgual(guardado.seQuedoIgual)).joinToString("\n").ifEmpty { "Cuenta actualizada" })
                         }
                     } // si no, hz:dcc82294:D6: se dice al volver a esa cuenta, o en el plano
                     repository.refresh(vId)
@@ -4668,7 +4752,10 @@ class TableOrderViewModel @Inject constructor(
         }
         fun copiar(items: List<OrderDetailItem>) =
             com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct)
-                .map { PendingLine(it.copy(automatico = ponAutomaticos?.para(it, null /* D14-T3 */)), course) } // el de ahora, no el de la ronda vieja
+                .map { // el de ahora, no el de la ronda vieja
+                    val automatico = ponAutomaticos?.para(it, grupoDeLaCuenta)
+                    PendingLine(it.copy(automatico = automatico, agregadoEn = horaDeAgregar(automatico)), course)
+                }
         val (copies, porPesarOtraVez) = try { copiar(porPieza) to copiar(porKilo) }
         catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         val orderId = tableSession.current()?.orderId ?: return

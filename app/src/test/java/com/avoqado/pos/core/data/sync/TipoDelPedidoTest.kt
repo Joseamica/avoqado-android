@@ -70,6 +70,14 @@ class TipoDelPedidoTest {
         assertEquals(listOf(TipoElegido(2, "PICKUP", false)), outbox().tiposElegidos("v1", setOf("o1")))
     }
 
+    /** hz:2eb4740a:D14 · «» = se quitó al cliente, o el suyo no tiene grupo: también cuenta. */
+    @Test fun `los grupos de los clientes elegidos salen de las mismas filas`() = runTest {
+        coEvery { dao.cambiosDeTipo("v1") } returns listOf(
+            fila(1, """{"orderId":"o1","customerId":"c1","customerGroupId":"g1"}""", "ACKED"), fila(2, """{"orderId":"o1","orderType":"PICKUP"}"""),
+            fila(3, """{"orderId":"o1","customerId":"","customerGroupId":""}"""), fila(4, """{"orderId":"o2","customerId":"c2","customerGroupId":"g2"}"""))
+        assertEquals(listOf(TipoElegido(1, "g1", true), TipoElegido(3, "", false)), outbox().gruposElegidos("v1", setOf("o1")))
+    }
+
     @Test fun `el de una mesa abierta sin internet se reconoce por su id local y, ya sincronizada, por el real`() = runTest {
         coEvery { dao.cambiosDeTipo("v1") } returns listOf(fila(1, """{"localOrderId":"L-1","orderType":"PICKUP"}"""))
         assertEquals(1, outbox().tiposElegidos("v1", setOf("L-1")).size)
@@ -87,9 +95,10 @@ class TipoDelPedidoTest {
             mete("c", 3, "HELD"); mete("a", 1); mete("b", 2, "PENDING"); mete("rechazado", 4, "REJECTED"); mete("otra sucursal", 5, venue = "v2")
             mete("nombre", 6, payload = """{"orderId":"o1","name":"Ana"}"""); mete("ronda", 7, tipo = "ADD_ITEMS")
             mete("nota", 8, payload = """{"orderId":"o1","notes":"sin nuez"}""") // hz:15ec4b14:D25
+            mete("cliente", 9, payload = """{"orderId":"o1","customerId":"","customerGroupId":""}""") // hz:2eb4740a:D14
             val ids = db.prepareStatement(CAMBIOS_DE_TIPO_SQL.replace(":venueId", "?")).use { p ->
                 p.setString(1, "v1"); p.executeQuery().use { r -> generateSequence { if (r.next()) r.getString("id") else null }.toList() } }
-            assertEquals(listOf("a", "b", "c", "nota"), ids)
+            assertEquals(listOf("a", "b", "c", "nota", "cliente"), ids)
         }
     }
 

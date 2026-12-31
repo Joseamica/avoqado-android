@@ -92,7 +92,10 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 internal const val SUCURSAL = "v-separar"
@@ -201,7 +204,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer(); antesDeLeerLosTipos()
         return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" &&
-            ("\"orderType\"" in it.payloadJson || "\"notes\"" in it.payloadJson) }
+            listOf("orderType", "notes", "customerGroupId").any { campo -> "\"$campo\"" in it.payloadJson } }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> =
         filas.filter { it.venueId == venueId && it.status != STATUS_REJECTED && it.type in setOf("CANCEL_ORDER", "SPLIT_ORDER", "SPLIT_BY_SEAT") }
@@ -360,6 +363,17 @@ internal class TabletaDePrueba {
     /** Los borradores como los dejaba la versión que no anotaba qué tipo se había leído. */
     fun borradoresDeLaVersionAnterior() = File(carpeta, "table-round-drafts").listFiles().orEmpty().forEach {
         it.writeText(it.readText().replace(Regex("\"tipoVisto\":\\{[^}]*\\}"), "\"tipoVisto\":null"))
+    }
+
+    /** Los de la versión que todavía no sabía de grupos: ni la cuenta dice el suyo, ni los productos a qué hora se agregaron (hz:2eb4740a:D14). */
+    fun borradoresDeAntesDeLosGrupos() = File(carpeta, "table-round-drafts").listFiles().orEmpty().forEach { archivo ->
+        fun sinGrupos(e: JsonElement): JsonElement = when (e) {
+            is JsonObject -> JsonObject(e.filterKeys { it !in setOf("grupo", "customerGroup", "automaticosQuitados") }
+                .filterNot { (campo, valor) -> campo == "agregadoEn" && "automatico" in e && valor is JsonPrimitive }.mapValues { sinGrupos(it.value) })
+            is JsonArray -> JsonArray(e.map(::sinGrupos))
+            else -> e
+        }
+        archivo.writeText(sinGrupos(json(archivo.readText())).toString())
     }
 
     fun abrir(cuenta: TableSession.Active) { sesion.start(cuenta) }

@@ -867,7 +867,7 @@ fun TableOrderScreen(
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
-                                onDetachCustomer = { viewModel.updateDetails(customerId = "") },
+                                onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
                         }
                     }
@@ -1067,7 +1067,7 @@ fun TableOrderScreen(
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
-                                onDetachCustomer = { viewModel.updateDetails(customerId = "") },
+                                onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
                         }
                     }
@@ -1147,7 +1147,7 @@ fun TableOrderScreen(
     selectedProduct?.let { elegido ->
         val product = productoDeLaFicha(elegido)
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(product.id) { viewModel.automaticoDe(product) }
+        val automatico = remember(product.id, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
@@ -1181,7 +1181,7 @@ fun TableOrderScreen(
         // Se para al cerrarse como sea: X, «Agregar», otra cuenta, otra persona o salir de la mesa.
         DisposableEffect(Unit) { onDispose { bascula.stop() } }
         // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }
+        val automatico = remember(pieza.captura.apertura, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(pieza.captura.product) }
         VentanaDePeso(
             pieza = pieza,
             isTablet = isTablet,
@@ -1752,7 +1752,7 @@ fun TableOrderScreen(
                 viewModel = customersViewModel,
                 onCustomerSelected = { customer ->
                     showCustomerPicker = false
-                    viewModel.updateDetails(customerId = customer.id)
+                    viewModel.updateDetails(customerId = customer.id, customerGroupId = customer.customerGroup?.id.orEmpty())
                 },
                 onDismiss = { showCustomerPicker = false },
                 onCreateCustomer = { },

@@ -223,21 +223,24 @@ class AgregarProductosViewModel @Inject constructor(
         viewModelScope.launch { catalogo.fetchProducts(enSegundoPlano = true) }
     }
 
+    /** hz:2eb4740a:D14: el del cliente de la cuenta que se tiene a la vista. */
+    private val grupoId: String? get() = _estado.value.cuenta?.grupoId
+
     /** Mientras viaja no se cierra: en unos segundos (20 como mucho) ya se sabe. */
     fun cerrar() = _estado.update { if (it.enviando) it else Estado() }
 
     fun descartarAgregado() { _agregado.value = null }
 
     /** Un toque en la cuadrícula. Agotado avisa y no bloquea, como en Mesas. */
-    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */)) =
+    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, grupoId)) =
         cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto, automatico = automatico)) }
 
     /** Como en Cobrar: el que se pide al abrir la ficha es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
-    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */)
+    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto, grupoId)
 
     fun agregarConOpciones(
         producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, grupoId),
     ) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota, automatico) }
 
     fun cambiarCantidad(id: String, cantidad: Int) = cambiar { lineas ->
@@ -254,11 +257,11 @@ class AgregarProductosViewModel @Inject constructor(
 
     private fun renglon(
         producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, grupoId),
     ) = CartItem(
         type = CartItemType.ProductItem(producto.id), name = producto.name, unitPrice = producto.priceInCents, quantity = cantidad,
         categoryId = categoriaDelCatalogo(producto), selectedModifiers = opciones, itemNote = nota, catalogAt = producto.catalogAt,
-        automatico = automatico,
+        automatico = automatico, agregadoEn = automatico?.agregadoEn ?: ponAutomaticos?.horaDeAgregar(),
     )
 
     /** Otra selección es otro envío: llave nueva, y el aviso era de la de antes. Con uno en camino o en duda no se toca nada. */
@@ -288,8 +291,12 @@ class AgregarProductosViewModel @Inject constructor(
         // Si entró otra persona, el selector ya se cerró y a ella no se le dice nada.
         val sigueAqui = _estado.value.let { it.enviando && it.llave == llave }
         if (sigueAqui) {
+            val grupoDeAhora = (leida ?: vista).grupoId
             _estado.value = if (desenlace == DesenlaceDelEnvio.Agregado) Estado() else _estado.value.copy(
                 enviando = false,
+                // hz:2eb4740a:D14: le cambiaron el cliente en otra caja: lo elegido se decide otra vez, y la CAJERA lo ve antes de volver a enviar.
+                lineas = if (desenlace != DesenlaceDelEnvio.Cambio || grupoDeAhora == vista.grupoId) lineas
+                    else lineas.map { ponAutomaticos?.alCambiarDeCliente(it, grupoDeAhora) ?: it },
                 enDuda = desenlace == DesenlaceDelEnvio.EnDuda,
                 // Lo que se vuelve a leer es lo que la CAJERA tiene a la vista: su siguiente toque ya va con esa versión.
                 cuenta = leida ?: vista,
