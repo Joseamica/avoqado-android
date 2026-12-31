@@ -1857,7 +1857,7 @@ class PaymentSyncService @Inject constructor(
                 }
                 originalId to requireNotNull(resolvedOrderId)
             } else null
-            val bodyJson = buildReplayBody(payment, venueId, esCobroDeOrden, cajaParaElServidor)
+            val bodyJson = buildReplayBody(conLaCajaQueViaja(payment, venueId), venueId, esCobroDeOrden, cajaParaElServidor)
 
             val request = Request.Builder()
                 .url(url)
@@ -1907,6 +1907,14 @@ class PaymentSyncService @Inject constructor(
         payment.cashDrawerSessionId?.takeIf { it.isNotBlank() }
             ?.let { cajon.cajaDelCobroParaElServidor(it, venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= LARGO_MAXIMO_DE_LA_CAJA }
+
+    /** hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). La fila no cambia. */
+    private suspend fun conLaCajaQueViaja(payment: PendingPaymentEntity, venueId: String): PendingPaymentEntity {
+        val porOtroMedio = payment.tenderTypeId == null &&
+            com.avoqado.pos.payment.domain.ManualPaymentMethod.entries.any { it.name == payment.method }
+        if (porOtroMedio || !cajon.seCobroTrasContar(venueId, payment.cashDrawerSessionId, payment.cajaDelCobro, payment.createdAt)) return payment
+        return payment.copy(cajaDelCobro = com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA)
+    }
 
     private suspend fun resolveMissingOrderId(payment: PendingPaymentEntity, venueId: String, cajaParaElServidor: String?): OrderResolution {
         val orderRequestJson = payment.orderRequestJson

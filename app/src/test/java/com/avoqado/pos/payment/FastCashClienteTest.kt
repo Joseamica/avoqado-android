@@ -167,6 +167,21 @@ class FastCashClienteTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
     }
 
+    /** hz:d412f812:D1: la caja ya se contó y su cierre no ha subido: el SERVIDOR no debe meter esta venta en ella. */
+    @Test
+    fun `P1 el efectivo cobrado tras contar la caja sale sin caja y sale al momento`() = runTest {
+        coEvery { cashDrawerRepository.seCobroTrasContar(any(), any(), any(), any()) } returns true
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordFastCashPayment(amount = 10_000, staffId = any(), tip = any(), splitType = any(), idempotencyKey = any(),
+                manualMethod = null, tenderType = null, customerId = any(), capturedVenueId = any(), cajaDelCobro = "NINGUNA")
+        }
+        assertTrue(viewModel.state.value is PaymentFlowState.Success)
+    }
+
     @Test
     fun `una venta anonima sigue viajando sin cliente`() = runTest {
         viewModel.startPaymentFlow(otroImporte())

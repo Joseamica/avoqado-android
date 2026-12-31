@@ -1284,6 +1284,24 @@ class CashDrawerRepository @Inject constructor(
             .map { it.sessionId }.toSet()
     }
 
+    /**
+     * hz:d412f812:D1: ¿este cobro en efectivo se hizo DESPUÉS de contar su caja en este aparato, con el cierre todavía por subir? El SERVIDOR aún la
+     * cree abierta y lo metería en ella: al llegar el cierre, el corte ya contado decía un faltante falso. Por eso viaja con `cajaDelCobro = NINGUNA`:
+     * no entra a ningún cajón y sale en «Efectivo sin corte». Es la otra mitad de [cobrosPorSubirDe] (el cierre espera a los de ANTES), con el mismo
+     * reloj. Se pregunta al mandar y nunca se guarda en la fila: la caja con que se cobró no cambia. El cierre rechazado también cuenta: el
+     * cajón ya se contó y con «Reintentar» se firma ese conteo. Un cobro con [gaveta] ya dice a cuál va. Nunca lanza: por esto no se frena un cobro.
+     */
+    suspend fun seCobroTrasContar(sucursal: String, gaveta: String?, cajaDelCobro: String?, cobradoEn: Long = Long.MAX_VALUE): Boolean = try {
+        val caja = cajaDelCobro?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL
+        gaveta.isNullOrBlank() && caja != CAJA_NINGUNA && pendientesDe(sucursal).any {
+            it.kind == "CLOSE" && it.at <= cobradoEn && (filaDeLaCaja(it.sessionId)?.cajaId?.takeIf(String::isNotBlank) ?: CAJA_PRINCIPAL) == caja
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
     /** El mismo orden que [CashDrawerDao.getOpenSession]. */
     private fun masReciente(cajas: List<CashDrawerSessionEntity>): CashDrawerSessionEntity? =
         cajas.maxWithOrNull(compareBy<CashDrawerSessionEntity> { it.openedAt }.thenBy { it.id })

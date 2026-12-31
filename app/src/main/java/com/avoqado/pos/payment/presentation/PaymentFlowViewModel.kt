@@ -1374,6 +1374,10 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
+    /** hz:d412f812:D1: la caja que se le dice al SERVIDOR en línea. El efectivo cobrado después de contarla no entra a ella. */
+    private suspend fun cajaQueViaja(venue: String, gaveta: String?, delAparato: String?, manual: com.avoqado.pos.payment.domain.ManualPaymentMethod?): String? =
+        if (manual == null && cashDrawerRepository.seCobroTrasContar(venue, gaveta, delAparato)) com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA else delAparato
+
     /** D7: el efectivo de «Ya pagó de otra forma» o de un tipo del catálogo que no abre el cajón ya entró por fuera de la caja. */
     private fun cobradoPorFuera(manual: com.avoqado.pos.payment.domain.ManualPaymentMethod?, tender: com.avoqado.pos.payment.domain.TenderTypeOption?) =
         manual != null || (tender != null && tender.opensCashDrawer != true)
@@ -7439,7 +7443,7 @@ class PaymentFlowViewModel @Inject constructor(
                         lineasDelTicket = papel?.copia(subtotal),
                         // vc-r7 #2: la gaveta capturada al confirmar, con el id del servidor (como en `processCashPayment`).
                         cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
-                        cajaDelCobro = cajaDelAparato,
+                        cajaDelCobro = cajaQueViaja(venueCapturado, cajaCapturada, cajaDelAparato, manualCapturado),
                         rating = ratingCapturado,
                     )
                     payResult.fold(
@@ -8380,7 +8384,7 @@ class PaymentFlowViewModel @Inject constructor(
                             capturedVenueId = venueCapturado,
                             cashRoundingCents = redondeoCapturado,
                             cashRoundingMode = modoCapturado,
-                            cajaDelCobro = cajaDelAparatoCapturada,
+                            cajaDelCobro = cajaQueViaja(venueCapturado, cajaCapturada, cajaDelAparatoCapturada, manualCapturado),
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
                             referralCode = pedidoCapturado?.referralCode,
@@ -8687,7 +8691,7 @@ class PaymentFlowViewModel @Inject constructor(
             // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón. Sólo el
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
-            cajaDelCobro = cajaDelAparato,
+            cajaDelCobro = cajaQueViaja(venueCapturado, cajaCapturada, cajaDelAparato, manualCapturado),
             rating = ratingCapturado,
         )
         // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún

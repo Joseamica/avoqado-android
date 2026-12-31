@@ -280,6 +280,26 @@ class ExchangePaymentViewModelTest {
         assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
     }
 
+    /** hz:d412f812:D1: la diferencia cobrada en efectivo después de contar la caja, con el cierre por subir, no entra a esa caja. */
+    @Test fun `P1 la diferencia cobrada tras contar la caja viaja sin caja`() {
+        val cuerpos = cobroDelCambio()
+        every { drawer.cajaDelAparato } returns { com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal") }
+        coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
+        coEvery { drawer.sesionVigenteDelCobro(any()) } returns null
+        coEvery { drawer.seCobroTrasContar("venue", null, "PRINCIPAL", any()) } returns true
+        val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>(relaxed = true) {
+            coEvery { revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+            coEvery { aperturaEnElServidor(any()) } returns true
+            coEvery { sesionDelCobro(any()) } returns null
+        }
+        val vm = vmConPuerta(puerta)
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
     /** P2: al revés. Se abrió con «Barra» y el aparato pasó a la principal; «Barra» está cerrada: avisa (abrir aquí abriría la de HOY). */
     @Test fun `P2 si la caja del cambio ya no es la del aparato y esta cerrada avisa y no cobra`() {
         val cuerpos = cobroDelCambio()

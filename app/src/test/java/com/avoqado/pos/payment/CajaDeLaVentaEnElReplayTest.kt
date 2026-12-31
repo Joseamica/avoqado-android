@@ -87,6 +87,33 @@ class CajaDeLaVentaEnElReplayTest {
         }
     }
 
+    /** hz:d412f812:D1: cobrada después de contar la caja, con el cierre por subir. La fila no cambia: el cierre todavía cuenta con su caja. */
+    @Test fun `P1 lo cobrado tras contar la caja sube sin caja y la fila conserva la suya`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            coEvery { f.drawer.seCobroTrasContar(any(), any(), "PRINCIPAL", any()) } returns true
+            f.importeLibre("rapida-A", 5_000, delAparato = "PRINCIPAL")
+            f.venta("venta-A", delAparato = "PRINCIPAL")
+            f.service.primera()
+            f.service.stop()
+
+            assertEquals("NINGUNA", falso.de("fast").single().getString("cajaDelCobro"))
+            assertEquals("NINGUNA", falso.de("pay").single().getString("cajaDelCobro"))
+        }
+    }
+
+    @Test fun `una transferencia tras contar la caja sube como siempre`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            coEvery { f.drawer.seCobroTrasContar(any(), any(), any(), any()) } returns true
+            f.importeLibre("rapida-A", 5_000, delAparato = "PRINCIPAL", manual = com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER)
+            f.service.primera()
+            f.service.stop()
+
+            assertEquals("PRINCIPAL", falso.de("fast").single().getString("cajaDelCobro"))
+        }
+    }
+
     @Test fun `una fila sin caja sube como hoy y no pregunta por ningun alias`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()

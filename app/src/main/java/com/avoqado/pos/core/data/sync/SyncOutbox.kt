@@ -913,14 +913,23 @@ class SyncOutbox @Inject constructor(
      * el SERVIDOR la resuelve); con la apertura rechazada se QUITA y el intent sube como hoy. Lo de disco no cambia: la captura Q15
      * sigue siendo la original. Un intent sin caja sale tal cual.
      */
-    private fun payloadParaElCable(row: SyncIntentEntity): JsonObject {
-        val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
+    private suspend fun payloadParaElCable(row: SyncIntentEntity): JsonObject {
+        val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson).let { conLaCajaQueViaja(row, it) }
         val campo = com.avoqado.pos.cashdrawer.data.PendingCashSales.CAMPO_DE_LA_CAJA
         if ((row.type != SyncIntentTypes.PAY_CASH && row.type != SyncIntentTypes.OPEN_TABLE) || !payload.containsKey(campo)) return payload
         val traducida = (payload[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.let { cajon.cajaDelCobroParaElServidor(it, row.venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= 64 }
         return if (traducida == null) JsonObject(payload - campo) else JsonObject(payload + (campo to JsonPrimitive(traducida)))
+    }
+
+    /** hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). Lo de disco no cambia. */
+    private suspend fun conLaCajaQueViaja(row: SyncIntentEntity, payload: JsonObject): JsonObject {
+        fun texto(campo: String) = (payload[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (row.type != SyncIntentTypes.PAY_CASH || (texto("method") ?: "CASH") != "CASH") return payload
+        val gaveta = texto(com.avoqado.pos.cashdrawer.data.PendingCashSales.CAMPO_DE_LA_CAJA)
+        if (!cajon.seCobroTrasContar(row.venueId, gaveta, texto("cajaDelCobro"), row.createdAt)) return payload
+        return JsonObject(payload + ("cajaDelCobro" to JsonPrimitive(com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA)))
     }
 
     /** Both HTTP replay and readonly recovery must use this same local commit before emitting ACK. */

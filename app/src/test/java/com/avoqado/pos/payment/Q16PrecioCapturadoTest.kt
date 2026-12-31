@@ -124,21 +124,23 @@ class Q16PrecioCapturadoTest {
          *  Igual que `PaymentFlowViewModel`: el `externalId` de la orden es la misma llave del cobro. */
         suspend fun venta(key:String,subtotal:Int=10000,tip:Int=500,discount:Int=0,amount:Int=subtotal-discount,split:String="FULLPAYMENT",
                           tender:com.avoqado.pos.payment.domain.TenderTypeOption?=null,customer:String?="customer-A",orden:String=key,
-                          caja:String?=null):String {
+                          caja:String?=null,delAparato:String?=null):String {
             val request=com.avoqado.pos.payment.data.model.CreateOrderRequest(
                 items=listOf(com.avoqado.pos.payment.data.model.OrderItemRequest(productId="product-A",name="Artículo A",quantity=1,unitPrice=subtotal)),
                 subtotal=subtotal,discount=discount,tip=tip,total=subtotal-discount+tip,paymentMethod="CASH")
             return CashPaymentRepository(storage,dao).queueCashPayment(request,"staff-A",null,null,null,orderExternalId=orden,
                 customerId=customer,idempotencyKey=key,tenderType=tender,amountCents=amount,tipCents=tip,splitType=split,venueId=VENUE,
-                cajaDelCobro=caja)
+                cajaDelCobro=caja,cajaDelAparato=delAparato)
         }
         /** Venta de importe libre (FAST sin artículos) con el mismo escritor real: no tiene orden ni pedido. */
-        suspend fun importeLibre(key:String,amount:Int,caja:String?=null):String {
+        suspend fun importeLibre(key:String,amount:Int,caja:String?=null,delAparato:String?=null,
+                                 manual:com.avoqado.pos.payment.domain.ManualPaymentMethod?=null):String {
             val request=com.avoqado.pos.payment.data.model.CreateOrderRequest(
                 items=listOf(com.avoqado.pos.payment.data.model.OrderItemRequest(name="Importe libre",quantity=1,unitPrice=amount)),
                 subtotal=amount,total=amount,paymentMethod="CASH")
             return CashPaymentRepository(storage,dao).queueCashPayment(request,"staff-A",null,null,null,
-                idempotencyKey=key,amountCents=amount,tipCents=0,splitType="FULLPAYMENT",venueId=VENUE,cajaDelCobro=caja)
+                idempotencyKey=key,amountCents=amount,tipCents=0,splitType="FULLPAYMENT",venueId=VENUE,cajaDelCobro=caja,
+                cajaDelAparato=delAparato,manualMethod=manual)
         }
         // Adaptador de prueba para el writer real CashPaymentRepository. SQL en disco, no Room/JVM.
         fun insertCaptured(row: PendingPaymentEntity) {

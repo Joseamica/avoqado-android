@@ -303,12 +303,15 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
 
     private suspend fun send(value: ExchangeDraft, option: ExchangeSettlementOption?, terminalId: String? = null) {
         if (!allowed()) return
+        var trasContar = false
         val session = if (option?.method == "CASH") {
             if (puertaDeLaCaja != null) {
                 // Sección 2 (Task 16): la gaveta de la caja con que se ABRIÓ el cambio, no la actual del aparato.
                 val vigente = try { puertaDeLaCaja.sesionDelCobro(cajaDelCambio) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
+                // hz:d412f812:D1: sólo al COBRAR la diferencia. Lo que se devuelve sale de una caja abierta: eso lo exige el SERVIDOR (422).
+                trasContar = value.settlement.kind == "COLLECT" && drawer.seCobroTrasContar(requireNotNull(venue), vigente, cajaDelCambio)
                 vigente?.takeIf { it.matches(Regex("c[a-z0-9]{24}")) }
             } else {
                 val opened = try { drawer.getOpenSession() }
@@ -324,7 +327,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
             option?.tenderTypeId?.takeIf { option.method == "TENDER" }, option?.tenderRevision?.takeIf { option.method == "TENDER" })
         val label = option?.label?.takeIf { option.method == "TENDER" }
         val pending = PendingExchange(requireNotNull(venue), value.originalPaymentId, transaction!!.orderNumber.orEmpty(), actorName,
-            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString(), cajaDelCambio), tenderLabel = label)
+            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString(),
+                if (trasContar) com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA else cajaDelCambio), tenderLabel = label)
         _draft.value = null; _terminals.value = emptyList()
         tenderLabel = label
         submission.submit(pending)
