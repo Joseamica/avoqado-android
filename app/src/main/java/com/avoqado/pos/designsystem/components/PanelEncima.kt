@@ -88,8 +88,8 @@ fun Modifier.panelEncima(lugar: Int = 1): Modifier {
 /** El ancla de la [tiraEncima] mientras se ve. */
 private var tira by mutableStateOf<FocusRequester?>(null)
 
-/** El ancla del cobro abierto ([tabEntraAqui]). */
-private var cobro by mutableStateOf<FocusRequester?>(null)
+/** Las anclas de los cobros abiertos ([tabEntraAqui]); manda el último: una cuenta puede abrirse encima de otra. */
+private val cobros = mutableStateListOf<FocusRequester>()
 
 /**
  * Tab desde la pantalla de atrás sigue en lo que se ve: la tira, o el cobro si la tiene [tapada]. De botón en botón recorría los que no se ven.
@@ -97,7 +97,7 @@ private var cobro by mutableStateOf<FocusRequester?>(null)
  */
 internal fun tabSigueEnLoDeArriba(e: KeyEvent, tapada: Boolean): Boolean {
     if (e.key == Key.Tab && e.type == KeyEventType.KeyDown) {
-        (cobro.takeIf { tapada && !e.isShiftPressed } ?: tira)?.let { runCatching { it.requestFocus() } }
+        (cobros.lastOrNull().takeIf { tapada && !e.isShiftPressed } ?: tira)?.let { runCatching { it.requestFocus() } }
     }
     return false
 }
@@ -111,8 +111,8 @@ fun Modifier.tabEntraAqui(): Modifier {
     if (!LocalEsEscritorio.current) return this
     val ancla = remember { FocusRequester() }
     DisposableEffect(ancla) {
-        cobro = ancla
-        onDispose { if (cobro === ancla) cobro = null }
+        cobros += ancla
+        onDispose { cobros -= ancla }
     }
     return focusRequester(ancla).focusable()
 }
