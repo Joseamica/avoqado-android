@@ -723,7 +723,7 @@ class PrinterService @Inject constructor(
         // integrada de Sunmi y el ticket sale en blanco.
         val escpos = escposFor(printer)
         val plan = receiptBranding.plan(receipt, printer.paperWidth)
-        val lines = ReceiptLayoutInterpreter.interpret(plan.blocks, plan.input, printer.paperWidth.charsPerLine)
+        val lines = ReceiptLayoutInterpreter.interpret(plan.blocks, plan.input, escpos.columnas)
         sendData(escpos.renderReceipt(lines, plan.rasterFor), printer)
     }
 

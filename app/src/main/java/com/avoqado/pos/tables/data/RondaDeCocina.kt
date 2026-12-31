@@ -29,7 +29,9 @@ fun renglonDeCocinaDeRonda(line: PendingLine) = RoutableItem(
  */
 fun pedidosDeLaRonda(lines: List<PendingLine>, roundKey: String, tableNumber: String, configCongelada: PrintConfig?,
     /** Cuenta con nombre: una ficha manda «Juan» (`TableSession.Active.etiqueta`); una mesa, su nombre (hz:3a60856a:D4: «Mesa 8», «Bar 1»). */
-    etiqueta: String = etiquetaDeMesa(tableNumber)): List<ComandaDispatcher.Pedido> =
+    etiqueta: String = etiquetaDeMesa(tableNumber),
+    /** hz:15ec4b14:D25: la nota de la cuenta: va en cada hoja de la ronda. */
+    nota: String? = null): List<ComandaDispatcher.Pedido> =
     stampTableRoundLines(lines, roundKey)
         .filter { it.item.type is CartItemType.ProductItem }
         .groupBy { kitchenCourseLabel(it.item.serviceCourse, it.course) }
@@ -42,5 +44,6 @@ fun pedidosDeLaRonda(lines: List<PendingLine>, roundKey: String, tableNumber: St
                 etiquetaPantalla = etiqueta,
                 configCongelada = configCongelada,
                 omitirSinComanda = true, // «No lleva comanda»: la ronda es una venta del POS.
+                nota = nota,
             )
         }

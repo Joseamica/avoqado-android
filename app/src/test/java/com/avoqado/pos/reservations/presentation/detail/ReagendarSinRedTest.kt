@@ -61,6 +61,7 @@ class ReagendarSinRedTest {
         },
         modo = mockk(),
         caja = mockk(),
+        equipo = mockk(relaxed = true),
     ) }
 
     @Test

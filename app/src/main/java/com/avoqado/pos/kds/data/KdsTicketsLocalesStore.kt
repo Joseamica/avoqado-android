@@ -48,7 +48,7 @@ class KdsTicketsLocalesStore @Inject constructor(private val dao: KdsTicketsLoca
         // hz:74e85c6b:D2: la que llega tarde nace con la hora en que se mandó (una duración, acotada: el reloj de la caja no cuenta) y con
         // su marca, que sólo pone esta pantalla.
         val tarde = comanda.haceMillis != null
-        val renglones = comanda.items.map { it.copy(tardia = tarde) }
+        val renglones = comanda.items.map { it.copy(tardia = tarde, notaDeLaCuenta = comanda.notaDeLaCuenta) }
         val guardada = dao.unir(
             KdsTicketLocalEntity(
                 sourceKey = comanda.sourceKey, venueId = comanda.venueId, stationId = comanda.stationId,
@@ -114,10 +114,13 @@ class KdsTicketsLocalesStore @Inject constructor(private val dao: KdsTicketsLoca
         runCatching { dao.purgar(venueId, ahora - VIGENCIA_MS) }
     }
 
-    private fun KdsTicketLocalEntity.aDominio() = KdsTicketLocal(
+    private fun KdsTicketLocalEntity.aDominio() = aDominio(runCatching { json.decodeFromString(items, itemsJson) }.getOrDefault(emptyList()))
+
+    private fun KdsTicketLocalEntity.aDominio(renglones: List<KdsComandaItem>) = KdsTicketLocal(
         sourceKey = sourceKey, venueId = venueId, stationId = stationId, orderNumber = orderNumber, orderType = orderType,
-        items = runCatching { json.decodeFromString(items, itemsJson) }.getOrDefault(emptyList())
-            .map { KDSOrderItem(id = it.id, productName = it.productName, quantity = it.quantity, modifiers = it.modifiers, notes = it.notes, course = it.course,
+        // La del último tiempo que llegó: los renglones nuevos van al final.
+        nota = renglones.lastOrNull { it.notaDeLaCuenta != null }?.notaDeLaCuenta,
+        items = renglones.map { KDSOrderItem(id = it.id, productName = it.productName, quantity = it.quantity, modifiers = it.modifiers, notes = it.notes, course = it.course,
                 externalId = it.externalId, serviceCourse = it.serviceCourse, orderPromotionId = it.orderPromotionId, preparation = it.preparation,
                 preparationRevision = it.preparationRevision, tardia = it.tardia) },
         recibidaEnMillis = recibidaEnMillis, listaEnMillis = listaEnMillis,

@@ -18,6 +18,8 @@ import javax.inject.Singleton
 class PuertaDelCobro @Inject constructor(
     private val caja: CashDrawerRepository,
     private val roles: RoleManager,
+    /** hz:308c6202:D1. Default para las pruebas que la construyen a mano. */
+    private val papel: PapelDeApertura? = null,
 ) {
     /** Lo que decidió la puerta y la caja del aparato con la que decidió (`cajaDelCobro`: `PRINCIPAL`, `NINGUNA`, el id o null). */
     data class Revision(val cajaDelCobro: String?, val decision: DecisionDeCaja)
@@ -64,9 +66,13 @@ class PuertaDelCobro @Inject constructor(
      * Abre la caja del aparato desde el cobro: se guarda y encola en el aparato y regresa sin esperar al SERVIDOR (vc-r3-final #5,
      * [CashDrawerRepository.abrirSinEsperarAlServidor]). La subida la pide quien llama, aparte: [subirLaApertura].
      */
-    suspend fun abrir(fondoCents: Int) {
-        caja.abrirSinEsperarAlServidor(fondoCents)
+    suspend fun abrir(fondoCents: Int, pedido: PedidoDelPapel) {
+        val abierta = caja.abrirSinEsperarAlServidor(fondoCents)
+        papel?.alAbrir(abierta, pedido)
     }
+
+    /** Cómo sale el interruptor del papel en la hoja de este cobro. */
+    fun imprimeAlAbrir(): Boolean = papel?.prendido() ?: false
 
     /**
      * vc-r4 #2: ¿el SERVIDOR ya conoce la gaveta de la caja del cobro [cajaDelCobro]? No mientras su apertura siga en la cola (id

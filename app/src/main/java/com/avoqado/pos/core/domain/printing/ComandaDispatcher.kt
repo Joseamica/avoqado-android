@@ -149,7 +149,12 @@ class ComandaDispatcher @Inject constructor(
         val sinEstaciones: NoStationsFallback = NoStationsFallback.RouteAnyway,
         /** Líneas extra de la hoja. Ver [dispatch]. */
         val encabezado: List<String>? = null,
-    )
+        /** hz:15ec4b14:D25: la nota de la cuenta ([LetreroDeCocina.nota]). Va en la hoja, en el papel de respaldo y en la pantalla. */
+        val nota: String? = null,
+    ) {
+        /** Lo que de verdad lleva la hoja. `null` si no hay nada: sin nota, ni un byte cambia. */
+        val lineasDelEncabezado: List<String>? get() = (encabezado.orEmpty() + lineasDeNota(nota)).ifEmpty { null }
+    }
 
     /**
      * El MISMO [dispatch], uno por [Pedido] y EN ORDEN, en el ámbito del despachador. Lo usan las RONDAS de mesa
@@ -214,6 +219,7 @@ class ComandaDispatcher @Inject constructor(
             ?: (null to emptySet<String>())
         val teniaImpresora = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
         despuesDe?.join()
+        if (pedidos.any { it.hoja?.esperarSuTurno() == false }) return@launch // otra más nueva ocupó su lugar (hz:15ec4b14:D25)
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
         // borraría de la cocina. Esos folios no se marcan (papel Y pantalla: duplicado, nunca pérdida). Sin guardado previo no
@@ -249,7 +255,8 @@ class ComandaDispatcher @Inject constructor(
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
                     alFaltar = pedido.hoja?.let { it::falta },
-                    encabezado = pedido.encabezado,
+                    encabezado = pedido.lineasDelEncabezado,
+                    nota = pedido.nota,
                     seDebia = teniaImpresora,
                     yaGuardadas = enDisco,
                 )
@@ -369,7 +376,7 @@ class ComandaDispatcher @Inject constructor(
                 entregasPorWifi(
                     venueId, PrintRoutingMapper.rutear(p.lines, config, p.omitirSinComanda).plans, config, orderNumber, p.orderType,
                     serverName = null, comboNames = comboNamesDe(p.lines), orderId = orderId, origen = origen,
-                    etiquetaPantalla = p.etiquetaPantalla, curso = p.curso, encabezado = p.encabezado,
+                    etiquetaPantalla = p.etiquetaPantalla, curso = p.curso, encabezado = p.lineasDelEncabezado, nota = p.nota,
                     productoDe = p.lines.associate { it.orderItemId to it.productId },
                 )
             }
@@ -475,6 +482,8 @@ class ComandaDispatcher @Inject constructor(
         seDebia: Boolean = false,
         /** Las entregas que [despacharEnFondo] ya dejó en disco: no se escriben otra vez. Ver [EntregaPorWifi.entregar]. */
         yaGuardadas: Set<String> = emptySet(),
+        /** hz:15ec4b14:D25: la nota de la cuenta, para la pantalla; en papel ya viene dentro de [encabezado] ([Pedido.lineasDelEncabezado]). */
+        nota: String? = null,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
@@ -520,7 +529,7 @@ class ComandaDispatcher @Inject constructor(
         // GUARDA antes de conectar; el acuse por ESTACIÓN es lo que decide el papel de las «sólo pantalla».
         val entregas = if (servidorLaTiene != null && venueId != null && origenDelFolio != null) {
             entregasPorWifi(
-                venueId, plans, config, orderNumber, orderType, serverName, comboNames, orderId, origenDelFolio, etiquetaPantalla, curso, encabezado,
+                venueId, plans, config, orderNumber, orderType, serverName, comboNames, orderId, origenDelFolio, etiquetaPantalla, curso, encabezado, nota,
                 productoDe = lines.associate { it.orderItemId to it.productId },
             )
         } else {
@@ -684,6 +693,7 @@ class ComandaDispatcher @Inject constructor(
         etiquetaPantalla: String? = null,
         curso: String? = null,
         encabezado: List<String>? = null,
+        nota: String? = null,
         /** D40: `orderItemId` → `productId` de los renglones ruteados, para volver a juntar sin notas si no caben por WiFi. */
         productoDe: Map<String, String?> = emptyMap(),
     ): List<EntregaKds> {
@@ -694,7 +704,7 @@ class ComandaDispatcher @Inject constructor(
             val soloPantalla = config.stations.firstOrNull { it.id == stationId }?.let { KitchenDeliveryPolicy.esSoloPantalla(it) } == true
             EntregaKds(
                 mensaje = KitchenDeliveryPolicy.mensajeParaPantalla(
-                    plan, venueId, deviceId, origen, orderNumber, etiquetaPantalla ?: orderType, orderId, ahora, curso, productoDe,
+                    plan, venueId, deviceId, origen, orderNumber, etiquetaPantalla ?: orderType, orderId, ahora, curso, productoDe, notaParaCocina(nota),
                 ),
                 trabajoDeRespaldo = if (soloPantalla || plan.lines.any { it.serviceCourse?.preparationVersion == 1 }) {
                     TrabajoPendiente(

@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -71,6 +72,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +99,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     /** Qué contesta la terminal al abrirla, y si se hace esperar. */
     @Volatile private var alAbrir: Pair<Int, String> = 200 to "{}"
     @Volatile private var esperaAlAbrir: CountDownLatch? = null
+    @Volatile private var terminales = listOf("t1" to "Caja")
     @Volatile private var esperaAlReembolsar: CountDownLatch? = null
     /** La pregunta que ya descuenta lo que volvió de la terminal. */
     @Volatile private var esperaAlDescontar: CountDownLatch? = null
@@ -113,7 +116,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
                         if ("covers" in cuerpo) esperaAlDescontar?.await(20, TimeUnit.SECONDS)
                         vistaPrevia
                     }
-                    ruta.endsWith("/terminals/online") -> 200 to """{"success":true,"terminals":[{"terminalId":"t1","name":"Caja"}]}"""
+                    ruta.endsWith("/terminals/online") -> 200 to
+                        terminales.joinToString(",", """{"success":true,"terminals":[""", "]}") { (id, nombre) -> """{"terminalId":"$id","name":"$nombre"}""" }
                     ruta.endsWith("/refund-request") -> { aLaTerminal += cuerpo; esperaAlAbrir?.await(20, TimeUnit.SECONDS); alAbrir }
                     else -> { enviados += cuerpo; esperaAlReembolsar?.await(20, TimeUnit.SECONDS); if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
                 }
@@ -636,7 +640,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     }
 
     @Test fun `D6 abierta desde el aviso de arriba, al volver a montarse la hoja no regresa el boton`() =
-        pantalla(operacion = conDosTarjetas.copy(hasOtherPayments = false)) {
+        pantalla(operacion = conDosTarjetas.copy(hasOtherPayments = false, amount = 800.0, remainingRefundable = 800.0, remainingRefundableSale = 800.0)) {
             escoger()
             onNodeWithText("Abrir en la terminal").performClick()
             esperar("Abierta en la terminal. Falta que la confirmen ahí")
@@ -860,5 +864,161 @@ class ReembolsoRepartidoEnLaEscenaTest {
         onNodeWithText("Tú le haces la transferencia.").performScrollTo()
         assertTrue(onNodeWithText("$500.00").fetchSemanticsNode().boundsInRoot.right <= 360f)
         onNodeWithText("Reembolsar $800.00").performScrollTo().assertIsEnabled()
+    }
+
+    // hz:15ec4b14:D7: se escribía $50 y la terminal abría con todo el cobro.
+    private val conTarjeta = venta.copy(method = "CREDIT_CARD", refundOnTerminal = true, canChooseRefundMethod = false, hasOtherPayments = false,
+        amount = 100.0, tipAmount = 10.0, remainingRefundable = 110.0, remainingRefundableSale = 100.0, remainingRefundableTip = 10.0,
+        items = listOf("Taza" to 40.0, "Plato" to 60.0).map { (nombre, precio) ->
+            TransactionItem(id = nombre, productName = nombre, unitPrice = precio, amount = precio, remainingQty = 1) })
+
+    private fun ComposeUiTest.escribir(importe: String) {
+        onNodeWithText("Reembolsos por importe").performClick()
+        waitForIdle()
+        onNode(hasSetTextAction()).performTextInput(importe)
+        waitForIdle()
+    }
+
+    @Test fun `P1 D7 la terminal abre con lo que se escribio y la hoja lo dice antes y despues`() = pantalla(alto = 900, operacion = conTarjeta) {
+        alAbrir = 200 to """{"success":true,"status":"opened","openedAmountCents":5000}"""
+        escribir("50")
+        assertTrue(hay("Ábrelo desde aquí con $50.00"))
+        onNodeWithText("Incluir propina", substring = true).performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Abierta en la terminal con $50.00.")
+        assertEquals("5000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+        montaje.intValue++ // girar la tableta no lo olvida
+        waitForIdle()
+        assertTrue(hay("Abierta en la terminal con $50.00."))
+    }
+
+    @Test fun `P1 D7 por productos viaja lo marcado, sin tocar la propina`() = pantalla(alto = 900, operacion = conTarjeta) {
+        alAbrir = 200 to """{"success":true,"status":"opened","openedAmountCents":4000}"""
+        onNodeWithText("Taza").performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Abierta en la terminal con $40.00.")
+        assertEquals("4000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+    }
+
+    @Test fun `P1 D7 una terminal vieja abre con el total y la hoja dice que escribir alla`() = pantalla(alto = 900, operacion = conTarjeta) {
+        alAbrir = 200 to """{"success":true,"status":"opened"}"""
+        escribir("50")
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Ojo: la terminal no confirmó el importe. Si ahí ves este cobro, antes de confirmar enciende «Reembolso parcial» y escribe $50.00.")
+    }
+
+    /** Codex r1 #5: girar la tableta, o perder la respuesta, dejaba a la CAJERA sin saber que allá pudo abrirse con el total. */
+    @Test fun `P1 D7 sin respuesta, al girar y tras un no, sigue diciendo con que importe se puede confirmar`() = pantalla(alto = 900, operacion = conTarjeta) {
+        val cuidado = "Si ahí está abierto, confírmalo sólo si dice $50.00 y «Es el importe que se eligió en la caja. Incluye la propina.»"
+        val suelta = CountDownLatch(1).also { esperaAlAbrir = it }
+        alAbrir = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}"""
+        escribir("50")
+        onNodeWithText("Abrir en la terminal").performClick()
+        hasta("sale a la terminal") { aLaTerminal.size == 1 }
+        assertFalse(hay(cuidado), "mientras se espera dice «Abriendo…»")
+        montaje.intValue++ // gira a media espera
+        esperar(cuidado)
+        suelta.countDown()
+        alAbrir = 409 to """{"success":false,"message":"La terminal está ocupada con un cobro."}"""
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("La terminal está ocupada con un cobro.")
+        assertTrue(hay(cuidado))
+        // Codex r2 #4: con dos terminales, cerrar la pregunta sin elegir borraba el cuidado.
+        terminales = listOf("t1" to "Caja", "t2" to "Barra")
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("¿En cuál terminal?")
+        onAllNodesWithContentDescription("Cerrar").onLast().performClick()
+        hasta("se cierra la pregunta") { !hay("¿En cuál terminal?") }
+        assertTrue(hay(cuidado))
+        assertEquals(2, aLaTerminal.size)
+    }
+
+    /** Codex r3 #4: con la propina ya devuelta, la terminal decía «Incluye la propina» y la caja pedía comparar eso. */
+    @Test fun `P1 D7 si la propina ya se devolvio, la hoja y la terminal dicen que no va`() = pantalla(
+        alto = 900, operacion = conTarjeta.copy(remainingRefundable = 60.0, remainingRefundableSale = 60.0, remainingRefundableTip = 0.0),
+    ) {
+        alAbrir = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}"""
+        escribir("30")
+        // Codex r4 #3: la casilla seguía marcada y junto al botón decía «Incluye la propina».
+        assertFalse(hay("Incluir propina") || hay("Incluye la propina"))
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Si ahí está abierto, confírmalo sólo si dice $30.00 y «Es el importe que se eligió en la caja. La propina no se reembolsa.»")
+        assertEquals("3000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+    }
+
+    /** Codex r1 #7: la tolerancia de 2 centavos del reparto de unidades se llevaba la propina que la CAJERA dejó. */
+    @Test fun `P1 D7 todos los productos sin la propina no abren con todo, por chica que sea la propina`() = pantalla(
+        alto = 900,
+        operacion = conTarjeta.copy(tipAmount = 0.02, remainingRefundable = 100.02, remainingRefundableTip = 0.02),
+    ) {
+        alAbrir = 200 to """{"success":true,"status":"opened","openedAmountCents":10000}"""
+        onNodeWithText("Taza").performClick()
+        onNodeWithText("Plato").performClick()
+        waitForIdle()
+        onNodeWithText("Incluir propina", substring = true).performScrollTo().performClick() // con toda la venta llega marcada
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+        esperar("Abierta en la terminal con $100.00.")
+        assertEquals("10000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+    }
+
+    @Test fun `P1 D7 una terminal vieja no sabe devolver un producto con su propina y la hoja lo dice`() = pantalla(alto = 900, operacion = conTarjeta) {
+        alAbrir = 200 to """{"success":true,"status":"opened"}"""
+        onNodeWithText("Taza").performClick()
+        waitForIdle()
+        onNodeWithText("Incluir propina", substring = true).performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+        esperar("No confirmes nada ahí: actualiza la app de la terminal")
+        assertEquals("5000" to "1000", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+    }
+
+    @Test fun `P1 D7 ya abierta en la terminal, la propina por productos no se cambia`() = pantalla(alto = 900, operacion = conTarjeta) {
+        alAbrir = 200 to """{"success":true,"status":"opened","openedAmountCents":4000}"""
+        onNodeWithText("Taza").performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Abierta en la terminal con $40.00.")
+        onNodeWithText("Incluir propina", substring = true).performScrollTo().performClick()
+        waitForIdle()
+        assertTrue(hay("Sin tocar la propina"), "la terminal ya abrió con $40.00")
+    }
+
+    @Test fun `P1 D7 un producto que ya no cabe, o una cortesia sola, no abre la terminal con otra cosa`() = pantalla(
+        alto = 900,
+        operacion = conTarjeta.copy(remainingRefundable = 50.0, remainingRefundableSale = 40.0,
+            items = conTarjeta.items + TransactionItem(id = "Galleta", productName = "Galleta", unitPrice = 0.0, amount = 0.0, remainingQty = 1)),
+    ) {
+        onNodeWithText("Plato").performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
+        assertTrue(hay("Lo elegido suma $60.00 y de este cobro quedan $40.00"))
+        onNodeWithText("Plato").performClick()
+        onNodeWithText("Galleta").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performScrollTo().assertIsNotEnabled()
+        assertTrue(hay("Lo que elegiste suma $0.00"))
+        assertTrue(aLaTerminal.isEmpty())
+    }
+
+    @Test fun `P1 D7 lo que no cabe no se abre, y la que solo reembolsa completo lo dice y no queda abierta`() = pantalla(alto = 900, operacion = conTarjeta) {
+        val soloCompleto = "Esta terminal sólo reembolsa el cobro completo. Devuelve ese importe de otra forma."
+        alAbrir = 422 to """{"success":false,"code":"TERMINAL_FULL_REFUND_ONLY","message":"$soloCompleto"}"""
+        escribir("500")
+        onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
+        onNode(hasSetTextAction()).performTextReplacement("50")
+        waitForIdle()
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar(soloCompleto)
+        onNodeWithText("Abrir en la terminal").assertIsEnabled()
+    }
+
+    @Test fun `D7 sin escribir nada, o con todo lo que queda, abre completo como siempre`() = pantalla(alto = 900, operacion = conTarjeta) {
+        escribir("110")
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Abierta en la terminal. Falta que la confirmen ahí")
+        assertNull(campo(aLaTerminal.single(), "amountCents"))
     }
 }

@@ -81,7 +81,7 @@ class HojasDelCobroConAtrasTest {
     @Test
     fun `atras mientras se abre la caja no esconde su error y sin abrir si la cierra`() {
         var estado by mutableStateOf<HojaDeAbrirCaja.Estado?>(HojaDeAbrirCaja.Estado.Pidiendo("venta", "Caja 1", revisando = false, abriendo = true))
-        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(estado, onAbrir = {}, onCerrar = { estado = null }) } }
+        rule.setContent { AvoqadoTheme { PuertaDeLaCajaUi(estado, onAbrir = { _, _ -> }, onCerrar = { estado = null }) } }
         rule.waitForIdle()
 
         atras()

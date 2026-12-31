@@ -507,6 +507,11 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
     if (reimpreso) {
         AvoqadoSuccessToast(message = "¡Retiro reimpreso!", onDismiss = { viewModel.descartarRetiroReimpreso() })
     }
+
+    val aperturaEnviada by viewModel.aperturaEnviada.collectAsState()
+    if (aperturaEnviada) {
+        AvoqadoSuccessToast(message = "Comprobante enviado a la impresora", onDismiss = { viewModel.quitarAperturaEnviada() })
+    }
 }
 
 /**
@@ -531,13 +536,14 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
         }
     }
     OpenDrawerSheet(
-        onConfirm = { fondoCents ->
-            viewModel.openSession(fondoCents)
+        onConfirm = { fondoCents, papel ->
+            viewModel.openSession(fondoCents, papel)
             onCerrar()
         },
         onDismiss = onCerrar,
         antes = antes,
         revisando = revisando,
+        imprimir = viewModel.imprimeAlAbrir(),
     )
 }
 
@@ -893,6 +899,8 @@ private fun CurrentDrawerContent(
             showExpected = viewModel.puedeVerEsperado,
             onReimprimirRetiro = viewModel::reimprimirRetiro,
             reimprimiendoRetiro = reimprimiendoRetiro,
+            onImprimirApertura = viewModel::imprimirApertura,
+            imprimiendoApertura = viewModel.imprimiendoApertura.collectAsState().value,
         )
     }
     }
@@ -997,6 +1005,8 @@ private fun OpenDrawerContent(
     showExpected: Boolean = true,
     onReimprimirRetiro: (CashDrawerEventEntity) -> Unit = {},
     reimprimiendoRetiro: Boolean = false,
+    onImprimirApertura: () -> Unit,
+    imprimiendoApertura: Boolean,
 ) {
     // En orden del más nuevo al más viejo por la hora que enseña cada renglón (hz:ddb06eb6:D2), sin la apertura.
     val displayEvents = remember(events) {
@@ -1057,10 +1067,10 @@ private fun OpenDrawerContent(
                                 .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm", locale))
                         }
                 }
-                Text(
-                    text = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName, porSincronizar && yaTardo),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                RenglonDeApertura(
+                    texto = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName, porSincronizar && yaTardo),
+                    imprimiendo = imprimiendoApertura,
+                    onImprimir = onImprimirApertura,
                 )
 
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))

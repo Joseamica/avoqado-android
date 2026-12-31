@@ -49,6 +49,8 @@ data class KDSOrder(
     @Transient val customerContact: String? = null,
     /** ¿El SERVIDOR deja cancelar el pedido ahora? Siempre `false` fuera de reparto. */
     val canCancelDelivery: Boolean = false,
+    /** hz:15ec4b14:D25: la nota de la CUENTA («alérgico a la nuez»), lo que el MESERO escribió en «Nombre y notas». `null` = sin nota. */
+    val nota: String? = null,
 )
 
 /** Lo que el negocio eligió para imprimir los pedidos de un proveedor de delivery. */
@@ -135,6 +137,7 @@ data class KdsTicketLocal(
     val items: List<KDSOrderItem>,
     val recibidaEnMillis: Long,
     val listaEnMillis: Long?,
+    val nota: String? = null,
 )
 
 enum class KDSOrderStatus(val label: String) {

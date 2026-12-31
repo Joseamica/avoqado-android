@@ -522,8 +522,8 @@ class KitchenPreparationRepository @Inject constructor(
         withPaper: Boolean = true,
         /** D17: la acción sale de la pantalla de cocina (su permiso de «Liberar» depende del interruptor del negocio). */
         fromKitchen: Boolean = false,
-        /** hz:9a3fa1e1:D2: la mesa o el nombre de la cuenta, para la hoja «LIBERAR». Sólo la sabe la pantalla de la mesa. */
-        etiqueta: String? = null): List<PreparationLine> {
+        /** hz:9a3fa1e1:D2: la mesa o el nombre de la cuenta (sólo la sabe la pantalla de la mesa) y su nota, para la hoja «LIBERAR». */
+        letrero: com.avoqado.pos.core.domain.printing.LetreroDeCocina? = null): List<PreparationLine> {
         val actor = storage.userId?.takeIf { it.isNotBlank() } ?: error("Inicia sesión antes de cambiar la preparación.")
         fun checkOrigin() {
             check(storage.userId == actor && storage.venueId == venueId) { "Cambió la sesión o la sucursal. Revisa el producto antes de continuar." }
@@ -588,7 +588,7 @@ class KitchenPreparationRepository @Inject constructor(
                 val order = selected.first().orderId ?: return@let null
                 draftStore?.load(venueId, order)?.preparationRouting?.get(round)
             }
-            val job = delivery?.makeJob(venueId, actor, id, selected, action, quantity, from, reason, frozen, withPaper, etiqueta)
+            val job = delivery?.makeJob(venueId, actor, id, selected, action, quantity, from, reason, frozen, withPaper, letrero)
             checkOrigin()
             outbox.enqueue(venueId, SyncIntentTypes.KDS_ITEM_PROGRESS, payload, id = id,
                 preparationSnapshots = snapshots.map { cached(venueId, it) } + listOfNotNull(job), expectedActorStaffId = actor)

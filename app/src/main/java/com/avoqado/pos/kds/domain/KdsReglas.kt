@@ -208,6 +208,7 @@ fun KdsTicketLocal.aKDSOrder(): KDSOrder = KDSOrder(
     sourceKey = sourceKey,
     printStationId = stationId,
     preparationVersion = if (items.any { it.serviceCourse?.preparationVersion == 1 }) 1 else 0,
+    nota = nota,
 )
 
 /**

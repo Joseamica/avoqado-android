@@ -1181,6 +1181,23 @@ class KDSViewModelTest {
         }
     }
 
+    /** hz:15ec4b14:D25: quien ya leyó la tarjeta no la vuelve a mirar. Sólo suena si hay algo nuevo que leer. */
+    @Test
+    fun `hz15ec4b14 D25 la nota que cambia en una comanda a la vista suena una vez y se pinta, y quitarla no suena`() = runTest {
+        val vm = armar()
+        suspend fun llega(nota: String?) {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k1", 1_000).copy(nota = nota), comanda("k2", 2_000)))
+            vm.refrescar()
+        }
+        fun nota() = vm.comandas.value.first { it.id == "k1" }.nota
+        conLaPantallaAbierta(vm) { sonidos ->
+            llega("sin nuez"); assertEquals("sin nuez", nota()); assertEquals(1, sonidos())
+            llega("sin nuez"); assertEquals("la misma no vuelve a sonar", 1, sonidos())
+            llega("sin nuez ni cacahuate"); assertEquals("sin nuez ni cacahuate", nota()); assertEquals(2, sonidos())
+            llega(null); assertNull(nota()); assertEquals(2, sonidos())
+        }
+    }
+
     @Test
     fun `P2 de varias atrasadas juntas suena la primera, y otra vez pasados 10 s`() = runTest {
         val vm = armar(lectura = sinInternet)

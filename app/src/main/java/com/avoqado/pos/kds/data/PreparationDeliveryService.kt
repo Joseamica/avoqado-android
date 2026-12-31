@@ -68,9 +68,10 @@ class PreparationDeliveryService @Inject constructor(
     internal var nanoTime: () -> Long = System::nanoTime
     /** Para las pruebas: ¿la tarea está inscrita esperando el «sí»? */
     internal fun estaEnEspera(intentId: String) = enEspera.containsKey(intentId)
-    private data class Display(val venueId: String?, val keys: Set<String>)
+    private data class Display(val venueId: String?, val keys: Set<String>, val notas: Map<String, String?> = emptyMap())
     @Volatile private var display = Display(null, emptySet())
-    fun setDisplayedKeys(venueId: String?, keys: Set<String>) { display = Display(venueId, keys.toSet()) }
+    /** [notas]: la de su cuenta, de los productos que la llevan. */
+    fun setDisplayedKeys(venueId: String?, keys: Set<String>, notas: Map<String, String?> = emptyMap()) { display = Display(venueId, keys.toSet(), notas) }
     private val _changes = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val changes = _changes.asSharedFlow()
     private val _notice = MutableStateFlow<String?>(null)
@@ -161,9 +162,9 @@ class PreparationDeliveryService @Inject constructor(
     suspend fun makeJob(venueId: String, actor: String, intentId: String, selected: List<PreparationLine>,
         action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?,
         frozen: com.avoqado.pos.printing.routing.PrintConfig? = null, withPaper: Boolean = true,
-        etiqueta: String? = null): CachedPayloadEntity {
+        letrero: com.avoqado.pos.core.domain.printing.LetreroDeCocina? = null): CachedPayloadEntity {
         val config = frozen ?: configRepository.savedConfig(venueId)
-        val job = preparationDeliveryJob(venueId, actor, transport.deviceId, intentId, selected, action, quantity, from, reason, config, withPaper, etiqueta)
+        val job = preparationDeliveryJob(venueId, actor, transport.deviceId, intentId, selected, action, quantity, from, reason, config, withPaper, letrero)
         return CachedPayloadEntity("preparation:$venueId:delivery:$intentId", venueId,
             json.encodeToString(PreparationDeliveryJob.serializer(), job), System.currentTimeMillis())
     }
@@ -204,7 +205,10 @@ class PreparationDeliveryService @Inject constructor(
                 val loEnsena = shown.venueId == command.venueId && command.items.all { it.stableKey in shown.keys } &&
                     try { persistence.aplicado(command) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                 if (loEnsena) command.items.mapNotNull { it.stationId }.toSet() else emptySet()
-            }, urgencyVersion = cap.urgencyVersion)
+            }, urgencyVersion = cap.urgencyVersion, nota = { command ->
+                val shown = display
+                shown.venueId == command.venueId && command.items.all { com.avoqado.pos.kds.domain.notaPorWifi(shown.notas[it.stableKey]) == command.nota }
+            })
             receiverVenue = v
             receiverUrgencyVersion = cap.urgencyVersion
         }
@@ -316,7 +320,8 @@ class PreparationDeliveryService @Inject constructor(
                 val ack = client.enviar(peer, json.encodeToString(PreparationPeerProgress.serializer(), wire))
                 if (PreparationPeerProtocol.acknowledged(ack, wire)) {
                     job = job.copy(receipts = job.receipts + (key to job.phase),
-                        screenReceipts = if (PreparationPeerProtocol.displayed(ack, wire)) job.screenReceipts + command.deliveryId else job.screenReceipts)
+                        screenReceipts = if (PreparationPeerProtocol.displayed(ack, wire)) job.screenReceipts + command.deliveryId else job.screenReceipts,
+                        conNota = if (PreparationPeerProtocol.ensenaLaNota(ack, wire)) job.conNota + command.deliveryId else job.conNota)
                 }
                 save(row, job)
             }
@@ -344,8 +349,10 @@ class PreparationDeliveryService @Inject constructor(
             // Codex r4 #1: el intent desapareció a media pasada («Marcar resuelta» sobre su rechazo): igual que la huérfana.
             if (latestOrigin == null && job.phase != "ACKED" && !job.manualPaper) { cancelWithoutIntent(row, job); return }
             val work = job.paper!!
+            // hz:15ec4b14:D25: con nota, la pantalla que no la enseña (sin actualizar, o con la de antes) no basta: la hoja, que sí la lleva, sale.
+            val vistas = if (work.encabezado == null) job.screenReceipts else job.screenReceipts intersect job.conNota
             val acknowledged = job.commands.groupBy { it.items.first().stationId }.filterValues { commands ->
-                commands.all { it.deliveryId in job.screenReceipts }
+                commands.all { it.deliveryId in vistas }
             }.keys.filterNotNull().toSet()
             val decision = KitchenDeliveryPolicy.decidir(work.planes, work.config, acknowledged)
             // D16 de Flautas: lo único que iría a papel es el respaldo de estaciones que el SERVIDOR confirma como pantalla.

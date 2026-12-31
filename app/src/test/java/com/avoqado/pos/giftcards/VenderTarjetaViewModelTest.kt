@@ -12,8 +12,11 @@ import io.mockk.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.*
@@ -101,6 +104,28 @@ class VenderTarjetaViewModelTest {
         assertEquals(form, vm.formulario.value)
         val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
         assertEquals("La caja «Caja principal» está cerrada. Pide a un gerente o a la cajera que la abra.", aviso.texto)
+    }
+
+    /** hz:308c6202:D1: lo que se pidió en la hoja (el papel y lo contado) llega tal cual a la puerta. */
+    @Test fun `abrir la caja desde la venta de tarjetas lleva el papel y lo contado`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>(relaxed = true) {
+                coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+                    "PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.PedirAbrir("Caja principal"),
+                )
+                coEvery { efectivoAntesDeAbrir() } returns null
+            }
+            repoActual = GiftCardsRepository(OkHttpClient.Builder().build(), almacen)
+            val vm = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }
+            vm.cobrar()
+            val pedido = com.avoqado.pos.cashdrawer.data.PedidoDelPapel(true,
+                com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo().con(com.avoqado.pos.cashdrawer.data.PiezaDeEfectivo.BILLETE_500, 1))
+            vm.abrirCajaDesdeLaVenta(50_000, pedido)
+            coVerify(exactly = 1) { puerta.abrir(50_000, pedido) }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     /**

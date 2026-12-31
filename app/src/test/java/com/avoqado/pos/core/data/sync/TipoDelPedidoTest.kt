@@ -62,6 +62,14 @@ class TipoDelPedidoTest {
         assertEquals(emptyList<TipoElegido>(), outbox().tiposElegidos("v1", setOf("o-otra")))
     }
 
+    @Test fun `hz15ec4b14 D25 las notas y los tipos se leen de las mismas filas sin mezclarse, y la nota borrada tambien cuenta`() = runTest {
+        coEvery { dao.cambiosDeTipo("v1") } returns listOf(
+            fila(1, """{"orderId":"o1","notes":"sin nuez"}""", "ACKED"), fila(2, """{"orderId":"o1","orderType":"PICKUP"}"""),
+            fila(3, """{"orderId":"o1","name":"Ana","notes":""}"""), fila(4, """{"orderId":"o2","notes":"otra"}"""))
+        assertEquals(listOf(TipoElegido(1, "sin nuez", true), TipoElegido(3, "", false)), outbox().notasEscritas("v1", setOf("o1")))
+        assertEquals(listOf(TipoElegido(2, "PICKUP", false)), outbox().tiposElegidos("v1", setOf("o1")))
+    }
+
     @Test fun `el de una mesa abierta sin internet se reconoce por su id local y, ya sincronizada, por el real`() = runTest {
         coEvery { dao.cambiosDeTipo("v1") } returns listOf(fila(1, """{"localOrderId":"L-1","orderType":"PICKUP"}"""))
         assertEquals(1, outbox().tiposElegidos("v1", setOf("L-1")).size)
@@ -78,9 +86,10 @@ class TipoDelPedidoTest {
                     listOf(id, venue, tipo, estado, seq, payload).forEachIndexed { i, v -> p.setObject(i + 1, v) }; p.execute() }
             mete("c", 3, "HELD"); mete("a", 1); mete("b", 2, "PENDING"); mete("rechazado", 4, "REJECTED"); mete("otra sucursal", 5, venue = "v2")
             mete("nombre", 6, payload = """{"orderId":"o1","name":"Ana"}"""); mete("ronda", 7, tipo = "ADD_ITEMS")
+            mete("nota", 8, payload = """{"orderId":"o1","notes":"sin nuez"}""") // hz:15ec4b14:D25
             val ids = db.prepareStatement(CAMBIOS_DE_TIPO_SQL.replace(":venueId", "?")).use { p ->
                 p.setString(1, "v1"); p.executeQuery().use { r -> generateSequence { if (r.next()) r.getString("id") else null }.toList() } }
-            assertEquals(listOf("a", "b", "c"), ids)
+            assertEquals(listOf("a", "b", "c", "nota"), ids)
         }
     }
 

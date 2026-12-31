@@ -21,6 +21,7 @@ import com.avoqado.pos.reports.data.model.PeriodSales
 import com.avoqado.pos.reports.data.model.ReportData
 import com.avoqado.pos.reports.data.model.SalesSummaryReport
 import com.avoqado.pos.reports.data.model.TopProduct
+import com.avoqado.pos.reports.data.model.VentasDeHoy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -124,6 +125,13 @@ class ReportsRepository @Inject constructor(
             },
             onFailure = { Result.failure(it) },
         )
+
+    // MARK: - Ventas de hoy
+
+    /** Sin fechas: el día lo pone el SERVIDOR (hz:e255fb63:D1, fase 6). */
+    suspend fun ventasDeHoy(sucursal: String): Result<VentasDeHoy> = interpretar(leer("${rutaDeLaSucursal(sucursal)}/ventas-de-hoy"), "ventas de hoy") {
+        json.decodeFromJsonElement(VentasDeHoy.serializer(), json.parseToJsonElement(it).jsonObject.getValue("data"))
+    }
 
     // MARK: - Sales Summary
 

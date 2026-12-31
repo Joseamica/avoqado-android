@@ -124,6 +124,24 @@ class CorteTicketBuilderTest {
         assertTrue("y qué hacer después", t.contains("cierra la caja"))
     }
 
+    /** hz:f6af617a:D1 — 80 mm con «Recorrer a la derecha» en 5: caben 43 columnas, y de 48 la impresora partía cada importe en dos renglones. */
+    @Test
+    fun `en 80 mm con margen ningun renglon del corte se pasa de lo que queda`() {
+        val t = String(
+            CorteTicketBuilder.build(
+                session = cerrada, events = eventos, tenders = tenders, venueName = "Un negocio", paperWidth = PaperWidth.MM80,
+                isPartial = false, leftMarginChars = 5,
+            ),
+            Charsets.ISO_8859_1,
+        )
+        val conImporte = t.lines().map { l -> l.filter { it >= ' ' } }.filter { Regex("""\s\s-?\$[\d,.]+$""").containsMatchIn(it) }
+        assertTrue("hay renglones que medir", conImporte.size >= 4)
+        // Un comando pegado al renglón (negritas, alineación) deja a lo más unas letras de más: 48 columnas no pasan.
+        conImporte.forEach { assertTrue("«$it»", it.trimStart().length <= 43 + 2) }
+        // Lo fijo más largo del corte son 45 letras: se parte por palabras.
+        assertTrue(t.contains("y le tocan al personal. Repártelas al\ncerrar.\n"))
+    }
+
     // MARK: - Corte definitivo (Z)
 
     /** hz:de3ca3e4:D1 (Codex t14 r1 #2): cerrada por otro aparato sin conteo aquí. Nunca «Conteo real $0.00» ni un faltante. */
@@ -389,7 +407,7 @@ class CorteTicketBuilderTest {
     @Test
     fun `avisa cuanta propina esta en el cajon y que se reparte al cerrar`() {
         val t = papel()
-        assertTrue("dice cuánto es en efectivo", t.contains("estan en el cajon"))
+        assertTrue("dice cuánto es en efectivo", t.contains("están en el cajón"))
         assertTrue("dice que le toca al personal", t.contains("le tocan al personal"))
         // 🔴 NO debe pedir un egreso: el arqueo se cuenta ANTES de repartir, así que la
         // propina tiene que seguir en el cajón para que cuadre (el efectivo esperado del
@@ -807,7 +825,7 @@ class CorteTicketBuilderTest {
     fun `corte con fondo deja el texto de propinas de hoy`() {
         val con = papel(session = conFondo, tenders = propinaEnEfectivo)
         val sin = papel(session = cerrada, tenders = propinaEnEfectivo)
-        listOf("estan en el cajon", "le tocan al personal").forEach {
+        listOf("están en el cajón", "le tocan al personal").forEach {
             assertTrue(it, con.contains(it))
             assertTrue(it, sin.contains(it))
         }

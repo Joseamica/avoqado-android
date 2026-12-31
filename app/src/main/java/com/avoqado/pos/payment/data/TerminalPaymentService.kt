@@ -1643,6 +1643,8 @@ class TerminalPaymentService @Inject constructor(
      * hay que volver a pasar la tarjeta— y la propia TPV registra el reembolso
      * cuando ocurre. Por eso quien llama a esto NO debe registrar además un
      * reembolso en Avoqado: sería contarlo dos veces.
+     *
+     * Devuelve con cuánto abrió, en centavos; `null` si el SERVIDOR no lo dice (uno anterior: abrió con todo lo que queda).
      */
     suspend fun requestRefundOnTerminal(
         terminalId: String,
@@ -1653,7 +1655,9 @@ class TerminalPaymentService @Inject constructor(
          * CANCELLED_ORDER; `excepcionDeSoloSaldo`). `null` = no viaja y el cuerpo queda como siempre.
          */
         storeCreditOnlyException: String? = null,
-    ): Result<Unit> {
+        /** Lo que se eligió en la caja. `null` = todo lo que queda, y el cuerpo queda como siempre. */
+        importe: com.avoqado.pos.transactions.data.model.ImporteParaLaTerminal? = null,
+    ): Result<Int?> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
         val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
         val requestId = UUID.randomUUID().toString()
@@ -1664,6 +1668,7 @@ class TerminalPaymentService @Inject constructor(
                 .put("paymentId", paymentId)
                 .apply { reason?.takeIf { it.isNotBlank() }?.let { put("reason", it) } }
                 .apply { storeCreditOnlyException?.let { put("storeCreditOnlyException", it) } }
+                .apply { importe?.let { put("amountCents", it.amountCents); it.tipRefundCents?.let { propina -> put("tipRefundCents", propina) } } }
                 .toString()
                 .toRequestBody("application/json".toMediaType())
 
@@ -1680,7 +1685,7 @@ class TerminalPaymentService @Inject constructor(
 
             if (code in 200..299) {
                 Log.d("↩️", "✅ Devolución abierta en la TPV $terminalId (pago $paymentId)")
-                Result.success(Unit)
+                Result.success(runCatching { JSONObject(body).optInt("openedAmountCents") }.getOrNull()?.takeIf { it > 0 })
             } else {
                 Log.e("↩️", "❌ No se pudo abrir la devolución en la TPV ($code): $body")
                 val message = runCatching {
