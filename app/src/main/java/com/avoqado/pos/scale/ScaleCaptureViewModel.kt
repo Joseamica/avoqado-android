@@ -66,7 +66,8 @@ class ScaleCaptureViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        scaleManager.disconnect()
+        // Sólo la que ella conectó: la báscula es de toda la caja y puede estar pesando quien entró (hz:7f6c365e:D4).
+        if (profile != null) scaleManager.disconnect()
         super.onCleared()
     }
 }

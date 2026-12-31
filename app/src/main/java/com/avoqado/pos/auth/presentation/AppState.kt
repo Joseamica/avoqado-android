@@ -12,6 +12,8 @@ import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.navigation.MainNavigationState
 import com.avoqado.pos.navigation.MainTab
 import com.avoqado.pos.navigation.MainTabsPolicy
+import com.avoqado.pos.navigation.PestanasAbiertas
+import com.avoqado.pos.navigation.loQueHay
 import com.avoqado.pos.navigation.mainContentKey
 import com.avoqado.pos.navigation.resolveTerminalStartTab
 import com.avoqado.pos.payment.data.PaymentSyncService
@@ -393,6 +395,7 @@ class AppState @Inject constructor(
                 // D4: el aviso se procesa en el hilo principal, después. Si mientras tanto entró otra persona (PIN), el
                 // cierre ya no es de quien está: no se le apaga nada.
                 if (!secureStorage.siSigueLaGeneracion(generacionDelCierre)) return@collect
+                anotarLoQueHabia()
                 avisarDelCierre()
                 soltarAjustesDeLaSesion()
                 tableSyncCoordinator.onSessionInvalidated()
@@ -763,11 +766,25 @@ class AppState @Inject constructor(
         canAccessTransactions = roleManager.canAccessTransactions,
     )
 
+    /**
+     * hz:7f6c365e:D4: lo que la app traía entre manos al dejar la pantalla. Se anota ANTES de que la sesión nueva mande lo suyo (el registro de
+     * este aparato sale en ese instante): eso no es de quien se va, y contarlo dejaba su pantalla viva un minuto más.
+     */
+    private var habiaAlDejarLaPantalla: PestanasAbiertas.Habia? = null
+
+    private fun anotarLoQueHabia() {
+        habiaAlDejarLaPantalla = habiaAlDejarLaPantalla ?: loQueHay(venueSwitchState.isSwitching.value)
+    }
+
+    internal fun loQueHabia(): PestanasAbiertas.Habia =
+        (habiaAlDejarLaPantalla ?: loQueHay(venueSwitchState.isSwitching.value)).also { habiaAlDejarLaPantalla = null }
+
     fun refreshTabs(
         /** D17: `false` = todo lo demás igual, pero la llave se queda (la pantalla no se rehace y la venta tampoco se borra). */
         rehacerLaPantalla: Boolean = true,
     ) {
         if (rehacerLaPantalla) {
+            anotarLoQueHabia()
             // hz:e218a244:D1: rehacer destruye el carrito, así que antes se guarda su venta a medias en «Carritos guardados», entre
             // OTRA persona o la misma con otros permisos o plan (hz:d4b40380:D1). En otra sucursal la venta se termina a
             // propósito: su cliente es de la anterior.
@@ -903,6 +920,7 @@ class AppState @Inject constructor(
             val suya = secureStorage.refreshToken
             carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
             PaymentOverlayState.avisoSiSeCierraLaSesion = null
+            anotarLoQueHabia()
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
                 val llaves = listOf(suya) + sinNadaPorSubir.map { secureStorage.soltarGuardada(it) }

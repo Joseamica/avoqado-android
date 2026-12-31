@@ -788,7 +788,9 @@ class PrinterService @Inject constructor(
     private val turnoPorImpresora = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
     private suspend fun sendData(data: ByteArray, configurada: SavedPrinter, requierePapel: Boolean = true) =
-        turnoPorImpresora.computeIfAbsent(configurada.id) { Mutex() }.withLock { sendDataEnSuTurno(data, configurada, requierePapel) }
+        com.avoqado.pos.core.data.network.EnCamino.contar {
+            turnoPorImpresora.computeIfAbsent(configurada.id) { Mutex() }.withLock { sendDataEnSuTurno(data, configurada, requierePapel) }
+        }
 
     private suspend fun sendDataEnSuTurno(data: ByteArray, configurada: SavedPrinter, requierePapel: Boolean) {
         // Si esta impresora ya se encontró en otra dirección, se intenta directo ahí.

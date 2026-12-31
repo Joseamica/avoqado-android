@@ -1656,7 +1656,7 @@ class AppStateVenueRecoveryTest {
                 every { movimientosPorSubir } returns MutableStateFlow(movimientosDeCaja)
                 every { recontarMovimientosPorSubir() } answers { alRecontarCaja() }
             },
-            venueSwitchState = mockk<VenueSwitchState>(relaxed = true),
+            venueSwitchState = VenueSwitchState(),
             connectivityMonitor = connectivityMonitor,
             printConfigRepository = printConfigRepository,
             savedCartsRepository = savedCartsRepository,
