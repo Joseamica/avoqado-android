@@ -629,7 +629,9 @@ fun CheckoutScreen(
         }
     }
     LaunchedEffect(tarjetaSinConfirmar != null) {
-        if (tarjetaSinConfirmar != null) cartViewModel.seguirPreguntandoPorLaTarjeta()
+        if (tarjetaSinConfirmar == null) return@LaunchedEffect
+        cartViewModel.seguirPreguntandoPorLaTarjeta()
+        if (cartViewModel.cartState.value.isEmpty) tarjetaSinConfirmar = null // su venta terminó sola (vencieron sus vales)
     }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
