@@ -48,6 +48,16 @@ internal fun renglonDeVale(items: List<CartItem>, itemId: String): RenglonDeVale
     )
 }
 
+/** Qué salió de la cuenta al vencer su apartado de vales; null si no traía ninguno (hz:4683c57c:D1). */
+internal fun avisoDeValesVencidos(items: List<CartItem>): String? {
+    val salieron = items.filter { it.areaTicketId != null }.ifEmpty { return null }
+    val vales = salieron.distinctBy { it.areaTicketId }.size
+    val importe = com.avoqado.pos.core.util.formatMoneyFromCents(salieron.sumOf { it.totalPrice })
+    return "Esta venta estuvo abierta demasiado tiempo y " +
+        if (vales == 1) "salió de la cuenta 1 vale por $importe. Vuelve a escanearlo antes de cobrar."
+        else "salieron de la cuenta $vales vales por $importe. Vuelve a escanearlos antes de cobrar."
+}
+
 /** Lo que se le pide al SERVIDOR. Cada uno lleva lo que hace falta para deshacerlo y para decirlo. */
 sealed interface CambioDeVale {
     /** El renglón queda en [quedan] piezas; 0 lo quita. */
