@@ -6,11 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.network.CargaDeFondo
+import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.reports.data.ReportsRepository
 import com.avoqado.pos.reports.data.model.VentasDeHoy
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
@@ -18,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -30,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class VentasDeHoyViewModel @Inject constructor(
     private val repository: ReportsRepository,
     private val red: ConnectivityMonitor,
+    private val ajustes: TpvSettingsRepository,
 ) : ViewModel() {
 
     /** [leidoA]: la hora del aparato en que se leyeron [ventas]. [fallo]: por qué falló la última lectura; las cifras de antes siguen. */
@@ -39,6 +44,8 @@ class VentasDeHoyViewModel @Inject constructor(
         val leidoA: Instant = Instant.EPOCH,
         val fallo: FalloDeLectura? = null,
         val leyendo: Boolean = false,
+        /** El dueño le quitó la casilla con la caja prendida: no hay cifras que enseñar ni falla que reintentar. */
+        val sinPermiso: Boolean = false,
     )
 
     private val _vista = MutableStateFlow(Vista())
@@ -58,11 +65,12 @@ class VentasDeHoyViewModel @Inject constructor(
      * con lo de ayer.
      */
     internal suspend fun leerMientrasSeVe(owner: LifecycleOwner) = owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        red.isConnected.collectLatest {
-            while (true) {
+        // En WINDOWS la ventana minimizada sigue RESUMED: ahí lo dice VentanaALaVista.
+        combine(red.isConnected, VentanaALaVista.aLaVista, ::Pair).collectLatest { (_, seVe) ->
+            while (seVe) {
                 withContext(CargaDeFondo.enElContexto) { leer() }
                 val fin = _vista.value.ventas?.hasta?.let(Instant::parse)
-                val falta = fin?.let { it.toEpochMilli() - ahora().toEpochMilli() + 1_000 }?.coerceIn(UN_MINUTO, UNA_HORA) ?: UN_MINUTO
+                val falta = if (_vista.value.sinPermiso) UNA_HORA else fin?.let { it.toEpochMilli() - ahora().toEpochMilli() + 1_000 }?.coerceIn(UN_MINUTO, UNA_HORA) ?: UN_MINUTO
                 // Si mientras tanto falla un «Actualizar» (el SERVIDOR se colgó con el WiFi prendido), también se reintenta al minuto.
                 withTimeoutOrNull(falta) { _vista.first { it.fallo != null } }
                 if (_vista.value.fallo != null) delay(UN_MINUTO)
@@ -78,7 +86,16 @@ class VentasDeHoyViewModel @Inject constructor(
             _vista.update { v -> (if (v.sucursal == sucursal && !yaEsDeAyer(v)) v else Vista(sucursal)).copy(leyendo = true) }
             repository.ventasDeHoy(sucursal.orEmpty()).fold(
                 onSuccess = { _vista.value = Vista(sucursal, it, ahora()) },
-                onFailure = { e -> _vista.update { it.copy(fallo = (e as? LecturaFallida)?.tipo ?: FalloDeLectura.SERVIDOR) } },
+                onFailure = { e ->
+                    val fallo = e as? LecturaFallida
+                    if (fallo != null && ClaseDeFallo.DENEGACION_PROPIA in fallo.clases) {
+                        _vista.value = Vista(sucursal, sinPermiso = true)
+                        // La lista de permisos sólo llega con los ajustes: al llegar, «Más» quita la fila y cierra esta pantalla.
+                        viewModelScope.launch { ajustes.refreshSettings() }
+                    } else {
+                        _vista.update { it.copy(fallo = fallo?.tipo ?: FalloDeLectura.SERVIDOR, sinPermiso = false) }
+                    }
+                },
             )
         } finally {
             _vista.update { it.copy(leyendo = false) }

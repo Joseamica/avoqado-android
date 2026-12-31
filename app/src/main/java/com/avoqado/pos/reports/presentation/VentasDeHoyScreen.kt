@@ -61,6 +61,13 @@ internal fun CuerpoDeVentasDeHoy(vista: VentasDeHoyViewModel.Vista, onActualizar
         val ventas = vista.ventas
         when {
             ventas != null -> Cifras(ventas, vista, onActualizar)
+            vista.sinPermiso -> AvisoDeLecturaFallida(
+                fallo = FalloDeLectura.SERVIDOR,
+                textos = TextosDeLecturaFallida("Ya no tienes permiso para ver las ventas de hoy", "Pídeselo a tu gerente."),
+                onReintentar = onActualizar,
+                cargando = vista.leyendo,
+                modifier = Modifier.fillMaxWidth(),
+            )
             vista.fallo != null -> AvisoDeLecturaFallida(
                 fallo = vista.fallo,
                 textos = textosDeVentasDeHoySinCargar(vista.fallo),

@@ -6,14 +6,18 @@ import androidx.lifecycle.LifecycleRegistry
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.CargaDeFondo
+import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.reports.data.ReportsRepository
 import com.avoqado.pos.reports.data.model.VentasDeHoy
 import com.avoqado.pos.reports.presentation.VentasDeHoyViewModel
 import com.avoqado.pos.reports.presentation.diaCorto
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.time.Instant
@@ -58,6 +62,7 @@ class VentasDeHoyTest {
     private var contesta: suspend () -> Result<VentasDeHoy> = { Result.success(ventas(900.0)) }
     private val pedidas = mutableListOf<Boolean>()
     private val red = MutableStateFlow(true)
+    private val ajustes = mockk<TpvSettingsRepository>(relaxed = true)
     private var inicio = Instant.parse("2026-12-31T04:00:00Z")
 
     private fun vm() = VentasDeHoyViewModel(
@@ -66,6 +71,7 @@ class VentasDeHoyTest {
             coEvery { ventasDeHoy(any()) } coAnswers { pedidas += CargaDeFondo.activa(); contesta() }
         },
         red = mockk<ConnectivityMonitor>(relaxed = true) { every { isConnected } returns red },
+        ajustes = ajustes,
     ).also { it.ahora = { inicio.plusMillis(scheduler.currentTime) } }
 
     private fun prueba(cuerpo: suspend TestScope.() -> Unit) = runTest(scheduler) { cuerpo() }
@@ -132,6 +138,33 @@ class VentasDeHoyTest {
         advanceTimeBy(61_000L); runCurrent()
         assertEquals(950.0, vm.vista.value.ventas!!.cobrado, 0.0)
         assertNull(vm.vista.value.fallo)
+    }
+
+    @Test fun `P1 si le quitan la casilla con la pantalla abierta, se van las cifras, no insiste y pide los ajustes`() = prueba {
+        val vm = vm(); abrir(vm)
+        contesta = { Result.failure(LecturaFallida(FalloDeLectura.SERVIDOR, clases = listOf(ClaseDeFallo.DENEGACION_PROPIA))) }
+        advanceTimeBy(3_600_000L); runCurrent()
+        assertNull(vm.vista.value.ventas)
+        assertTrue(vm.vista.value.sinPermiso)
+        assertNull(vm.vista.value.fallo)
+        coVerify(exactly = 1) { ajustes.refreshSettings() }
+        advanceTimeBy(30 * 60_000L); runCurrent()
+        assertEquals(2, pedidas.size)
+        contesta = { Result.success(ventas(900.0)) } // se la regresan
+        vm.actualizar(); runCurrent()
+        assertEquals(900.0, vm.vista.value.ventas!!.cobrado, 0.0)
+        assertEquals(false, vm.vista.value.sinPermiso)
+    }
+
+    @Test fun `con la ventana minimizada no se pide nada, y al volver se lee`() = prueba {
+        val vm = vm(); abrir(vm)
+        try {
+            VentanaALaVista.publicar(false); runCurrent()
+            advanceTimeBy(5 * 3_600_000L); runCurrent()
+            assertEquals(1, pedidas.size)
+        } finally { VentanaALaVista.publicar(true) }
+        runCurrent()
+        assertEquals(2, pedidas.size)
     }
 
     @Test fun `P1 lo de ayer no se queda a la vista como «hoy», aunque hoy no haya red`() = prueba {
