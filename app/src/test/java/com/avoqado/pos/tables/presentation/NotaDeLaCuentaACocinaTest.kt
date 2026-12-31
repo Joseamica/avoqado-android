@@ -228,10 +228,10 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
     }
 
     /**
-     * Codex r4 y r5: otra caja mandó algo a Barra y ésta, sin internet, no lo sabe: nunca ha leído la mesa, o la tenía abierta cuando se cayó la red.
-     * Le avisa a todas las estaciones que llevan comanda. Con internet y la cuenta leída, sólo a la que ya recibió algo.
+     * Auditoría r4 a r6: otra caja mandó algo a Barra y ésta no lo sabe, porque hace rato que no puede leer la cuenta (sin internet, SERVIDOR caído,
+     * tableta dormida). Le avisa a todas las estaciones que llevan comanda. Con la cuenta leída hace poco, sólo a la que ya recibió algo.
      */
-    @Test fun `sin internet la nota le llega a todas las estaciones, y con internet solo a la suya`() = runTest {
+    @Test fun `sin leer la cuenta hace poco la nota va a todas las estaciones, y recien leida solo a la suya`() = runTest {
         tablet.estaciones = PrintConfig(
             stations = listOf(StationInfo("c", "Cocina"), StationInfo("b", "Barra"), StationInfo("e", "Empaque", sendsComanda = false)), defaultStationId = "c",
             categoryRouting = listOf(CategoryRoute("bebidas", "b"), CategoryRoute("cervezas", "b"), CategoryRoute("bolsas", "e")),
@@ -241,7 +241,8 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
             planes.forEach { assertEquals(listOf(nuez), it.lines.map { l -> l.productName.removePrefix(MARCA_SIN_CANTIDAD) }) }
             planes.map { it.stationId }.toSet()
         }
-        val abierta = mesa4EnPantalla(sinRed = false)
+        var ahora = 0L
+        val abierta = mesa4EnPantalla(sinRed = false).also { it.relojMs = { ahora } }
         fun cambia(nota: String) {
             val antes = avisos().size
             abierta.updateDetails(notes = nota)
@@ -250,10 +251,16 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         cambia(nuez)
         assertEquals(setOf("c"), sale())
         cambia("")
-        assertTrue("sigue leída y con internet", abierta.cuentaCompletaAqui)
-        tablet.conRed.value = false
+        ahora += 2 * VIGIA_DE_OTROS_APARATOS_MS
+        assertTrue("la pantalla la sigue creyendo al día", abierta.cuentaCompletaAqui)
         cambia(nuez)
-        assertEquals("la tenía abierta al caerse la red", setOf("c", "b"), sale())
+        assertEquals("nadie la ha podido leer", setOf("c", "b"), sale())
+        cambia("")
+        ahora += 2 * VIGIA_DE_OTROS_APARATOS_MS
+        abierta.revisarCambiosDeOtroAparato()
+        esperarHasta("revisar") { quieta(abierta) }
+        cambia(nuez)
+        assertEquals("la revisión de cada 10 s la acaba de ver igual", setOf("c"), sale())
     }
 
     @Test fun `sin haber leido nunca la cuenta tambien sale en todas`() = runTest {

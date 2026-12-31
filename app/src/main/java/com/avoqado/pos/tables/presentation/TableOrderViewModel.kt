@@ -566,6 +566,8 @@ class TableOrderViewModel @Inject constructor(
     private var generacion = 0L
     private var mutacionesEnVuelo = 0
     private var chequeLeidoEn: Pair<String, String>? = null
+    /** hz:15ec4b14:D25: cuándo se le pidió al SERVIDOR la última lectura que sí contestó, sea [loadCheck] o la revisión de cada 10 s. */
+    private var cuentaVistaEnMs = 0L
     private val cuentaAlDiaAqui: Boolean get() = tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion && _chequeAlDia.value && chequeLeidoEn == venueId?.let { it to tableSession.current()?.orderId }
     private val _chequeAlDia = MutableStateFlow(false)
     internal val chequeAlDia: StateFlow<Boolean> = _chequeAlDia.asStateFlow()
@@ -1477,6 +1479,7 @@ class TableOrderViewModel @Inject constructor(
             val confirmadasAlPedir = rondasConfirmadas // las que se confirmen con esta lectura en camino no las acredita ella
             val separandose = if (separados.isEmpty()) null else separacionesEnCamino(vId, session)
             val alPedir = alPedirLaCuenta(vId)
+            val pedidaEnMs = relojMs()
             try { repository.getOrderDetail(vId, session.orderId).fold(
                 onSuccess = { detail ->
                     if (tableSession.contextoActual() != contextoDeSesion || generation != checkLoadGeneration || generacionAlSalir != generacion || hayMutacionEnVuelo || venueId != vId || tableSession.current()?.orderId != session.orderId || detail.id != session.orderId) return@fold
@@ -1489,7 +1492,7 @@ class TableOrderViewModel @Inject constructor(
                     ponerCheque(detail)
                     // Sólo la cuenta leída dice con qué otras llaves están sus cosas en la cola.
                     if (detail.otrasLlaves.isNotEmpty()) viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) }
-                    chequeLeidoEn = vId to detail.id
+                    chequeLeidoEn = vId to detail.id; cuentaVistaEnMs = pedidaEnMs
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
                     viewModelScope.launch { anotarElTipo(vId, session, detail, alPedir) } // hz:0dc01bdd:D1: después, y sin que nada de aquí lo espere
@@ -1635,6 +1638,7 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         val vista = chequeLeido
         val alDia = _chequeAlDia.value
+        val pedidaEnMs = relojMs()
         val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
         // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
         // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
@@ -1642,6 +1646,7 @@ class TableOrderViewModel @Inject constructor(
         // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
         if (releer && fresca.id == s.orderId && chequeLeido === vista && tableSession.current()?.orderId == s.orderId &&
             puedeReleerSola(tableSession.current())) loadCheck()
+        if (!releer && fresca.id == s.orderId && chequeLeido === vista) cuentaVistaEnMs = pedidaEnMs // sigue igual: vale como leída
     }
 
     fun toggleHideSent() {
@@ -3036,8 +3041,9 @@ class TableOrderViewModel @Inject constructor(
         val eligiendo = if (orderType == null && notes == null) null else GuardandoTipo(session.orderId,
             orderType ?: guardandoTipo?.takeIf { it.cuenta in session.idsDeLaOrden }?.tipo).also { guardandoTipo = it }
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
-        // Antes de `mutar`, que la deja «por releer». Sin internet, lo que otra caja mande a esta mesa ya no se ve, aunque la cuenta se haya leído bien.
-        val seVeTodo = session.isProvisional || cuentaAlDiaAqui && hayConexionParaPagar
+        // Antes de `mutar`, que la deja «por releer». Con la cuenta leída hace poco, no con «hay internet»: esa señal no dice si ESTA cuenta se puede leer
+        // (SERVIDOR caído que contesta 503, tableta que durmió). Dos vueltas de la revisión de cada 10 s.
+        val seVeTodo = session.isProvisional || cuentaAlDiaAqui && relojMs() - cuentaVistaEnMs < 2 * VIGIA_DE_OTROS_APARATOS_MS
         suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, seVeTodo, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
         suspend fun guardar() = repository.updateOrderDetails(
@@ -4533,8 +4539,8 @@ class TableOrderViewModel @Inject constructor(
      * La pantalla de cocina la lee sola del SERVIDOR, pero lo que salió en papel de RESPALDO ya no lo enseña: una estación «sólo pantalla» recibe
      * la hoja donde sale ese respaldo. Sin en qué sacarlo tampoco hubo papel que corregir.
      *
-     * [seVeTodo] = false: este aparato no ha leído la cuenta, o está sin internet, y no sabe qué mandó otra caja. Va a cada estación que lleva
-     * comanda: más vale una hoja de más que una alergia sin avisar (Codex, código r4 y r5).
+     * [seVeTodo] = false: este aparato no ha leído la cuenta hace poco y no sabe qué mandó otra caja. Va a cada estación que lleva
+     * comanda: más vale una hoja de más que una alergia sin avisar (auditoría del código, r4 a r6).
      *
      * [rechazada]: el SERVIDOR no aceptó la que la cocina ya leyó. La que vale es la suya, que pudo cambiarla otra caja: no la que se veía aquí
      * (Codex, código r2). Si no contesta, la hoja pide preguntar.
