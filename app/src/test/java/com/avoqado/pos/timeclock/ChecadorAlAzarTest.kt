@@ -82,9 +82,12 @@ class ChecadorAlAzarTest {
     }
     private fun Estado?.esSuyo(t: Toque) = this != null && ((t.veia != null && esEl(t.veia)) || entrada <= t.hora)
 
-    /** El SERVIDOR, con su regla de verdad en chico: `checadaDeCampo.service.ts` y `toquesDeDescanso.ts`. [dura]: cuándo da un turno por olvidado. */
-    private class Servidor(var ahora: Long, var dura: Long?) {
-        /** [auto]: lo cerró el sistema, en 0 horas, y su [limite] ya no cambia. */
+    /**
+     * El SERVIDOR, con su regla de verdad en chico: `checadaDeCampo.service.ts` y `toquesDeDescanso.ts`. [dura]: cuándo da un turno por olvidado.
+     * [termina]: su horario de hoy, si tiene.
+     */
+    private class Servidor(var ahora: Long, var dura: Long?, var termina: Long?) {
+        /** [auto]: lo cerró el sistema, con la salida de su horario o en 0 horas, y su [limite] ya no cambia. */
         class Turno(val id: String, val llave: String?, val entrada: Long) {
             var limite: Long? = null
             var salida: Long? = null
@@ -98,6 +101,8 @@ class ChecadorAlAzarTest {
         private val marcas = LinkedHashMap<String, Marca>()
         /** Con qué turno salió quien había tocado esa Entrada repetida. */
         private val repetidas = HashMap<String, Turno>()
+        /** Los descansos que quitó el gerente: a qué hora empezaban y cuándo los quitó. */
+        private val quitados = mutableListOf<Pair<Long, Long>>()
         private var lecturas = 0L
         /** Cómo quedó ella en lo último que contestó, y qué número de lectura fue. */
         var dicho: Pair<Long, Estado?> = 0L to null
@@ -110,18 +115,42 @@ class ChecadorAlAzarTest {
         }.filter { it.second >= t.entrada && it.second < (if (t.auto) t.limite!! else t.salida ?: Long.MAX_VALUE) }
             .sortedWith(compareBy({ it.second }, { it.third }, { it.first.llave })).map { it.first to it.second }
         fun descanso(t: Turno): Marca? = enOrden(t).lastOrNull()?.first?.takeIf { it.inicio && it.cuenta }
-        fun estado(): Estado? = abierto()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave, limiteDe(it)) }
-        private fun limiteDe(t: Turno) = if (t.auto) t.limite else dura?.let { t.entrada + it }
+        /** El que ya pasó su hora no está abierto, aunque el sistema todavía no lo cierre: leer no cierra nada. */
+        private fun vigente() = abierto()?.takeIf { ahora < (limiteDe(it) ?: Long.MAX_VALUE) }
+        fun estado(): Estado? = vigente()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave, limiteDe(it)) }
+        private fun finDeSuHorario(t: Turno) = termina?.takeIf { it > t.entrada }
+        private fun limiteDe(t: Turno): Long? {
+            if (t.auto) return t.limite
+            val base = t.entrada + (dura ?: return null)
+            return finDeSuHorario(t)?.takeIf { it > base }?.plus(60 * 60_000) ?: base
+        }
         private fun leidoEn() = ahora * 1_000 + (++lecturas).also { dicho = it to estado() }
 
-        fun quitaElDescanso() { abierto()?.let(::descanso)?.cuenta = false }
+        /** Lo que ya estaba sin regreso se queda así: nada lo estira después. */
+        fun quitaElDescanso() {
+            val t = abierto() ?: return
+            val suyo = descanso(t) ?: return
+            enOrden(t).zipWithNext().filter { (a, b) -> a.first.inicio && b.first.inicio }.forEach { it.first.first.cuenta = false }
+            suyo.cuenta = false
+            quitados += suyo.hora to ahora
+        }
+        /** Un inicio que sube después y es de antes de que el gerente corrigiera ese tramo (`correccionQueLoTapa`). */
+        private fun loTapa(hora: Long): Boolean {
+            val bordes = turnos.flatMap { listOfNotNull(it.entrada, it.salida?.takeUnless { _ -> it.auto }) }
+            val de = (bordes.filter { it <= hora }.maxOrNull() ?: 0) / 60_000 * 60_000
+            val a = bordes.filter { it > hora }.minOrNull() ?: Long.MAX_VALUE
+            return quitados.any { (empezaba, quitado) -> quitado > hora && empezaba in de until a }
+        }
         fun cierraElTurno() { abierto()?.salida = ahora }
-        private fun cierraElOlvidado(): Turno? =
-            abierto()?.takeIf { ahora >= (limiteDe(it) ?: Long.MAX_VALUE) }?.apply { limite = limiteDe(this); salida = entrada; auto = true }
+        private fun cierraElOlvidado(): Turno? = abierto()?.takeIf { it != vigente() }?.apply {
+            limite = limiteDe(this)
+            salida = finDeSuHorario(this) ?: entrada
+            auto = true
+        }
 
         private fun iso(ms: Long) = Instant.ofEpochMilli(ms).toString()
         private fun JsonObjectBuilder.comoQuedo() = putJsonObject("ahora") {
-            val t = abierto()
+            val t = vigente()
             if (t == null) put("turno", JsonNull) else putJsonObject("turno") {
                 put("timeEntryId", t.id); put("clockInTime", iso(t.entrada)); put("llaveEntrada", t.llave)
                 put("descanso", descanso(t)?.llave); put("vigenteHasta", limiteDe(t)?.let(::iso))
@@ -155,8 +184,8 @@ class ChecadorAlAzarTest {
                     cerrado = cierraElOlvidado()
                     if (abierto() != null) return rechaza(409, "YA_TIENE_ENTRADA")
                     val encimada = turnos.filter { it.salida!! > hora }.maxByOrNull { it.salida!! }
-                    val anterior = turnos.filter { it.entrada <= hora }.maxByOrNull { it.entrada }
-                    if (encimada == null && anterior?.auto == true && hora < anterior.limite!!) return rechaza(409, "YA_TIENE_ENTRADA")
+                    val suTurno = encimada ?: turnos.filter { it.entrada <= hora }.maxByOrNull { it.entrada }?.takeIf { it.salida == it.entrada }
+                    if (suTurno?.auto == true && hora in suTurno.entrada until suTurno.limite!!) return rechaza(409, "YA_TIENE_ENTRADA")
                     // Una Salida por error y su Entrada segundos después, en la misma caja: la petición de la Salida pudo tardar más.
                     val pegada = encimada != null && encimada.entrada <= hora && encimada.salioEn == caja.first && hora >= encimada.salida!! - 60_000
                     if (encimada != null && !pegada) return rechaza(409, "ENTRADA_SE_ENCIMA")
@@ -196,7 +225,8 @@ class ChecadorAlAzarTest {
                         val t = turnos.filter { it.entrada <= cuando }.maxByOrNull { it.entrada }
                         if (t?.auto == true && cuando >= t.limite!! && nombra != null && descanso(t)?.llave == nombra) return rechaza(409, "YA_TIENE_SALIDA")
                     }
-                    val marca = marcas.getOrPut(llave) { Marca(llave, texto("tipo") == "INICIO_DESCANSO", hora, nombra) }
+                    val esInicio = texto("tipo") == "INICIO_DESCANSO"
+                    val marca = marcas.getOrPut(llave) { Marca(llave, esInicio, hora, nombra, cuenta = !esInicio || !loTapa(hora)) }
                     return queda(201, turnos.lastOrNull { it.entrada <= marca.hora && marca.hora < (it.salida ?: Long.MAX_VALUE) })
                 }
             }
@@ -397,7 +427,9 @@ class ChecadorAlAzarTest {
     private suspend fun unDia(semilla: Int) {
         val azar = Random(semilla)
         fun dura() = if (azar.nextInt(3) == 0) azar.nextLong(60, 480) * 60_000 else null
-        val servidor = Servidor(Instant.parse("2026-12-25T14:00:00Z").toEpochMilli(), dura())
+        val empieza = Instant.parse("2026-12-25T14:00:00Z").toEpochMilli()
+        fun termina() = if (azar.nextInt(2) == 0) empieza + azar.nextLong(60, 480) * 60_000 else null
+        val servidor = Servidor(empieza, dura(), termina())
         val cajas = listOf(Caja("A", servidor, azar), Caja("B", servidor, azar, esWindows = true))
         fun todas(que: String) = cajas.forEach { it.anota(que) }
         try {
@@ -407,6 +439,7 @@ class ChecadorAlAzarTest {
                 if (azar.nextInt(12) == 0) { servidor.quitaElDescanso(); todas("GERENTE quita el descanso abierto") }
                 if (azar.nextInt(25) == 0) { servidor.cierraElTurno(); todas("GERENTE cierra el turno") }
                 if (azar.nextInt(25) == 0) { servidor.dura = dura(); todas("GERENTE cambia el corte: ${servidor.dura?.div(60_000)} min") }
+                if (azar.nextInt(25) == 0) { servidor.termina = termina(); todas("GERENTE cambia su horario: ${servidor.termina?.let(Instant::ofEpochMilli)}") }
                 // La respuesta que venía en camino llega después de que puso su PIN en esa caja, y lo que ella recuerda se mira sin internet.
                 cajas.firstOrNull { it.esperaRespuesta && azar.nextInt(2) == 0 }?.let {
                     it.red = Red.BIEN
