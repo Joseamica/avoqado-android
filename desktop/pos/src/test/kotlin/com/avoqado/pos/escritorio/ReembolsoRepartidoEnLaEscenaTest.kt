@@ -955,6 +955,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
         onNodeWithText("Taza").performClick()
         onNodeWithText("Plato").performClick()
         waitForIdle()
+        onNodeWithText("Incluir propina", substring = true).performScrollTo().performClick() // con toda la venta llega marcada
+        waitForIdle()
         onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
         esperar("Abierta en la terminal con $100.00.")
         assertEquals("10000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
