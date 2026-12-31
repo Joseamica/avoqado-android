@@ -1109,6 +1109,9 @@ private fun TableCheckSheet(
                                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.productName)
+                                    item.extras?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     if (item.isCortesia) {
                                         Text(
                                             text = "Cortesía" + (item.cortesiaReason?.let { " · $it" } ?: ""),
@@ -1181,6 +1184,7 @@ private fun TableCheckSheet(
                 compTarget?.let { target ->
                     CortesiaDialog(
                         productName = target.productName,
+                        extras = target.extras,
                         onDismiss = { compTarget = null },
                         onConfirm = { reason ->
                             compTarget = null
@@ -1232,6 +1236,7 @@ internal fun CortesiaDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
     avisos: List<String> = emptyList(),
+    extras: String? = null,
 ) {
     val reasons = listOf(
         "Error de entrada",
@@ -1245,7 +1250,7 @@ internal fun CortesiaDialog(
 
     AvoqadoDialog(
         title = "Dar de cortesía",
-        description = "\"$productName\" se queda en la cuenta pero deja de cobrarse.",
+        description = extras?.let { "Con: $it.\n" }.orEmpty() + "\"$productName\" se queda en la cuenta pero deja de cobrarse.",
         onDismiss = onDismiss,
         actionButton = {
             PrimaryButton(
@@ -1337,6 +1342,7 @@ internal fun RenglonEnviadoDialog(
     onCortesia: ((String) -> Unit)?,
     anulando: Boolean = false,
     aviso: String? = null,
+    extras: String? = null,
 ) {
     var selected by remember { mutableStateOf<String?>(null) }
     val enWindows = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
@@ -1344,7 +1350,7 @@ internal fun RenglonEnviadoDialog(
     AvoqadoDialog(
         title = productName,
         // Codex r2 #2: no dice «ya se mandó a cocina»: la TPV puede guardar en la cuenta algo que todavía no manda.
-        description = if (onCortesia == null) "Elige el motivo: «Cancelar producto» lo quita de la cuenta."
+        description = extras?.let { "Con: $it.\n" }.orEmpty() + if (onCortesia == null) "Elige el motivo: «Cancelar producto» lo quita de la cuenta."
         else "Elige el motivo: «Cancelar producto» lo quita de la cuenta; «Dar de cortesía» lo deja sin cobrar.",
         onDismiss = onDismiss,
         actionButton = {

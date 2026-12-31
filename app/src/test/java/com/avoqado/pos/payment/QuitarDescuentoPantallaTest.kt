@@ -61,7 +61,7 @@ class QuitarDescuentoPantallaTest {
         rule.onNodeWithText("Martes de corte").assertExists()
         rule.onNodeWithText("60.00", substring = true).assertExists()
         rule.onNodeWithText("Quitar descuento").assertIsEnabled().performClick() // uno solo: el shampoo no trae
-        verify(exactly = 1) { vm.abrir("o1", martes) }
+        verify(exactly = 1) { vm.abrir("o1", martes, "«Corte»") }
     }
 
     @Test fun `en gris dice por que`() {

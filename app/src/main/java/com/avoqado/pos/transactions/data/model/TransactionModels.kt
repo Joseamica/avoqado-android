@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.data.model
 
+import com.avoqado.pos.pos.domain.lineaDeExtras
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
@@ -427,6 +428,8 @@ data class TransactionItem(
     val courseOrder: Int? = null,
 ) {
     val name: String get() = productName
+    /** hz:2d85d6fc:D3 */
+    val extras: String? get() = lineaDeExtras(modifiers.map { it.name to null })
     val formattedTotal: String get() = formatMoney(amount)
     /** Base de la devolución por artículos: lo cobrado, o el bruto si el servidor no lo manda (espejo de iOS). */
     val chargedLineTotal: Double get() = chargedTotal ?: amount

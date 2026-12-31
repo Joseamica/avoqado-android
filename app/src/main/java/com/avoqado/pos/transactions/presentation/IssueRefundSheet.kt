@@ -1548,7 +1548,7 @@ private fun PartesDelReembolso(
 }
 
 @Composable
-private fun ItemsBody(
+internal fun ItemsBody(
     transaction: Transaction,
     selectedIds: Set<String>,
     refundQty: Map<String, Int>,
@@ -1673,6 +1673,7 @@ private fun ItemsBody(
                                 }
                             }
                         }
+                        item.extras?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         val servicio = if (fullyRefunded) 0.0 else RefundAmountCalculator.serviceChargeIn(item, qty)
                         if (servicio > 0) {
                             Text(
@@ -1763,6 +1764,7 @@ private fun ItemsBody(
                                 text = item.productName.ifBlank { "Producto" },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
+                            item.extras?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             Text(
                                 text = textoDelReabasto(item.weightQuantity, minOf(refundQty[id] ?: item.refundableQty, item.refundableQty)),
                                 style = MaterialTheme.typography.bodySmall,

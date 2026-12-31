@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Dos productos iguales con extras distintos ya se distinguen al devolver, cambiar, dar cortesía, cancelar o quitar un descuento (ANDROID y WINDOWS,
+  hz:2d85d6fc:D3).** Dos cafés de $60, uno con leche de avena y otro con shot extra, se leían idénticos y se podía elegir el equivocado. Ahora cada
+  renglón y su ventana dicen sus extras completos en Reembolso, «Reabastecer existencias», Cambio, la hoja y la cuenta de la mesa y Más › Cuentas. En la hoja de la mesa
+  necesita el SERVIDOR nuevo; con el de antes sale como hasta ahora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Iniciar descanso» ya no pide internet (ANDROID y WINDOWS, hz:47a60776:D7).** Se guarda en la caja con la hora del toque y sube solo, como la entrada,
   la salida y el regreso. Si lo inició en una caja y regresa en otra que todavía no lo sabe, con «¿Regresas de un descanso?» marca «Terminar descanso»; el servidor
   los acomoda por su hora, sin importar cuál subió primero. El que se quedó sin regreso no le quita horas a nadie: sale en Asistencia para que lo
