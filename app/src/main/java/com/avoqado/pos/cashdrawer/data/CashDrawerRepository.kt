@@ -1252,7 +1252,34 @@ class CashDrawerRepository @Inject constructor(
 
     /** La sesión abierta de la caja de este aparato en [sucursal]; con «Ninguna», nunca hay. */
     private suspend fun sesionAbiertaDelAparato(sucursal: String): CashDrawerSessionEntity? =
-        if (enNinguna()) null else dao.getOpenSession(sucursal, cajaActual())
+        if (enNinguna()) null else cajaAbierta(sucursal, cajaActual())
+
+    /**
+     * hz:23d3f9ae:D2: la sesión abierta de [caja], sin las que ya se contaron. Todo lo que pregunta «¿qué caja está abierta?» pasa por aquí. La fusión
+     * con el SERVIDOR ([adoptServerSession]) no: ésa sí necesita ver la apertura por subir, para mudar lo suyo.
+     */
+    private suspend fun cajaAbierta(sucursal: String, caja: String?): CashDrawerSessionEntity? {
+        val abierta = dao.getOpenSession(sucursal, caja) ?: return null
+        val contadas = yaContadas(sucursal, caja)
+        return if (abierta.id !in contadas) abierta else masReciente(dao.getOpenSessions(sucursal, caja).filter { it.id !in contadas })
+    }
+
+    /**
+     * Las aperturas de este aparato que siguen por subir y cuyo cajón ya se contó: detrás de ellas, en la cola, va el cierre de OTRA sesión de la
+     * misma caja. Dos tabletas abrieron casi a la vez y aquí se contó la de la otra. La cola es el orden de los hechos, sin relojes, y sobrevive a un
+     * reinicio. En cuanto el SERVIDOR contesta esa apertura sale de la cola, y lo que él diga manda. La RECHAZADA se queda a la vista, como siempre: tiene
+     * su aviso rojo con «Reintentar».
+     */
+    private suspend fun yaContadas(sucursal: String, caja: String?): Set<String> {
+        val cola = pendientesDe(sucursal)
+        val cierre = cola.indexOfLast { it.kind == "CLOSE" && filaDeLaCaja(it.sessionId)?.cajaId == caja }
+        if (cierre < 0) return emptySet()
+        return cola.take(cierre).filter { it.kind == "OPEN" && it.rechazadaEn == null && it.sessionId != cola[cierre].sessionId }.map { it.sessionId }.toSet()
+    }
+
+    /** El mismo orden que [CashDrawerDao.getOpenSession]. */
+    private fun masReciente(cajas: List<CashDrawerSessionEntity>): CashDrawerSessionEntity? =
+        cajas.maxWithOrNull(compareBy<CashDrawerSessionEntity> { it.openedAt }.thenBy { it.id })
 
     private val venueId: String
         get() = secureStorage.venueId ?: ""
@@ -1290,7 +1317,7 @@ class CashDrawerRepository @Inject constructor(
     suspend fun sesionQueQuedoAbierta(): CashDrawerSessionEntity? {
         val sucursal = venueId
         if (sucursal.isBlank() || !enNinguna()) return null
-        return dao.getOpenSessionsDeTodasLasCajas(sucursal).maxByOrNull { it.openedAt }
+        return masReciente(dao.getOpenSessionsDeTodasLasCajas(sucursal).filter { it.id !in yaContadas(sucursal, it.cajaId) })
     }
 
     /**
@@ -1312,11 +1339,12 @@ class CashDrawerRepository @Inject constructor(
     suspend fun sesionVigenteDeLaCaja(cajaId: String?): String? {
         val sucursal = venueId
         val caja = cajaId?.takeIf { it.isNotBlank() }
-        val enRoom = dao.getOpenSession(sucursal, caja)
+        val enRoom = cajaAbierta(sucursal, caja)
         val almacen = cajaDelAparatoStore
         // vc-r6 #5: lo propio es una GAVETA (con su alias), no la caja. La propia se encuentra aunque Room ponga otra primero (la hora
         // de una apertura sin red es la del aparato).
-        val propia = if (enRoom == null) null else dao.getOpenSessions(sucursal, caja)
+        val contadas = if (enRoom == null) emptySet() else yaContadas(sucursal, caja)
+        val propia = if (enRoom == null) null else dao.getOpenSessions(sucursal, caja).filter { it.id !in contadas }
             .sortedWith(compareByDescending<CashDrawerSessionEntity> { it.openedAt }.thenByDescending { it.id })
             .firstOrNull { s ->
                 val ids = idsRelacionados(s.id)
@@ -2614,7 +2642,7 @@ class CashDrawerRepository @Inject constructor(
             // mudar la caja al id del servidor: la fila local ya no existe con su id viejo. La caja
             // abierta del venue ES ésa. Sin este eslabón se devolvería la caja provisional, con un
             // id y una hora que el servidor ya no usa — el mismo síntoma de F2, sin el POST de más.
-            ?: dao.getOpenSession(session.venueId, session.cajaId)
+            ?: cajaAbierta(session.venueId, session.cajaId)
             ?: session
     }
 
@@ -2960,7 +2988,7 @@ class CashDrawerRepository @Inject constructor(
         val quien = aqui.staffId
         val guardada = withContext(NonCancellable) {
             candadoDeLaEntrada.withLock {
-                val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja))
+                val session = (if (aqui.sinCaja) null else cajaAbierta(sucursal, aqui.caja))
                     ?: throw EntradaNoRegistrada("No se registró la entrada: no hay una caja abierta.")
                 val event = CashDrawerEventEntity(
                     id = UUID.randomUUID().toString(),
@@ -3245,7 +3273,7 @@ class CashDrawerRepository @Inject constructor(
         val quien = aqui.staffId
         val nombre = aqui.nombre
         val (event, op) = candadoDeLaEntrada.withLock {
-            val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return@withContext ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
+            val session = (if (aqui.sinCaja) null else cajaAbierta(sucursal, aqui.caja)) ?: return@withContext ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(
                 id = localId,
                 sessionId = session.id,
@@ -3528,8 +3556,8 @@ class CashDrawerRepository @Inject constructor(
         val session = when (val caja = cajaDelCobro?.takeIf { it.isNotBlank() }) {
             null -> sesionAbiertaDelAparato(capturedVenueId)
             CAJA_NINGUNA -> null
-            CAJA_PRINCIPAL -> dao.getOpenSession(capturedVenueId, null)
-            else -> dao.getOpenSession(capturedVenueId, caja)
+            CAJA_PRINCIPAL -> cajaAbierta(capturedVenueId, null)
+            else -> cajaAbierta(capturedVenueId, caja)
         } ?: return null
         val id = llaveDelCobro?.takeIf { it.isNotBlank() }?.let { idDeLaVentaEnEfectivo(it) } ?: UUID.randomUUID().toString()
         val event = CashDrawerEventEntity(
