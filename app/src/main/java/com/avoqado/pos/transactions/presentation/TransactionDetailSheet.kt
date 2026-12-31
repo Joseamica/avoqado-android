@@ -1078,7 +1078,7 @@ private fun ReceiptInputDialog(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            modifier = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess && correoCompleto(value), mandar = onConfirm),
+            modifier = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess && correoCompleto(value), enviar = onConfirm),
             enabled = !isSending && !isSuccess,
             keyboardType = keyboardType,
         )
@@ -1144,7 +1144,7 @@ private fun PhoneReceiptDialog(
             onDigitsChange = onDigitsChange,
             enabled = !isSending && !isSuccess,
             placeholder = "Número",
-            campo = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess, mandar = onConfirm),
+            campo = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess, enviar = onConfirm),
         )
 
         if (resultMessage != null && !isSuccess) {

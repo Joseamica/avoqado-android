@@ -134,14 +134,14 @@ fun Modifier.mandaAlSoltarEnter(alSoltar: () -> Unit): Modifier = onPreviewKeyEv
  * falló y el campo se vuelve a prender— y Enter hace lo mismo que el botón, si está [listo]. En ANDROID, nada: ahí abriría el teclado.
  */
 @Composable
-fun Modifier.campoQueManda(editable: Boolean, listo: Boolean, mandar: () -> Unit): Modifier {
+fun Modifier.campoQueManda(editable: Boolean, listo: Boolean, enviar: () -> Unit): Modifier {
     if (!LocalEsEscritorio.current) return this
     val foco = remember { FocusRequester() }
     val enter = remember { EnterDePersona() }
     val listoAhora by rememberUpdatedState(listo)
-    val mandarAhora by rememberUpdatedState(mandar)
+    val enviarAhora by rememberUpdatedState(enviar)
     LaunchedEffect(editable) { if (editable) runCatching { foco.requestFocus() } }
-    return focusRequester(foco).onPreviewKeyEvent { e -> enter.tecla(e.key, e.type) { if (listoAhora) mandarAhora() } }
+    return focusRequester(foco).onPreviewKeyEvent { e -> enter.tecla(e.key, e.type) { if (listoAhora) enviarAhora() } }
 }
 
 /** Para que Enter lo mande: el SERVIDOR no revisa el correo, y «ana@ejemplo» se daba por enviado. El botón sigue igual. */
@@ -157,7 +157,7 @@ internal class EnterDePersona(private val reloj: () -> Long = System::currentTim
     private var manda = false
 
     /** @return true si la tecla es Enter: no sigue su camino. */
-    fun tecla(tecla: Key, tipo: KeyEventType, mandar: () -> Unit): Boolean {
+    fun tecla(tecla: Key, tipo: KeyEventType, enviar: () -> Unit): Boolean {
         val esEnter = tecla == Key.Enter || tecla == Key.NumPadEnter
         if (tipo == KeyEventType.KeyDown) {
             val ahora = reloj()
@@ -165,7 +165,7 @@ internal class EnterDePersona(private val reloj: () -> Long = System::currentTim
             ultima = ahora
         } else if (esEnter && manda) {
             manda = false
-            mandar()
+            enviar()
         }
         return esEnter
     }

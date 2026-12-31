@@ -736,7 +736,7 @@ private fun ReceiptInputDialog(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            modifier = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled && correoCompleto(value), mandar = onConfirm),
+            modifier = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled && correoCompleto(value), enviar = onConfirm),
             enabled = !isSending,
             keyboardType = keyboardType,
         )
@@ -799,7 +799,7 @@ private fun WhatsAppReceiptDialog(
             onDigitsChange = onDigitsChange,
             enabled = !isSending,
             placeholder = "Número",
-            campo = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled, mandar = onConfirm),
+            campo = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled, enviar = onConfirm),
         )
     }
 }
