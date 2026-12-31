@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data
 import androidx.lifecycle.LifecycleOwner
 import io.mockk.mockk
 import java.util.concurrent.atomic.AtomicInteger
+import io.mockk.coVerify
+import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -328,5 +330,74 @@ class RefrescoDelCatalogoTest {
         assertEquals(listOf("venue-a"), filtros)
 
         refresco.onStop(owner)
+    }
+
+    // hz:afea9bc6:D12 · la vuelta automática bajaba los productos y no las promociones: un 2×1 «de 5 a 7» no se prendía a las 5 (el horario lo
+    // calcula el SERVIDOR al contestar) y uno retirado se seguía ofreciendo hasta tocar ⟳.
+    @Test
+    fun `cada vuelta tambien pide las promociones y las sugerencias del negocio actual`() = runTest {
+        val promociones = mutableListOf<String>()
+        val sugerencias = mutableListOf<String>()
+        var negocio: String? = "venue-a"
+        val refresco = RefrescoDelCatalogo(
+            refrescar = {}, conectado = MutableStateFlow(true), scope = backgroundScope, negocioActual = { negocio },
+            refrescarPromociones = { promociones += it }, refrescarSugerencias = { sugerencias += it },
+        )
+
+        refresco.onStart(owner)
+        runCurrent()
+        negocio = "venue-b"
+        advanceTimeBy(RefrescoDelCatalogo.INTERVALO_MS)
+        runCurrent()
+
+        assertEquals(listOf("venue-a", "venue-b"), promociones)
+        assertEquals(listOf("venue-a", "venue-b"), sugerencias)
+        refresco.onStop(owner)
+    }
+
+    @Test
+    fun `que falle una cosa no deja sin pedir las demas`() = runTest {
+        val pedidas = mutableListOf<String>()
+        val refresco = RefrescoDelCatalogo(
+            refrescar = { throw java.io.IOException("500") }, conectado = MutableStateFlow(true), scope = backgroundScope,
+            negocioActual = { "venue-a" }, refrescarFiltro = { throw java.io.IOException("500") },
+            refrescarPromociones = { pedidas += "promociones"; throw java.io.IOException("500") },
+            refrescarSugerencias = { pedidas += "sugerencias" },
+        )
+
+        refresco.onStart(owner)
+        runCurrent()
+        assertEquals(listOf("promociones", "sugerencias"), pedidas)
+        advanceTimeBy(RefrescoDelCatalogo.INTERVALO_MS)
+        runCurrent()
+        assertEquals("y la siguiente vuelta corre igual", 4, pedidas.size)
+        refresco.onStop(owner)
+    }
+
+    /** Las sugerencias piden `upsells:read`: a quien no lo tiene (cocina, anfitrión) no se le piden solas, cada «no» queda en el historial. */
+    @Test
+    fun `en la app las promociones se piden de fondo y las sugerencias solo a quien puede verlas`() {
+        fun vuelta(puedeVerlas: Boolean): Pair<PromotionsRepository, UpsellRepository> {
+            val promociones = mockk<PromotionsRepository>(relaxed = true)
+            val sugerencias = mockk<UpsellRepository>(relaxed = true)
+            val filtro = mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>(relaxed = true)
+            RefrescoDelCatalogo(
+                productos = mockk(relaxed = true),
+                red = mockk { every { isConnected } returns MutableStateFlow(true) },
+                ajustes = filtro,
+                promociones = promociones,
+                sugerencias = sugerencias,
+                roles = mockk { every { hasVenuePermission("upsells:read") } returns puedeVerlas },
+                sesion = mockk { every { venueId } returns "venue-a" },
+            ).refrescarAhora()
+            coVerify(timeout = 5_000) { promociones.refresh("venue-a", enFondo = true) }
+            return promociones to sugerencias
+        }
+
+        val concedidas = vuelta(puedeVerlas = true).second
+        coVerify(timeout = 5_000) { concedidas.fetchRules("venue-a") }
+        val negadas = vuelta(puedeVerlas = false).second
+        Thread.sleep(200)
+        coVerify(exactly = 0) { negadas.fetchRules(any()) }
     }
 }

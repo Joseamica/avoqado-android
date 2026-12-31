@@ -1,8 +1,6 @@
 package com.avoqado.pos.articles.presentation.modifiers
 
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
@@ -40,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -69,6 +68,7 @@ fun ModifierGroupFormSheet(
     // MARK: - Form state
     var groupName by remember { mutableStateOf(group?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var required by remember { mutableStateOf(group?.required ?: false) }
     var allowMultiple by remember { mutableStateOf(group?.allowMultiple ?: false) }
     var minSelections by remember { mutableStateOf(group?.minSelections?.toString() ?: "") }
@@ -118,17 +118,7 @@ fun ModifierGroupFormSheet(
     }
 
     // MARK: - Sheet
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar grupo" else "Nuevo grupo",
@@ -175,6 +165,7 @@ fun ModifierGroupFormSheet(
                         }
                     },
                     abiertoCon = group,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {

@@ -268,6 +268,29 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    /** hz:5e806e4b:D10: por una cuenta de «Pagar después» se conserva la sesión de quien sale; nunca impide salir. */
+    @Test
+    fun `P1 una cuenta de Pagar despues sin subir conserva la sesion de quien sale y nunca impide salir`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            every { storage.userId } returns "staff-ana"
+            coEvery { auth.switchUser(any(), any(), any(), any()) } returns SwitchUserResult.Error("PIN incorrecto")
+            coEvery { auth.switchVenue(any()) } returns true
+            val cuentas = mockk<com.avoqado.pos.payment.data.PayLaterQueue>(relaxed = true) { every { faltaSubirDe("staff-ana") } returns true }
+            construir(cola(), f.service, memoria = memoriaCon("beto"), pagarDespues = cuentas).switchUser("1234")
+            coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = true) }
+
+            // Nadie ha entrado aquí con PIN: no hay cómo conservarla
+            construir(cola(), f.service, memoria = memoriaCon(), pagarDespues = cuentas).switchUser("1234")
+            coVerify(exactly = 1) { auth.switchUser("1234", null, conservar = false) }
+
+            val vm = construir(cola(), f.service, pagarDespues = cuentas)
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+            coVerify(exactly = 1) { auth.switchVenue(any()) }
+            assertEquals(null, vm.sessionGuardMessage.value)
+        }
+    }
+
     /** hz:b258abec:D1: el aparato no guardó el cambio (el aviso lo da WINDOWS): la pantalla no se repinta como si hubiera cambiado. */
     @Test
     fun `P1 un cambio de sucursal que no se guardo deja la pantalla en la anterior`() = runTest {
@@ -459,6 +482,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         dedoAPin: DedoAPin? = null,
         cajon: CashDrawerRepository? = null,
         memoria: MemoriaDelChecador? = null,
+        pagarDespues: com.avoqado.pos.payment.data.PayLaterQueue? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -493,6 +517,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             avisosDeCambioDeMesa = avisos,
             dedoAPin = dedoAPin,
             memoria = memoria,
+            payLaterQueue = pagarDespues,
         )
     }
 

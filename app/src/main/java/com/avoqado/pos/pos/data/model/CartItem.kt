@@ -85,6 +85,9 @@ data class CartItem(
      *  líneas se pueden agrupar pero no se pueden mandar. */
     val promotionGroupId: String? = null,
     val promotionOptionId: String? = null,
+    /** hz:afea9bc6:D8: cuándo entró el combo a la venta (ISO, reloj del aparato). Con ella el SERVIDOR le respeta el precio aunque termine o
+     *  lo cambien antes de cobrar. La misma en todas sus líneas; null = línea normal o guardada antes. */
+    val promotionAddedAt: String? = null,
     /** Lo que cobra este renglón de combo por TODAS sus piezas, sin extras: «3 por $100» son $100.00, no 3 × $33.33 (hz:2790c379:D4).
      *  Manda sobre `unitPrice × quantity`; la cantidad y el precio de un combo no se editan. null = línea normal o guardada antes. */
     val importeDelCombo: Int? = null,

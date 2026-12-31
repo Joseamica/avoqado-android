@@ -57,10 +57,9 @@ import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ModifierInventoryMode
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
-import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 
@@ -96,16 +95,9 @@ fun ModifierDetailSheet(
     var unidad by remember { mutableStateOf(unidadGuardada) }
     var materialSearchQuery by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { saveError = null }) },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = "Editar modificador",
@@ -114,8 +106,10 @@ fun ModifierDetailSheet(
         primaryActionText = "Guardar",
         onPrimaryAction = {
             val insumo = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo)
-            val tocaInventario = cambioElInsumo || trackInventory != (modifier.rawMaterialId != null) ||
-                (trackInventory && (inventoryMode != modoGuardado || quantityPerUnit != cantidadGuardada || unidad != unidadGuardada))
+            // El que queda contra el que traía, no si lo tocó: elegir uno y arrepentirse no es un cambio (hz:212e7ce1:D2, Codex r1 #6).
+            // Y la cantidad como número: 30.00 es 30.0 (Codex r2 #4).
+            val tocaInventario = "rawMaterialId" in enDuda || insumo != modifier.rawMaterialId ||
+                (trackInventory && (inventoryMode != modoGuardado || quantityPerUnit.toDoubleOrNull() != modifier.quantityPerUnit || unidad != unidadGuardada))
             // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
             val aviso = avisoDeImporte("precio", price)
                 ?: avisoDeImporte("valor de «Cantidad por uso»", quantityPerUnit, ejemplo = "1.5")
@@ -147,6 +141,8 @@ fun ModifierDetailSheet(
                 unit = if (seVe) unidad else null,
                 enLaUnidadDelInsumo = seVe && unidad !in UNIDADES_QUE_ACEPTA_UN_EXTRA,
                 tocaInventario = tocaInventario,
+                abiertoCon = modifier,
+                enDuda = enDuda,
                 // Sólo se cierra si quedó guardado; si no, dice por qué y conserva lo escrito (Codex r2 de D4).
                 onResult = { ok -> if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo." },
             )

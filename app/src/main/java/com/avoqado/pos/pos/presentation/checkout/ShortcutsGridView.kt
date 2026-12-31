@@ -1822,7 +1822,7 @@ private fun SavedCartCard(
                 style = MaterialTheme.typography.bodySmall, color = Warning)
         }
         cart.motivoPagarDespues?.let {
-            Text("No se pudo dejar para después: $it", style = MaterialTheme.typography.bodySmall, color = Warning)
+            Text("No se pudo dejar para después: ${com.avoqado.pos.core.data.network.ServerErrorText.paraQuienRevisa(it)}", style = MaterialTheme.typography.bodySmall, color = Warning)
         }
 
         cart.items.take(3).forEach { item ->

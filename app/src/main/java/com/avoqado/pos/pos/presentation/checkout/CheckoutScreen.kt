@@ -298,7 +298,6 @@ fun CheckoutScreen(
     // quitaba su cuenta a la venta de aquí cuando la mesa de antes seguía pegada (hz:f240839f:D15). La que llega así regresa al piso:
     // `consumePendingTableCobrar`.
     val upsellContext = com.avoqado.pos.pos.presentation.upsell.UpsellContext.COUNTER
-    LaunchedEffect(Unit) { upsellViewModel.refresh() }
 
     // Promociones (PRO) — combos, paquetes y 2x1 a la vista del cajero. Dónde se
     // pinta lo decide el ajuste del local corregido por el ancho REAL de la
@@ -310,9 +309,10 @@ fun CheckoutScreen(
     val comboCourses by promotionsViewModel.serviceCourses.collectAsState()
     val comboCourseNotice by promotionsViewModel.courseNotice.collectAsState()
     val ajustePanelPromos by promotionsViewModel.ajustePanelCajero.collectAsState()
-    // Al entrar y con cada ⟳ (o un aviso de precio cambiado): una promoción retirada en el panel ya no se queda a la venta (hz:afea9bc6:D11).
+    // Al entrar y con cada ⟳ (o un aviso de precio cambiado): una promoción retirada en el panel ya no se queda a la venta (hz:afea9bc6:D11),
+    // ni una sugerencia de «¿Algo más?» (D12). Entre tanto, cada 5 min lo hace solo `RefrescoDelCatalogo`.
     val recargasDelCatalogo by cartViewModel.recargasDelCatalogo.collectAsState()
-    LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh() }
+    LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh(); upsellViewModel.refresh() }
     // Extras de cada pieza de un combo: sólo con un SERVIDOR que los entiende (si no, null = se vende como hoy).
     val gruposDeLaPieza: (com.avoqado.pos.pos.data.model.PromotionOption) -> List<com.avoqado.pos.pos.data.model.ProductModifierGroup>? = { opcion ->
         com.avoqado.pos.pos.presentation.promotions.gruposDeLaPieza(opcion, cartViewModel.products.value, promociones.componentModifiers)
@@ -1092,6 +1092,7 @@ fun CheckoutScreen(
                                         tierRequerido = promosTierRequerido,
                                         puedeAplicar = promosPuedeAplicar,
                                         onPromotionTap = onPromotionTap,
+                                        onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                     )
                                 }
                                 InputTab.MOSAIC -> {
@@ -1139,6 +1140,7 @@ fun CheckoutScreen(
                             tierRequerido = promosTierRequerido,
                             puedeAplicar = promosPuedeAplicar,
                             onPromotionTap = onPromotionTap,
+                            onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                         )
                     }
 
@@ -1361,6 +1363,7 @@ fun CheckoutScreen(
                                     tierRequerido = promosTierRequerido,
                                     puedeAplicar = promosPuedeAplicar,
                                     onPromotionTap = onPromotionTap,
+                                    onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                 )
                             }
                             InputTab.MOSAIC -> {

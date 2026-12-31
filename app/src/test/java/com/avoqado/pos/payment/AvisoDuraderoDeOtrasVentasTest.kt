@@ -543,7 +543,9 @@ class AvisoDuraderoDeOtrasVentasTest {
         advanceUntilIdle()
 
         assertEquals("montaje: se preguntó por ESE cobro", listOf("r-ajeno"), consultados)
-        assertEquals("El cobro anterior sí se había realizado", vm.previousChargeResolved.value)
+        // hz:afea9bc6:D10: esta venta ya estaba creada y sigue por cobrar: se regresa a ella y ahí se dice cómo quedó el otro cobro.
+        assertTrue("regresa a esta venta: ${vm.state.value}", vm.state.value is PaymentFlowState.SelectingTerminal)
+        assertEquals("r-ajeno" to true, vm.avisoDeLoRevisado.value?.let { it.requestId to it.yaCobrado })
         assertFalse("confirmarlo NO paga esta venta: ${vm.state.value}", vm.state.value is PaymentFlowState.Success)
         assertTrue("ni «SÍ pasó» en el disco de esta tablet: ${ids()}", ids().isEmpty())
         sinAvisoEnLaVentaSiguiente(vm) // sin tocar «Entendido»: si estuviera en disco, saldría aquí

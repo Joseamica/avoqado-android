@@ -276,6 +276,7 @@ fun QuarantineSheet(
                                 Text(com.avoqado.pos.payment.data.tituloDePagarDespues(cuenta), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(formatTime(cuenta.creadaEn), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 com.avoqado.pos.payment.data.detalleDePagarDespues(cuenta)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                com.avoqado.pos.payment.data.quienHizoPagarDespues(cuenta)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 if (viewModel.canResolve) {
                                     if (cuenta.estado == com.avoqado.pos.payment.data.PayLaterRow.Estado.RECHAZADA) {
                                         AccionDeRevision(text = "Reintentar", onClick = { viewModel.reintentarCuenta(cuenta.id) },
@@ -518,11 +519,7 @@ fun QuarantineSheet(
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "Descartar",
             onDismiss = { cuentaPorDescartar = null },
-            description = if (cuenta.estado == com.avoqado.pos.payment.data.PayLaterRow.Estado.REVISAR) {
-                "La cuenta ya está en el servidor: descartarla sólo la quita de este aparato."
-            } else {
-                "Esta cuenta no llegó al servidor: si la descartas, se borra de este aparato."
-            },
+            description = com.avoqado.pos.payment.data.alDescartarPagarDespues(cuenta),
             actionButton = {
                 com.avoqado.pos.designsystem.components.PrimaryButton(text = "Descartar", onClick = {
                     viewModel.descartarCuenta(cuenta.id)

@@ -179,6 +179,15 @@ class ValesConComboTest {
     }
 
     @Test
+    fun `P1 junto con un vale el combo tambien dice cuando se agrego (hz afea9bc6 D8)`() = runTest {
+        alArmar("150.00")
+        pagarEnEfectivo(carrito(combo("i1").copy(promotionAddedAt = "2026-12-30T18:00:00Z")), 15_000)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-30T18:00:00Z", enviados.captured.single().promotionRef?.addedAt)
+    }
+
+    @Test
     fun `el precio rebajado a mano viaja con su motivo y con el precio que vio el cliente`() = runTest {
         alArmar("70.00")
         val rebajado = refresco.copy(discountReason = "Golpeado").also { it.priceAdjustment = 2_000 }

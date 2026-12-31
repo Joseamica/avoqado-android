@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.pos.data.model.PromotionsPayload
 import com.avoqado.pos.pos.data.model.PromotionsResponse
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +83,12 @@ class PromotionsRepository @Inject constructor(
     /** Ver [EstadoCatalogo]: deja a la UI distinguir "no sé" de "no hay". */
     val estado: StateFlow<EstadoCatalogo> = _estado.asStateFlow()
 
-    suspend fun refresh(venueId: String) {
+    /**
+     * @param enFondo la vuelta automática de [RefrescoDelCatalogo]: nadie la pidió, así que no se nota si no trae nada nuevo. Un local sin
+     * promociones no parpadea «Cargando…» cada 5 min ni pasa a «No pudimos cargar…» por un bache, y un 403 no abre el aviso de permisos ni
+     * el PIN. Sólo la primera carga se ve como cualquier otra.
+     */
+    suspend fun refresh(venueId: String, enFondo: Boolean = false) {
         // Sin sesión no va a llegar nada NUNCA: se marca cargado (vacío) en vez
         // de dejar la pantalla girando para siempre. Un "Cargando…" eterno es
         // otra forma de mentir, y encima no dice qué hacer.
@@ -94,7 +100,8 @@ class PromotionsRepository @Inject constructor(
         // hz:fa9f0001:D3 (dirección A): la identidad de ESTE refresco, sucursal y generación. Una respuesta de un cambio anterior (también
         // Centro → Norte → Centro: el primer Centro ya caducó) no toca nada; cada escritura se comprueba y publica en el mismo paso.
         val sello = secureStorage.generacion
-        if (!publicar(sello, venueId) { _estado.value = EstadoCatalogo.CARGANDO }) return
+        val seVe = !enFondo || _estado.value == EstadoCatalogo.SIN_CARGAR
+        if (!publicar(sello, venueId) { if (seVe) _estado.value = EstadoCatalogo.CARGANDO }) return
         // Pesimista a propósito: si algo revienta por un camino que no previmos,
         // el estado que queda es "no sé", nunca "sé que no hay".
         var resultado = EstadoCatalogo.NO_SE_PUDO
@@ -106,6 +113,7 @@ class PromotionsRepository @Inject constructor(
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/promotions")
                 .header("Authorization", "Bearer $token")
+                .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -154,7 +162,7 @@ class PromotionsRepository @Inject constructor(
         } finally {
             // Pase lo que pase se sale del estado de carga. Qué queda depende de
             // si de verdad supimos algo — ver `resultado`.
-            if (!ajena) publicar(sello, venueId) { _estado.value = resultado }
+            if (!ajena && (seVe || resultado == EstadoCatalogo.CARGADO)) publicar(sello, venueId) { _estado.value = resultado }
         }
     }
 

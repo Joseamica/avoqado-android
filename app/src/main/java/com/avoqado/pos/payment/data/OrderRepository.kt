@@ -3,10 +3,13 @@ package com.avoqado.pos.payment.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.core.data.network.conPagadosAlLlegar
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
@@ -129,6 +132,7 @@ class OrderRepository @Inject constructor(
             .url("$baseUrl/mobile/venues/$venueId/orders")
             .header("Authorization", "Bearer $token")
             .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .conQuienLaHizo()
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
@@ -138,6 +142,12 @@ class OrderRepository @Inject constructor(
         }
     }
 
+    /** hz:5e806e4b:D10: con el sello de la pasada en curso (la sesión de quien hizo la cuenta) y, si es de otra persona, de fondo. */
+    private suspend fun Request.Builder.conQuienLaHizo(): Request.Builder {
+        if (CargaDeFondo.activa()) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+        return conSello(selloDeLaPasadaEnCurso())
+    }
+
     /** D9: cierra la llave de una «Pagar después» rechazada al reenviarse. Ver [leerCierreDeLlave] y `PayLaterQueue.trasElRechazo`. */
     suspend fun cerrarLlaveDePagarDespues(venueId: String, llave: String, customerId: String? = null): RespuestaCruda {
         val token = secureStorage.accessToken ?: return RespuestaCruda(401, null, null, "")
@@ -145,6 +155,7 @@ class OrderRepository @Inject constructor(
             .url("$baseUrl/mobile/venues/$venueId/orders/by-external-id/$llave/release")
             .header("Authorization", "Bearer $token")
             .post(buildJsonObject { customerId?.let { put("customerId", it) } }.toString().toRequestBody("application/json".toMediaType()))
+            .conQuienLaHizo()
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
@@ -920,6 +931,7 @@ class OrderRepository @Inject constructor(
                                             buildJsonObject {
                                                 put("promotionId", promotionRef.promotionId)
                                                 put("promotionInstanceId", promotionRef.promotionInstanceId)
+                                                promotionRef.addedAt?.let { put("addedAt", it) }
                                                 put(
                                                     "selections",
                                                     buildJsonArray {
@@ -1188,7 +1200,7 @@ class OrderRepository @Inject constructor(
                 val datos = runCatching { errorParserJson.decodeFromJsonElement(OrderData.serializer(), orden) }.getOrNull()
                 return DesenlacePagarDespues.Creada(id, total, datos)
             }
-            val mensaje = extractErrorMessage(body) ?: "Error al crear orden ($code)"
+            val mensaje = ServerErrorText.humanize(extractErrorMessage(body), "Error al crear orden ($code)")
             if (code == 401) return DesenlacePagarDespues.SesionVencida(mensaje)
             // 5xx, una redirección que no se siguió, 408/429 o un intermediario: nada de eso dice algo de la cuenta.
             if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
