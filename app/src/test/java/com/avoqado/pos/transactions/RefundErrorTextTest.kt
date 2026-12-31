@@ -72,6 +72,12 @@ class RefundErrorTextTest {
     fun `abrir la devolucion en la terminal enseña tal cual lo que rechaza el servidor`() {
         assertEquals("La terminal está ocupada", textoDeFalloAlAbrirEnTerminal(Exception("La terminal está ocupada")))
         assertEquals("No se pudo abrir el reembolso en la terminal.", textoDeFalloAlAbrirEnTerminal(Exception()))
+        assertEquals(
+            "el no de este intento no borra que el anterior pudo llegar",
+            "La terminal está ocupada Revisa la terminal.",
+            textoDeFalloAlAbrirEnTerminal(Exception("La terminal está ocupada"), duda = "Revisa la terminal."),
+        )
+        assertEquals("Revisa la terminal.", textoDeFalloAlAbrirEnTerminal(SocketTimeoutException("timeout"), duda = "Revisa la terminal."))
     }
 
     // D5 (full-testing en el Alien, 4-nov): sin red de verdad la falla llega ANTES de mandar nada, al pedir la lista de
@@ -93,8 +99,8 @@ class RefundErrorTextTest {
     @Test
     fun `P1 si un envio anterior pudo llegar a la terminal la duda gana al sin conexion`() {
         val sinRed = com.avoqado.pos.payment.data.TerminalListResult.Error("Error de conexión", sinRed = true)
-        assertEquals(TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA, textoDeFalloDeListaDeTerminales(sinRed, pudoLlegarAntes = true))
-        assertEquals(TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA, textoDeFalloDeListaDeTerminales(null, pudoLlegarAntes = true))
+        assertEquals("Revisa la terminal.", textoDeFalloDeListaDeTerminales(sinRed, duda = "Revisa la terminal."))
+        assertEquals("Revisa la terminal.", textoDeFalloDeListaDeTerminales(null, duda = "Revisa la terminal."))
     }
 
     @Test
