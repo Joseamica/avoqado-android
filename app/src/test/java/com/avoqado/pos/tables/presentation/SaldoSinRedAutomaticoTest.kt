@@ -13,7 +13,9 @@ import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
 import io.mockk.coEvery
-import io.mockk.verify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -131,11 +133,11 @@ class SaldoSinRedAutomaticoTest : ConTabletaDePrueba() {
 
         otraVez.repeatCourse(null)
         assertEquals("otro igual: $8 + $15 − $10", listOf(1300), otraVez.pending.value.map { it.item.totalPrice })
+        val pedidos = slot<List<ComandaDispatcher.Pedido>>()
+        every { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
         otraVez.marcharCourse(null)
-        testScheduler.runCurrent()
-        val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
-        verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
-        assertEquals(listOf(listOf("Nuez")), pedidos.flatten().last { "MARCHAR" in it.orderType }.lines.map { it.modifiers })
+        esperarHasta("mandar la hoja") { pedidos.isCaptured } // lee el tipo de la cuenta antes de salir
+        assertEquals(listOf(listOf("Nuez")), pedidos.captured.flatMap { it.lines }.map { it.modifiers })
         assertEquals(1300, cobrar(otraVez.apply { clearPending() }))
     }
 
