@@ -235,6 +235,21 @@ class CancelacionDeCobroCoordinatorTest {
         assertEquals(transporte.llamadas.toString(), 1, transporte.llamadasBorrar.size)
     }
 
+    // hz:7f6c365e:D1, Codex r1: a quien lo mandó le falta el permiso. No se queda esperando a que lo tenga.
+    @Test
+    fun `P1 un 403 al pedir el alto no impide enterarse de que la terminal ya termino sin cobrar`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            programarCancels(RespuestaDeCancelacion(http = 403, mensaje = "sin permiso"))
+            programarEstados(ChargeStatusProbe.Known("CANCELLED", inProgress = false, cancelDisposition = "ACCEPTED"))
+        }
+        val c = coordinador(transporte)
+        c.registrar(intencion())
+
+        c.procesar("req-1")
+        assertEquals(1, transporte.llamadasBorrar.size)
+        assertTrue(store.todas().isEmpty())
+    }
+
     @Test
     fun `P1 un 404 sostenido queda pendiente y no borra`() = runTest {
         val transporte = CancelacionTransportFalso().apply { programarEstados(ChargeStatusProbe.NotFound) }

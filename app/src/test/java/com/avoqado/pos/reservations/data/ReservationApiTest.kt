@@ -56,6 +56,17 @@ class ReservationApiTest {
         assertTrue(url.contains("dateFrom=2026-04-29"))
     }
 
+    /** hz:d3f49dab:D1 */
+    @Test
+    fun `activar reservas guarda sólo el Calendario en los ajustes de la sucursal`() = runTest {
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(api.ponerCalendarioEnLasCajas().isSuccess)
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/api/v1/dashboard/venues/v1/reservations/settings", req.path)
+        assertEquals("""{"calendarInPos":true}""", req.body.readUtf8())
+    }
+
     @Test
     fun `confirm posts to confirm subroute`() = runTest {
         server.enqueue(MockResponse().setBody(File("src/test/resources/fixtures/reservation_single.json").readText()))

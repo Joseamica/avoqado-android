@@ -102,6 +102,8 @@ object PermissionLabels {
         // D4: el SERVIDOR sólo lo pide para un descuento con «Requiere aprobación» (lo de siempre es `discounts:apply`).
         "tpv-orders:discount" to "aprobar un descuento que pide autorización",
 
+        "online-orders:pause" to "pausar o reanudar los pedidos en línea",
+
         // MARK: - Mesas y plano del salón
         "tables:read" to "ver las mesas",
         "tables:update" to "cambiar el estado de una mesa",
@@ -182,6 +184,7 @@ object PermissionLabels {
         "reservations:create" to "agendar una reservación",
         "reservations:update" to "modificar una reservación",
         "reservations:cancel" to "cancelar una reservación",
+        "reservations:configure" to "cambiar los ajustes de las reservas",
         // Fase 8 del kiosco — estrecho a propósito: SU clase, no la agenda del negocio.
         "class-sessions:read-assigned" to "ver la clase que estás dando",
         // Modo Autoservicio 0.e — la lista y el check-in del kiosco, nada más.

@@ -77,15 +77,14 @@ internal enum class TimeClockScreen {
 // MARK: - Break type (matching iOS: 3 predefined break types)
 
 private data class BreakType(
-    val id: String,
     val name: String,
     val duration: String,
 )
 
 private val defaultBreakTypes = listOf(
-    BreakType("meal", "Descanso para comer", "30 min"),
-    BreakType("rest", "Descanso", "20 min"),
-    BreakType("quick", "Descanso rápido", "10 min"),
+    BreakType("Descanso para comer", "30 min"),
+    BreakType("Descanso", "20 min"),
+    BreakType("Descanso rápido", "10 min"),
 )
 
 /**
@@ -142,26 +141,26 @@ fun TimeClockSheet(
      * Toda checada sale de aquí. Con la firma de la persona se guarda en la caja antes de mandarla (hz:45c542ef:D4). El acuse dice la hora
      * del toque, que es la que se registra, aunque el SERVIDOR tarde en contestar.
      */
-    fun registrar(dicho: (hora: String, r: ChecadaRegistrada) -> String, como: suspend (StaffData) -> Result<ChecadaRegistrada>) {
+    fun checar(
+        tipo: TipoDeChecada,
+        foto: ByteArray? = null,
+        llave: String = java.util.UUID.randomUUID().toString(),
+        dicho: (hora: String, r: ChecadaRegistrada) -> String,
+    ) {
         val staff = checador.staffData
         if (isLoading || staff == null) return
+        val nota = note.ifBlank { null }
         val hora = horaActual()
+        val accion: suspend (String, HuellaDelPin?) -> Result<ChecadaRegistrada> =
+            { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto, llave) }
         isLoading = true
         scope.launch {
-            como(staff).onSuccess { acuse = dicho(hora, it) }
-            isLoading = false
-        }
-    }
-    fun checar(tipo: TipoDeChecada, foto: ByteArray? = null, dicho: (hora: String, r: ChecadaRegistrada) -> String) {
-        val nota = note.ifBlank { null }
-        registrar(dicho) { staff ->
-            val accion: suspend (String, HuellaDelPin?) -> Result<ChecadaRegistrada> =
-                { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto) }
             when (tipo) {
                 TipoDeChecada.ENTRADA -> checador.checarEntrada(accion)
                 TipoDeChecada.SALIDA -> checador.checarSalida { suPin, huella, _ -> accion(suPin, huella) }
-                TipoDeChecada.FIN_DESCANSO -> checador.checarDescanso(accion)
-            }
+                TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.FIN_DESCANSO -> checador.checarDescanso(accion)
+            }.onSuccess { acuse = dicho(hora, it) }
+            isLoading = false
         }
     }
     fun marcarEntrada() {
@@ -173,18 +172,12 @@ fun TimeClockSheet(
             checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
         }
     }
-    fun elegirDescanso() {
-        if (isLoading) return
-        isLoading = true
-        scope.launch {
-            checador.elegirDescanso()
-            isLoading = false
-        }
-    }
-    fun iniciarDescanso(tipo: BreakType) = registrar({ hora, r ->
+    fun iniciarDescanso(tipo: BreakType) = checar(TipoDeChecada.INICIO_DESCANSO, llave = checador.llaveDelDescanso) { hora, r ->
         acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${tipo.duration} ${tipo.name})")
-    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo.id, huella, checador.llaveDelDescanso) } }
+    }
     fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
+    /** «Terminar descanso» de quien aquí aparece trabajando: no se dice que terminó uno que esta caja no conoce. */
+    fun marcarRegreso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Regreso", " registrado", hora, r) }
     fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
     // T2: identificado y 60 s sin tocar nada, de vuelta al teclado (como un kiosco). Con el acuse en pantalla no corre: «Entendido»
@@ -488,7 +481,7 @@ fun TimeClockSheet(
                             if (!staff.onBreak) {
                                 PrimaryButton(
                                     text = "Iniciar descanso",
-                                    onClick = ::elegirDescanso,
+                                    onClick = checador::elegirDescanso,
                                     isLoading = isLoading,
                                     fullWidth = true,
                                 )
@@ -522,10 +515,18 @@ fun TimeClockSheet(
                         TextButton(onClick = { if (staff.clockedIn) marcarEntrada() else marcarSalida() }, enabled = !isLoading) {
                             Text(if (staff.clockedIn) "Marcar entrada" else "Marcar salida")
                         }
-                        // Su descanso (o hasta su entrada) empezó en otro aparato y éste no lo supo.
-                        if (!staff.onBreak) {
-                            TextButton(onClick = ::terminarDescanso, enabled = !isLoading) { Text("Terminar descanso") }
+                    }
+                    // Su descanso (o hasta su entrada) pudo empezar en otro aparato que todavía no lo sube (hz:47a60776:D7).
+                    if (ofreceRegreso(staff)) {
+                        if (!staff.sinInternet) {
+                            Text(
+                                text = "¿Regresas de un descanso?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
                         }
+                        TextButton(onClick = ::marcarRegreso, enabled = !isLoading) { Text("Terminar descanso") }
                     }
 
                     // "Cambiar usuario" button (matching iOS)
@@ -650,9 +651,13 @@ private fun horaActual(): String =
  */
 internal fun acuseDeLaChecada(que: String, verbo: String, hora: String, r: ChecadaRegistrada, detalle: String = ""): String {
     if (!r.guardadaAqui) return "$que$verbo a las $hora$detalle."
-    val sola = if (verbo.isEmpty()) "solo" else "sola"   // el descanso · la entrada, la salida
+    val sola = if (verbo.endsWith("a")) "sola" else "solo"   // la entrada, la salida · el descanso, el regreso
     return "$que a las $hora$detalle · ${if (r.sinConexion) "Sin conexión: se" else "Se"} guardó en este aparato y sube $sola."
 }
+
+/** «Terminar descanso» para quien aquí no aparece en uno. Sin firma no: esa ruta contesta que no está en descanso. */
+internal fun ofreceRegreso(staff: StaffData): Boolean =
+    staff.firma != null && !staff.onBreak && (staff.clockedIn || staff.sinInternet || staff.entradaEnEspera)
 
 /** [cerradoA]: el turno ya estaba cerrado a esa hora (a las 4:00, o lo corrigió el gerente) y esta salida no lo cambió. No se dice «registrada». */
 internal fun acuseDeLaSalida(hora: String, r: ChecadaRegistrada, cerradoA: String?): String {

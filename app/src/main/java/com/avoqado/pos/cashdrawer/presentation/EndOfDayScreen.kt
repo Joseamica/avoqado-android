@@ -268,7 +268,7 @@ fun EndOfDayScreen(
                 ok = s.openChecks.count == 0,
                 okText = "Sin cuentas abiertas",
                 warnText = "${Plurales.contar(s.openChecks.count, "cuenta abierta", "cuentas abiertas")} (${money(s.openChecks.totalCents)})",
-                detail = if (s.openChecks.count > 0) "Cóbralas o anúlalas antes de cerrar" else null,
+                detail = if (s.openChecks.count > 0) "Cóbralas o cancélalas antes de cerrar" else null,
                 onClick = checklistOnClick(ok = s.openChecks.count == 0, destino = onVerCuentasAbiertas),
             )
             val avisoDeCajas = CierreDelDiaPorCaja.avisoDeCajasSinCerrar(s)

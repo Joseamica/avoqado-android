@@ -1242,8 +1242,8 @@ class TableOrderViewModel @Inject constructor(
         fun duracionDelAvisoDeError(pista: String?, mensaje: String = ""): Long = when {
             pista == PISTA_COMANDA_REINTENTO || com.avoqado.pos.printing.data.ReintentoDeComanda.faltaImpresora(pista) -> AVISO_DE_COMANDA_MS
             // hz:d8f737a3:D3 (visto en la SAMSUNG): un rechazo largo del SERVIDOR (p. ej. «Esta cuenta ya recibió un pago… Cóbrala a su
-            // nombre…», ~190 letras) no se alcanza a leer en 2.2 s.
-            mensaje.length > AVISO_LARGO_LETRAS -> AVISO_DE_DESCUENTOS_QUITADOS_MS
+            // nombre…», ~190 letras) no se alcanza a leer en 2.2 s. Ni en 5 s el de la cuenta con un abono (163 letras, hz:15ec4b14:D12).
+            mensaje.length > AVISO_LARGO_LETRAS -> maxOf(AVISO_DE_DESCUENTOS_QUITADOS_MS, tiempoDeLeer(mensaje))
             else -> 2_200L
         }
         /** 70: «La cuenta cambió mientras se autorizaba. Revísala y pide el PIN otra vez.» tiene 73 y en 2.2 s no se leía (hz:1c2e2347:D7). */

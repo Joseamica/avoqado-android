@@ -759,11 +759,11 @@ sealed interface Restauracion {
 
 /** hz:83064746:D5: el cobro con tarjeta de este carrito, que salió a las [en], sí pasó (aprobado tarde). */
 fun textoYaCobrado(en: Long): String =
-    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala desde Pedidos."
+    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala en Más › Cuentas."
 
 /** hz:83064746:D5: lo mismo, con la venta en pantalla: la salida para lo que se agregó después es vaciar y empezar otra venta. */
 fun textoVentaYaCobrada(en: Long): String = "Esta venta ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscala en Ventas y, si falta " +
-    "una parte, cóbrala desde Pedidos. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
+    "una parte, cóbrala en Más › Cuentas. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
 
 fun horaDelCobro(en: Long): String = java.text.SimpleDateFormat("d 'de' MMMM 'a las' HH:mm", java.util.Locale("es", "MX")).format(java.util.Date(en))
 
@@ -1233,7 +1233,7 @@ class CartViewModel @Inject constructor(
 
     /**
      * hz:e218a244:D1: la pantalla se rehace para los permisos de quien entra con su PIN, lo que destruye este carrito; también con la
-     * MISMA persona si cambiaron sus permisos, el plan o las reservas (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
+     * MISMA persona si cambiaron sus permisos o el plan (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
      * guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas protecciones que el botón «Guardar carrito»
      * (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar (cobro parcial, vales con abono…) se dice.
      */
@@ -2766,6 +2766,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.promotionInstanceId == instanceId && loQueFaltaLoImpide(it.id) }) return
         quitarLineasDePromocion(instanceId)
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
         // quita el cajero: el cobro por producto quita renglones pagados con [removeItem] y su orden ya decidió su descuento.
@@ -2869,6 +2870,8 @@ class CartViewModel @Inject constructor(
             aviso?.takeUnless { yaLoDiceElOtro }?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
+            soltarVentaYaCobrada()
+            if (_cartState.value.identidadDeVenta != venta) return@launch // ya es otra venta: no hay a dónde regresar el vale
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
             if (porDeshacer.isNotEmpty() && (aviso == null || !sinSesion)) {
                 _deshacerVales.value = DeshacerVales(texto, porDeshacer, venta, _cartState.value.items)
@@ -2955,6 +2958,14 @@ class CartViewModel @Inject constructor(
     }
 
     /**
+     * hz:15ec4b14:D12: quitar uno por uno todo lo de una venta que SÍ se cobró es «Vaciar»: sin otra llave, la venta siguiente se volvía a
+     * frenar con «Esta venta ya se cobró». Con la tarjeta en duda no: esa venta sigue preguntando por ella.
+     */
+    private fun soltarVentaYaCobrada() {
+        if (_cartState.value.isEmpty && yaCobradoConTarjeta() != null) vaciar()
+    }
+
+    /**
      * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
      * cobrada, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
      * quitan lo pagado con [removeItem], sin pasar por aquí.
@@ -2963,6 +2974,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return false
         if (loQueFaltaLoImpide(itemId)) return false
         removeItem(itemId)
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()
