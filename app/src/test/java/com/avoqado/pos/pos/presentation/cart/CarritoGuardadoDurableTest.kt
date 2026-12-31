@@ -257,10 +257,12 @@ class CarritoGuardadoDurableTest {
         val vm = CartPromotionTest().apply { setup() }.createViewModel(repo, staff)
         advanceUntilIdle()
         vm.restoreSavedCart(repo.savedCarts.value.single())
-        io.mockk.coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
+        io.mockk.coEvery { staff.getActiveStaff() } returns Result.success(listOf(
+            com.avoqado.pos.pos.data.StaffMember(id = "user-1", firstName = "Ana", lastName = "Q")))
         vm.fetchStaff()
         advanceUntilIdle()
-        // hz:7f6c365e:D5: la venta ya no se vacía; sigue siendo la de su copia.
+        // hz:7f6c365e:D5: la venta ya no se vacía; pasa a quien entró y sigue siendo la de su copia.
+        assertEquals("user-1", vm.cartState.value.selectedStaffId)
         assertEquals("A", vm.cartState.value.carritoGuardadoId)
         assertTrue(vm.saveCurrentCart())
         vm.addCustomAmount(name = "Venta nueva", amountCents = 700)

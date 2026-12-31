@@ -2297,7 +2297,7 @@ class CartViewModel @Inject constructor(
      */
     private fun aplicarVendedores(equipo: List<StaffMember>) {
         val venta = _cartState.value
-        // Un equipo vacío no prueba que dieron de baja a nadie: siempre está, por lo menos, quien entró.
+        // Un equipo vacío no prueba una baja: la dueña de la organización entra a una sucursal sin equipo y la lista le llega vacía.
         if (venta.selectedStaffId.isBlank() || equipo.isEmpty()) return
         val vende = equipo.firstOrNull { it.id == venta.selectedStaffId }
         if (vende != null && vende.showAsSeller != false) {
