@@ -95,7 +95,8 @@ class ChecadorAlAzarTest {
             var salioEn: String? = null
             var auto = false
         }
-        class Marca(val llave: String, val inicio: Boolean, val hora: Long, val nombra: String?, var cuenta: Boolean = true)
+        /** [subio]: cuándo le llegó. */
+        class Marca(val llave: String, val inicio: Boolean, val hora: Long, val nombra: String?, val subio: Long, var cuenta: Boolean = true)
 
         val turnos = mutableListOf<Turno>()
         private val marcas = LinkedHashMap<String, Marca>()
@@ -114,7 +115,7 @@ class ChecadorAlAzarTest {
             Triple(m, maxOf(m.hora, suyo ?: 0), if (m.inicio) 1 else if (suyo != null && suyo >= m.hora) 2 else 0)
         }.filter { it.second >= t.entrada && it.second < (if (t.auto) t.limite!! else t.salida ?: Long.MAX_VALUE) }
             .sortedWith(compareBy({ it.second }, { it.third }, { it.first.llave })).map { it.first to it.second }
-        fun descanso(t: Turno): Marca? = enOrden(t).lastOrNull()?.first?.takeIf { it.inicio && it.cuenta }
+        fun descanso(t: Turno): Marca? = enOrden(t).lastOrNull()?.first?.takeIf { it.inicio && it.cuenta && !llegoTarde(it, t) }
         /** El que ya pasó su hora no está abierto, aunque el sistema todavía no lo cierre: leer no cierra nada. */
         private fun vigente() = abierto()?.takeIf { ahora < (limiteDe(it) ?: Long.MAX_VALUE) }
         fun estado(): Estado? = vigente()?.let { Estado(it.id, it.llave, it.entrada, descanso(it)?.llave, limiteDe(it)) }
@@ -134,12 +135,10 @@ class ChecadorAlAzarTest {
             suyo.cuenta = false
             quitados += suyo.hora to ahora
         }
-        /** Un inicio que sube después y es de antes de que el gerente corrigiera ese tramo (`correccionQueLoTapa`). */
-        private fun loTapa(hora: Long): Boolean {
-            val bordes = turnos.flatMap { listOfNotNull(it.entrada, it.salida?.takeUnless { _ -> it.auto }) }
-            val de = (bordes.filter { it <= hora }.maxOrNull() ?: 0) / 60_000 * 60_000
-            val a = bordes.filter { it > hora }.minOrNull() ?: Long.MAX_VALUE
-            return quitados.any { (empezaba, quitado) -> quitado > hora && empezaba in de until a }
+        /** Un inicio que sube después y es de antes de que el gerente corrigiera ESE turno (`renglonesDe`). Se mira cada vez, no al llegar. */
+        private fun llegoTarde(m: Marca, t: Turno): Boolean {
+            val hasta = if (t.auto) t.limite!! else t.salida ?: Long.MAX_VALUE
+            return quitados.any { (empezaba, quitado) -> empezaba in t.entrada / 60_000 * 60_000 until hasta && m.hora < quitado && quitado < m.subio }
         }
         fun cierraElTurno() { abierto()?.salida = ahora }
         private fun cierraElOlvidado(): Turno? = abierto()?.takeIf { it != vigente() }?.apply {
@@ -227,8 +226,7 @@ class ChecadorAlAzarTest {
                         val t = turnos.filter { it.entrada <= cuando }.maxByOrNull { it.entrada }
                         if (t?.auto == true && cuando >= t.limite!! && nombra != null && descanso(t)?.llave == nombra) return rechaza(409, "YA_TIENE_SALIDA")
                     }
-                    val esInicio = texto("tipo") == "INICIO_DESCANSO"
-                    val marca = marcas.getOrPut(llave) { Marca(llave, esInicio, hora, nombra, cuenta = !esInicio || !loTapa(hora)) }
+                    val marca = marcas.getOrPut(llave) { Marca(llave, texto("tipo") == "INICIO_DESCANSO", hora, nombra, subio = ahora) }
                     return queda(201, turnos.lastOrNull { it.entrada <= marca.hora && marca.hora < (it.salida ?: Long.MAX_VALUE) })
                 }
             }
