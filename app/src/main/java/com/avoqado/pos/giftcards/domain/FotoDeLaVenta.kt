@@ -46,6 +46,8 @@ data class FotoDeLaVenta(
     val llaveDeLaMaquina: String? = null,
     /** hz:f0195707:D2: el referido vuelve con la venta, como su descuento. Nulo en fotos viejas. */
     val referido: com.avoqado.pos.referrals.domain.model.ReferidoDeLaVenta? = null,
+    /** hz:4683c57c:D1: el aviso de los vales que salieron sin que nadie tocara «Entendido» vuelve con la venta. Nulo en fotos viejas. */
+    val valesVencidos: String? = null,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -61,7 +63,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
     minimoConocido = true, llaveDeLaMaquina = llaveParaLaMaquina,
-    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita, referido = referido,
+    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita, referido = referido, valesVencidos = valesVencidos,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -78,5 +80,5 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     intentoConTarjeta = intentoConTarjeta, llaveDeLaMaquina = llaveDeLaMaquina,
     productoDeLaCita = productoDeLaCita.takeIf { reservationId != null },
     personasDeLaCita = personasDeLaCita.takeIf { reservationId != null },
-    referido = referido,
+    referido = referido, valesVencidos = valesVencidos,
 )

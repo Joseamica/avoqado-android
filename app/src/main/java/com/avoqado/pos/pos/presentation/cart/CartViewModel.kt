@@ -248,6 +248,11 @@ data class CartState(
      * reemplazado al suyo (founder, 18-ago: «capturar siempre»). Se va con la clienta, con el código y con la venta.
      */
     val referido: ReferidoDeLaVenta? = null,
+    /**
+     * hz:4683c57c:D1: la cuenta de vales venció y sus vales salieron solos de esta venta: lo que lee la cajera. Se queda hasta «Entendido» (puede
+     * no haber nadie enfrente) y se va con la venta.
+     */
+    val valesVencidos: String? = null,
 ) {
     /** Las de la hoja «Dividir»: sólo si se debe exactamente lo que quedó. Si la venta cambió, se vuelve a preguntar (founder, 16-dic). */
     val personasQueFaltan: Int? get() = restoDeLaDivision?.takeIf { it.saldoCents == totalCents }?.personas
@@ -1765,6 +1770,8 @@ class CartViewModel @Inject constructor(
         _avisoDeVales.value = null
     }
 
+    fun consumeValesVencidos() = _cartState.update { it.copy(valesVencidos = null) }
+
     /** Regla 10: la venta de vales con abono que el carrito no trae (el aviso fijo «Cobrar saldo»), o `null`. */
     val saldoDeVales: StateFlow<SaldoDeVales?> by lazy {
         kotlinx.coroutines.flow.combine(
@@ -2067,7 +2074,12 @@ class CartViewModel @Inject constructor(
         areaTicketRepository.session.checkout
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
-                    _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
+                    val vencio = areaTicketRepository.session.terminoVencida
+                    _cartState.update { state ->
+                        val aviso = if (vencio) avisoDeValesVencidos(state.items) else null
+                        state.conRenglones(state.items.filter { it.areaTicketId == null }) // el anterior que nadie leyó también se queda
+                            .copy(valesVencidos = listOfNotNull(state.valesVencidos, aviso).joinToString("\n\n").ifEmpty { null })
+                    }
                     soltarVentaYaCobrada()
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
@@ -2855,7 +2867,9 @@ class CartViewModel @Inject constructor(
             val faltaron = cambios.drop(hechos.size)
             // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
             val sinSesion = areaTicketRepository.session.current() == null
-            aviso?.let {
+            // Quitando, lo dice `valesVencidos`. Con «Deshacer» van los dos: el vale que no regresó no es de los que salieron.
+            val yaLoDiceElOtro = regresando == null && sinSesion && areaTicketRepository.session.terminoVencida
+            aviso?.takeUnless { yaLoDiceElOtro }?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
             soltarVentaYaCobrada()
@@ -2952,7 +2966,10 @@ class CartViewModel @Inject constructor(
      */
     private fun soltarVentaYaCobrada() {
         if (cobroAbierto || hayVentaAMedias() || !_cartState.value.isEmpty) return
-        if (yaCobradoConTarjeta() != null || tieneCobroEnDuda()) vaciar()
+        if (yaCobradoConTarjeta() == null && !tieneCobroEnDuda()) return
+        val vencidos = _cartState.value.valesVencidos // que sus vales vencieron se sigue leyendo aunque la venta termine
+        vaciar()
+        if (vencidos != null) _cartState.update { it.copy(valesVencidos = vencidos) }
     }
 
     /**
@@ -3670,6 +3687,14 @@ class CartViewModel @Inject constructor(
         replaceAreaTicketLines(checkout, venta)
     }
 
+    private val _latidoPedido = MutableStateFlow(0)
+    /**
+     * hz:4683c57c:D1: a un escaneo le contestaron «ya venció». La pantalla manda su latido ya, sin esperar al del minuto: o la revive y el siguiente
+     * disparo entra, o los de antes salen con su aviso. 🔴 Lo manda ella, que lo cancela en cuanto no quedan vales: el escaneo no pregunta ni
+     * reintenta por su cuenta (Codex r2 a r6: su respuesta atrasada caía en otra cuenta o en una ya vacía).
+     */
+    val latidoPedido: StateFlow<Int> = _latidoPedido.asStateFlow()
+
     /**
      * Renueva la sesión de cobro de vales para que no venza mientras el cajero
      * trabaja. Espejo de `maintainAreaTicketCheckout` en iOS.
@@ -3679,7 +3704,7 @@ class CartViewModel @Inject constructor(
      */
     suspend fun heartbeatAreaTicketSession() {
         val venta = _cartState.value.identidadDeVenta
-        areaTicketRepository.heartbeat()?.let { replaceAreaTicketLines(it, venta) }
+        areaTicketRepository.preguntarComoQuedo()?.let { replaceAreaTicketLines(it, venta) }
     }
 
     /** @param lecturaUs la misma lectura de la pistola con el teclado de EE. UU. ([com.avoqado.pos.pos.data.CodigoLeido]); la cámara no la trae. */
@@ -3866,6 +3891,9 @@ class CartViewModel @Inject constructor(
         }.getOrElse { error ->
             // Una cancelación (la pantalla se fue) no es un «Error» del vale: se deja pasar para que nada siga después.
             if (error is kotlinx.coroutines.CancellationException) throw error
+            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == com.avoqado.pos.areatickets.data.SESION_VENCIDA) {
+                _latidoPedido.update { it + 1 }
+            }
             ScannedBarcodeResult.Error(error.message ?: "No se pudo consultar el vale. Revisa la conexión.")
         }
     }
