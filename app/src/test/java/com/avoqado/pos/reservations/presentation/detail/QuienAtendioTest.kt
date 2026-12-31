@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -51,7 +53,7 @@ import java.net.SocketTimeoutException
 /** hz:db4e970e:D1 · la clienta ya llegó y la atendió otra persona: se corrige en la ficha y su cuenta va con ella. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = android.app.Application::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w800dp-h1280dp")
 class QuienAtendioTest {
 
     @get:Rule val rule = createComposeRule()
@@ -110,10 +112,14 @@ class QuienAtendioTest {
     }
 
     private val boton = "Cambiar quién atendió"
+    /** El toque directo: la hoja sube animada y su renglón puede quedar fuera de la vista de la prueba. */
+    private fun tocarEnLaLista(nombre: String) {
+        rule.onNode(hasText(nombre) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    }
     private fun elegir(nombre: String) {
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText(nombre).performClick()
+        tocarEnLaLista(nombre)
         rule.waitForIdle()
     }
     private fun noSePuede() = rule.onNodeWithText(boton).assertDoesNotExist()
@@ -131,7 +137,7 @@ class QuienAtendioTest {
         rule.onNodeWithText("¿Quién atendió a Laura?").assertExists()
         rule.onNodeWithText("La cuenta RES-77 también pasa a nombre de quien elijas. Si pagas comisión a quien atiende, al cobrarla será de esa persona.").assertExists()
         rule.onNodeWithText("que ya pagó no cambia", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Bea Ruiz").performClick()
+        tocarEnLaLista("Bea Ruiz")
         rule.waitForIdle()
 
         val json = Json { encodeDefaults = false }
@@ -150,7 +156,7 @@ class QuienAtendioTest {
 
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText("La comisión de los $300.00 que ya pagó no cambia.").assertExists()
-        rule.onNodeWithText("Bea Ruiz").performClick()
+        tocarEnLaLista("Bea Ruiz")
         rule.waitForIdle()
 
         assertEquals("""{"assignedStaffId":"bea","expectedStaffId":null}""", Json.encodeToString(UpdateReservationRequest.serializer(), mandados.single()))
@@ -211,7 +217,7 @@ class QuienAtendioTest {
         abrir(llego)
         rule.onNodeWithText(boton).performScrollTo().performClick()
         // «Ana Pérez» sale en la ficha y en la lista: la de la lista es la que se toca.
-        rule.onNode(hasText("Ana Pérez") and hasClickAction()).performClick()
+        tocarEnLaLista("Ana Pérez")
         rule.waitForIdle()
         coVerify(exactly = 0) { api.update(any(), any(), any()) }
     }
