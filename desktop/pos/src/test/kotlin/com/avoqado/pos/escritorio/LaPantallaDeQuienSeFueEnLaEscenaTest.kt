@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
@@ -8,8 +9,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.auth.presentation.AppState
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.EnCamino
 import com.avoqado.pos.navigation.PestanasAbiertas
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -33,7 +37,13 @@ class LaPantallaDeQuienSeFueEnLaEscenaTest {
     private fun ComposeUiTest.esperar(que: String, segundos: Int, listo: () -> Boolean) {
         val hasta = System.nanoTime() + segundos * 1_000_000_000L
         while (!runOnUiThread(listo)) {
-            check(System.nanoTime() < hasta) { "no pasó: $que" }
+            check(System.nanoTime() < hasta) {
+                val sale = runOnUiThread {
+                    onAllNodesWithText("", substring = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString(" ") }
+                }
+                "no pasó: $que · en camino ${EnCamino.hay} · cobro ${PantallaDelPos.cobroAbierto.value}/${PaymentOverlayState.isPaying.value}/" +
+                    "${PantallaDelPos.haciendoUnCambio.value} · alta ${PantallaDelPos.guardandoAlta.value} · sale: $sale"
+            }
             runOnUiThread { mainClock.advanceTimeBy(100) }
             Thread.sleep(50)
         }
@@ -45,6 +55,9 @@ class LaPantallaDeQuienSeFueEnLaEscenaTest {
     @Test
     fun `al entrar otra persona se cierra lo que tenian abierto las pestanas de quien se fue`() = runDesktopComposeUiTest(1366, 768) {
         banco.preparar()
+        // Son de toda la JVM: lo que dejó prendido otra prueba no es de ésta.
+        listOf(PantallaDelPos.cobroAbierto, PantallaDelPos.haciendoUnCambio, PantallaDelPos.guardandoAlta).forEach { it.value = false }
+        PaymentOverlayState.setPaying(false)
         entra("ana", "OWNER")
         setContent { AppEscritorio() }
         mainClock.advanceTimeBy(1_600)
@@ -53,6 +66,8 @@ class LaPantallaDeQuienSeFueEnLaEscenaTest {
         val llaveDeAna = deLaRaiz<AppState>().mainNavigation.value.contentKey
         val deAna: ViewModelStore = deLaRaiz<PestanasAbiertas>().almacenDe(llaveDeAna)
         assertTrue(deAna.keys().isNotEmpty(), "las pestañas no usan el almacén de su llave")
+
+        esperar("la app terminó de mandar lo suyo al abrir", 30) { !EnCamino.hay }
 
         runOnUiThread { entra("beto", "KITCHEN") }
 

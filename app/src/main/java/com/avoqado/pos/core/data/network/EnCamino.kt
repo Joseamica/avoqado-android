@@ -12,10 +12,10 @@ internal object EnCamino {
     private val cuantos = AtomicInteger()
     val hay: Boolean get() = cuantos.get() > 0
 
-    inline fun <T> contar(mandar: () -> T): T {
+    inline fun <T> contar(envio: () -> T): T {
         cuantos.incrementAndGet()
         try {
-            return mandar()
+            return envio()
         } finally {
             cuantos.decrementAndGet()
         }
