@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Dos productos iguales con extras distintos ya se distinguen al devolver, cambiar, dar cortesía, cancelar o quitar un descuento (ANDROID y WINDOWS,
+  hz:2d85d6fc:D3).** Dos cafés de $60, uno con leche de avena y otro con shot extra, se leían idénticos y se podía elegir el equivocado. Ahora cada
+  renglón y su ventana dicen sus extras completos en Reembolso, «Reabastecer existencias», Cambio, la hoja de la mesa y Más › Cuentas. En la hoja de la mesa
+  necesita el SERVIDOR nuevo; con el de antes sale como hasta ahora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los 2×1, 3×2 y paquetes se cobran al centavo (ANDROID y WINDOWS, hz:2790c379:D4).** Dos «3 por $100» en la misma venta salían en $199.98 y, si se
   cobraba ese importe exacto, la venta quedaba debiendo $0.02. Ahora son $200.00 en Cobrar y en Mesas, con y sin internet, también al restaurar
   un carrito guardado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

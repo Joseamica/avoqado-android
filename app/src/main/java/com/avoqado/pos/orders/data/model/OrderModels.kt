@@ -1,5 +1,6 @@
 package com.avoqado.pos.orders.data.model
 
+import com.avoqado.pos.pos.domain.lineaDeExtras
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
@@ -372,7 +373,10 @@ data class OrderDetailItem(
     val sePuedeCancelar: Boolean? = null,
     /** hz:4e5813dd:D2: lo retiró la app de reparto después del pedido (hoy sólo Uber lo avisa). null = no, o SERVIDOR anterior. */
     val retirado: Boolean? = null,
-)
+) {
+    /** hz:2d85d6fc:D3 */
+    val extras: String? get() = lineaDeExtras(modifiers.orEmpty().map { it.name to it.notes })
+}
 
 @Serializable
 data class OrderItemModifier(

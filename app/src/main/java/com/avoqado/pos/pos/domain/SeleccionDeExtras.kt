@@ -78,3 +78,11 @@ fun juntarExtrasRepetidos(nombres: List<String>): List<String> {
     if (cuantos.size == nombres.size) return nombres
     return cuantos.map { (nombre, n) -> if (n > 1) "${n}x $nombre" else nombre }
 }
+
+/**
+ * hz:2d85d6fc:D3 · Los extras de un renglón ya guardado, en una línea («2x Shot extra, Leche de avena (Nota: poca)»), o null si no tiene.
+ * Va donde se elige o se confirma un renglón (devolver, cancelar, cortesía…): dos productos iguales sólo se distinguen por ellos. Nunca se corta.
+ */
+fun lineaDeExtras(extras: List<Pair<String?, String?>>): String? = juntarExtrasRepetidos(
+    extras.mapNotNull { (nombre, nota) -> nombre?.takeIf { it.isNotBlank() }?.let { etiquetaEnCocina(it, nota) } },
+).joinToString(", ", transform = ::enUnRenglon).ifEmpty { null }
