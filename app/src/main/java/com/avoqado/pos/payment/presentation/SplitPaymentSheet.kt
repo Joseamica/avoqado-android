@@ -150,6 +150,13 @@ fun SplitPaymentSheet(
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
+            // Sólo lo que sobra: con muchos productos, la pantalla baja o la letra grande se desplaza lo de arriba, y el botón nunca se queda
+            // sin alto (hz:2d85d6fc:D2).
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .then(if (selectedOption == null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            ) {
             if (selectedOption == null) {
                 // Option selection
                 if (allowByProduct) {
@@ -215,6 +222,7 @@ fun SplitPaymentSheet(
                     else -> { /* FULL_PAYMENT not shown here */ }
                 }
             }
+            } // fin de lo que toma lo que sobra
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
@@ -287,7 +295,7 @@ private fun ByProductContent(
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
 
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
         ) {
             items.forEach { item ->
                 val isSelected = item.id in selectedIds
@@ -372,6 +380,7 @@ private fun EqualPartsContent(
     val perPersonCents = (totalCents + parts - 1) / parts
 
     Column {
+        Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -470,6 +479,8 @@ private fun EqualPartsContent(
             color = MaterialTheme.colorScheme.onSurface,
         )
 
+        } // fin de lo que se desplaza
+
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
         Button(
@@ -505,6 +516,7 @@ private fun CustomAmountContent(
     val isValid = amountCents > 0 && amountCents <= totalCents
 
     Column {
+        Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -567,6 +579,8 @@ private fun CustomAmountContent(
                 color = MaterialTheme.colorScheme.error,
             )
         }
+
+        } // fin de lo que se desplaza
 
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
