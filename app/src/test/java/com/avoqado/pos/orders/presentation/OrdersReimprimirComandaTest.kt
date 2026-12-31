@@ -43,10 +43,12 @@ private class DispatcherFalso {
     private val lineasSlot = slot<List<RoutableItem>>()
     private val orderTypeSlot = slot<String>()
     private val omitirSlot = slot<Boolean>()
+    /** hz:15ec4b14:D25: lo que va arriba de los platillos (la nota de la cuenta), una vez por reimpresión. */
+    val encabezados = mutableListOf<List<String>?>()
 
     val mock: ComandaDispatcher = mockk {
         coEvery {
-            dispatch(any(), capture(lineasSlot), any(), capture(orderTypeSlot), any(), any(), any(), any(), any(), omitirSinComanda = capture(omitirSlot))
+            dispatch(any(), capture(lineasSlot), any(), capture(orderTypeSlot), any(), any(), any(), any(), any(), omitirSinComanda = capture(omitirSlot), encabezado = captureNullable(encabezados))
         } coAnswers { lanza?.let { throw it }; resultado }
     }
 
@@ -126,6 +128,26 @@ class OrdersReimprimirComandaTest {
         viewModel.reimprimirComanda("orden-1")
         assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
+    }
+
+    /** La nota que manda es la que resuelve la mesa: una borrada aquí no revive con la que trae Cuentas, y «Cancelada: …» no es una nota. */
+    @Test
+    fun `hz15ec4b14 D25 la reimpresion lleva la nota de la cuenta`() = runTest {
+        val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
+            coEvery { tipoElegidoAqui(any(), any(), any()) } returns null
+        }
+        fun reimprime(resuelta: String?, estado: String = "CONFIRMED", con: com.avoqado.pos.tables.data.TableServiceRepository? = cuentas): List<String>? {
+            coEvery { cuentas.notaDeLaCuenta("venue-1", "orden-1", "sin nuez", any()) } returns resuelta
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(specialRequests = "sin nuez", status = estado))
+            createViewModel(con).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            return dispatcherFalso.encabezados.last()
+        }
+        val lineas = com.avoqado.pos.core.domain.printing.lineasDeNota("sin nuez")
+        assertEquals(lineas, reimprime("sin nuez"))
+        assertNull(reimprime(null))
+        assertNull(reimprime("sin nuez", estado = "CANCELLED"))
+        assertEquals(lineas, reimprime(null, con = null))
+        assertEquals(4, dispatcherFalso.encabezados.size)
     }
 
     /** hz:0dc01bdd:D1: el SERVIDOR abre las ventas con vales de área como TAKEOUT: tampoco lo eligió nadie. */

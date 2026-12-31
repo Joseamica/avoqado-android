@@ -59,6 +59,40 @@ class ComandasPendientesStoreTest {
 
     private val ahora = 1_700_000_000_000L
 
+    // MARK: - hz:15ec4b14:D25: la cocina nunca lee la nota de antes después de la de ahora
+
+    private fun hojaDeNota(dice: String, vararg estaciones: String, cuenta: List<String> = listOf("nota:o1"), marcha: String = com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA) =
+        fallo.trabajo!!.copy(marcha = marcha, planes = estaciones.map { plan.copy(stationId = it, lines = listOf(ConsolidatedLine(dice, 1, emptyList(), null, cuenta))) })
+
+    private fun ComandasPendientesStore.dicen(): List<Pair<String?, String>> { cargar("venue-1"); return pendientes.value.flatMap { it.trabajo!!.planes }.map { it.stationId to it.lines.single().productName } }
+
+    @Test
+    fun `la nota nueva quita la pendiente en sus estaciones y deja la de las demas`() {
+        val store = ComandasPendientesStore(AlmacenFalso())
+        store.apartar(hojaDeNota("sin nuez", "st_cocina", "st_barra"))
+        store.apartar(hojaDeNota("sin leche", "st_cocina"))
+        assertEquals(listOf("st_barra" to "sin nuez", "st_cocina" to "sin leche"), store.dicen())
+        store.apartar(hojaDeNota("sin gluten", "st_barra", "st_cocina"))
+        assertEquals(listOf("st_barra" to "sin gluten", "st_cocina" to "sin gluten"), store.dicen())
+    }
+
+    @Test
+    fun `la nota pendiente de antes de que la cuenta subiera es de la misma cuenta, y la de otra no`() {
+        val store = ComandasPendientesStore(AlmacenFalso())
+        store.apartar(hojaDeNota("de otra mesa", "st_barra", cuenta = listOf("nota:o2")))
+        store.apartar(hojaDeNota("sin nuez", "st_barra", cuenta = listOf("nota:local-1")))
+        store.apartar(hojaDeNota("sin leche", "st_barra", cuenta = listOf("nota:o1", "nota:local-1")))
+        assertEquals(listOf("st_barra" to "de otra mesa", "st_barra" to "sin leche"), store.dicen())
+    }
+
+    @Test
+    fun `un MARCHAR a dos estaciones no se recorta`() {
+        val store = ComandasPendientesStore(AlmacenFalso())
+        store.apartar(hojaDeNota("Sopa", "st_cocina", "st_barra", marcha = "Entradas"))
+        store.apartar(hojaDeNota("Sopa", "st_cocina", marcha = "Entradas"))
+        assertEquals(3, store.dicen().size)
+    }
+
     @Test
     fun `P1 el aviso vuelve COMPLETO tras morir la app, con su trabajo reenviable`() {
         val almacen = AlmacenFalso()

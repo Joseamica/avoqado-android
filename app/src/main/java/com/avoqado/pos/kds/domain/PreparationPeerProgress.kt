@@ -42,6 +42,8 @@ data class PreparationPeerAck(
     @SerialName("v") val version: Int = 1, val status: String,
     val deliveryId: String, val phase: String, val message: String? = null,
     val displayStations: List<String> = emptyList(),
+    /** hz:15ec4b14:D25: esta pantalla enseña la nota de la cuenta. Una versión anterior no lo dice. */
+    val nota: Boolean = false,
 )
 
 object PreparationPeerProtocol {
@@ -53,6 +55,10 @@ object PreparationPeerProtocol {
     fun displayed(line: String?, command: PreparationPeerProgress): Boolean = acknowledged(line, command) &&
         runCatching { json.decodeFromString<PreparationPeerAck>(line!!).displayStations }.getOrDefault(emptyList())
             .contains(command.items.first().stationId)
+
+    /** [displayed], y además enseña la nota de la cuenta. */
+    fun ensenaLaNota(line: String?, command: PreparationPeerProgress): Boolean =
+        displayed(line, command) && runCatching { json.decodeFromString<PreparationPeerAck>(line!!).nota }.getOrDefault(false)
 }
 
 /** Apply only to a known line at the exact predecessor. A different action at the same revision is a conflict. */

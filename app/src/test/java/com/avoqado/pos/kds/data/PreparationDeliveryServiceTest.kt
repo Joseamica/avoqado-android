@@ -375,8 +375,9 @@ class PreparationDeliveryServiceTest {
                 .also { it.saltados = firstArg<TrabajoPendiente>().planes.filter { plan -> plan.stationId == "s" } }
         }
     }
-    private fun Fixture.libera(vararg renglones: PreparationLine, en: PrintConfig = config, accion: PreparationAction = PreparationAction.RELEASE) {
-        val tarea = preparationDeliveryJob("v1", "original-waiter", "d1", "a", renglones.toList(), accion, 1, null, null, en)
+    private fun Fixture.libera(vararg renglones: PreparationLine, en: PrintConfig = config, accion: PreparationAction = PreparationAction.RELEASE,
+        letrero: com.avoqado.pos.core.domain.printing.LetreroDeCocina? = null) {
+        val tarea = preparationDeliveryJob("v1", "original-waiter", "d1", "a", renglones.toList(), accion, 1, null, null, en, letrero = letrero)
         records["preparation:v1:delivery:a"] = CachedPayloadEntity("preparation:v1:delivery:a", "v1", json.encodeToString(PreparationDeliveryJob.serializer(), tarea), 100)
         for (r in renglones) records["preparation:v1:${r.stableKey}"] = CachedPayloadEntity("preparation:v1:${r.stableKey}", "v1", json.encodeToString(
             PreparationLocalLine.serializer(), PreparationLocalLine(r, listOf(PreparationEffect("a", 0, accion, 1)))), 100)
@@ -386,6 +387,19 @@ class PreparationDeliveryServiceTest {
     }
     private fun PreparationPeerProgress.recibido(ensena: List<String> = emptyList()) =
         PreparationPeerAck(version = version, status = "ok", deliveryId = deliveryId, phase = phase, displayStations = ensena)
+    /** hz:15ec4b14:D25 (Codex r2): una pantalla sin actualizar enseña el platillo sin la alergia. Su recibo no calla el papel. */
+    @Test fun `con nota solo calla el papel la pantalla que la ensena`() {
+        for (nota in listOf(false, true)) runTest {
+            val f = fixture(backgroundScope)
+            f.libera(row, letrero = com.avoqado.pos.core.domain.printing.LetreroDeCocina("Mesa 4", "sin nuez"))
+            f.contesta { it.recibido(listOf("s")).copy(nota = nota) }
+            try {
+                f.service.start("v1"); f.service.pass("v1")
+                assertEquals("DONE", f.job().paperState)
+                coVerify(exactly = if (nota) 0 else 1) { f.printer.reintentar(match { it.encabezado.orEmpty().single().contains("sin nuez") }, any(), any()) }
+            } finally { f.service.stop() }
+        }
+    }
     @Test fun `D2 al volver internet se quita aunque la cocina la haya terminado antes de que se le volviera a mandar`() {
         // La pantalla contesta «recibida» y ya no la enseña.
         for (esPantalla in listOf(true, false)) runTest {

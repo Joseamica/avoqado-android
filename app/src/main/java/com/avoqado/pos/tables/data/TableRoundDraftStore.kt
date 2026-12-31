@@ -47,6 +47,8 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
     ) {
         /** Una guardada antes de que esto existiera no dice qué traía: vale lo elegido aquí hasta que se vuelva a leer (Codex r5 #2). */
         val elTipoVisto: com.avoqado.pos.core.data.sync.TipoVisto get() = tipoVisto ?: com.avoqado.pos.core.data.sync.TipoVisto(cachedCheck?.orderType, 0)
+        /** hz:15ec4b14:D25: la nota leída y hasta qué fila de la cola venía ([notaVista]). */
+        val laNotaVista: Pair<String?, Long> get() = notaVista(tipoVisto, cachedCheck)
     }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun file(venueId: String, orderId: String): File {
@@ -185,4 +187,15 @@ private fun nombreAlDisco(archivo: File) {
     runCatching { FileChannel.open(archivo.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) } }
         .recoverCatching { FileChannel.open(archivo.toPath(), StandardOpenOption.WRITE).use { it.force(true) } }
         .onFailure { Log.w("TableRoundDraft", "Lo guardado de la mesa no se pudo mandar al disco", it) }
+}
+
+/**
+ * hz:15ec4b14:D25: qué nota traía la última lectura de la cuenta y hasta qué fila de la cola ya venía en ella. Sin anotar (la guardó una versión
+ * anterior) vale la de la cuenta, y sólo le gana lo que sigue por subir: una nota de este aparato ya confirmada pudo cambiarla otra caja después.
+ * Si la cuenta nunca se leyó del SERVIDOR (sin `version`), le gana todo lo escrito aquí. En una cancelada ese texto es «Cancelada: …».
+ */
+internal fun notaVista(visto: com.avoqado.pos.core.data.sync.TipoVisto?, leida: OrderDetail?): Pair<String?, Long> = when {
+    leida?.status == "CANCELLED" -> null to Long.MAX_VALUE
+    visto?.notaHasta != null -> visto.nota to visto.notaHasta
+    else -> leida?.specialRequests to if (leida?.version == null) 0L else Long.MAX_VALUE
 }

@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -76,10 +77,10 @@ class PreparationServiceViewModelTest {
         val model = PreparationServiceViewModel(repository, storage, outbox)
         try {
             model.open("o1", "ORD-1"); runCurrent()
-            model.act(fila, PreparationAction.RELEASE, 1, null, null, { "Mesa M4" }); runCurrent()
-            model.sendUrgent(setOf(fila.urgencyProductKey), { "Mesa M4" }) {}; runCurrent()
+            model.act(fila, PreparationAction.RELEASE, 1, null, null, { LetreroDeCocina("Mesa M4", "sin gluten") }); runCurrent()
+            model.sendUrgent(setOf(fila.urgencyProductKey), { LetreroDeCocina("Mesa M4", "sin gluten") }) {}; runCurrent()
             for (accion in listOf(PreparationAction.RELEASE, PreparationAction.URGENT))
-                coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), "Mesa M4") }
+                coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), LetreroDeCocina("Mesa M4", "sin gluten")) }
         } finally { model.close() }
     }
     /** hz:0dc01bdd:D1: la hoja espera a que el disco diga el tipo de la cuenta; irse de la mesa en ese momento no la pierde. */
@@ -95,14 +96,14 @@ class PreparationServiceViewModelTest {
             val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
             val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
             val model = PreparationServiceViewModel(repository, storage, outbox)
-            val disco = CompletableDeferred<String>()
+            val disco = CompletableDeferred<LetreroDeCocina>()
             model.open("o1", "ORD-1"); runCurrent()
             if (urgente) model.sendUrgent(setOf(fila.urgencyProductKey), { disco.await() }) {}
             else model.act(fila, PreparationAction.RELEASE, 1, null, null, { disco.await() })
             runCurrent()
             model.viewModelScope.cancel()
-            disco.complete("Mesa M4 · Para llevar"); runCurrent()
-            coVerify(exactly = 1) { repository.act("v", listOf(fila), any(), 1, null, null, any(), any(), "Mesa M4 · Para llevar") }
+            disco.complete(LetreroDeCocina("Mesa M4 · Para llevar", null)); runCurrent()
+            coVerify(exactly = 1) { repository.act("v", listOf(fila), any(), 1, null, null, any(), any(), LetreroDeCocina("Mesa M4 · Para llevar", null)) }
         }
     }
     @Test fun `D68 sin internet la hoja dice Sin conexion en espanol y nunca Connection reset`() = runTest {

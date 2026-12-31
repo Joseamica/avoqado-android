@@ -240,6 +240,8 @@ class KDSViewModel @Inject constructor(
     private var eligiendoAMano = false
     /** Lo que ya se veía, por FOLIO (o id si no tiene): la copia `lan:` que el servidor reemplaza es la MISMA comanda — no suena dos veces. */
     private var previousOrderIds: Set<String> = emptySet()
+    /** hz:15ec4b14:D25: la nota con que se vio cada comanda la última vez. */
+    private var notasVistas: Map<String, String?> = emptyMap()
     private var hasLoadedFromAPI = false
 
     /** M4: ids marcados LISTO hace poco → cuándo. Ver `bumpsVigentes()`. */
@@ -522,7 +524,7 @@ class KDSViewModel @Inject constructor(
         // queda como está: con lo que dicen el SERVIDOR o la caja, uno ya cancelado reaparecía un instante y una reabierta aquí se quitaba.
         fun seLee(c: KDSOrder) = preparationRepository != null && c.preparationVersion == 1 && c.items.any { it.preparation != null }
         val aLaVista = _comandas.value.associateBy { it.sourceKey ?: it.id }
-        val juntas = sinTerminadasEnCocina(todas.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) } ?: c }, capacidadesDePreparacion()).filterNot {
+        val juntas = sinTerminadasEnCocina(todas.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) }?.copy(nota = c.nota) ?: c }, capacidadesDePreparacion()).filterNot {
             // Codex r6 #3: antes de la primera proyección de ESTA estación no se sabe cuáles terminó la cocina, sin depender de que ya
             // se hayan leído las capacidades guardadas.
             it.id in ocultasPorTerminadas || (!proyeccionLeida && preparationRepository != null && it.preparationVersion == 1)
@@ -535,7 +537,10 @@ class KDSViewModel @Inject constructor(
         val (sinLeer, listas) = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }
             .partition { c -> seLee(c) && c.conTardias() && c.sourceKey !in aLaVista }
         sinLeer.forEach { porLeer.putIfAbsent(it.sourceKey ?: it.id, sonar) }
-        if (sonar) suenan(listas)
+        // hz:15ec4b14:D25: quien ya leyó la tarjeta no la vuelve a mirar: una nota nueva o corregida suena como una comanda nueva.
+        val conNotaNueva = porSonar.filter { c -> (c.sourceKey ?: c.id).let { it in previousOrderIds && it in notasVistas && c.nota != null && c.nota != notasVistas[it] } }
+        if (sonar) suenan(listas + conNotaNueva)
+        notasVistas = todas.associate { (it.sourceKey ?: it.id) to it.nota }
         previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
         _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }

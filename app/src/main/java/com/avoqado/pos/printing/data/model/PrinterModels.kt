@@ -597,3 +597,6 @@ enum class KitchenPriority {
 
 /** Una línea del encabezado que empieza con esta marca se imprime en negrita (la marca no sale en el papel). */
 const val MARCA_NEGRITA_ENCABEZADO = "\u0001"
+
+/** hz:15ec4b14:D25: el renglón que empieza con esta marca es un aviso, no un platillo: sale en grande y sin «1x» (la marca no sale en el papel). */
+const val MARCA_SIN_CANTIDAD = "\u0002"

@@ -6,6 +6,7 @@ import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.TicketPlan
@@ -318,5 +319,13 @@ class AvisoDeComandaEnElPlanoTest {
         // Barra no tiene impresora: sus productos no vienen en la hoja, y la lista no se puede leer como completa (Codex r7 #2).
         val faltaBarra = con(deNota).let { it.copy(trabajo = it.trabajo!!.copy(saltadas = listOf("Barra", "Barra"))) }
         assertEquals("1× Taco Sin cebolla\nFalta también lo de: Barra", loQueTrae(faltaBarra))
+    }
+
+    /** hz:15ec4b14:D25, visto en la tablet: la hoja de «CAMBIÓ LA NOTA» no es un platillo, y su aviso decía «1× solo sin lacteos». */
+    @Test
+    fun `una nota que no salió se lee sin cantidad`() {
+        val nota = ConsolidatedLine(MARCA_SIN_CANTIDAD + "Alergia a la nuez", 1, emptyList(), null, listOf("nota:o1"))
+        val aviso = noSalio("A").let { it.copy(trabajo = it.trabajo!!.copy(planes = listOf(TicketPlan("cocina", false, listOf(nota))))) }
+        assertEquals("Alergia a la nuez", loQueTrae(aviso))
     }
 }

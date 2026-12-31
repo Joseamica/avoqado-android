@@ -471,6 +471,13 @@ class OrdersViewModel @Inject constructor(
                 }
                 // hz:0dc01bdd:D1: el que se eligió en este aparato puede no venir en la cuenta que ve Cuentas, aunque ya haya subido.
                 val tipo = venueId?.let { cuentas?.tipoElegidoAqui(it, order.id, ultimaLectura?.takeIf { leida -> leida.first == alDia }?.second) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
+                // hz:15ec4b14:D25: con la misma lectura, la nota de la cuenta. En una cancelada, ese texto es «Cancelada: …».
+                val sucursal = venueId
+                val nota = when {
+                    alDia.status == "CANCELLED" -> null
+                    sucursal == null || cuentas == null -> alDia.specialRequests
+                    else -> cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, ultimaLectura?.takeIf { it.first == alDia }?.second)
+                }
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
                     lines = lineas,
@@ -479,6 +486,7 @@ class OrdersViewModel @Inject constructor(
                     orderId = order.id,
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
+                    encabezado = com.avoqado.pos.core.domain.printing.lineasDeNota(nota).ifEmpty { null },
                 )
                 _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, mensajeDeEstado(estado))
             } catch (e: kotlinx.coroutines.CancellationException) {

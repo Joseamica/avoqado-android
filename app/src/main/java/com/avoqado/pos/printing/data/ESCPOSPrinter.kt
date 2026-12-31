@@ -6,6 +6,7 @@ import com.avoqado.pos.inventory.data.ConteoNoAplicado
 import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
+import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.data.model.MonoRaster
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.ReceiptData
@@ -804,13 +805,12 @@ class ESCPOSPrinter(
         // Pedido en línea: a quién se le entrega y cuánto cobrar. Sin encabezado no se emite NI un byte.
         // El texto viene de fuera (la tienda web): sin bytes de control, nunca un comando a la impresora (PR #53).
         ticket.encabezado?.forEach { linea ->
-            if (linea.startsWith(MARCA_NEGRITA_ENCABEZADO)) {
-                setBold(true)
-                printLine(linea.removePrefix(MARCA_NEGRITA_ENCABEZADO).filterNot { it.isISOControl() })
-                setBold(false)
-            } else {
-                printLine(linea.filterNot { it.isISOControl() })
-            }
+            val negrita = linea.startsWith(MARCA_NEGRITA_ENCABEZADO)
+            if (negrita) setBold(true)
+            // hz:15ec4b14:D25: una nota larga baja de renglón entre palabras, no a la mitad de una.
+            val texto = linea.filterNot { it.isISOControl() }
+            if (texto.length <= paperWidth.charsPerLine) printLine(texto) else ReceiptText.wrap(texto, paperWidth.charsPerLine).forEach { printLine(it) }
+            if (negrita) setBold(false)
         }
 
         printDoubleDivider()
@@ -818,6 +818,10 @@ class ESCPOSPrinter(
         // Items - Large and clear
         setDoubleHeight(true)
         for (item in ticket.items) {
+            if (item.name.startsWith(MARCA_SIN_CANTIDAD)) {
+                ReceiptText.wrap(item.name.filterNot { it.isISOControl() }, paperWidth.charsPerLine).forEach { printLine(it) }
+                continue
+            }
             // COMBOS (Fudo: "en la comanda se imprime el nombre del combo y, debajo,
             // cada producto asociado") — el encabezado sale SIN cantidad (la cocina no
             // prepara "un combo") y sus productos indentados CON la suya. Sin combos

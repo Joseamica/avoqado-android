@@ -1,9 +1,11 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
+import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
@@ -75,6 +77,29 @@ class EncabezadoDeComandaTest {
         val mojito = h.indexOf(hexDe("x Mojito"))
         assertTrue(mesero in 0 until ana)
         assertTrue(ana < pagado && pagado < mojito)
+    }
+
+    /** Lo que se lee en el papel, renglón por renglón (sin los comandos de la impresora). */
+    private fun renglones(t: KitchenTicketData, ancho: PaperWidth = PaperWidth.MM80) =
+        String(ESCPOSPrinter(ancho).generateKitchenTicket(t), Charsets.ISO_8859_1).split("\n").map { it.replace(Regex("\u001b(!.|a.|E.|@)"), "") }
+
+    @Test
+    fun `hz15ec4b14 D25 una nota larga baja entre palabras y se lee completa`() {
+        val nota = "alérgico a la nuez, al cacahuate y a los mariscos; que no toque la misma tabla"
+        for (ancho in listOf(PaperWidth.MM58, PaperWidth.MM80)) {
+            val lineas = renglones(ticket.copy(encabezado = lineasDeNota(nota)), ancho)
+            val desde = lineas.indexOfFirst { it.startsWith("NOTA:") }
+            val leida = lineas.drop(desde).takeWhile { !it.startsWith("==") }
+            assertTrue("$ancho: $leida", leida.size > 1 && leida.all { it.length <= ancho.charsPerLine })
+            assertEquals("NOTA: $nota", leida.joinToString(" "))
+        }
+    }
+
+    @Test
+    fun `hz15ec4b14 D25 el aviso de la nota no dice 1x ni enseña su marca`() {
+        val aviso = ticket.copy(notes = null, items = listOf(KitchenItem(MARCA_SIN_CANTIDAD + "alérgico a la nuez, al cacahuate y a los mariscos del día", 1)))
+        val lineas = renglones(aviso)
+        assertTrue(lineas.toString(), lineas.any { it.startsWith("alérgico a la nuez") } && lineas.none { "1x" in it || '\u0002' in it })
     }
 
     private val planCocina = TicketPlan(stationId = "st_cocina", unrouted = false, lines = listOf(ConsolidatedLine("Taco", 2, emptyList(), null, listOf("oi_1"))))

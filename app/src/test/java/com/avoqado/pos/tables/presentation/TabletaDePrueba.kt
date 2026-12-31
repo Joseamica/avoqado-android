@@ -200,7 +200,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
         return filas.filter { it.venueId == venueId && (it.seq > desde || it.status in setOf(STATUS_PENDING, STATUS_HELD, STATUS_REJECTED)) }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer(); antesDeLeerLosTipos()
-        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" && "\"orderType\"" in it.payloadJson }
+        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" &&
+            ("\"orderType\"" in it.payloadJson || "\"notes\"" in it.payloadJson) }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> =
         filas.filter { it.venueId == venueId && it.status != STATUS_REJECTED && it.type in setOf("CANCEL_ORDER", "SPLIT_ORDER", "SPLIT_BY_SEAT") }
@@ -275,8 +276,10 @@ internal class TabletaDePrueba {
     val cocina = mockk<ComandaDispatcher>(relaxed = true)
     /** La impresora de «Volver a imprimir comanda»: siempre imprime. */
     val impresora = mockk<ComandaPrinter>(relaxed = true).also { coEvery { it.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(1, 1, 0, null) }
-    private val impresoras = mockk<PrinterService>(relaxed = true).also { every { it.getDefaultPrinter(PrinterRole.KITCHEN) } returns
+    val impresoras = mockk<PrinterService>(relaxed = true).also { every { it.getDefaultPrinter(PrinterRole.KITCHEN) } returns
         SavedPrinter(id = "pr1", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100, roles = listOf(PrinterRole.KITCHEN.value)) }
+    /** Las estaciones de cocina de la sucursal. Vacío: todo a la impresora de cocina. */
+    var estaciones = PrintConfig()
     /** Los pagos que el MESERO dejó preparados en la cuenta, los cambios sin entregar y, si la prueba los pone, la cola de COBROS y los tiempos. */
     @Volatile var pagosPreparados: PreparacionDeMesa? = null
     /** Lo que el cobro deja guardado de cada cuenta (su propina sin cobrar), en el disco: sigue al volver a abrir la app. */
@@ -366,7 +369,7 @@ internal class TabletaDePrueba {
 
     fun pantalla(): TableOrderViewModel {
         val impresion = mockk<PrintConfigRepository>(relaxed = true)
-        every { impresion.getCurrentConfig() } returns PrintConfig()
+        every { impresion.getCurrentConfig() } answers { estaciones }
         return TableOrderViewModel(repo, sesion, impresion, impresora, impresoras, storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
             efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos, ponAutomaticos = ponAutomaticos,

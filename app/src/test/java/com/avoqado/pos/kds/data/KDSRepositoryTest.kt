@@ -183,6 +183,17 @@ class KDSRepositoryTest {
         assertEquals("Aperitivos", c.items.single().course)
     }
 
+    @Test
+    fun `hz15ec4b14 D25 la comanda trae la nota de la cuenta, y sin nota o con un servidor viejo no dice nada`() = runTest {
+        server.enqueue(MockResponse().setBody(lista(
+            comanda(extraJson = ",\"specialRequests\":\"alérgico a la nuez\""),
+            comanda(extraJson = ",\"specialRequests\":null"),
+            comanda(),
+        )))
+
+        assertEquals(listOf("alérgico a la nuez", null, null), repo.fetchOrders("st-barra").getOrThrow().map { it.nota })
+    }
+
     /** hz:0dc01bdd:D1: con mesa sólo se leía la mesa, aunque el SERVIDOR sí mandara el tipo. */
     @Test
     fun `D1 la comanda de una mesa para llevar lo dice, y la de siempre no`() = runTest {

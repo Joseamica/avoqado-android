@@ -9,6 +9,7 @@ import com.avoqado.pos.pos.domain.vigencia
 import com.avoqado.pos.pos.presentation.cart.NINGUN_DESCUENTO_AHORA
 import com.avoqado.pos.pos.presentation.cart.rememberAhoraDelNegocio
 import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.core.domain.printing.notaParaCocina
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
@@ -1125,9 +1126,9 @@ fun TableOrderScreen(
     val sesionViva by viewModel.tableSession.active.collectAsState()
     val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = { viewModel.etiquetaDeCocina(cuentaAlDia) }, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, letrero = { viewModel.letreroDeCocina(cuentaAlDia) }, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = { viewModel.etiquetaDeCocina(cuentaAlDia) }, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, letrero = { viewModel.letreroDeCocina(cuentaAlDia) }, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
@@ -1722,17 +1723,7 @@ fun TableOrderScreen(
         )
     }
 
-    if (showNameNotesDialog) {
-        NameNotesDialog(
-            initialName = check?.customerName.orEmpty(),
-            initialNotes = check?.specialRequests.orEmpty(),
-            onDismiss = { showNameNotesDialog = false },
-            onConfirm = { name, notes ->
-                showNameNotesDialog = false
-                viewModel.updateDetails(name = name, notes = notes)
-            },
-        )
-    }
+    if (showNameNotesDialog) NombreYNotas(viewModel, check?.customerName.orEmpty()) { showNameNotesDialog = false }
 
     if (showCoversDialog) {
         CoversDialog(
@@ -3517,6 +3508,21 @@ internal fun WholeCortesiaDialog(
 
 // MARK: - Nombre y notas de la cuenta
 
+/**
+ * hz:15ec4b14:D25: se guarda sólo lo que el MESERO cambió contra lo que vio al abrir. Mandar las dos siempre borraba la nota que otra caja puso
+ * mientras ésta corregía el nombre.
+ */
+@Composable
+private fun NombreYNotas(viewModel: TableOrderViewModel, nombreActual: String, cerrar: () -> Unit) {
+    val (nombreAlAbrir, notaAlAbrir) = remember { nombreActual to viewModel.notaDeLaCuenta() }
+    NameNotesDialog(initialName = nombreAlAbrir, initialNotes = notaAlAbrir, onDismiss = cerrar) { name, notes ->
+        cerrar()
+        val nombre = name.takeIf { it.trim() != nombreAlAbrir.trim() }
+        val nota = notes.takeIf { notaParaCocina(it) != notaParaCocina(notaAlAbrir) }
+        if (nombre != null || nota != null) viewModel.updateDetails(name = nombre, notes = nota)
+    }
+}
+
 @Composable
 private fun NameNotesDialog(
     initialName: String,
@@ -3552,6 +3558,12 @@ private fun NameNotesDialog(
                 value = notes,
                 onValueChange = { notes = it },
                 placeholder = "Ej. sin cebolla",
+            )
+            // Antes nadie más la leía: quien apuntaba aquí algo para sí tiene que saberlo.
+            Text(
+                text = "La cocina la lee en cada comanda de esta cuenta.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

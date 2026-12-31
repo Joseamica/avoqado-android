@@ -1,6 +1,7 @@
 package com.avoqado.pos.printing.data
 
 import android.util.Log
+import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.ComboPrintLines
 import com.avoqado.pos.printing.data.model.KitchenItem
@@ -137,7 +138,9 @@ class ComandaPrinter @Inject constructor(
             ),
             serverName = serverName,
             stationName = when {
-                deRespaldo -> KitchenDeliveryPolicy.encabezadoDeRespaldo(stationLabel)
+                // hz:15ec4b14:D25: «CAMBIÓ LA NOTA» sale donde salió su respaldo, pero no dice «pantalla sin conexión»: puede ya estar prendida.
+                deRespaldo && plan.lines.none { l -> l.orderItemIds.any { it.startsWith(RENGLON_DE_NOTA) } } ->
+                    KitchenDeliveryPolicy.encabezadoDeRespaldo(stationLabel)
                 tituloCocina -> null // se titula «COCINA», como la venta de mostrador sin tiempos
                 else -> stationLabel
             },
