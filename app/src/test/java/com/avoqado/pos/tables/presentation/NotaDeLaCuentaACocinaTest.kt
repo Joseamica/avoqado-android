@@ -13,6 +13,7 @@ import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailResponse
 import com.avoqado.pos.tables.data.OrderDetailsRequest
 import com.avoqado.pos.tables.data.OrderDetailsResponse
 import io.mockk.coEvery
