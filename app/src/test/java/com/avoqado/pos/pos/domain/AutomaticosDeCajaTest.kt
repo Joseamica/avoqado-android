@@ -3,12 +3,15 @@ package com.avoqado.pos.pos.domain
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.pos.data.model.ReglaAutomatica
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +28,8 @@ class AutomaticosDeCajaTest {
 
     private fun regla(
         id: String = "r1",
-        value: Double = 10.0,
+        value: Double? = 10.0,
+        montoCents: Int? = null,
         priority: Int = 0,
         scope: String = "ITEM",
         productIds: List<String> = emptyList(),
@@ -36,13 +40,13 @@ class AutomaticosDeCajaTest {
         timeFrom: String? = null,
         timeUntil: String? = null,
     ) = ReglaAutomatica(
-        id = id, name = "Regla $id", value = value, priority = priority, scope = scope,
+        id = id, name = "Regla $id", value = value, montoCents = montoCents, priority = priority, scope = scope,
         productIds = productIds, categoryIds = categoryIds, validFrom = validFrom, validUntil = validUntil,
         daysOfWeek = daysOfWeek, timeFrom = timeFrom, timeUntil = timeUntil, firma = "firma-$id",
     )
 
-    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1") =
-        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, ahora, zona)?.id
+    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Int = 5_000) =
+        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents.toLong(), ahora, zona)?.id
 
     @Test
     fun `la ventana de dias y horas contesta igual que el SERVIDOR`() {
@@ -127,6 +131,36 @@ class AutomaticosDeCajaTest {
         val b = regla(id = "b")
         assertEquals("a", elegida(a, b))
         assertEquals("a", elegida(b, a))
+    }
+
+    /** La misma tabla que corren el SERVIDOR y la terminal (hz:2eb4740a:D14). */
+    @Test
+    fun `entre un porcentaje y un monto gana lo mismo que en el SERVIDOR`() {
+        val casos = Json.parseToJsonElement(File("src/test/resources/rebajaDelAutomatico.json").readText()).jsonObject.getValue("gana").jsonArray
+        assertTrue("La tabla llegó con ${casos.size} casos", casos.size >= 8)
+
+        val loDemas = mapOf("name" to "Regla", "scope" to "ITEM", "firma" to "firma").mapValues { JsonPrimitive(it.value) }
+        casos.forEach { caso ->
+            val (precio, enLaTabla, gana) = caso.jsonArray
+            val reglas = enLaTabla.jsonArray.map { Json.decodeFromJsonElement<ReglaAutomatica>(JsonObject(it.jsonObject + loDemas)) }
+            listOf(reglas, reglas.reversed()).forEach { orden ->
+                assertEquals("$caso", gana.jsonPrimitive.content, elegida(*orden.toTypedArray(), precioCents = precio.jsonPrimitive.int))
+            }
+        }
+    }
+
+    @Test
+    fun `en un producto caro la comparacion no se desborda`() {
+        val tresMil = regla(id = "monto", value = null, montoCents = 300_000)
+        assertEquals("monto", elegida(tresMil, regla(id = "veinte", value = 20.0), precioCents = 800_000))
+        assertEquals("mitad", elegida(tresMil, regla(id = "mitad", value = 50.0), precioCents = 800_000))
+    }
+
+    /** Se firman con dos decimales: 10.001 y 10.004 rebajan lo mismo. */
+    @Test
+    fun `dos porcentajes que se firman igual empatan y gana el id menor`() {
+        assertEquals("a", elegida(regla(id = "b", value = 10.004), regla(id = "a", value = 10.001)))
+        assertEquals("b", elegida(regla(id = "b", value = 10.01), regla(id = "a", value = 10.0)))
     }
 
     @Test

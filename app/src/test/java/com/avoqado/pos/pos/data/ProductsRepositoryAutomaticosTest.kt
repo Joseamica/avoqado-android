@@ -292,6 +292,77 @@ class ProductsRepositoryAutomaticosTest {
     }
 
     @Test
+    fun `COMPAT un monto se lee y se pone, toda la cuenta se lee y no se pone, y la de siempre entra`() = runBlocking {
+        val monto = """{"id":"m","name":"${'$'}10 menos","montoCents":1000,"priority":9,"scope":"ITEM","productIds":[],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"firma":"m"}"""
+        val cuenta = """{"id":"c","name":"10 % en todo","value":10,"priority":8,"scope":"ORDER","productIds":[],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"firma":"c"}"""
+        val siempre = """{"id":"s","name":"20 % en pan","value":20,"priority":0,"scope":"ITEM","productIds":["pa"],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"firma":"s"}"""
+        contesta("[$monto,$cuenta,$siempre]")
+        val repo = reiniciar()
+        repo.fetchProducts()
+
+        assertEquals(listOf("m", "c", "s"), repo.reglas())
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertNull(repo.error.value)
+        val reglas = repo.automaticos.value!!.reglas
+        assertEquals(null to 1_000, reglas.first().let { it.value to it.montoCents })
+        val zona = java.time.ZoneId.of("America/Mexico_City")
+        fun toca(producto: String, entre: List<ReglaAutomatica>) =
+            com.avoqado.pos.pos.domain.AutomaticosDeCaja.elegir(entre, producto, "cat", 5_000, Instant.parse(hora), zona)?.id
+        assertEquals("m", toca("pa", reglas))
+        assertEquals("m", toca("otro", reglas))
+        val sinElMonto = reglas.filter { it.id != "m" }
+        assertEquals("s", toca("pa", sinElMonto))
+        assertNull("toda la cuenta todavía no se pone", toca("otro", sinElMonto))
+
+        sinRed = true
+        val reiniciada = reiniciar()
+        reiniciada.fetchProducts()
+        assertEquals(reglas, reiniciada.automaticos.value?.reglas)
+    }
+
+    /** hz:2eb4740a:D14: nunca se adivina una rebaja. */
+    @Test
+    fun `un monto que no se entiende, o algo que esta version no conoce, se salta y las demas entran`() = runBlocking {
+        fun regla(id: String, campos: String) = """{"id":"$id","name":"Cremas","scope":"ITEM","firma":"$id",$campos}"""
+        val malas = listOf(
+            """"montoCents":0""", """"montoCents":-1""", """"montoCents":10.5""", """"montoCents":"diez"""",
+            """"value":20,"montoCents":1000""", """"priority":1""", """"value":null,"montoCents":null""",
+            """"value":20,"requiere":["MINIMO"]""", """"montoCents":1000,"requiere":["MINIMO"]""", """"value":20,"requiere":"MINIMO"""",
+        ).map { regla(id = it.replace('"', '\''), campos = it) }
+        contesta("[$panes,${malas.joinToString(",")},$cafes]")
+        val repo = reiniciar()
+        repo.fetchProducts()
+
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertNull(repo.error.value)
+
+        // Control: sin nada más que pedir, vacío o null, son la misma regla y sí entran.
+        val iguales = listOf("", ""","requiere":[]""", ""","requiere":null""", ""","value":null""").map { regla("bien", """"montoCents":1$it""") }
+        contesta(iguales.toString())
+        repo.fetchProducts()
+        assertEquals(List(4) { ReglaAutomatica(id = "bien", name = "Cremas", value = null, montoCents = 1, scope = "ITEM", firma = "bien") }, repo.automaticos.value?.reglas)
+    }
+
+    /** Actualizar la app sin internet: sigue rebajando con lo que dejó en el disco la versión anterior. */
+    @Test
+    fun `lo guardado por la version anterior se lee, y un porcentaje se guarda igual que entonces`() = runBlocking {
+        val deLaAnterior = """"reglas":[{"id":"r1","name":"Hora feliz","value":20.0,"priority":3,"scope":"ITEM","productIds":["pa"],""" +
+            """"validFrom":"2026-12-01T06:00:00.000Z","daysOfWeek":[1,2],"timeFrom":"17:00","timeUntil":"19:00","firma":"f1"},""" +
+            """{"id":"r2","name":"Martes de café","value":12.5,"scope":"CATEGORY","categoryIds":["cat-a"],"firma":"f2"}]"""
+        val reglas = conDosReglas().automaticos.value!!.reglas
+        assertTrue(enDisco, deLaAnterior in enDisco!!)
+
+        val guardado = """{"venueId":"venue-a",$deLaAnterior,"catalogAt":"$hora","arranque":"a","transcurridoAlBajar":0,"relojDelAparatoAlBajar":0}"""
+        disco[llaveDeA] = disco.getValue(llaveDeA).copy(json = guardado)
+        sinRed = true
+        val actualizada = reiniciar()
+        actualizada.fetchProducts()
+        assertEquals("a", actualizada.automaticos.value?.arranque)
+        assertEquals(reglas, actualizada.automaticos.value?.reglas)
+    }
+
+    @Test
     fun `si cambia la sucursal mientras se leen del disco no se publican`() = runBlocking {
         conDosReglas()
         val repo = reiniciar()

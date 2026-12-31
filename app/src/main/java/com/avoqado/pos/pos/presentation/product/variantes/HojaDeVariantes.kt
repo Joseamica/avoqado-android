@@ -70,7 +70,8 @@ fun HojaDeVariantes(
     val entregada = remember(familia.groupId) { AtomicBoolean(false) }
     val elegida: Product? = varianteElegida(familia, seleccion)
     val puedeAgregar = elegida?.let { variantSelectable(it, struckProductIds, disableOutOfStock) } == true
-    val automatico = remember(elegida?.id) { elegida?.let(automaticoDe) }
+    // También por precio: entre un % y un monto, la regla que gana depende de cuánto cuesta.
+    val automatico = remember(elegida?.id, elegida?.priceInCents) { elegida?.let(automaticoDe) }
     // Techo explícito, como PromotionSheet: dentro de una hoja la altura llega sin acotar.
     val alturaMaximaLista = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
     // El chip ELEGIDO va relleno con el contraste de `primary` (oscuro en tema claro, claro en el oscuro), como el negro de iOS: el

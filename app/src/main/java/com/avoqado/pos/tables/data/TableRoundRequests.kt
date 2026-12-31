@@ -102,7 +102,7 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, delCatalogo: (productI
     }
 }
 
-/** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
+/** Un renglón que sigue en la cola, como si ya estuviera en la cuenta, para «Repetir» y para separarla: sin su cortesía ni sus rebajas. */
 fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
     id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
     quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, weightQuantity = line.item.weightKg, notes = line.item.itemNote,

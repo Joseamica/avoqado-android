@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
@@ -30,6 +31,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -92,10 +95,26 @@ class PapelDeAperturaTest {
         }
     }
 
-    private val disco by lazy { discoEn(temporal.root.resolve("papel.preferences_pb")) }
+    /**
+     * Con su archivo ya creado, como en una caja que ya se usó. DataStore 1.1.1 lanza `FileNotFoundException` a quien lee justo mientras se crea
+     * (16 de 1,500 veces; Google lo arregló en la 1.2.0), y aquí la prueba lee sin parar para saber cuándo quedó la nota.
+     */
+    private val disco by lazy {
+        discoEn(temporal.root.resolve("papel.preferences_pb")).also { d -> runBlocking { d.edit { it[stringPreferencesKey("estreno")] = "" } } }
+    }
     private fun discoEn(archivo: File) = PreferenceDataStoreFactory.create(scope = scope, produceFile = { archivo })
-    private fun pieza(disco: DataStore<Preferences> = this.disco, plazoMs: Long = 30_000) =
-        PapelDeApertura(repo, printer, ajustes, storage, disco, scope, plazoMs)
+    /**
+     * La pieza, ya con su primera lectura hecha. DataStore 1.1.1 sube la versión ANTES de escribir el archivo: si la primera lectura cae en
+     * medio de la primera escritura, se queda con lo viejo. En la caja pasan segundos entre las dos; aquí, nada.
+     */
+    private fun pieza(disco: DataStore<Preferences> = this.disco, plazoMs: Long = 30_000): PapelDeApertura {
+        val leyo = java.util.concurrent.CountDownLatch(1)
+        val avisa = object : DataStore<Preferences> by disco {
+            override val data = disco.data.onEach { leyo.countDown() }.onCompletion { leyo.countDown() }
+        }
+        return PapelDeApertura(repo, printer, ajustes, storage, avisa, scope, plazoMs)
+            .also { assertTrue("no leyó el disco", leyo.await(10, java.util.concurrent.TimeUnit.SECONDS)) }
+    }
 
     private val conteo = ConteoDeEfectivo().con(PiezaDeEfectivo.BILLETE_500, 1)
     private fun caja(id: String = "local-1", cents: Int = 50_000, venueId: String = "v1") =

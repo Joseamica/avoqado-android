@@ -56,7 +56,7 @@ class DescuentoYaAplicadoTest {
     @Test
     fun `el dialogo usa la regla, dice cuando ya estan todos y ensena Aplicando`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
-        val desde = pantalla.indexOf("private fun OrderDiscountsDialog(")
+        val desde = pantalla.indexOf("internal fun OrderDiscountsDialog(")
         val dialogo = pantalla.substring(desde, pantalla.indexOf("// MARK: - Fusionar cuentas", desde))
         assertTrue(dialogo.contains("descuentosSinAplicar(available, applied, quitados)"))
         assertTrue(dialogo.contains("Todos los descuentos ya están en la cuenta."))

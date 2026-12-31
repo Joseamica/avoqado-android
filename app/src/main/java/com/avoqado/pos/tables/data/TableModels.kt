@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.pos.domain.lineaDeExtras
 import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.Serializable
 import com.avoqado.pos.core.util.aCentavos
@@ -208,7 +209,11 @@ data class TableOrderItem(
     /** Comped line ("Dar de cortesía"): stays on the check but costs 0. */
     val isCortesia: Boolean = false,
     val cortesiaReason: String? = null,
-)
+    /** hz:2d85d6fc:D3 (SERVIDOR aditivo): sus extras. Vacía con un SERVIDOR anterior. */
+    val modifiers: List<OrderDetailModifier> = emptyList(),
+) {
+    val extras: String? get() = lineaDeExtras(modifiers.map { it.name to it.notes })
+}
 
 @Serializable
 data class TableWaiter(val id: String, val name: String)
@@ -719,7 +724,10 @@ data class OrderDetailItem(
      * calcula el SERVIDOR: null (SERVIDOR viejo, o una cuenta que no se puede repartir) = no se sabe, nunca se estima aquí.
      */
     val parteCents: Int? = null,
-)
+) {
+    /** hz:2d85d6fc:D3 */
+    val extras: String? get() = lineaDeExtras(modifiers.map { it.name to it.notes })
+}
 
 @Serializable
 data class OrderDetailModifier(

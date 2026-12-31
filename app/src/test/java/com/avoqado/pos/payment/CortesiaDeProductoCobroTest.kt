@@ -18,12 +18,14 @@ import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_PRODUCTO_LA_DA_UN_GERENTE
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_PRODUCTO_PIDE_PIN
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_PRODUCTO_SIN_RED
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
+import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
@@ -334,5 +336,55 @@ class CortesiaDeProductoCobroTest {
                 restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = false,
             )
         }
+    }
+
+    // MARK: - hz:2eb4740a:D14: lo que el descuento automático deja en $0.00 no lo regala nadie. No es cortesía: ni permiso ni PIN.
+
+    private fun enCeroPorElAutomatico() = CartState(
+        items = listOf(
+            CartItem(
+                id = "l3", type = CartItemType.ProductItem("p3"), name = "Café", unitPrice = 800,
+                automatico = AutomaticoDelRenglon("regla-1", "$10 menos en cafés", firma = "firma-1", agregadoEn = "2026-12-29T00:30:00Z", montoCents = 1_000),
+            ),
+        ),
+    )
+
+    private fun esDeCeroYSinCortesia(pedido: CreateOrderRequest) = pedido.total == 0 && pedido.items.single().let {
+        it.autoDiscount?.firma == "firma-1" && !it.isCortesia && it.cortesiaReason == null
+    }
+
+    @Test
+    fun `P1 en cero por el automatico - en linea se cierra en cero, en efectivo y sin gerente`() = runTest {
+        coEvery {
+            orderRepository.recordCashPayment(
+                any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(),
+                capturaPrevia = any(), lineasDelTicket = any(), cajaDelCobro = any(), rating = any(),
+            )
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        cobrarEnEfectivo(enCeroPorElAutomatico())
+        advanceUntilIdle()
+
+        val cobrado = vm.state.value as PaymentFlowState.Success
+        assertEquals(Triple(0, 0, false), Triple(cobrado.totalAmount, cobrado.changeAmount, cobrado.isQueued))
+        coVerify(exactly = 1) {
+            orderRepository.createOrder(match(::esDeCeroYSinCortesia), any(), any(), any(), any(), any(), any(), any(), null)
+        }
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 en cero por el automatico - sin red se guarda en cero y sin gerente`() = runTest {
+        enLinea.value = false
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(java.net.UnknownHostException())
+        cobrarEnEfectivo(enCeroPorElAutomatico())
+        advanceUntilIdle()
+
+        val cobrado = vm.state.value as PaymentFlowState.Success
+        assertEquals(Triple(0, 0, true), Triple(cobrado.totalAmount, cobrado.changeAmount, cobrado.isQueued))
+        coVerify(exactly = 1) {
+            cashPaymentRepository.queueCashPayment(match(::esDeCeroYSinCortesia), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any())
+        }
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
     }
 }

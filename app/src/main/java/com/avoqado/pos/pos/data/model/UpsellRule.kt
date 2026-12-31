@@ -149,6 +149,8 @@ data class UpsellCard(
     val modifiers: List<ResolvedModifier> = emptyList(),
     /** hz:3d4be3d8:D3: el descuento automático de cuando se ofreció. Al aceptar entra éste, no el de ese momento: es el precio que se leyó. */
     val automatico: AutomaticoDelRenglon? = null,
+    /** hz:2eb4740a:D14: el precio de lista con que se eligió [automatico]. Con otro al aceptar, se elige otra vez. */
+    val precioConQueSeArmo: Double? = null,
 ) {
     /**
      * `displayPriceCents` en PESOS. COMPUTADO, no guardado — así los dos NUNCA

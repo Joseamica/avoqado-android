@@ -1,6 +1,8 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.tables.data.AddItemsRequest
 import com.avoqado.pos.tables.data.AddItemsResponse
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
@@ -8,8 +10,12 @@ import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
 import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -64,6 +70,75 @@ class SaldoSinRedAutomaticoTest : ConTabletaDePrueba() {
         assertEquals(8000, cobrar(pantalla))
         verLaNueva(pantalla)
         assertEquals(4000, cobrar(pantalla))
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos»: la limonada en $90 y 3 cafés de $50 en $120, no en $140. */
+    @Test fun `P1 un monto en 3 piezas se separa y se cobra sin internet en 120`() = runTest {
+        tablet.ponAutomaticos = HoraFelizDePrueba(SUCURSAL, listOf(HoraFelizDePrueba.DIEZ_MENOS)).pon
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        mandar(pantalla, limonada)
+        val ronda = mandar(pantalla, cafe, cafe, cafe)
+        esperarHasta("sumar la mesa") { pantalla.payableTotalCents == 9000 + 12000 }
+
+        assertNull(separar(pantalla, "sync:$ronda:0"))
+        assertEquals(9000, cobrar(pantalla))
+        verLaNueva(pantalla)
+        assertEquals(12000, cobrar(pantalla))
+    }
+
+    /**
+     * hz:2eb4740a:D14 · Dos dulces de $13.00 (al de nuez ya se le bajaron $10): sólo los distinguen sus extras. Se perdían al separar, y con
+     * ellos lo que «Repetir» y «¡MARCHAR!» sacan de la cuenta nueva.
+     */
+    @Test fun `P1 los extras siguen en la cuenta separada dos veces y al volver a abrir la app, y no se cobran otra vez`() = runTest {
+        tablet.ponAutomaticos = HoraFelizDePrueba(SUCURSAL, listOf(HoraFelizDePrueba.DIEZ_MENOS)).pon
+        val dulce = Product(id = "p3", name = "Dulce", priceValue = 8.0)
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        pantalla.addProductWithModifiers(dulce, 1, listOf(SelectedModifier("g", "Extras", "m1", "Fresa", 500, note = "aparte")), note = null, automatico = null)
+        pantalla.addProductWithModifiers(dulce, 1, listOf(SelectedModifier("g", "Extras", "m2", "Nuez", 1_500)), note = null)
+        val ronda = mandar(pantalla, limonada)
+
+        fun lee(de: TableOrderViewModel, cents: Int, vararg renglones: Triple<String, List<Pair<String, String?>>, Double>) {
+            esperarHasta("sumar $cents") { de.payableTotalCents == cents && !de.isLoadingCheck.value }
+            assertEquals(renglones.toList(), de.splittableItems.value.map { r -> Triple(r.productName, r.modifiers.map { it.name to it.notes }, r.total) })
+        }
+        val fresa = Triple("Dulce", listOf<Pair<String, String?>>("Fresa" to "aparte"), 13.0)
+        val nuez = Triple("Dulce", listOf<Pair<String, String?>>("Nuez" to null), 13.0)
+        lee(pantalla, 11600, fresa, nuez, Triple("Limonada", emptyList(), 90.0))
+
+        assertNull(separar(pantalla, "sync:$ronda:0", "sync:$ronda:1"))
+        lee(pantalla, 9000, Triple("Limonada", emptyList(), 90.0))
+        verLaNueva(pantalla)
+        lee(pantalla, 2600, fresa, nuez)
+
+        assertNull(separar(pantalla, "sync:$ronda:1"))
+        val fila = tablet.payload("SPLIT_ORDER")
+        assertEquals("al SERVIDOR sólo le van las llaves y los importes",
+            json("""{"itemRefs":[{"externalId":"sync:$ronda:1"}],"importeCents":1300,"restoCents":1300}"""),
+            fila.filterKeys { it in setOf("itemRefs", "importeCents", "restoCents") })
+        lee(pantalla, 1300, fresa)
+        val ultima = verLaNueva(pantalla)
+        lee(pantalla, 1300, nuez)
+
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        tablet.abrir(TableSession.Active("m4", "4", "Salón", ultima, "LOCAL", 1, 1300, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = ultima))
+        val otraVez = tablet.pantalla()
+        otraVez.loadCheck()
+        lee(otraVez, 1300, nuez)
+
+        otraVez.repeatCourse(null)
+        assertEquals("otro igual: $8 + $15 − $10", listOf(1300), otraVez.pending.value.map { it.item.totalPrice })
+        val pedidos = slot<List<ComandaDispatcher.Pedido>>()
+        every { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
+        otraVez.marcharCourse(null)
+        esperarHasta("mandar la hoja") { pedidos.isCaptured } // lee el tipo de la cuenta antes de salir
+        assertEquals(listOf(listOf("Nuez")), pedidos.captured.flatMap { it.lines }.map { it.modifiers })
+        assertEquals(1300, cobrar(otraVez.apply { clearPending() }))
     }
 
     // MARK: - Del SERVIDOR

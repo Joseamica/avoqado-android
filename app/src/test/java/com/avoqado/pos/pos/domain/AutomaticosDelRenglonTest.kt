@@ -6,7 +6,10 @@ import com.avoqado.pos.pos.data.model.AutomaticosGuardados
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
+import com.avoqado.pos.tables.presentation.HoraFelizDePrueba
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -53,6 +56,17 @@ class AutomaticosDelRenglonTest {
         assertEquals(listOf(8_500, 10_000), venta.map { it.copy(automaticoQuitado = false).totalPrice })
     }
 
+    /** hz:2eb4740a:D14: si el dueño cambia el monto, cada pieza se queda con el que tenía al agregarla. */
+    @Test
+    fun `otro monto o un porcentaje no se juntan, y dos montos iguales rebajan por las dos piezas`() {
+        val diez = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        fun juntar(otro: AutomaticoDelRenglon) = listOf(renglon("a", diez)).agregarOJuntar(renglon("b", otro)).map { it.quantity to it.totalPrice }
+
+        assertEquals("$10 y $15", listOf(1 to 9_000, 1 to 8_500), juntar(diez.copy(montoCents = 1_500)))
+        assertEquals("$10 y 15 %", listOf(1 to 9_000, 1 to 8_500), juntar(horaFeliz))
+        assertEquals("$10 y $10", listOf(2 to 18_000), juntar(diez))
+    }
+
     /** Casi ningún negocio tiene reglas: un toque no debe costar nada de más. */
     @Test
     fun `sin reglas guardadas no se pregunta ni la sucursal`() {
@@ -62,6 +76,42 @@ class AutomaticosDelRenglonTest {
             assertNull(pon.para(Product(id = "sopa", name = "Sopa", priceValue = 100.0)))
             verify(exactly = 0) { memoria.venueId }
         }
+    }
+
+    /** hz:2eb4740a:D14: a un corte de $30, «$10 menos» le quita más que un 20 %; a uno de $80, al revés. */
+    @Test
+    fun `se pone la que mas rebaja al precio del producto, y al repetir, al del renglon sin sus extras`() {
+        val pon = HoraFelizDePrueba(
+            reglas = listOf(
+                ReglaAutomatica(id = "diez", name = "Martes de corte", value = null, montoCents = 1_000, scope = "ITEM", firma = "firma-diez"),
+                ReglaAutomatica(id = "veinte", name = "Hora feliz", value = 20.0, scope = "ITEM", firma = "firma-veinte"),
+            ),
+        ).pon
+        val diezPesos = AutomaticoDelRenglon("diez", "Martes de corte", firma = "firma-diez", agregadoEn = HoraFelizDePrueba.AGREGADO, montoCents = 1_000)
+        val veintePorCiento = AutomaticoDelRenglon("veinte", "Hora feliz", 20.0, "firma-veinte", HoraFelizDePrueba.AGREGADO)
+
+        assertEquals(diezPesos, pon.para(Product(id = "corte", name = "Corte", priceValue = 30.0)))
+        assertEquals(veintePorCiento, pon.para(Product(id = "corte", name = "Corte", priceValue = 80.0)))
+
+        val conExtra = renglon("a").copy(unitPrice = 3_000, selectedModifiers = listOf(SelectedModifier("g", "Extras", "m", "Barba", 9_000)))
+        assertEquals(diezPesos, pon.para(conExtra))
+        assertEquals(veintePorCiento, pon.para(conExtra.copy(unitPrice = 8_000)))
+    }
+
+    /** hz:2eb4740a:D14 · `priceInCents` se topa en $21,474,836.47: con el precio recortado ganaba el monto, que rebaja menos. */
+    @Test
+    fun `arriba de 21 millones gana la que mas rebaja al precio completo`() {
+        fun gana(precio: Double, vararg reglas: ReglaAutomatica) =
+            HoraFelizDePrueba(reglas = reglas.toList()).pon.para(Product(id = "oro", name = "Oro", priceValue = precio, soldByWeight = true))?.id
+        fun monto(cents: Int) = ReglaAutomatica(id = "a-monto", name = "Monto", montoCents = cents, scope = "ITEM", firma = "m")
+        fun porCiento(cuanto: Double) = ReglaAutomatica(id = "b-por-ciento", name = "Por ciento", value = cuanto, scope = "ITEM", firma = "p")
+
+        assertEquals("$300,000 contra $250,000", "b-por-ciento", gana(30_000_000.0, porCiento(1.0), monto(25_000_000)))
+
+        // En el tope los dos lo dejan en $0 y desempata el id; con un centavo más, el monto ya no alcanza.
+        val todo = arrayOf(porCiento(100.0), monto(Int.MAX_VALUE))
+        assertEquals("$21,474,836.47", "a-monto", gana(21_474_836.47, *todo))
+        assertEquals("$21,474,836.48", "b-por-ciento", gana(21_474_836.48, *todo))
     }
 
     @Test

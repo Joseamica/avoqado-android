@@ -167,6 +167,44 @@ class FastCashClienteTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
     }
 
+    /** hz:d412f812:D1: la caja ya se contó y su cierre no ha subido: el SERVIDOR no debe meter esta venta en ella. */
+    @Test
+    fun `P1 el efectivo cobrado tras contar la caja sale sin caja y sale al momento`() = runTest {
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), cajaDelCobro = "NINGUNA")
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pago-1", receiptAccessKey = null))
+        coEvery { cashDrawerRepository.seCobroTrasContar(any(), any(), any(), any()) } returns true
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordFastCashPayment(amount = 10_000, staffId = any(), tip = any(), splitType = any(), idempotencyKey = any(),
+                manualMethod = null, tenderType = null, customerId = any(), capturedVenueId = any(), cajaDelCobro = "NINGUNA")
+        }
+        assertTrue(viewModel.state.value is PaymentFlowState.Success)
+    }
+
+    /** Auditoría r1 #1: sólo lleva la marca el tipo del negocio que entra al cajón; una app de reparto viaja como siempre. */
+    private fun kotlinx.coroutines.test.TestScope.tipoDelNegocioTrasContar(entraAlCajon: Boolean, caja: String?) {
+        val tipo = com.avoqado.pos.payment.domain.TenderTypeOption("tipo", 1, "Tipo", false, "OTHER", true, "MORE", 1, entraAlCajon)
+        coEvery { cashDrawerRepository.seCobroTrasContar(any(), any(), any(), any()) } returns true
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(tipo))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordFastCashPayment(amount = 10_000, staffId = any(), tip = any(), splitType = any(), idempotencyKey = any(),
+                manualMethod = null, tenderType = tipo, customerId = any(), capturedVenueId = any(), cajaDelCobro = caja)
+        }
+    }
+
+    @Test
+    fun `P1 tras contar la caja, un tipo que no entra al cajon viaja como siempre`() = runTest { tipoDelNegocioTrasContar(entraAlCajon = false, caja = null) }
+
+    @Test
+    fun `P1 tras contar la caja, un vale que entra al cajon sale sin caja`() = runTest { tipoDelNegocioTrasContar(entraAlCajon = true, caja = "NINGUNA") }
+
     @Test
     fun `una venta anonima sigue viajando sin cliente`() = runTest {
         viewModel.startPaymentFlow(otroImporte())

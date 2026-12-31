@@ -4,6 +4,7 @@ import com.avoqado.pos.tables.data.AppliedOrderDiscount
 import com.avoqado.pos.tables.data.AppliedServiceCharge
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.presentation.tresConDiezMenos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -51,6 +52,22 @@ class SepararCuentaAutomaticoTest {
         assertEquals(70.0, sinElla.total, 0.0)
 
         assertEquals(listOf("d2"), soloEstos(cuenta(horaFeliz, deLaCuenta), listOf(agua)).discounts.map { it.id })
+    }
+
+    /** hz:2eb4740a:D14 · Los mismos 3 cafés con «$10 menos», ya en el SERVIDOR y todavía por sincronizar: $120 en las dos. */
+    @Test fun `P1 un monto en 3 piezas se separa en 120, enviado o por sincronizar`() {
+        val rebajado = tresConDiezMenos.totalPrice
+        val enviados = OrderDetailItem("i3", "cafe", "Café", 3, 50.0, 150.0, parteCents = rebajado)
+        val porSincronizar = OrderDetailItem("sync:ronda:1", "cafe", "Café", 3, 50.0, rebajado / 100.0)
+        val original = cuenta(horaFeliz, AppliedOrderDiscount("d3", "Promo de la tarde", tresConDiezMenos.itemDiscountCents / 100.0, itemId = "i3"))
+            .let { it.copy(subtotal = 280.0, total = 230.0, items = it.items + enviados) }
+        assertTrue(original.sinAjustes())
+        assertEquals(listOf(12000, 12000), listOf(enviados, porSincronizar).map(original::parteDe))
+
+        val nueva = soloEstos(original, listOf(enviados))
+        assertEquals(120.0, nueva.total, 0.0)
+        assertEquals("la Hora feliz se queda con la limonada", listOf("d3"), nueva.discounts.map { it.id })
+        assertEquals("$80 de limonada y $30 de agua", 110.0, soloEstos(original, listOf(limonada, agua)).total, 0.0)
     }
 
     @Test fun `lo que se separa otra vez sigue sin ajustes`() {

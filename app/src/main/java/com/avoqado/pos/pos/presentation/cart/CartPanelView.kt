@@ -994,14 +994,12 @@ private fun CartItemRow(
                 )
             }
 
-            // Modifiers summary
+            // Sin cortarlos: aquí se quita al primer toque, y dos iguales sólo se distinguen por sus extras (hz:2eb4740a:D14).
             item.modifiersSummaryEnCaja?.let { summary ->
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

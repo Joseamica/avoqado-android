@@ -42,6 +42,7 @@ class F04SyncReplayTest {
         every { connectivity.isServerReachable } returns MutableStateFlow(true)
         val drawer = mockk<CashDrawerRepository>()
         coEvery { drawer.sincronizarCajonPrimero() } returns true
+        coEvery { drawer.seCobroTrasContar(any(), any(), any(), any()) } returns false
         val prefs = mockk<SharedPreferences>(relaxed = true)
         every { prefs.getString(any(), any()) } returns "d1"
         val context = mockk<Context>(relaxed = true)

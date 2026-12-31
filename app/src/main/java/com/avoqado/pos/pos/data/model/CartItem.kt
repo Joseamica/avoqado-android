@@ -4,6 +4,7 @@ import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 
@@ -27,12 +28,33 @@ data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza
 
 /**
  * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y nada lo recalcula. La [firma] es la del
- * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento.
+ * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento. Es un [porcentaje] o un monto por pieza o por kilo ([montoCents]).
  */
 @Serializable
-data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcentaje: Double, val firma: String, val agregadoEn: String) {
+data class AutomaticoDelRenglon(
+    val id: String,
+    val nombre: String,
+    val porcentaje: Double = 0.0,
+    val firma: String,
+    val agregadoEn: String,
+    val montoCents: Int? = null,
+) {
     /** «20», «12.5»: sin decimales de sobra. */
     internal val porcentajeLeido: String get() = java.math.BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
+
+    /** «$10», «$10.50», «$1,500»: sin centavos de sobra. Nulo si es un %. */
+    internal val montoLeido: String? get() = montoCents?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it).removeSuffix(".00") }
+}
+
+/**
+ * Lo que le baja a un renglón que vale [baseCents] con sus extras (hz:2eb4740a:D14): el %, sobre todo el renglón; el monto, por cada pieza o,
+ * si va por peso ([gramos]), por kilo. Nunca más que el renglón. Tabla `rebajaDelAutomatico.json`, la misma del SERVIDOR.
+ */
+fun AutomaticoDelRenglon.rebajaCents(baseCents: Int, piezas: Int, gramos: Int?): Int {
+    val monto = montoCents ?: return descuentoDeLineaCents("PERCENTAGE", porcentaje, baseCents)
+    // En `Long` hasta después del tope: 25 kg con $1,000 por kilo ya no caben en `Int`.
+    val sinTope = if (gramos != null) (monto.toLong() * gramos + 500) / 1000 else monto.toLong() * piezas
+    return sinTope.coerceIn(0L, maxOf(baseCents, 0).toLong()).toInt()
 }
 
 /** La foto de un descuento del catálogo en este renglón ([CartItem.itemDiscountType]); null = ninguno. */
@@ -240,10 +262,10 @@ data class CartItem(
      *
      * Cortesía: 0 por la misma razón que [grossPrice].
      *
-     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con la misma cuenta.
+     * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con su propia cuenta ([rebajaCents]).
      */
     val itemDiscountCents: Int
-        get() = automaticoVigente?.let { descuentoDeLineaCents("PERCENTAGE", it.porcentaje, lineBeforeDiscountCents) }
+        get() = automaticoVigente?.rebajaCents(lineBeforeDiscountCents, quantity, weightKg?.let { (it * 1000).roundToInt() })
             ?: if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
 
     /**

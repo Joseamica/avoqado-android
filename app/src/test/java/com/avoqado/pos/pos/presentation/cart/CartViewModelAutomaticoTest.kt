@@ -309,6 +309,36 @@ class CartViewModelAutomaticoTest {
         }
     }
 
+    /** hz:2eb4740a:D14 · Con montos, el precio decide cuál gana: si cambió con la tarjeta a la vista, el de la tarjeta ya no era el mejor. */
+    @Test
+    fun `P1 si el precio cambio con la sugerencia a la vista, entra el descuento que gana con el precio nuevo`() = kotlinx.coroutines.runBlocking {
+        bajan(regla(porcentaje = 20.0), diezMenos().copy(id = "regla-2"))
+        val simple = UpsellRule(id = "r", suggestedProductId = "limonada")
+        val grande = simple.copy(suggestedModifiers = listOf(ResolvedModifier("g", "m", "Grande", 15.0)))
+        val despues = Duration.ofHours(2).toMillis()
+        data class Caso(val regla: UpsellRule, val antes: Double, val alTocar: Double, val decia: Int, val entra: Int, val hora: Long = 0)
+        listOf(
+            Caso(simple, 100.0, 40.0, decia = 8_000, entra = 3_000), // el 20 % la dejaba en $32
+            Caso(simple, 40.0, 100.0, decia = 3_000, entra = 8_000), // los $10, en $90
+            Caso(grande, 100.0, 40.0, decia = 9_200, entra = 4_500),
+            Caso(grande, 40.0, 100.0, decia = 4_500, entra = 9_200),
+            Caso(simple, 100.0, 100.0, decia = 8_000, entra = 8_000, hora = despues), // mismo precio: el que se leyó, como siempre
+            Caso(grande, 100.0, 100.0, decia = 9_200, entra = 9_200, hora = despues),
+        ).forEach { caso ->
+            transcurrido = 0
+            val vm = createViewModel()
+            fun catalogo(precio: Double) = mapOf("limonada" to limonada.copy(upsellEnabled = true, priceValue = precio))
+            val tarjeta = resolveUpsellSuggestions(
+                listOf(caso.regla), emptySet(), emptySet(), catalogo(caso.antes), java.time.LocalDateTime.of(2026, 12, 28, 18, 30), automaticoDe = vm::automaticoDe,
+            ).single()
+            assertEquals("$caso", caso.decia, tarjeta.displayPriceCents)
+
+            transcurrido = caso.hora
+            CounterUpsellAcceptor(vm).accept(listOf(tarjeta), catalogo(caso.alTocar))
+            assertEquals("$caso", caso.entra, vm.cartState.value.totalCents)
+        }
+    }
+
     @Test
     fun `P1 la ficha y la ventana de peso agregan con el descuento que ensenaron`() {
         val vm = createViewModel()
@@ -437,6 +467,65 @@ class CartViewModelAutomaticoTest {
         assertEquals(listOf(8_500, 10_000), vm.items.map { it.totalPrice })
     }
 
+    // MARK: - Un monto por pieza o por kilo (hz:2eb4740a:D14)
+
+    private val corte = Product(id = "corte", name = "Corte", priceValue = 50.0)
+    private fun diezMenos() = regla(nombre = "Martes de corte").copy(value = null, montoCents = 1_000)
+
+    @Test
+    fun `P1 diez pesos menos en tres cortes de 50 son 120, y mas, menos y Quitar van por pieza`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertEquals(12_000, vm.cartState.value.totalCents)
+
+        terminaLaHora()
+        listOf(4 to 16_000, 1 to 4_000).forEach { (piezas, total) ->
+            vm.updateQuantity(vm.unico.id, piezas)
+            assertEquals(piezas to total, vm.unico.quantity to vm.cartState.value.totalCents)
+        }
+        vm.quitarAutomatico(vm.unico.id)
+        assertEquals(5_000, vm.cartState.value.totalCents)
+        vm.volverAPonerAutomatico(vm.unico.id)
+        assertEquals(4_000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `P1 por kilo rebaja segun los gramos, y una venta que queda en cero no pide nada a nadie`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProductByWeight(jamon, 0.5)
+        assertEquals(21_000 - 500, vm.cartState.value.totalCents)
+
+        vm.clearCart()
+        vm.addProduct(corte.copy(priceValue = 8.0))
+        with(vm.cartState.value) {
+            assertEquals(0, totalCents)
+            assertFalse(regalaUnProducto || descuentoDeCuentaRegala || pideAprobacionDeGerente)
+        }
+    }
+
+    /** La app murió: el carrito se vuelve a leer del disco, y la regla ya no existe. */
+    @Test
+    fun `P1 un carrito guardado con un monto vuelve con los mismos centavos tras reiniciar`() {
+        bajan(diezMenos())
+        val guardado = slot<SavedCart>()
+        every { savedCartsRepository.saveCart(capture(guardado)) } returns true
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        vm.addProductByWeight(jamon, 0.5)
+        val antes = vm.items // guardar vacía el carrito
+        assertTrue(vm.saveCurrentCart("Afuera"))
+        val enElDisco = Json.encodeToString(SavedCart.serializer(), guardado.captured)
+
+        bajan()
+        val otra = createViewModel()
+        assertEquals(Restauracion.Hecha, otra.restoreSavedCart(Json.decodeFromString(SavedCart.serializer(), enElDisco)))
+        assertEquals(listOf(1_000, 1_000), otra.items.map { it.automatico?.montoCents })
+        assertEquals(antes.map { it.automatico }, otra.items.map { it.automatico })
+        assertEquals(listOf(12_000, 20_500), otra.items.map { it.totalPrice })
+    }
+
     @Test
     fun `con una parte ya cobrada no se quita`() {
         val vm = createViewModel()
@@ -500,6 +589,35 @@ class CartViewModelAutomaticoTest {
         vm.clearCart()
         vm.addProduct(limonada.copy(priceValue = 0.0))
         assertNotNull(vm.unico.automaticoVigente)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `P1 el que emite vales tampoco pone un monto`() {
+        bajan(diezMenos())
+        every { areaTicketRepository.ajustesGuardados("venue-1") } returns papel(emite = true)
+        val vm = createViewModel()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertNull(vm.unico.automatico)
+        assertEquals(15_000, vm.cartState.value.totalCents)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+    }
+
+    /** hz:2eb4740a:D14 · El carrito que ya lo traía cuando el aparato empezó a emitir. */
+    @Test
+    fun `P1 un monto bloquea el vale solo si de verdad rebaja`() {
+        bajan(diezMenos())
+        val vm = createViewModel()
+        vm.addProduct(corte.copy(priceValue = 0.0))
+        assertNotNull("montaje: lo trae, pero no rebaja", vm.unico.automaticoVigente)
+        assertNull(areaTicketIssueBlocker(vm.cartState.value))
+
+        vm.clearCart()
+        vm.addProductWithModifiers(corte, quantity = 3, modifiers = emptyList())
+        assertEquals(12_000, vm.cartState.value.totalCents)
+        assertTrue("se veria en 120 y saldria en 150", areaTicketIssueBlocker(vm.cartState.value).orEmpty().contains("descuentos automáticos"))
+        vm.quitarAutomatico(vm.unico.id)
         assertNull(areaTicketIssueBlocker(vm.cartState.value))
     }
 

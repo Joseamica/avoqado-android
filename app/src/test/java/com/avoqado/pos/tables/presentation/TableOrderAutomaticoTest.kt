@@ -50,7 +50,7 @@ class TableOrderAutomaticoTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val carpeta = TemporaryFolder()
 
-    private val hora = HoraFelizDePrueba()
+    private var hora = HoraFelizDePrueba()
     private val repository = mockk<TableServiceRepository>(relaxed = true)
     private val syncOutbox = mockk<SyncOutbox>(relaxed = true)
     private val productsRepository = mockk<ProductsRepository>(relaxed = true)
@@ -247,6 +247,26 @@ class TableOrderAutomaticoTest {
         advanceUntilIdle()
 
         assertEquals(antes, reabierta.pending.value)
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos» en 3 cafés de $50: lo que se vio es lo que se guarda y lo que se manda, aunque la regla ya no exista. */
+    @Test fun `P1 un monto en 3 piezas son 120 en la mesa, al reabrir la app, en linea y en la cola`() = runTest {
+        hora = HoraFelizDePrueba(reglas = listOf(HoraFelizDePrueba.DIEZ_MENOS))
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+        repeat(3) { mesa.addProduct(cafe) }
+        assertEquals(listOf(3 to 12000), mesa.cuantosYCuanto())
+        val antes = mesa.pending.value
+
+        hora = HoraFelizDePrueba(reglas = emptyList())
+        val reabierta = vm()
+        reabierta.loadCheck(); advanceUntilIdle()
+        assertEquals(antes, reabierta.pending.value)
+        assertEquals(12000, reabierta.pendingTotalCents)
+
+        reabierta.sendRound(); advanceUntilIdle()
+        assertEquals(listOf(3 to AutoDiscountRequest("firma-diez", HoraFelizDePrueba.AGREGADO)), enviadas.single().map { it.quantity to it.autoDiscount })
+        assertEquals(listOf(json("""{"firma":"firma-diez","addedAt":"${HoraFelizDePrueba.AGREGADO}"}""")), automaticoEnlaCola())
     }
 
     /** Actualizar la app a media comida: el archivo de antes no trae `automatico`, `automaticoQuitado` ni, en los descuentos, `itemId`. */

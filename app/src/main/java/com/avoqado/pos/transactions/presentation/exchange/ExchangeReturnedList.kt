@@ -22,7 +22,10 @@ fun ExchangeReturnedList(state: ExchangeUiState, viewModel: ExchangeViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = row.quantity > 0, enabled = row.blockedReason == null,
                     onCheckedChange = { row.item.id?.let(viewModel::toggleReturned) })
-                Text(row.item.productName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Column(Modifier.weight(1f)) {
+                    Text(row.item.productName, style = MaterialTheme.typography.bodyLarge)
+                    row.item.extras?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
             row.blockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (row.quantity > 0) {

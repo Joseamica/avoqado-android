@@ -16,7 +16,9 @@ import com.avoqado.pos.transactions.data.model.Transaction
  */
 data class ExchangeSettlementOption(val method: String, val label: String, val requiresPin: Boolean = false,
     val cashFromNonCash: Boolean? = null, val disabledReason: String? = null,
-    val tenderTypeId: String? = null, val tenderRevision: Int? = null, val askAvoqadoTerminal: Boolean = false)
+    val tenderTypeId: String? = null, val tenderRevision: Int? = null, val askAvoqadoTerminal: Boolean = false,
+    /** Un tipo del negocio que se guarda en la caja (un vale en papel): hz:d412f812:D1. */
+    val entraAlCajon: Boolean = false)
 
 /**
  * A quién se le abona el saldo a favor. El de la venta llega sin teléfono ([phoneChecked] falso: lo revisa el servidor); el que
@@ -41,7 +43,7 @@ object ExchangeSettlement {
     fun collectOptions(tenders: List<TenderTypeOption> = emptyList()) = listOf(ExchangeSettlementOption("CASH", TextosCambio.EFECTIVO),
         CARD) + metodosDelNegocioEnColumna(tenders).map {
             ExchangeSettlementOption("TENDER", it.name, tenderTypeId = it.id, tenderRevision = it.revision,
-                askAvoqadoTerminal = AvisoDeTerminalDeAvoqado.aplica(ManualPaymentChoice.Tender(it)))
+                askAvoqadoTerminal = AvisoDeTerminalDeAvoqado.aplica(ManualPaymentChoice.Tender(it)), entraAlCajon = it.opensCashDrawer == true)
         }
 
     val CARD = ExchangeSettlementOption("CARD_TERMINAL", TextosCambio.TARJETA)

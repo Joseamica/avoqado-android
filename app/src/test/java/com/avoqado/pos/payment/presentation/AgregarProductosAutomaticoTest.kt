@@ -56,7 +56,7 @@ class AgregarProductosAutomaticoTest {
     private val repo = mockk<TableServiceRepository> {
         coEvery { addRound("v1", "o1", any(), any()) } coAnswers { enviados += thirdArg<List<AddOrderItemRequest>>(); respuesta.await() }
     }
-    private val vm = AgregarProductosViewModel(
+    private fun caja(hora: HoraFelizDePrueba) = AgregarProductosViewModel(
         repo,
         mockk<ProductsRepository>(relaxed = true) {
             every { products } returns catalogo
@@ -71,6 +71,7 @@ class AgregarProductosAutomaticoTest {
         },
         mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), LectorHidBus(), hora.pon,
     ).apply { abrir(cuenta) }
+    private val vm = caja(hora)
 
     private fun lineas() = vm.estado.value.lineas.map { it.quantity to it.totalPrice }
 
@@ -165,6 +166,17 @@ class AgregarProductosAutomaticoTest {
                 discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i-shampoo"))))
         }
         listOf("1 × Shampoo", "$100.00", "Hora feliz", "−$20.00").forEach { rule.onNodeWithText(it).assertExists("ya en la cuenta: «$it»") }
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos» en 3 cremas de $50 que se lleva quien vino a su cita. */
+    @Test fun `P1 un monto en 3 piezas se lee en 30 pesos, el boton dice 120 y viaja con sus 3 piezas`() {
+        val vm = caja(HoraFelizDePrueba("v1", listOf(HoraFelizDePrueba.DIEZ_MENOS)))
+        rule.setContent { AgregarProductosEncima("o1", true, vm, alCerrar = {}) }
+        rule.runOnIdle { repeat(3) { vm.tocar(Product(id = "p-crema", name = "Crema", priceValue = 50.0)) } }
+        listOf("$150.00", "Promo de la tarde ($10 c/u)", "−$30.00").forEach { rule.onNodeWithText(it).assertExists("«$it»") }
+        rule.onNodeWithText("Agregar $120.00 a la cuenta").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(3 to AutoDiscountRequest("firma-diez", HoraFelizDePrueba.AGREGADO)), enviados.single().map { it.quantity to it.autoDiscount })
     }
 
     @Test fun `se lee con su nombre, se quita y se vuelve a poner con un toque, y mientras viaja no se mueve`() {

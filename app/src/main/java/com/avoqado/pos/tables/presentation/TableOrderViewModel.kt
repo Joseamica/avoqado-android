@@ -3959,19 +3959,9 @@ class TableOrderViewModel @Inject constructor(
             .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
 
     private fun comoRenglon(line: PendingLine): OrderDetailItem? = line.externalId?.let { llave ->
-        OrderDetailItem(
-            id = llave,
-            productId = (line.item.type as? CartItemType.ProductItem)?.productId,
-            productName = line.item.name,
-            quantity = line.item.quantity,
-            unitPrice = line.item.unitPrice / 100.0,
-            total = line.item.totalPrice / 100.0,
-            weightQuantity = line.item.weightKg,
-            notes = line.item.itemNote,
-            course = line.course,
-            seat = line.seat,
-            orderPromotionId = line.item.promotionInstanceId, // un combo se separa completo
-        )
+        // Con sus extras (hz:2eb4740a:D14): su precio ya va en el total. Sin el tiempo de cocina, que decide qué se marcha, como siempre.
+        com.avoqado.pos.tables.data.comoRenglonDeLaCuenta(line)
+            .copy(id = llave, total = line.item.totalPrice / 100.0, course = line.course, seat = line.seat, serviceCourse = null)
     }
 
     /** Lo mismo que [splittableItems], leído en este instante: el flujo se entera un paso después. */

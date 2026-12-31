@@ -521,7 +521,9 @@ class ReembolsoASaldoTest {
         conLaCredencialDeVerdad(); entroOtraPersonaAlSalir()
         val vm = ventaAbierta()
         val noSalio = DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO, null, definitivo = false)
-        assertEquals(noSalio, withTimeout(10_000) { vm.enviarReembolso(pendiente()).await() })
+        lateinit var envio: Deferred<DesenlaceDeReembolso>
+        vm.tocarYEsperar { envio = enviarReembolso(pendiente()) } // al terminar relee los avisos: si `venueId` cambia a media lectura, truena
+        assertEquals(noSalio, envio.await())
         assertNull(store.pendiente("venue", "payment"))
         every { secure.venueId } returns null // la sesión se cerró del todo
         assertEquals(noSalio, mandar(enEfectivo()))

@@ -109,6 +109,7 @@ class CancelarProductoViewModel @Inject constructor(
         val version: Int?,
         val itemId: String,
         val nombre: String,
+        val extras: String? = null,
         val enviando: Boolean = false,
         val aviso: String? = null,
         val terminado: Boolean = false,
@@ -137,7 +138,7 @@ class CancelarProductoViewModel @Inject constructor(
 
     fun abrir(order: OrderDetail, item: OrderDetailItem) = _estado.update {
         if (it?.enviando == true) it
-        else Estado(order.id, order.version, item.id, if (item.quantity > 1) "${item.quantity} × ${item.productName}" else item.productName)
+        else Estado(order.id, order.version, item.id, if (item.quantity > 1) "${item.quantity} × ${item.productName}" else item.productName, item.extras)
     }
 
     /** Mientras viaja no se cierra: en unos segundos ya se sabe. */
@@ -240,7 +241,7 @@ internal fun CancelarProductoEncima(order: OrderDetail, alCerrar: () -> Unit, vi
     abierta?.let {
         RenglonEnviadoDialog(
             productName = it.nombre, sinAnular = it.aviso.takeIf { _ -> it.terminado }, onDismiss = viewModel::cerrar, onAnular = viewModel::cancelar,
-            onCortesia = null, anulando = it.enviando, aviso = it.aviso.takeUnless { _ -> it.terminado },
+            onCortesia = null, anulando = it.enviando, aviso = it.aviso.takeUnless { _ -> it.terminado }, extras = it.extras,
         )
     }
     if (cancelado == order.id) AvoqadoSuccessToast(message = TextosDeCancelarProducto.LISTO, onDismiss = viewModel::cancelacionDicha)

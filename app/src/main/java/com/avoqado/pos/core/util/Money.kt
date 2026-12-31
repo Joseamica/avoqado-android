@@ -2,6 +2,7 @@ package com.avoqado.pos.core.util
 
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Formato de dinero de la plataforma: pesos mexicanos, `$1,234.50`.
@@ -48,3 +49,6 @@ fun formatAmountNoSymbol(amount: Double): String =
  * cualquier valor.
  */
 fun Double.aCentavos(): Int = (this * 100).roundToInt()
+
+/** Lo mismo sin el tope de `Int` ($21,474,836.47). Sólo para comparar: los importes van en `Int` (hz:2eb4740a:D14). */
+fun Double.aCentavosLong(): Long = (this * 100).roundToLong()

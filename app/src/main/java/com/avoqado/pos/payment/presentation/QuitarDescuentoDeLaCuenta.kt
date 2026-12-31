@@ -55,7 +55,7 @@ internal object TextosDeQuitarDescuento {
     const val EN_DUDA = "No sabemos si se quitó. Tócalo otra vez: no se quita dos veces."
     const val NO_SE_PUDO = "No se pudo quitar el descuento. Inténtalo de nuevo."
     /** No dice cuánto sube la cuenta: con un cobro por servicio u otro descuento en %, el total no se mueve lo mismo que éste. */
-    fun pregunta(cents: Int) = "Se quitan ${formatMoneyFromCents(cents)} de descuento. Aquí no se puede volver a poner."
+    fun pregunta(cents: Int, producto: String?) = producto?.let { "De $it.\n" }.orEmpty() + "Se quitan ${formatMoneyFromCents(cents)} de descuento. Aquí no se puede volver a poner."
 }
 
 /** El descuento que la caja puso sola en ese producto de la cuenta de una cita; null en cualquier otra cuenta o ya cobrada. */
@@ -71,7 +71,7 @@ class QuitarDescuentoViewModel @Inject constructor(
     private val cobrosLocales: CobrosLocalesDeLaCuenta,
 ) : ViewModel() {
     /** La ventana abierta. [hecho]: ya se quitó; sigue en «Quitando…» hasta que atrás se vea la cuenta al día (o 5 s). */
-    data class Estado(val orderId: String, val descuento: AppliedOrderDiscount, val enviando: Boolean = false, val aviso: String? = null, val hecho: Boolean = false)
+    data class Estado(val orderId: String, val descuento: AppliedOrderDiscount, val enviando: Boolean = false, val aviso: String? = null, val hecho: Boolean = false, val producto: String? = null)
 
     /** [alDia]: si la cuenta de atrás ya se ve sin él; si no se pudo leer en 5 s, sigue con el total de antes. */
     data class Quitado(val orderId: String, val alDia: Boolean)
@@ -95,7 +95,8 @@ class QuitarDescuentoViewModel @Inject constructor(
         else -> null
     }
 
-    fun abrir(orderId: String, descuento: AppliedOrderDiscount) = _estado.update { if (it?.enviando == true) it else Estado(orderId, descuento) }
+    fun abrir(orderId: String, descuento: AppliedOrderDiscount, producto: String? = null) =
+        _estado.update { if (it?.enviando == true) it else Estado(orderId, descuento, producto = producto) }
 
     /** Mientras viaja no se cierra: en unos segundos ya se sabe. */
     fun cerrar() = _estado.update { if (it?.enviando == true) it else null }
@@ -163,7 +164,9 @@ private fun motivoDeNoQuitar(error: Throwable): String? {
 /** Bajo el producto que lo trae. */
 @Composable
 internal fun BotonQuitarDescuento(order: OrderDetail, descuento: AppliedOrderDiscount, viewModel: QuitarDescuentoViewModel) {
-    TextButton(onClick = { viewModel.abrir(order.id, descuento) }, enabled = viewModel.motivoDelGris() == null) { Text(TextosDeQuitarDescuento.BOTON) }
+    // hz:2d85d6fc:D3: con sus extras, para no quitárselo a otro producto igual.
+    val producto = order.items.orEmpty().firstOrNull { it.id == descuento.itemId }?.let { "«${it.productName}»" + it.extras?.let { e -> " ($e)" }.orEmpty() }
+    TextButton(onClick = { viewModel.abrir(order.id, descuento, producto) }, enabled = viewModel.motivoDelGris() == null) { Text(TextosDeQuitarDescuento.BOTON) }
 }
 
 @Composable
@@ -191,7 +194,7 @@ internal fun QuitarDescuentoEncima(order: OrderDetail, alCerrar: () -> Unit, vie
         AvoqadoAlertDialog(
             onDismissRequest = viewModel::cerrar,
             title = { Text("¿Quitar «${it.descuento.nombreParaElCliente}»?") },
-            text = { Text(it.aviso ?: TextosDeQuitarDescuento.pregunta(it.descuento.amount.aCentavos())) },
+            text = { Text(it.aviso ?: TextosDeQuitarDescuento.pregunta(it.descuento.amount.aCentavos(), it.producto)) },
             confirmButton = {
                 TextButton(onClick = viewModel::quitar, enabled = !it.enviando) { Text(if (it.enviando) "Quitando…" else TextosDeQuitarDescuento.BOTON) }
             },

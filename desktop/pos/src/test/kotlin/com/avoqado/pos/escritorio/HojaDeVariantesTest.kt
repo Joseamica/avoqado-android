@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -189,6 +192,23 @@ class HojaDeVariantesTest {
         enLaHora = false
         agregar.performClick()
         runOnIdle { assertEquals("pl-m-az" to feliz, entregado) }
+    }
+
+    /** hz:2eb4740a:D14: entre un % y un monto gana el que más rebaja a ESE precio. Si el precio cambia con la hoja abierta, se vuelve a elegir. */
+    @Test fun `P1 si cambia el precio de la variante elegida entra con el descuento del precio nuevo`() = runComposeUiTest {
+        fun regla(id: String) = AutomaticoDelRenglon(id, "Tardeada", firma = "firma", agregadoEn = "2026-12-29T00:30:00Z", montoCents = 1_000)
+        var familia by mutableStateOf(g1)
+        var entregado: Pair<Int, String?>? = null
+        setContent {
+            escena {
+                HojaDeVariantes(familia, automaticoDe = { v -> regla("a-${v.priceInCents}") }, onElegir = { p, a -> entregado = p.priceInCents to a?.id }, onCerrar = {})
+            }
+        }
+        onNodeWithText("Azul").performClick()
+        onNodeWithText("M").performClick()
+        runOnIdle { familia = g1.copy(variantes = g1.variantes.map { if (it.id == "pl-m-az") it.copy(priceValue = 80.0) else it }) }
+        onNodeWithText(TextosVariantes.AGREGAR).performClick()
+        runOnIdle { assertEquals(8_000 to "a-8000", entregado) }
     }
 
     /**
