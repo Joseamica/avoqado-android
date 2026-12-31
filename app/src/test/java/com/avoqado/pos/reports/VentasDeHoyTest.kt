@@ -156,6 +156,15 @@ class VentasDeHoyTest {
         assertEquals(false, vm.vista.value.sinPermiso)
     }
 
+    @Test fun `P1 una PC que durmió toda la noche no se queda con lo de ayer`() = prueba {
+        val vm = vm(); abrir(vm)
+        inicio = inicio.plusSeconds(9 * 3_600) // despierta en la mañana: el reloj avanzó, la espera no
+        contesta = { Result.success(ventas(0.0, "2026-12-31", fin.plusSeconds(86_400))) }
+        advanceTimeBy(61_000L); runCurrent()
+        assertEquals("2026-12-31", vm.vista.value.ventas!!.dia)
+        assertEquals(2, pedidas.size)
+    }
+
     @Test fun `con la ventana minimizada no se pide nada, y al volver se lee`() = prueba {
         val vm = vm(); abrir(vm)
         try {

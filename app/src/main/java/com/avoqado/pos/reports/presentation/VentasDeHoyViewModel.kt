@@ -72,7 +72,13 @@ class VentasDeHoyViewModel @Inject constructor(
                 val fin = _vista.value.ventas?.hasta?.let(Instant::parse)
                 val falta = if (_vista.value.sinPermiso) UNA_HORA else fin?.let { it.toEpochMilli() - ahora().toEpochMilli() + 1_000 }?.coerceIn(UN_MINUTO, UNA_HORA) ?: UN_MINUTO
                 // Si mientras tanto falla un «Actualizar» (el SERVIDOR se colgó con el WiFi prendido), también se reintenta al minuto.
-                withTimeoutOrNull(falta) { _vista.first { it.fallo != null } }
+                // De minuto en minuto y contra el reloj: a una PC suspendida toda la noche la espera se le puede quedar congelada.
+                val limite = ahora().plusMillis(falta)
+                var quedan = falta
+                while (quedan > 0 && ahora() < limite && _vista.value.fallo == null) {
+                    withTimeoutOrNull(minOf(quedan, UN_MINUTO)) { _vista.first { it.fallo != null } }
+                    quedan -= UN_MINUTO
+                }
                 if (_vista.value.fallo != null) delay(UN_MINUTO)
             }
         }
