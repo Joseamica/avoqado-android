@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoDeEfectivo
@@ -94,7 +95,13 @@ class PapelDeAperturaTest {
         }
     }
 
-    private val disco by lazy { discoEn(temporal.root.resolve("papel.preferences_pb")) }
+    /**
+     * Con su archivo ya creado, como en una caja que ya se usó. DataStore 1.1.1 lanza `FileNotFoundException` a quien lee justo mientras se crea
+     * (16 de 1,500 veces; Google lo arregló en la 1.2.0), y aquí la prueba lee sin parar para saber cuándo quedó la nota.
+     */
+    private val disco by lazy {
+        discoEn(temporal.root.resolve("papel.preferences_pb")).also { d -> runBlocking { d.edit { it[stringPreferencesKey("estreno")] = "" } } }
+    }
     private fun discoEn(archivo: File) = PreferenceDataStoreFactory.create(scope = scope, produceFile = { archivo })
     /**
      * La pieza, ya con su primera lectura hecha. DataStore 1.1.1 sube la versión ANTES de escribir el archivo: si la primera lectura cae en
