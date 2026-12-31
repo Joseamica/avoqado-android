@@ -654,6 +654,23 @@ class RoleManagerTest {
     }
 
     @Test
+    fun `las ventas de hoy tienen su propio permiso y no abren los informes`() {
+        every { secureStorage.userRole } returns "CASHIER"
+        every { secureStorage.venuePermissions } returns listOf("sales:view-today")
+        assertTrue(roleManager.puedeVerVentasDeHoy)
+        assertFalse(roleManager.canAccessReports)
+
+        // De fábrica una cajera trae `analytics:read` (Inicio del panel): en el POS sigue sin salirle nada.
+        every { secureStorage.venuePermissions } returns listOf("analytics:read")
+        assertFalse(roleManager.puedeVerVentasDeHoy)
+
+        // Sin lista no hay respaldo por puesto, ni para el gerente.
+        every { secureStorage.userRole } returns "MANAGER"
+        every { secureStorage.venuePermissions } returns emptyList()
+        assertFalse(roleManager.puedeVerVentasDeHoy)
+    }
+
+    @Test
     fun `ver clientes se espeja de customers read`() {
         every { secureStorage.userRole } returns "HOST"
 
