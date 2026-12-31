@@ -78,7 +78,7 @@ class MesasConPinEnLaRedTest {
             every { loadResolved("v", any()) } answers { secondArg<String>().replace("local-1", "o1") to TableRoundDraftStore.Snapshot() }
         }
         // Sin esto el mock contesta un plano guardado con el JSON vacío, y releer el plano truena antes de salir a la red.
-        val sinPlanoGuardado = mockk<CachedPayloadDao>(relaxed = true) { coEvery { get(any()) } returns null }
+        val sinPlanoGuardado = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
         TableServiceRepository(api, PayloadCache(sinPlanoGuardado), cola, TableSession(), roles, borradores, coloresDeMesaEnMemoria())
     }
 
