@@ -628,6 +628,9 @@ fun CheckoutScreen(
             savedCartError = it
         }
     }
+    LaunchedEffect(tarjetaSinConfirmar != null) {
+        if (tarjetaSinConfirmar != null) cartViewModel.seguirPreguntandoPorLaTarjeta()
+    }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
