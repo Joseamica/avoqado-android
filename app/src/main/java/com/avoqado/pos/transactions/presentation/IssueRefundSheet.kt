@@ -763,7 +763,7 @@ fun IssueRefundSheet(
                     )
                 }
 
-                if (tab == RefundTab.AMOUNT && paymentTipAmount > 0 && !soloCompleto) {
+                if (tab == RefundTab.AMOUNT && quedaPropina && !soloCompleto) {
                     FilaIncluirPropina(
                         paymentTipAmount = paymentTipAmount,
                         includeTip = includeTip,
@@ -1144,7 +1144,7 @@ fun IssueRefundSheet(
                             // garantiza que la esté viendo al pulsar. Esta línea viaja pegada al
                             // importe y al botón, así que la decisión sobre el dinero del mesero
                             // se lee siempre, sin depender de dónde quedó el scroll.
-                            if (tab == RefundTab.AMOUNT && paymentTipAmount > 0) {
+                            if (tab == RefundTab.AMOUNT && quedaPropina) {
                                 Text(
                                     text = if (includeTip) {
                                         "Incluye la propina"

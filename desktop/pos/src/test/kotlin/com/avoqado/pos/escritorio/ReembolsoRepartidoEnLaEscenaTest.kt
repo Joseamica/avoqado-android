@@ -941,6 +941,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
     ) {
         alAbrir = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}"""
         escribir("30")
+        // Codex r4 #3: la casilla seguía marcada y junto al botón decía «Incluye la propina».
+        assertFalse(hay("Incluir propina") || hay("Incluye la propina"))
         onNodeWithText("Abrir en la terminal").performClick()
         esperar("Si ahí está abierto, confírmalo sólo si dice $30.00 y «Es el importe que se eligió en la caja. La propina no se reembolsa.»")
         assertEquals("3000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
