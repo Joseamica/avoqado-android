@@ -137,10 +137,11 @@ class TerminalPaymentServiceHttpTest {
     fun `D12 el corte sin respuesta es sin red, y una respuesta con error no`() = runBlocking {
         val cliente = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
         val servicio = TerminalPaymentService(secureStorage, cliente).apply { baseUrl = service.baseUrl }
-        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        assertEquals(true, (servicio.fetchOnlineTerminals() as com.avoqado.pos.payment.data.TerminalListResult.Error).sinRed)
+        // El 500 va primero: tras un corte en una conexión nueva, OkHttp prueba la otra dirección de «localhost» (::1), donde nadie contesta.
         enqueue(500)
         assertEquals(false, (servicio.fetchOnlineTerminals() as com.avoqado.pos.payment.data.TerminalListResult.Error).sinRed)
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertEquals(true, (servicio.fetchOnlineTerminals() as com.avoqado.pos.payment.data.TerminalListResult.Error).sinRed)
     }
 
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
