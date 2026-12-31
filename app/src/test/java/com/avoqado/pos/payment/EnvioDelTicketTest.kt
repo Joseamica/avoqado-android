@@ -10,6 +10,8 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.data.model.SincronizacionDelCobro
 import com.avoqado.pos.payment.domain.textoDeTicketSinEnviar
 import com.avoqado.pos.payment.presentation.PaymentResultScreen
 import java.net.SocketTimeoutException
@@ -64,6 +67,38 @@ class EnvioDelTicketTest {
 
         whatsApp = false
         rule.onNodeWithText("Enviar por WhatsApp").performScrollTo().assertIsEnabled()
+    }
+
+    /** hz:2d85d6fc:D5: cobro sin conexión. En gris dice por qué; al sincronizar se prende sin salir de la pantalla. */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun `en cola dice que espera a sincronizar, y con su pago se prende`() {
+        var sincronizacion by mutableStateOf(SincronizacionDelCobro.PENDIENTE)
+        var pago by mutableStateOf<String?>(null)
+        rule.setContent {
+            AvoqadoTheme {
+                PaymentResultScreen(
+                    totalCents = 5_000, method = PaymentMethod.CASH, isQueued = true, sincronizacion = sincronizacion,
+                    canSendReceipt = pago != null, onSendEmail = {}, onSendWhatsApp = {}, onDone = {},
+                )
+            }
+        }
+        fun renglones(detalle: String?, prendidos: Boolean) = listOf("Enviar por correo", "Enviar por WhatsApp").forEach { titulo ->
+            rule.onNode(hasText(titulo) and hasClickAction()).performScrollTo().run { if (prendidos) assertIsEnabled() else assertIsNotEnabled() }
+            for (d in listOf("Al sincronizar", "Desde Ventas")) {
+                rule.onAllNodes(hasText(titulo) and hasText(d)).assertCountEquals(if (d == detalle) 1 else 0)
+            }
+        }
+        renglones("Al sincronizar", prendidos = false)
+        sincronizacion = SincronizacionDelCobro.REGISTRANDO
+        renglones("Al sincronizar", prendidos = false)
+        sincronizacion = SincronizacionDelCobro.SINCRONIZADA
+        renglones("Desde Ventas", prendidos = false)
+        pago = "pago"
+        renglones(null, prendidos = true)
+        pago = null
+        sincronizacion = SincronizacionDelCobro.RECHAZADA
+        renglones(null, prendidos = false)
     }
 
     @Test

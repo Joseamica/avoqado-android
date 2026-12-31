@@ -140,6 +140,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -730,6 +731,47 @@ class PaymentFlowViewModel @Inject constructor(
         is ColaDelCobro.Maquina -> maquinaDeEfectivo?.sincronizacion(cola.referenceCC) ?: flowOf(SincronizacionDelCobro.PENDIENTE)
         // Encolado sin fila que mirar: se queda como hasta hoy, pendiente.
         null -> flowOf(SincronizacionDelCobro.PENDIENTE)
+    }
+
+    /** El id que el SERVIDOR le dio a UN cobro encolado; null si aún no sube, si su fila ya se limpió o si no quedó pago. */
+    private suspend fun pagoDelServidorDe(cola: ColaDelCobro?): String? = try {
+        when (cola) {
+            is ColaDelCobro.Pagos -> cashPaymentRepository.pagoDelServidor(cola.id)
+            is ColaDelCobro.Outbox -> syncOutbox.pagoDelServidor(cola.intentId)
+            is ColaDelCobro.Maquina -> maquinaDeEfectivo?.pagoDelServidor(cola.referenceCC)
+            null -> null
+        }
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+    /**
+     * hz:2d85d6fc:D5: el pago del cobro encolado que está EN PANTALLA, en cuanto dice «Venta sincronizada»: con él se prenden «Enviar por
+     * correo» y «WhatsApp». Va aparte de `Success.paymentId` a propósito: cambiarlo ahí repetiría la animación de «cobrado».
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val pagoYaSincronizado: StateFlow<String?> =
+        _state
+            .map { (it as? PaymentFlowState.Success)?.takeIf { exito -> exito.isQueued } }
+            .distinctUntilChanged()
+            .flatMapLatest { exito ->
+                if (exito == null) flowOf(null)
+                else sincronizacionDe(exito.colaDelCobro)
+                    .map { if (it == SincronizacionDelCobro.SINCRONIZADA) pagoDelServidorDe(exito.colaDelCobro) else null }
+                    .onStart { emit(null) }
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** El pago y el recibo cuyo ticket se manda. De uno encolado, sólo SU pago: los `last…` pueden ser de una parte anterior de la mesa. */
+    private fun ticketEnPantalla(): Pair<String?, String?> =
+        if ((_state.value as? PaymentFlowState.Success)?.isQueued == true) pagoYaSincronizado.value to null
+        else lastPaymentId to lastReceiptAccessKey
+
+    /** Por qué no hay ticket que mandar (lo lee la cajera, y el cliente en su pantalla). */
+    private fun sinTicketQueMandar(): String = when (sincronizacionDelCobro.value) {
+        SincronizacionDelCobro.PENDIENTE, SincronizacionDelCobro.REGISTRANDO -> "El ticket se podrá mandar en cuanto se sincronice la venta."
+        else -> "No se encontró el identificador del ticket"
     }
 
     /**
@@ -3030,12 +3072,8 @@ class PaymentFlowViewModel @Inject constructor(
         _customerAttachSending.value = true
         _customerAttachResult.value = null
         viewModelScope.launch {
-            val pagoDelServidor = when (cola) {
-                is ColaDelCobro.Pagos -> cashPaymentRepository.pagoDelServidor(cola.id)
-                is ColaDelCobro.Outbox -> syncOutbox.pagoDelServidor(cola.intentId)
-                // La venta de la máquina lleva su cliente en el carrito congelado; ligarlo después no se ofrece (1a).
-                is ColaDelCobro.Maquina, null -> null
-            }
+            // La venta de la máquina lleva su cliente en el carrito congelado; ligarlo después no se ofrece (1a).
+            val pagoDelServidor = pagoDelServidorDe(cola.takeUnless { it is ColaDelCobro.Maquina })
             if (pagoDelServidor == null) {
                 if (generacion == paymentGeneration) {
                     _customerAttachResult.value = TextosDelSello.VENTA_SIN_SINCRONIZAR
@@ -4642,16 +4680,7 @@ class PaymentFlowViewModel @Inject constructor(
             when (desenlace) {
                 SincronizacionDelCobro.SINCRONIZADA -> {
                     // Sólo la cola puede relacionar su llave con el id del pago. El GET puede traer pagos de otras cajas.
-                    val pago = try {
-                        when (cola) {
-                            is ColaDelCobro.Pagos -> cashPaymentRepository.pagoDelServidor(cola.id)
-                            is ColaDelCobro.Outbox -> syncOutbox.pagoDelServidor(cola.intentId)
-                            is ColaDelCobro.Maquina -> null
-                        }
-                    } catch (_: Exception) {
-                        currentCoroutineContext().ensureActive()
-                        null
-                    }
+                    val pago = pagoDelServidorDe(cola)
                     if (!sigueEnCola()) return@launch
                     lastPaymentId = pago
                     // El efectivo de una mesa sube por la cola de mesas, donde [conDatosLocales] no busca: sin esto el recibo no traía el cambio.
@@ -9044,10 +9073,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun sendReceiptWhatsApp(phone: String?, recipientCustomerId: String? = null) {
-        val paymentId = lastPaymentId
-        val receiptAccessKey = lastReceiptAccessKey
+        val (paymentId, receiptAccessKey) = ticketEnPantalla()
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _whatsAppResult.value = "No se encontró el identificador del ticket"
+            _whatsAppResult.value = sinTicketQueMandar()
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.
@@ -9071,10 +9099,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun sendReceiptEmail(email: String?, recipientCustomerId: String? = null) {
-        val paymentId = lastPaymentId
-        val receiptAccessKey = lastReceiptAccessKey
+        val (paymentId, receiptAccessKey) = ticketEnPantalla()
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _emailResult.value = "No se encontró el identificador del ticket"
+            _emailResult.value = sinTicketQueMandar()
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.

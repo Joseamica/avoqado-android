@@ -481,7 +481,14 @@ fun PaymentResultScreen(
 
                 // «Ofrecer recibo» apagado: sin envío. «Sin recibo», imprimir y «Venta nueva» siguen (igual que iOS).
                 if (offerReceipt) {
+                    // Cobro en cola: por qué todavía no se manda, o dónde sí (sincronizada, pero este aparato ya no sabe qué pago es).
+                    val porQueNoSeManda = if (canSendReceipt) null else when (sincronizacion) {
+                        SincronizacionDelCobro.PENDIENTE, SincronizacionDelCobro.REGISTRANDO -> "Al sincronizar"
+                        SincronizacionDelCobro.SINCRONIZADA -> "Desde Ventas"
+                        SincronizacionDelCobro.NINGUNA, SincronizacionDelCobro.RECHAZADA -> null
+                    }
                     ReceiptOptionRow(
+                        detalle = porQueNoSeManda,
                         icon = rememberVectorPainter(Icons.Filled.Email),
                         title = when {
                             isSendingEmail -> "Enviando ticket por correo..."
@@ -501,6 +508,7 @@ fun PaymentResultScreen(
                     HorizontalDivider(modifier = Modifier.padding(start = 48.dp))
 
                     ReceiptOptionRow(
+                        detalle = porQueNoSeManda,
                         icon = painterResource(R.drawable.ic_whatsapp),
                         title = when {
                             isSendingWhatsApp -> "Enviando ticket por WhatsApp..."

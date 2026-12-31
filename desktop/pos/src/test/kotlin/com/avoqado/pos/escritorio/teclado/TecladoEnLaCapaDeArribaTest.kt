@@ -223,6 +223,22 @@ class TecladoEnLaCapaDeArribaTest {
         cobrar(); abrirDetalle(); abrirCobro(); tecladoSoloEn(cobro, "cobro sobre el detalle")
     }
 
+    /** hz:2d85d6fc:D6: sin ratón, Tab recorría los botones de la venta tapada (sin borde): 8 toques y nada marcado. */
+    @Test fun `tras elegir la propina con Enter, Tab entra al cobro y llega a Dividir importe`() = comoEnLaVentana {
+        fun rotulo() = conBorde()?.config?.getOrElse(SemanticsProperties.Text) { emptyList() }?.joinToString { it.text }.orEmpty()
+        cobrar()
+        onNodeWithText("Agua").performSemanticsAction(SemanticsActions.RequestFocus)
+        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F12), "F12 cobra") }
+        waitForIdle()
+        val sinPropina = hasClickAction() and hasText("Sin propina")
+        onNode(sinPropina).performSemanticsAction(SemanticsActions.RequestFocus)
+        onNode(sinPropina).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(0, nodos(sinPropina).size, "la propina sigue abierta")
+        val vistos = List(4) { tab(atras = false); rotulo() }
+        assertTrue(vistos.any { "Dividir importe" in it }, "Tab marcó $vistos")
+    }
+
     @Test fun `la pistola abre la ficha debajo del detalle`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); abrirDetalle(); pistola("FLA-1")
         assertEquals(1, nodos(ficha).size, "la ficha sí se abrió, debajo")
