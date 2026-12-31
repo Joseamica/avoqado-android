@@ -1,5 +1,6 @@
 package com.avoqado.pos.timeclock
 
+import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.timeclock.data.ChecadaPendienteEntity
 import com.avoqado.pos.timeclock.data.ChecadasPendientesDao
 import com.avoqado.pos.timeclock.data.ChecadasPendientesSql
@@ -18,6 +19,9 @@ import java.sql.ResultSet
 internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     /** El disco que se niega (lleno o dañado). */
     var guarda = true
+
+    /** `false`: la app muere justo antes de borrar una fila. */
+    var borra = true
 
     /** Corre una vez, justo antes de leer lo de una persona. */
     var antesDeLeer: (() -> Unit)? = null
@@ -87,7 +91,10 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     override suspend fun personasConPendientes() = leer(ChecadasPendientesSql.PERSONAS) { it.getString(1) }
     override suspend fun porLlave(llave: String) = leer(ChecadasPendientesSql.POR_LLAVE, "llave" to llave, fila = ::aFila).singleOrNull()
     override suspend fun foto(llave: String) = leer(ChecadasPendientesSql.FOTO, "llave" to llave) { it.getBytes(1) }.singleOrNull()
-    override suspend fun borrar(llave: String) = actualizar(ChecadasPendientesSql.BORRAR, "llave" to llave)
+    override suspend fun borrar(llave: String): Int {
+        check(borra) { "la app murió" }
+        return actualizar(ChecadasPendientesSql.BORRAR, "llave" to llave)
+    }
     override suspend fun aplazar(llave: String, proximoIntentoEn: Long, primerChoqueEn: Long?, codigo: String?, mensaje: String?) = actualizar(
         ChecadasPendientesSql.APLAZAR,
         "llave" to llave, "proximoIntentoEn" to proximoIntentoEn, "primerChoqueEn" to primerChoqueEn, "codigo" to codigo, "mensaje" to mensaje,
@@ -96,7 +103,6 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         actualizar(ChecadasPendientesSql.MARCAR_EN_REVISION, "llave" to llave, "codigo" to codigo, "mensaje" to mensaje)
     override suspend fun soltarEntrada(llave: String) = actualizar(ChecadasPendientesSql.SOLTAR_ENTRADA, "llave" to llave)
     override suspend fun yaEstaSuEntrada(llave: String) = actualizar(ChecadasPendientesSql.YA_ESTA_SU_ENTRADA, "llave" to llave)
-    override suspend fun yaAcabo(llave: String, timeEntryId: String) = actualizar(ChecadasPendientesSql.YA_ACABO, "llave" to llave, "timeEntryId" to timeEntryId)
     override suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String) = actualizar(
         ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON, "llave" to llave, "venueId" to venueId, "staffId" to staffId, "timeEntryId" to timeEntryId,
     )
@@ -107,4 +113,16 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     override suspend fun reintentar(llave: String) = actualizar(ChecadasPendientesSql.REINTENTAR, "llave" to llave)
     override fun enRevision(venueId: String): Flow<List<ChecadaPendienteEntity>> =
         version.map { leer(ChecadasPendientesSql.EN_REVISION, "venueId" to venueId, fila = ::aFila) }
+}
+
+/** Como `registrar-juntas`: contesta en orden, y se detiene en la primera que no se sabe cómo quedó. Un 0 es la red: no llegó ninguna respuesta. */
+internal suspend fun contestaJuntas(filas: List<ChecadaPendienteEntity>, contesta: suspend (ChecadaPendienteEntity) -> RespuestaHttp): RespuestaHttp {
+    val dichas = mutableListOf<String>()
+    for (f in filas) {
+        val r = contesta(f)
+        if (r.code == 0) return r
+        if (r.code >= 500) break
+        dichas += """{"llave":"${f.llave}","status":${r.code},"cuerpo":${r.body}}"""
+    }
+    return RespuestaHttp(200, """{"success":true,"checadas":[${dichas.joinToString(",")}]}""")
 }

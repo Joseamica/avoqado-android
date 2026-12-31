@@ -323,7 +323,7 @@ class AuthRepository @Inject constructor(
         // petición se cancela con ella, como hoy: se vuelve a entrar (decisión documentada en el plan v3).
         val sello = secureStorage.generacion
         val epoca = epocaDeLaMemoria()
-        val preguntadoEn = memoria?.siguiente() ?: 0L
+        val preguntadoEn = memoria?.momento() ?: 0L
 
         return try {
             enRelevo(pin) { derivado ->
@@ -662,7 +662,7 @@ class AuthRepository @Inject constructor(
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         val epoca = epocaDeLaMemoria()
-        val preguntadoEn = memoria?.siguiente() ?: 0L
+        val preguntadoEn = memoria?.momento() ?: 0L
         val titular = memoria?.let { quienEsta() }
         return try {
             // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
