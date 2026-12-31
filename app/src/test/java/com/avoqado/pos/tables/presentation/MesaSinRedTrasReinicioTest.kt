@@ -52,7 +52,7 @@ class MesaSinRedTrasReinicioTest {
 
     @After fun limpiar() { root.deleteRecursively() }
 
-    private val cuentaPagada = "Esta cuenta ya está pagada: falta subirla. Se sube sola cuando vuelva la conexión; no la cobres otra vez."
+    private val cuentaPagada = "Esta cuenta ya está pagada: falta sincronizarla. Se envía sola, no la cobres otra vez."
     private val seActualiza = "La cuenta se está actualizando. Intenta en un momento."
     private val noRecuperado = "No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de cobrar; tus productos siguen guardados."
 

@@ -51,7 +51,7 @@ class AuthRepositorySwitchUserTest {
         every { instalarSiSigue(any(), any()) } answers { secondArg<() -> Unit>().invoke(); 1L }
         // hz:66afeac5:D6: el disco guarda la entrada (sesión, sucursales y vendedor esperan al disco; un mock relajado diría que no).
         every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
-        every { guardarSucursales(any()) } returns true
+        every { guardarSucursales(any(), any()) } returns true
         every { venderComoQuienEntra(any(), any(), any()) } returns true
     }
     private val repository = AuthRepository(
@@ -147,7 +147,7 @@ class AuthRepositorySwitchUserTest {
 
         assertTrue(repository.loginWithEmail("ana@x.com", "contraseña") is LoginResult.Success)
         verify(exactly = 1) { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        verify(exactly = 1) { secureStorage.guardarSucursales(any()) }
+        verify(exactly = 1) { secureStorage.guardarSucursales(any(), any()) }
     }
 
     @Test
@@ -302,7 +302,7 @@ class AuthRepositorySwitchUserTest {
                 permisosVigentes = true,
             )
         }
-        verify { secureStorage.guardarSucursales(match { l -> l.single().permisosVigentes }) }
+        verify { secureStorage.guardarSucursales(match { l -> l.single().permisosVigentes }, conPin = true) }
     }
 
     @Test

@@ -30,6 +30,8 @@ data class StaffIdentifyResponse(
     val lastEntry: LastEntryPayload? = null,
     /** Con ella suben las checadas de esta persona aunque se vaya el internet (hz:45c542ef:D4). Un SERVIDOR viejo no la manda. */
     val firma: String? = null,
+    /** Cuándo leyó el SERVIDOR lo de arriba (hz:47a60776:D7). Uno viejo no lo manda. */
+    val leidoEn: Long? = null,
 ) {
     override fun toString() = "StaffIdentifyResponse(success=$success)"   // ni la firma ni la persona van a un log
 }
@@ -40,6 +42,8 @@ data class LastEntryPayload(
     val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
+    /** Ver [CurrentEntryPayload.llaveEntrada]. */
+    val llaveEntrada: String? = null,
 )
 
 @Serializable
@@ -62,10 +66,18 @@ data class CurrentEntryPayload(
     // diferencia de iOS, no podía decir desde qué hora lleva trabajando.
     val clockInTime: String? = null,
     val activeBreak: ActiveBreakPayload? = null,
+    /** La llave del toque que lo abrió, en este aparato o en otro (hz:5930cb52:D2). Un SERVIDOR viejo no la manda. */
+    val llaveEntrada: String? = null,
+    /** Cuándo lo dará el SERVIDOR por olvidado; null: nunca, el negocio apagó esa regla. Uno viejo no lo manda: "". */
+    val vigenteHasta: String? = "",
 )
 
 @Serializable
-data class ActiveBreakPayload(val id: String? = null)
+data class ActiveBreakPayload(
+    val id: String? = null,
+    /** La llave del toque que lo inició. null: empezó sin ella. */
+    val llaveInicio: String? = null,
+)
 
 @Serializable
 data class StaffData(
@@ -86,12 +98,14 @@ data class StaffData(
     val entryId: String? = null,
     /** Ver [StaffIdentifyResponse.firma]. Los de abajo los pone la caja, no el SERVIDOR (hz:45c542ef:D4). */
     @kotlinx.serialization.Transient val firma: String? = null,
-    /** El turno abierto empezó con una Entrada que sigue guardada en esta caja: su llave (y [entryId] es null). */
+    /** La llave de la Entrada que abrió su turno. Si sigue guardada en esta caja, [entryId] es null. */
     @kotlinx.serialization.Transient val llaveEntrada: String? = null,
     /** El descanso abierto ([TurnoRecordado.descanso][com.avoqado.pos.timeclock.data.TurnoRecordado.descanso]). */
     @kotlinx.serialization.Transient val descanso: String? = null,
     /** Lo dijo la memoria de esta caja, no el SERVIDOR: es lo último que supo. */
     @kotlinx.serialization.Transient val sinInternet: Boolean = false,
+    /** Tocó su Entrada aquí y el SERVIDOR todavía no la acepta (hz:47a60776:D7). */
+    @kotlinx.serialization.Transient val entradaEnEspera: Boolean = false,
 )
 
 @Serializable
@@ -128,7 +142,8 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,
         entryId = currentEntryPayload?.id,
-        descanso = currentEntryPayload?.activeBreak?.id,
+        llaveEntrada = currentEntryPayload?.llaveEntrada,
+        descanso = currentEntryPayload?.activeBreak?.run { llaveInicio ?: id },
         requireClockInPhoto = requireClockInPhoto,
         lastEntry = lastEntry,
     )

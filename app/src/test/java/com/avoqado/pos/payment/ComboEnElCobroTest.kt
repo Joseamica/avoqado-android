@@ -1031,7 +1031,7 @@ class ComboEnElCobroTest {
     }
 
     @Test
-    fun `Revisar ese cobro resuelve el de OTRA venta con el combo ya creado - sale sin el premio`() = runTest {
+    fun `Revisar ese cobro resuelve el de OTRA venta con el combo ya creado - regresa a esta venta y al cancelarla sale sin el premio`() = runTest {
         creaLaVenta(comboCanjeado())
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Terminal ocupada", bloqueador = com.avoqado.pos.payment.data.BloqueadorDeCobro("otro-cobro", "TERMINAL"))
@@ -1044,7 +1044,10 @@ class ComboEnElCobroTest {
         paymentViewModel.revisarCobroQueOcupa()
         advanceUntilIdle()
 
-        assertNotNull(paymentViewModel.previousChargeResolved.value)
+        assertNull(paymentViewModel.previousChargeResolved.value) // D10: esta venta sigue aquí, con su premio puesto
+        assertTrue(paymentViewModel.state.value is PaymentFlowState.SelectingTerminal)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
         assertTrue(paymentViewModel.tomarPremioTrasSalir()?.quitar == true)
     }
 

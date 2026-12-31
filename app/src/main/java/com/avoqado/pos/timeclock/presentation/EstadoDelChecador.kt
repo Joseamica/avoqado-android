@@ -8,10 +8,8 @@ import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
-import com.avoqado.pos.timeclock.data.DESCANSO_PIDE_INTERNET
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
-import com.avoqado.pos.timeclock.data.PideInternet
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
@@ -158,32 +156,14 @@ internal class EstadoDelChecador(
     var llaveDelDescanso = ""
         private set
 
-    /**
-     * «Iniciar descanso», lo único que pide internet. A quien reconoció la caja sin él se le vuelve a preguntar al SERVIDOR: si ya volvió,
-     * la hoja se pone al día y sigue; si no, lo dice antes de hacerla elegir cuál.
-     */
-    suspend fun elegirDescanso() {
+    /** «Iniciar descanso»: elegir cuál. */
+    fun elegirDescanso() {
         error = null
-        val antes = staffData ?: return
-        if (antes.sinInternet) {
-            val esteIntento = intento
-            val r = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }
-            if (intento != esteIntento) return
-            val ahora = r.getOrNull()?.takeIf { it.id == antes.id }
-            if (ahora == null || ahora.sinInternet) {
-                val rechazo = r.exceptionOrNull() as? ErrorDelServidor
-                error = rechazo?.message ?: DESCANSO_PIDE_INTERNET
-                neutro = rechazo == null
-                return
-            }
-            staffData = ahora
-            if (!ahora.clockedIn || ahora.onBreak) return   // el botón ya dice lo que le toca
-        }
         llaveDelDescanso = java.util.UUID.randomUUID().toString()
         pantalla = TimeClockScreen.BREAK_SELECTION
     }
 
-    /** Empezar (pide internet: [PideInternet]) o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
+    /** Empezar o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
     suspend fun <T> checarDescanso(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
         checar("tu descanso", { pin, huella, _ -> accion(pin, huella) }) { antes, ahora, _ ->
             if (!antes.onBreak && ahora.onBreak) "Ya estás en descanso." else null
@@ -207,10 +187,6 @@ internal class EstadoDelChecador(
         val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
         val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
-        if (falla is PideInternet) {
-            neutro = true
-            return r
-        }
         if (falla is SinRespuesta || (rechazo?.status ?: 0) >= 500) {
             val inicio = if (falla is SinRespuesta) "Sin conexión: no" else "No"
             // Sin nombrar un botón (Codex r5): en «Foto de entrada» el que hay es otro. Reintentar no duplica: si ya quedó, sale el 400/409 y se relee.

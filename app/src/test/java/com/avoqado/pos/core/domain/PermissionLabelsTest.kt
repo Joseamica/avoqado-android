@@ -163,4 +163,9 @@ class PermissionLabelsTest {
         }
         assertNotNull(PermissionLabels.all()["orders:merge"])
     }
+
+    @Test
+    fun `hz 15ec4b14 D12 pausar pedidos en linea dice la accion en el teclado del gerente`() {
+        assertEquals("pausar o reanudar los pedidos en línea", PermissionLabels.of("online-orders:pause"))
+    }
 }

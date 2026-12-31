@@ -253,6 +253,7 @@ fun PaymentFlowScreen(
     val terminals by viewModel.onlineTerminals.collectAsState()
     val avisoDeOtroCobro by viewModel.avisoDeOtroCobro.collectAsState()
     val segundoAviso by viewModel.segundoAviso.collectAsState()
+    val avisoDeLoRevisado by viewModel.avisoDeLoRevisado.collectAsState()
     // C4: el servidor pidió el PIN de un gerente para declarar «no se cobró». El teclado sale sólo sobre la pantalla que
     // declaró (su `origen`).
     val pinDeGerente by viewModel.pidiendoPinDeGerente.collectAsState()
@@ -868,6 +869,7 @@ fun PaymentFlowScreen(
                     onRevisarAviso = viewModel::revisarCobroDeOtraVenta.takeIf { viewModel.puedeRevisarOtroCobro() },
                     onEntendidoAviso = { viewModel.descartarAvisoDeOtroCobro(it) },
                     segundoAviso = segundoAviso,
+                    avisoDeLoRevisado = avisoDeLoRevisado,
                     sinLista = currentState.sinLista,
                     onReintentar = { if (toqueDeLaFaseVigente(currentState)) viewModel.retry() },
                     alFaltarTerminal = viewModel::esperarQueVuelvaUnaTerminal.takeIf { currentState.sinLista == SIN_TERMINALES_CONECTADAS },
@@ -1155,8 +1157,9 @@ fun PaymentFlowScreen(
                             else -> "Reintentar"
                         },
                         cancelLabel = when {
-                            pideGerente || currentState.soloVolverAlCarrito || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> "Volver al carrito"
-                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_CANCELAR_VENTA_CONSERVADA
+                            // hz:15ec4b14:D12: tras cancelar el cobro la venta sigue en el carrito, como en Square: el botón dice a dónde regresa.
+                            pideGerente || currentState.soloVolverAlCarrito || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO ||
+                                fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> "Volver al carrito"
                             else -> "Cancelar"
                         },
                         onRetry = { if (errorVigente()) viewModel.retry() },
@@ -1193,6 +1196,8 @@ fun PaymentFlowScreen(
                     onRecheck = { viewModel.recheckCardCharge() },
                     onChargeAgain = { viewModel.chargeAgainDespiteUndetermined() },
                     onSalir = { viewModel.salirDejandoPendiente() },
+                    botonSalir = if (viewModel.salirRegresaAEstaVenta()) com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_VOLVER_A_ESTA_VENTA
+                        else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_SALIR_PENDIENTE,
                     // El cobro sin confirmar de OTRA venta no se cancela desde aquí: su orden no
                     // la creó este flujo.
                     onCancelarVenta = { viewModel.cancelarVenta() }.takeIf { !currentState.fromPreviousSale },

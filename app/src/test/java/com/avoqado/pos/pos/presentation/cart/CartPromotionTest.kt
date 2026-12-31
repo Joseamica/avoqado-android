@@ -330,6 +330,42 @@ class CartPromotionTest {
         assertEquals(11400, vm.cartState.value.totalCents)
     }
 
+    /** hz:15ec4b14:D12 (Codex r2 #4): quitar el último combo de una venta que sí se cobró es «Vaciar», como quitar el último producto. */
+    @Test
+    fun `quitar el combo de una venta ya cobrada empieza otra venta`() {
+        val cobradas = mutableSetOf<String>()
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { firstArg<String>() in cobradas }
+        every { terminal.ventaCobradaEn(any()) } answers { 1_000L.takeIf { firstArg<String>() in cobradas } }
+        val vm = createViewModel(terminal = terminal)
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        cobradas += vm.cartState.value.llaveParaLaMaquina
+        assertEquals(1_000L, vm.yaCobradoConTarjeta())
+
+        vm.quitarPromocion(vm.cartState.value.items.first().promotionInstanceId!!)
+        vm.aplicarPromocion(dosPorUno, emptyMap())
+
+        assertEquals("la venta siguiente se puede cobrar", null, vm.yaCobradoConTarjeta())
+    }
+
+    @Test
+    fun `P1 el combo guarda la hora en que entro y el carrito guardado la conserva (hz afea9bc6 D8)`() {
+        val vm = createViewModel()
+        val antes = java.time.Instant.now()
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        val hora = vm.cartState.value.items.map { it.promotionAddedAt }.distinct().single()
+        assertFalse(java.time.Instant.parse(hora!!).isBefore(antes))
+        assertFalse(java.time.Instant.parse(hora).isAfter(java.time.Instant.now()))
+
+        val guardados = mutableListOf<SavedCart>()
+        every { savedCartsRepository.saveCart(any()) } answers { guardados += firstArg<SavedCart>(); true }
+        assertTrue(vm.saveCurrentCart("Mesa 5"))
+        val json = kotlinx.serialization.json.Json
+        vm.restoreSavedCart(json.decodeFromString(SavedCart.serializer(), json.encodeToString(SavedCart.serializer(), guardados.single())))
+
+        assertEquals(listOf(hora), vm.cartState.value.items.map { it.promotionAddedAt }.distinct())
+    }
+
     @Test
     fun `quitar una promocion no toca a las demas`() {
         val vm = createViewModel()

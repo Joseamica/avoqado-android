@@ -10,7 +10,11 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /** Lo que se puede checar. El nombre es el que espera el SERVIDOR (`time-clock/registrar`). */
-enum class TipoDeChecada { ENTRADA, SALIDA, FIN_DESCANSO }
+enum class TipoDeChecada {
+    ENTRADA, SALIDA, INICIO_DESCANSO, FIN_DESCANSO;
+
+    val esDeDescanso get() = this == INICIO_DESCANSO || this == FIN_DESCANSO
+}
 
 /** `PENDIENTE`: sube sola. `REVISION`: el SERVIDOR no la aceptó y no se arregla sola; la decide una persona. */
 object EstadoDeChecada {
@@ -39,10 +43,14 @@ data class ChecadaPendienteEntity(
     val arranque: String? = null,
     val instanteMs: Long? = null,
     val firma: String,
-    /** De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno. */
+    /**
+     * De qué turno habla: el que enseñaba la hoja ([timeEntryId]) y, en una SALIDA, también la ENTRADA que esa persona tocó aquí justo antes
+     * ([llaveEntrada]). Quedan desde que se toca: si esa entrada valió o era repetida lo sabe el SERVIDOR, y él elige. Sin ninguno, la busca.
+     * En un INICIO_DESCANSO los dos son sólo para la hoja. En una ENTRADA, [timeEntryId] sólo dice que su turno ya terminó ([ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON]).
+     */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
-    /** En el fin de un descanso, cuál veía la persona (su id): para lo que enseña la hoja ([turnoConLoGuardado]) y para el que acaba de empezar. */
+    /** En el fin de un descanso, cuál veía la persona: la llave de su inicio, o el id si empezó sin ella. */
     val descanso: String? = null,
     val nota: String? = null,
     /** La selfie (JPEG). Las lecturas de la cola la traen en null: se pide aparte al mandarla ([ChecadasPendientesDao.foto]). */
@@ -77,14 +85,35 @@ object ChecadasPendientesSql {
     const val PERSONAS = "SELECT DISTINCT staffId FROM checadas_pendientes WHERE estado = 'PENDIENTE'"
     const val FOTO = "SELECT foto FROM checadas_pendientes WHERE llave = :llave"
     const val BORRAR = "DELETE FROM checadas_pendientes WHERE llave = :llave"
+    /** Sin `primerChoqueEn` no se sabe qué pasó con ella, y la que ya había chocado sigue así. */
     const val APLAZAR =
-        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximoIntentoEn = :proximoIntentoEn, primerChoqueEn = :primerChoqueEn, " +
-            "ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
+        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximoIntentoEn = :proximoIntentoEn, " +
+            "primerChoqueEn = COALESCE(:primerChoqueEn, primerChoqueEn), ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
     const val MARCAR_EN_REVISION =
         "UPDATE checadas_pendientes SET estado = 'REVISION', ultimoCodigo = :codigo, ultimoMensaje = :mensaje WHERE llave = :llave"
 
-    /** Las que hablaban de esa Entrada suben sin nombrarla: el SERVIDOR busca la del turno. */
-    const val SOLTAR_ENTRADA = "UPDATE checadas_pendientes SET llaveEntrada = NULL WHERE llaveEntrada = :llave"
+    /** Las que hablaban de esa Entrada suben ya, sin nombrarla: el SERVIDOR busca la del turno. */
+    const val SOLTAR_ENTRADA =
+        "UPDATE checadas_pendientes SET llaveEntrada = NULL, proximoIntentoEn = 0 WHERE llaveEntrada = :llave"
+
+    /** El SERVIDOR ya tiene esa Entrada: la que la nombra ya puede subir, y sale ya. */
+    const val YA_ESTA_SU_ENTRADA =
+        "UPDATE checadas_pendientes SET proximoIntentoEn = 0, primerChoqueEn = NULL WHERE llaveEntrada = :llave AND estado = 'PENDIENTE'"
+
+    /** El turno que ya terminó, en las Entradas que tocó antes que la Salida [llave], que el SERVIDOR acaba de anotar: ninguna las nombra ya. Salen ya: si eran repetidas, él lo dice. */
+    const val LAS_DE_ANTES_YA_ACABARON =
+        "UPDATE checadas_pendientes SET timeEntryId = :timeEntryId, proximoIntentoEn = 0 WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
+            "AND orden < (SELECT orden FROM checadas_pendientes WHERE llave = :llave)"
+
+    /**
+     * Las Entradas que tocó antes que la Salida [llave] y que el SERVIDOR no ha dado por buenas. De las que ya están en revisión, sólo la que chocó
+     * con un turno abierto, y una sola vez: después, [LAS_DE_ANTES_YA_ACABARON] ya le puso el suyo.
+     */
+    const val ENTRADAS_SIN_CONFIRMAR =
+        "SELECT llave FROM checadas_pendientes WHERE venueId = :venueId AND staffId = :staffId AND tipo = 'ENTRADA' " +
+            "AND orden < (SELECT orden FROM checadas_pendientes WHERE llave = :llave) " +
+            "AND (estado = 'PENDIENTE' OR (ultimoCodigo = 'YA_TIENE_ENTRADA' AND timeEntryId IS NULL)) ORDER BY orden DESC LIMIT 50"
+
     const val SOLTAR_ESPERAS = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE'"
     const val SOLTAR_ESPERAS_DE = "UPDATE checadas_pendientes SET proximoIntentoEn = 0 WHERE estado = 'PENDIENTE' AND staffId = :staffId"
 
@@ -123,6 +152,15 @@ interface ChecadasPendientesDao {
     @Query(ChecadasPendientesSql.SOLTAR_ENTRADA)
     suspend fun soltarEntrada(llave: String): Int
 
+    @Query(ChecadasPendientesSql.YA_ESTA_SU_ENTRADA)
+    suspend fun yaEstaSuEntrada(llave: String): Int
+
+    @Query(ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON)
+    suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String): Int
+
+    @Query(ChecadasPendientesSql.ENTRADAS_SIN_CONFIRMAR)
+    suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String): List<String>
+
     @Query(ChecadasPendientesSql.SOLTAR_ESPERAS)
     suspend fun soltarEsperas(): Int
 
@@ -152,12 +190,13 @@ interface ChecadasPendientesDao {
 internal fun tituloDeChecada(f: ChecadaPendienteEntity): String = when (TipoDeChecada.valueOf(f.tipo)) {
     TipoDeChecada.ENTRADA -> "Entrada de ${f.nombre}"
     TipoDeChecada.SALIDA -> "Salida de ${f.nombre}"
+    TipoDeChecada.INICIO_DESCANSO -> "Inicio de descanso de ${f.nombre}"
     TipoDeChecada.FIN_DESCANSO -> "Fin de descanso de ${f.nombre}"
 }
 
 /** Por qué no entró, dicho a quien la revisa: el mensaje del SERVIDOR le habla a quien checó («Ya tienes…»). */
 internal fun motivoDeChecada(codigo: String?, mensaje: String?): String = when (codigo) {
-    "YA_TIENE_ENTRADA" -> "Ya tenía una entrada abierta."
+    "YA_TIENE_ENTRADA", "ENTRADA_REPETIDA" -> "Ya tenía una entrada abierta."
     "ENTRADA_NO_ENCONTRADA" -> "No se encontró su entrada."
     "ENTRADA_SE_ENCIMA" -> "Ya tiene otro turno a esa hora o después: revisa sus checadas en Asistencia."
     "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."

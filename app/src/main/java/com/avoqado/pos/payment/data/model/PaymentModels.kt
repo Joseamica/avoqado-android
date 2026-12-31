@@ -33,7 +33,7 @@ enum class PaymentErrorSource {
 
     /**
      * D1 (hz:34b8fc6d:D1): la cajera canceló el cobro en vuelo y la terminal aceptó el cancel. La venta se conserva: gris, «No
-     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Cancelar venta» (la borra).
+     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Volver al carrito» (borra la orden y deja los productos).
      */
     CANCELADO,
 }
@@ -386,10 +386,14 @@ data class PromotionSelectionRequest(
  *   rechaza con 400.
  */
 @Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class PromotionRefRequest(
     val promotionId: String,
     val promotionInstanceId: String,
     val selections: List<PromotionSelectionRequest> = emptyList(),
+    /** hz:afea9bc6:D8: cuándo entró a la venta (`CartItem.promotionAddedAt`). Null = la llave no viaja y decide la hora en que llega. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val addedAt: String? = null,
 )
 
 /** El descuento automático que vio el cliente en su renglón (hz:3d4be3d8:D3): la firma del SERVIDOR y su hora al agregarlo (ISO-8601). */

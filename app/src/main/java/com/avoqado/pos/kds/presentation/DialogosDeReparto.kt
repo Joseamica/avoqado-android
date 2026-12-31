@@ -135,7 +135,7 @@ fun DialogoNoTengo(comanda: KDSOrder, item: KDSOrderItem, esReintento: Boolean, 
 
 /** Los motivos del rechazo de un pedido en línea, con los códigos que el SERVIDOR espera para reparto. */
 private val MOTIVOS = listOf(
-    TextosPedidosEnLinea.MOTIVO_SIN_INGREDIENTES to "OUT_OF_ITEMS",
+    TextosPedidosEnLinea.MOTIVO_AGOTADO to "OUT_OF_ITEMS",
     TextosPedidosEnLinea.MOTIVO_CERRADO to "STORE_CLOSED",
     TextosPedidosEnLinea.MOTIVO_MUY_OCUPADOS to "TOO_BUSY",
     TextosPedidosEnLinea.MOTIVO_OTRO to "OTHER",

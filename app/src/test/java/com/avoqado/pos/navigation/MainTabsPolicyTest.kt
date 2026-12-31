@@ -55,6 +55,13 @@ class MainTabsPolicyTest {
         assertEquals(MainTab.CALENDAR, t.first())
     }
 
+    /** hz:d3f49dab:D1: el Calendario sale solo en todas las cajas; la de la entrada abre en Cobrar, como antes. */
+    @Test
+    fun `en mostrador manda Cobrar y el Calendario va despues`() {
+        assertEquals(listOf(MainTab.CHECKOUT, MainTab.CALENDAR), tabs(reservas = true, modo = PosMode.RETAIL).take(2))
+        assertEquals("quien no cobra abre en la agenda", MainTab.CALENDAR, tabs(reservas = true, modo = PosMode.RETAIL, pos = false).first())
+    }
+
     // MARK: - Cada pestaña con su propia condición
 
     @Test

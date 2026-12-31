@@ -6,7 +6,10 @@ import com.avoqado.pos.orders.data.EvidenciaDelDetalle
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.RazonSinRed
 import com.avoqado.pos.orders.data.razonParaNoCobrar
+import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.data.model.comoEvidencia
+import com.avoqado.pos.tables.data.comoEvidencia
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -139,6 +142,38 @@ class CopiaDeCuentasTest {
         assertEquals(RazonSinRed.TARJETAS_DE_REGALO, razonParaNoCobrar(trasReiniciar.cuenta("v1", "A")!!.cuenta))
         assertNull(trasReiniciar.cuenta("v1", "B"))
         assertNotNull(trasReiniciar.cuenta("v1", "N"))
+    }
+
+    /**
+     * hz:15ec4b14:D22: la cita que su paquete pagó no espera nada: la copia la trata como cerrada, la diga una lista o cualquiera de los dos
+     * detalles (el de «Cuentas» y el del cobro). $0 no basta: con un producto gratis también es $0 y falta cerrarla.
+     */
+    @Test fun `la cita pagada con paquete sale de la copia, y la de cero que falta cerrar se queda`() = runTest {
+        val saldo0 = com.avoqado.pos.tables.data.PreBillBalance(orderTotalCents = 0, totalPaidCents = 0, remainingBalanceCents = 0)
+        val detalles = listOf<(Boolean?) -> EvidenciaDelDetalle>(
+            { OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0, pagadaConPaquete = it).comoEvidencia() },
+            { com.avoqado.pos.tables.data.OrderDetail("A", status = "PENDING", paymentStatus = "PENDING", preBillBalance = saldo0, pagadaConPaquete = it).comoEvidencia() },
+        )
+        detalles.forEach { detalle ->
+            copia.alLeer("v1", listOf(c("A").copy(total = 25.0, saldoPendienteCents = 2500), c("B")), Lectura.LISTA_COMPLETA)
+            copia.alLeerDetalle("v1", "A", detalle(null)) // cambiaron el agua de $25 por una gratis
+            assertEquals(0.0, copia.cuenta("v1", "A")!!.cuenta.total, 0.0)
+            copia.alLeerDetalle("v1", "A", detalle(true)) // y luego la quitaron
+            assertEquals(setOf("B"), ids())
+        }
+        copia.alLeer("v1", listOf(c("A").copy(saldoPendienteCents = 0, pagadaConPaquete = true), c("B")), Lectura.LISTA_COMPLETA) // «Todos»
+        assertEquals(setOf("B"), ids())
+    }
+
+    /** hz:15ec4b14:D22 (Codex r3 #3): 1 «Todos» · 2 su detalle de $280, que tarda · 3 «Abiertas» sin ella porque ya se cobró · llega el 2. */
+    @Test fun `un detalle atrasado no revive la cita que ya se cobro, y una lista mas nueva si la trae`() = runTest {
+        copia.alLeer("v1", listOf(c("A").copy(saldoPendienteCents = 0, pagadaConPaquete = true)), Lectura.LISTA_COMPLETA)
+        val detalle = copia.abrirLectura()
+        copia.alLeer("v1", emptyList(), Lectura.LISTA_COMPLETA)
+        copia.alLeerDetalle("v1", "A", EvidenciaDelDetalle.Vigente(true, 28_000, 0, 0, false, 280.0), detalle)
+        assertEquals(emptySet<String>(), ids())
+        copia.alLeer("v1", listOf(c("A", saldo = 28_000)), Lectura.LISTA_COMPLETA)
+        assertEquals(setOf("A"), ids())
     }
 
     /** Final fix (F1, I-2): un cobro de ESTE aparato con red. Con saldo ⇒ «ya tiene un abono» (o de regalo); pagada ⇒ sale. */

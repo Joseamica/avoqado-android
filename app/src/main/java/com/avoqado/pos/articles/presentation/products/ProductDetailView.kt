@@ -1,10 +1,7 @@
 package com.avoqado.pos.articles.presentation.products
 
-import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +59,7 @@ import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
 import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -147,9 +145,11 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
+        // Si dejó de ver costos con la ficha abierta, lo tecleado ya no se ve ni se puede corregir: no cuenta (Codex ANDROID r1 #2).
+        val costo = if (viewModel.veCostos) cost else ""
         // Vaciar el SKU no se puede guardar (la base lo pide siempre): se dice, en vez de cerrar como si se hubiera borrado.
         val sinSku = "Escribe el SKU del producto.".takeIf { sku.isBlank() && !product?.sku.isNullOrBlank() }
-        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
+        (sinSku ?: avisoDePrecio(price) ?: avisoDeImporte("costo", costo))?.let {
             saveError = it
             return
         }
@@ -162,7 +162,7 @@ fun ProductDetailView(
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
                 price = price.toDoubleOrNull(),
-                cost = cost.toDoubleOrNull(),
+                cost = costo.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
@@ -180,7 +180,7 @@ fun ProductDetailView(
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
                 price = price.toDoubleOrNull(),
-                cost = cost.toDoubleOrNull(),
+                cost = costo.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
@@ -194,17 +194,7 @@ fun ProductDetailView(
         }
     }
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = if (saveError == ProductoSinConfirmar.message) "No se pudo confirmar" else "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (product == null) "Nuevo producto" else "Editar producto",
@@ -381,16 +371,18 @@ fun ProductDetailView(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    OutlinedTextField(
-                        value = cost,
-                        onValueChange = { cost = it },
-                        label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
-                        prefix = { Text("$") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    )
+                    if (viewModel.veCostos) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                        OutlinedTextField(
+                            value = cost,
+                            onValueChange = { cost = it },
+                            label = { Text(if (product?.soldByWeight == true) "Costo por kilo" else "Costo") },
+                            prefix = { Text("$") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        )
+                    }
                 }
             }
 

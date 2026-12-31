@@ -8,6 +8,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.presentation.CancelacionesPendientesViewModel
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.verify
@@ -33,12 +34,15 @@ class CancelacionesPendientesDeclararTest {
 
     @Test
     fun `D19 liberada solo vuelve a consultar - el coordinador cancela la orden, aqui no se borra nada`() = runTest {
-        coEvery { servicio.declararNoCobrado("req-1", "venue-1", null) } returns ResultadoDeDeclaracion.Liberada
+        var enLaPantalla = 7L
+        every { coordinador.selloDeQuienToca() } answers { enLaPantalla }
+        coEvery { servicio.declararNoCobrado("req-1", "venue-1", null) } answers { enLaPantalla = 9L; ResultadoDeDeclaracion.Liberada }
         val vm = vm()
 
         vm.declarar(intencion)
 
-        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1") }
+        // hz:7f6c365e:D1: con la sesión de quien declaró, aunque al contestar el SERVIDOR ya esté otra persona.
+        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1", 7L) }
         assertTrue(vm.avisos.value.isEmpty())
         assertTrue(vm.declarando.value.isEmpty())
     }
@@ -52,7 +56,7 @@ class CancelacionesPendientesDeclararTest {
         vm.declarar(intencion)
 
         assertEquals("Este cobro sí tiene señales de haber pasado.", vm.avisos.value["req-1"])
-        verify(exactly = 0) { coordinador.procesarTrasDeclarar(any()) }
+        verify(exactly = 0) { coordinador.procesarTrasDeclarar(any(), any()) }
     }
 
     @Test
@@ -98,7 +102,7 @@ class CancelacionesPendientesDeclararTest {
         vm.enviarPin("4321")
 
         assertEquals(null, vm.pidiendoPin.value)
-        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1") }
+        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1", any()) }
     }
 
     @Test
@@ -114,7 +118,7 @@ class CancelacionesPendientesDeclararTest {
         vm.cerrarPin()
         assertEquals(null, vm.pidiendoPin.value)
         assertEquals("Pide a un gerente que ingrese su PIN.", vm.avisos.value["req-1"])
-        verify(exactly = 0) { coordinador.procesarTrasDeclarar(any()) }
+        verify(exactly = 0) { coordinador.procesarTrasDeclarar(any(), any()) }
     }
     @Test
     fun `D19 cerrar el teclado con el PIN viajando no pierde la respuesta ni deja mandar otro`() = runTest {
@@ -132,7 +136,7 @@ class CancelacionesPendientesDeclararTest {
         teclado.cancel()                                       // el teclado se va (su scope muere)
         respuesta.complete(ResultadoDeDeclaracion.Liberada)
 
-        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1") }
+        verify(exactly = 1) { coordinador.procesarTrasDeclarar("req-1", any()) }
         coVerify(exactly = 1) { servicio.declararNoCobrado("req-1", "venue-1", "4321") }
         assertEquals(null, vm.pidiendoPin.value)
     }

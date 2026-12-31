@@ -712,7 +712,7 @@ fun TableOrderScreen(
                             if (showCombos) {
                                 com.avoqado.pos.pos.presentation.promotions.PromotionsPanel(vigentes = promotionCatalog.active, proximas = promotionCatalog.upcoming,
                                     estado = promotionState, planPermitido = promotionsViewModel.planPermitido, planRequerido = promotionsViewModel.planRequerido, tierRequerido = promotionsViewModel.tierRequerido, puedeAplicar = promotionsViewModel.puedeAplicar && !readOnlyCheck,
-                                    onPromotionTap = { selectedCombo = it })
+                                    onPromotionTap = { selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
                             } else {
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     TableSearchBar(onSearchTap = { showSearch = true })
@@ -893,7 +893,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         com.avoqado.pos.pos.presentation.promotions.PromotionsPanel(vigentes = promotionCatalog.active, proximas = promotionCatalog.upcoming,
                             estado = promotionState, planPermitido = promotionsViewModel.planPermitido, planRequerido = promotionsViewModel.planRequerido, tierRequerido = promotionsViewModel.tierRequerido, puedeAplicar = promotionsViewModel.puedeAplicar && !readOnlyCheck,
-                            onPromotionTap = { selectedCombo = it })
+                            onPromotionTap = { selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
                     }
                 } else {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1545,7 +1545,7 @@ fun TableOrderScreen(
         val paymentFlowViewModel: com.avoqado.pos.payment.presentation.PaymentFlowViewModel = hiltViewModel()
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
+            description = com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(message),
             onDismiss = {
                 previousChargeNotice = null
                 paymentFlowViewModel.reconocerCobroAnteriorResuelto()

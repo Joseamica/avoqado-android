@@ -213,6 +213,8 @@ abstract class CajaConVariasSesiones {
     }
 
     protected fun clienteDe(almacen: SecureStorage) = OkHttpClient.Builder()
+        // «localhost» tiene dos direcciones y el de juguete escucha en una: tras una respuesta perdida, OkHttp probaría primero la otra.
+        .dns(object : okhttp3.Dns { override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByName(hostname)) })
         .addInterceptor { chain ->
             if (!hayRed) throw java.net.UnknownHostException("sin red")
             // Los repositorios de la app piden a la dirección del SERVIDOR de verdad: aquí, siempre al de juguete.

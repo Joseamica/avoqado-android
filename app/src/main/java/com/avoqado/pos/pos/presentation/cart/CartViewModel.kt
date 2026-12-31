@@ -248,6 +248,11 @@ data class CartState(
      * reemplazado al suyo (founder, 18-ago: «capturar siempre»). Se va con la clienta, con el código y con la venta.
      */
     val referido: ReferidoDeLaVenta? = null,
+    /**
+     * hz:4683c57c:D1: la cuenta de vales venció y sus vales salieron solos de esta venta: lo que lee la cajera. Se queda hasta «Entendido» (puede
+     * no haber nadie enfrente) y se va con la venta.
+     */
+    val valesVencidos: String? = null,
 ) {
     /** Las de la hoja «Dividir»: sólo si se debe exactamente lo que quedó. Si la venta cambió, se vuelve a preguntar (founder, 16-dic). */
     val personasQueFaltan: Int? get() = restoDeLaDivision?.takeIf { it.saldoCents == totalCents }?.personas
@@ -754,11 +759,11 @@ sealed interface Restauracion {
 
 /** hz:83064746:D5: el cobro con tarjeta de este carrito, que salió a las [en], sí pasó (aprobado tarde). */
 fun textoYaCobrado(en: Long): String =
-    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala desde Pedidos."
+    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala en Más › Cuentas."
 
 /** hz:83064746:D5: lo mismo, con la venta en pantalla: la salida para lo que se agregó después es vaciar y empezar otra venta. */
 fun textoVentaYaCobrada(en: Long): String = "Esta venta ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscala en Ventas y, si falta " +
-    "una parte, cóbrala desde Pedidos. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
+    "una parte, cóbrala en Más › Cuentas. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
 
 fun horaDelCobro(en: Long): String = java.text.SimpleDateFormat("d 'de' MMMM 'a las' HH:mm", java.util.Locale("es", "MX")).format(java.util.Date(en))
 
@@ -1228,7 +1233,7 @@ class CartViewModel @Inject constructor(
 
     /**
      * hz:e218a244:D1: la pantalla se rehace para los permisos de quien entra con su PIN, lo que destruye este carrito; también con la
-     * MISMA persona si cambiaron sus permisos, el plan o las reservas (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
+     * MISMA persona si cambiaron sus permisos o el plan (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
      * guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas protecciones que el botón «Guardar carrito»
      * (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar (cobro parcial, vales con abono…) se dice.
      */
@@ -1764,6 +1769,8 @@ class CartViewModel @Inject constructor(
         _avisoDeVales.value = null
     }
 
+    fun consumeValesVencidos() = _cartState.update { it.copy(valesVencidos = null) }
+
     /** Regla 10: la venta de vales con abono que el carrito no trae (el aviso fijo «Cobrar saldo»), o `null`. */
     val saldoDeVales: StateFlow<SaldoDeVales?> by lazy {
         kotlinx.coroutines.flow.combine(
@@ -2066,7 +2073,12 @@ class CartViewModel @Inject constructor(
         areaTicketRepository.session.checkout
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
-                    _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
+                    val vencio = areaTicketRepository.session.terminoVencida
+                    _cartState.update { state ->
+                        val aviso = if (vencio) avisoDeValesVencidos(state.items) else null
+                        state.conRenglones(state.items.filter { it.areaTicketId == null }) // el anterior que nadie leyó también se queda
+                            .copy(valesVencidos = listOfNotNull(state.valesVencidos, aviso).joinToString("\n\n").ifEmpty { null })
+                    }
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2314,7 +2326,7 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes con cada una (D15). */
+    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes (D15) y «Cobrar», las promociones (D11). */
     private val _recargasDelCatalogo = MutableStateFlow(0)
     val recargasDelCatalogo: StateFlow<Int> = _recargasDelCatalogo.asStateFlow()
 
@@ -2714,6 +2726,7 @@ class CartViewModel @Inject constructor(
         if (times.isNotEmpty() && elegidas.any { times[it.grupo.id] == null }) return false
         val importes = importesDePromocion(promotion, elegidas)
         val instanceId = UUID.randomUUID().toString()
+        val agregadoEn = java.time.Instant.now().toString()
         val nuevas = elegidas.mapIndexed { index, elegida ->
             CartItem(
                 type = CartItemType.ProductItem(elegida.opcion.productId),
@@ -2732,6 +2745,7 @@ class CartViewModel @Inject constructor(
                 promotionId = promotion.id,
                 promotionGroupId = elegida.grupo.id,
                 promotionOptionId = elegida.opcion.id,
+                promotionAddedAt = agregadoEn,
                 serviceCourse = times[elegida.grupo.id],
             )
         }
@@ -2752,6 +2766,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.promotionInstanceId == instanceId && loQueFaltaLoImpide(it.id) }) return
         quitarLineasDePromocion(instanceId)
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
         // quita el cajero: el cobro por producto quita renglones pagados con [removeItem] y su orden ya decidió su descuento.
@@ -2850,9 +2865,13 @@ class CartViewModel @Inject constructor(
             val faltaron = cambios.drop(hechos.size)
             // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
             val sinSesion = areaTicketRepository.session.current() == null
-            aviso?.let {
+            // Quitando, lo dice `valesVencidos`. Con «Deshacer» van los dos: el vale que no regresó no es de los que salieron.
+            val yaLoDiceElOtro = regresando == null && sinSesion && areaTicketRepository.session.terminoVencida
+            aviso?.takeUnless { yaLoDiceElOtro }?.let {
                 _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
             }
+            soltarVentaYaCobrada()
+            if (_cartState.value.identidadDeVenta != venta) return@launch // ya es otra venta: no hay a dónde regresar el vale
             val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
             if (porDeshacer.isNotEmpty() && (aviso == null || !sinSesion)) {
                 _deshacerVales.value = DeshacerVales(texto, porDeshacer, venta, _cartState.value.items)
@@ -2939,6 +2958,14 @@ class CartViewModel @Inject constructor(
     }
 
     /**
+     * hz:15ec4b14:D12: quitar uno por uno todo lo de una venta que SÍ se cobró es «Vaciar»: sin otra llave, la venta siguiente se volvía a
+     * frenar con «Esta venta ya se cobró». Con la tarjeta en duda no: esa venta sigue preguntando por ella.
+     */
+    private fun soltarVentaYaCobrada() {
+        if (_cartState.value.isEmpty && yaCobradoConTarjeta() != null) vaciar()
+    }
+
+    /**
      * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
      * cobrada, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
      * quitan lo pagado con [removeItem], sin pasar por aquí.
@@ -2947,6 +2974,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return false
         if (loQueFaltaLoImpide(itemId)) return false
         removeItem(itemId)
+        soltarVentaYaCobrada()
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()
@@ -2983,9 +3011,20 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.locked }) return
         if (parteCobradaLoImpide(avisar = discount != _cartState.value.orderDiscount)) return
+        if (cuponConPremioLoImpide(discount, _cartState.value.pendingStampReward)) return
         // D6: sin «Aplicar descuentos», el descuento se pone con el PIN de un gerente (como Square); sin red o sin PIN, se dice.
         if (discount != null && pedirPinDelDescuentoDeCuenta(discount, motivo)) return
         ponerDescuentoDeCuenta(discount, motivo, autorizacion = null)
+    }
+
+    /**
+     * 🔴 DINERO (hz:0af4f25d:D1). El SERVIDOR rechaza la venta con un cupón y un premio juntos: sin esto la cajera se enteraba al cobrar, con el
+     * dinero ya en la mano. El que llega segundo no se pone y se dice; el que estaba se queda. true = no se puede.
+     */
+    private fun cuponConPremioLoImpide(descuento: Discount?, premio: com.avoqado.pos.loyalty.data.PremioPorAplicar?): Boolean {
+        if (descuento?.couponCode.isNullOrBlank() || premio == null) return false
+        _avisoDeDescuento.value = com.avoqado.pos.pos.data.CUPON_NO_SE_COMBINA_CON_PREMIO // no el del premio: su cotización lo pisaría
+        return true
     }
 
     /** Pone (o quita) el descuento de cuenta. [autorizacion]: el PIN del gerente para ESTE descuento (D6), o null. */
@@ -3302,6 +3341,7 @@ class CartViewModel @Inject constructor(
                     promotionId = item.promotionId,
                     promotionGroupId = item.promotionGroupId,
                     promotionOptionId = item.promotionOptionId,
+                    promotionAddedAt = item.promotionAddedAt,
                     importeDelCombo = item.importeDelCombo,
                     comboConExtras = item.comboConExtras,
                     serviceCourse = item.serviceCourse,
@@ -3640,6 +3680,14 @@ class CartViewModel @Inject constructor(
         replaceAreaTicketLines(checkout, venta)
     }
 
+    private val _latidoPedido = MutableStateFlow(0)
+    /**
+     * hz:4683c57c:D1: a un escaneo le contestaron «ya venció». La pantalla manda su latido ya, sin esperar al del minuto: o la revive y el siguiente
+     * disparo entra, o los de antes salen con su aviso. 🔴 Lo manda ella, que lo cancela en cuanto no quedan vales: el escaneo no pregunta ni
+     * reintenta por su cuenta (Codex r2 a r6: su respuesta atrasada caía en otra cuenta o en una ya vacía).
+     */
+    val latidoPedido: StateFlow<Int> = _latidoPedido.asStateFlow()
+
     /**
      * Renueva la sesión de cobro de vales para que no venza mientras el cajero
      * trabaja. Espejo de `maintainAreaTicketCheckout` en iOS.
@@ -3649,7 +3697,7 @@ class CartViewModel @Inject constructor(
      */
     suspend fun heartbeatAreaTicketSession() {
         val venta = _cartState.value.identidadDeVenta
-        areaTicketRepository.heartbeat()?.let { replaceAreaTicketLines(it, venta) }
+        areaTicketRepository.preguntarComoQuedo()?.let { replaceAreaTicketLines(it, venta) }
     }
 
     /** @param lecturaUs la misma lectura de la pistola con el teclado de EE. UU. ([com.avoqado.pos.pos.data.CodigoLeido]); la cámara no la trae. */
@@ -3836,6 +3884,9 @@ class CartViewModel @Inject constructor(
         }.getOrElse { error ->
             // Una cancelación (la pantalla se fue) no es un «Error» del vale: se deja pasar para que nada siga después.
             if (error is kotlinx.coroutines.CancellationException) throw error
+            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == com.avoqado.pos.areatickets.data.SESION_VENCIDA) {
+                _latidoPedido.update { it + 1 }
+            }
             ScannedBarcodeResult.Error(error.message ?: "No se pudo consultar el vale. Revisa la conexión.")
         }
     }
@@ -3943,6 +3994,7 @@ class CartViewModel @Inject constructor(
         // canjearse (hallazgo P1 de Codex, ronda 2).
         if (!puedeCambiarPremio()) return false
         val nuevo = premio?.takeIf { p -> p.id.isNotBlank() }
+        if (nuevo != null && cuponConPremioLoImpide(_cartState.value.orderDiscount, nuevo)) return false
         // D2: el premio y el descuento del cliente nunca suman: el premio que llega después lo quita.
         if (nuevo != null) quitarElDelClientePorOtro()
         _cartState.update { it.copy(pendingStampReward = nuevo) }
@@ -4770,6 +4822,7 @@ class CartViewModel @Inject constructor(
                 promotionId = savedItem.promotionId,
                 promotionGroupId = savedItem.promotionGroupId,
                 promotionOptionId = savedItem.promotionOptionId,
+                promotionAddedAt = savedItem.promotionAddedAt,
                 importeDelCombo = savedItem.importeDelCombo,
                 comboConExtras = savedItem.comboConExtras,
                 serviceCourse = savedItem.serviceCourse,
@@ -5125,6 +5178,10 @@ class CartViewModel @Inject constructor(
         // 🔴 hz:83064746:D5: dejarla para después abriría otra cuenta por lo que una tarjeta ya pagó.
         avisoDeYaCobrado()?.let { return ResultadoPagarDespues.Error(it) }
         val cliente = _selectedCustomer.value?.takeIf { it.id == customerId } ?: SelectedCustomer(customerId, "Cliente")
+        // hz:5e806e4b:D10: la cuenta es de quien TOCÓ. Se lee aquí, antes de las esperas de abajo: mientras puede entrar otra persona.
+        val suSello = secureStorage.generacion
+        val operadorId = secureStorage.userId
+        val operadorNombre = secureStorage.userFirstName
         _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, _cartState.value.sinCombo().totalCents, deUsarPuntos = atajoEnCurso)
         try {
             // Como el cobro (`hayConsultasDeCodigo`): lo leído antes del toque entra ANTES de capturar la venta.
@@ -5177,7 +5234,7 @@ class CartViewModel @Inject constructor(
                 stampRewardVersion = premio?.let { venta.pendingStampReward?.versionSiEsCombo() },
                 isOfflineReplay = reenvio,
                 createdAtLocal = capturadaEn.takeIf { reenvio },
-                operadorId = secureStorage.userId,
+                operadorId = operadorId,
             )
             val s = VentaSeparada(venta.copy(llavePagarDespues = llave), cliente, _referralCode.value, _referralValidation.value)
             val idDeLaCopia = venta.carritoGuardadoId ?: UUID.randomUUID().toString()
@@ -5197,6 +5254,8 @@ class CartViewModel @Inject constructor(
                 // y cierra su llave, vuelve a «Carritos guardados» (`PayLaterQueue.trasElRechazo`).
                 venta = comoCarritoGuardado(venta.copy(carritoGuardadoId = idDeLaCopia, llavePagarDespues = llave), cliente.name,
                     cliente, venueId),
+                operadorId = operadorId,
+                operadorNombre = operadorNombre,
             )
             _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, venta.totalCents, deUsarPuntos = atajoEnCurso)
             // Codex A-5: la copia guardada lleva la llave y la marca de cobro iniciado ANTES de mandar nada. Con premio (sin fila
@@ -5208,10 +5267,12 @@ class CartViewModel @Inject constructor(
             if (copia != null && !savedCartsRepository.prepararPagarDespues(copia, llave, vinculante = sinFila)) {
                 return ResultadoPagarDespues.Error(PAGAR_DESPUES_NO_SE_GUARDO)
             }
-            return if (sinFila) {
-                diferirConPremio(cola, s, venueId, cuerpo(reenvio = false))
-            } else {
-                diferirConFila(cola, s, fila, venueId, cuerpo(reenvio = false))
+            return withContext(com.avoqado.pos.core.data.network.PasadaConSello(suSello)) {
+                if (sinFila) {
+                    diferirConPremio(cola, s, venueId, cuerpo(reenvio = false))
+                } else {
+                    diferirConFila(cola, s, fila, venueId, cuerpo(reenvio = false))
+                }
             }
         } finally {
             pagarDespuesTomoLaFoto = false

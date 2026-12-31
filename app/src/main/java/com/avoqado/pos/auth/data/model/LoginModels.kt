@@ -1,5 +1,6 @@
 package com.avoqado.pos.auth.data.model
 
+import com.avoqado.pos.core.domain.conMarcaDeCostos
 import com.avoqado.pos.core.data.local.MarcaDeSucursal
 import kotlinx.serialization.Serializable
 
@@ -64,7 +65,12 @@ data class VenueData(
     // hz:ddfcd1d0:D5 · ¿Es almacén (`CEDIS`)? ¿Vende? Un servidor viejo no lo manda: null, y la sucursal vende como antes.
     val operationalRole: String? = null,
     val salesEnabled: Boolean? = null,
-)
+    // hz:e255fb63:D1 · Esta persona no ve costos aquí. El SERVIDOR sólo lo manda cuando ya se pueden ocultar: null deja la lista como venía.
+    val costosOcultos: Boolean? = null,
+) {
+    /** La lista que se guarda en el aparato. */
+    val permisosPorGuardar: List<String> get() = permissions.conMarcaDeCostos(costosOcultos)
+}
 
 fun VenueData.marca() = MarcaDeSucursal(venueId = id, operationalRole = operationalRole, salesEnabled = salesEnabled)
 

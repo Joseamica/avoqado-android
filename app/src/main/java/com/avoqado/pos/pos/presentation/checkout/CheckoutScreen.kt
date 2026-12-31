@@ -266,7 +266,8 @@ fun CheckoutScreen(
     // en el repositorio SIN un solo llamador: la sesión moría a los 30 minutos
     // aunque el cajero estuviera trabajando en ella, y el error salía al cobrar.
     val hasAreaTicketLines = cartState.items.any { it.locked }
-    LaunchedEffect(hasAreaTicketLines) {
+    val latidoPedido by cartViewModel.latidoPedido.collectAsState()
+    LaunchedEffect(hasAreaTicketLines, latidoPedido) {
         if (!hasAreaTicketLines) return@LaunchedEffect
         val ttl = areaOperationsState.settings?.areaTickets?.claimTtlSeconds ?: 120
         val intervalMs = (ttl / 2).coerceIn(15, 60) * 1_000L
@@ -298,7 +299,6 @@ fun CheckoutScreen(
     // quitaba su cuenta a la venta de aquí cuando la mesa de antes seguía pegada (hz:f240839f:D15). La que llega así regresa al piso:
     // `consumePendingTableCobrar`.
     val upsellContext = com.avoqado.pos.pos.presentation.upsell.UpsellContext.COUNTER
-    LaunchedEffect(Unit) { upsellViewModel.refresh() }
 
     // Promociones (PRO) — combos, paquetes y 2x1 a la vista del cajero. Dónde se
     // pinta lo decide el ajuste del local corregido por el ancho REAL de la
@@ -310,7 +310,10 @@ fun CheckoutScreen(
     val comboCourses by promotionsViewModel.serviceCourses.collectAsState()
     val comboCourseNotice by promotionsViewModel.courseNotice.collectAsState()
     val ajustePanelPromos by promotionsViewModel.ajustePanelCajero.collectAsState()
-    LaunchedEffect(Unit) { promotionsViewModel.refresh() }
+    // Al entrar y con cada ⟳ (o un aviso de precio cambiado): una promoción retirada en el panel ya no se queda a la venta (hz:afea9bc6:D11),
+    // ni una sugerencia de «¿Algo más?» (D12). Entre tanto, cada 5 min lo hace solo `RefrescoDelCatalogo`.
+    val recargasDelCatalogo by cartViewModel.recargasDelCatalogo.collectAsState()
+    LaunchedEffect(recargasDelCatalogo) { promotionsViewModel.refresh(); upsellViewModel.refresh() }
     // Extras de cada pieza de un combo: sólo con un SERVIDOR que los entiende (si no, null = se vende como hoy).
     val gruposDeLaPieza: (com.avoqado.pos.pos.data.model.PromotionOption) -> List<com.avoqado.pos.pos.data.model.ProductModifierGroup>? = { opcion ->
         com.avoqado.pos.pos.presentation.promotions.gruposDeLaPieza(opcion, cartViewModel.products.value, promociones.componentModifiers)
@@ -1070,6 +1073,7 @@ fun CheckoutScreen(
                                         tierRequerido = promosTierRequerido,
                                         puedeAplicar = promosPuedeAplicar,
                                         onPromotionTap = onPromotionTap,
+                                        onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                     )
                                 }
                                 InputTab.MOSAIC -> {
@@ -1117,6 +1121,7 @@ fun CheckoutScreen(
                             tierRequerido = promosTierRequerido,
                             puedeAplicar = promosPuedeAplicar,
                             onPromotionTap = onPromotionTap,
+                            onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                         )
                     }
 
@@ -1339,6 +1344,7 @@ fun CheckoutScreen(
                                     tierRequerido = promosTierRequerido,
                                     puedeAplicar = promosPuedeAplicar,
                                     onPromotionTap = onPromotionTap,
+                                    onYaEmpezo = promotionsViewModel::refrescarDeFondo,
                                 )
                             }
                             InputTab.MOSAIC -> {
@@ -2292,12 +2298,26 @@ fun CheckoutScreen(
 
     // Vales (D5 y rediseño r7): por qué no se dejó algo, o qué hacer para cobrar el saldo.
     val avisoDeVales by cartViewModel.avisoDeVales.collectAsState()
-    avisoDeVales?.let { aviso ->
+    avisoDeVales?.takeIf { cartState.valesVencidos == null }?.let { aviso -> // de uno en uno: el que se quita solo espera a «Entendido»
         AvoqadoWarningToast(
             message = com.avoqado.pos.pos.presentation.cart.tituloDelAviso(aviso),
             subtitle = aviso,
             durationMs = 6000L,
             onDismiss = cartViewModel::consumeAvisoDeVales,
+        )
+    }
+
+    // hz:4683c57c:D1: sale solo, también encima del cobro abierto, y sólo lo quita «Entendido»: un toque que ya iba a «Cobrar» lo cerraba sin leer.
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    cartState.valesVencidos?.takeUnless { avisosEsperan }?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Salieron los vales de la cuenta",
+            subtitle = aviso,
+            primaryLabel = "Entendido",
+            onPrimary = cartViewModel::consumeValesVencidos,
+            onDismiss = cartViewModel::consumeValesVencidos,
+            onCerrarSinResolver = {},
+            dejaBloquear = true,
         )
     }
 
@@ -2330,7 +2350,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
+            description = com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(message),
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null

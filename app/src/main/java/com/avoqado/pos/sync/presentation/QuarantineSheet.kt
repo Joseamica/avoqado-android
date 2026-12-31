@@ -276,6 +276,7 @@ fun QuarantineSheet(
                                 Text(com.avoqado.pos.payment.data.tituloDePagarDespues(cuenta), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(formatTime(cuenta.creadaEn), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 com.avoqado.pos.payment.data.detalleDePagarDespues(cuenta)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                com.avoqado.pos.payment.data.quienHizoPagarDespues(cuenta)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 if (viewModel.canResolve) {
                                     if (cuenta.estado == com.avoqado.pos.payment.data.PayLaterRow.Estado.RECHAZADA) {
                                         AccionDeRevision(text = "Reintentar", onClick = { viewModel.reintentarCuenta(cuenta.id) },
@@ -342,8 +343,7 @@ fun QuarantineSheet(
                                 cancelacion.montoCents?.let { Text(formatMoney(it), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
                                 ReferenciaDeRevision("Folio ${cancelacion.id.take(8)}", formatTime(cancelacion.creadaEn), abierto, { abierto = !abierto })
                                 // D19 (4-nov): con la terminal ya suelta ya no «se cancela sola»; se dice y se deja declarar.
-                                if (!esAvisoDeCobro) Text(com.avoqado.pos.payment.domain.CancelacionDeCobro.cuerpoDeLaFila(cancelacion.sinRed, cancelacion.terminalLibre), style = MaterialTheme.typography.bodyMedium)
-                                cancelacion.motivo?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                com.avoqado.pos.payment.data.textosDeLaCancelacion(cancelacion).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 val consultando = cancelacion.id in cancelacionesEnCurso
                                 avisosDeCancelacion[cancelacion.id]?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 val declarandoEsta = cancelacion.id in cancelacionesDeclarando
@@ -351,7 +351,7 @@ fun QuarantineSheet(
                                     AccionDeRevision(text = if (declarandoEsta) "Confirmando…" else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_DECLARAR_NO_COBRADO,
                                         onClick = { cancelacionPorDeclarar = cancelacion }, enabled = !consultando && !declarandoEsta, isLoading = declarandoEsta, principal = true)
                                 }
-                                AccionDeRevision(text = if (consultando) "Consultando…" else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_VOLVER_A_CONSULTAR, onClick = { cancelacionesViewModel.volverAConsultar(cancelacion.id) }, enabled = !consultando)
+                                AccionDeRevision(text = if (consultando) "Consultando…" else com.avoqado.pos.payment.data.botonDeLaCancelacion(cancelacion), onClick = { cancelacionesViewModel.volverAConsultar(cancelacion.id) }, enabled = !consultando)
                                 if (abierto) Text("Folio ${cancelacion.id}", style = MaterialTheme.typography.bodySmall)
                             }
                             HorizontalDivider()
@@ -518,11 +518,7 @@ fun QuarantineSheet(
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "Descartar",
             onDismiss = { cuentaPorDescartar = null },
-            description = if (cuenta.estado == com.avoqado.pos.payment.data.PayLaterRow.Estado.REVISAR) {
-                "La cuenta ya está en el servidor: descartarla sólo la quita de este aparato."
-            } else {
-                "Esta cuenta no llegó al servidor: si la descartas, se borra de este aparato."
-            },
+            description = com.avoqado.pos.payment.data.alDescartarPagarDespues(cuenta),
             actionButton = {
                 com.avoqado.pos.designsystem.components.PrimaryButton(text = "Descartar", onClick = {
                     viewModel.descartarCuenta(cuenta.id)

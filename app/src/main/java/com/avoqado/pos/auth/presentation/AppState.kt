@@ -86,6 +86,8 @@ class AppState @Inject constructor(
     private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
     /** hz:45c542ef:D4: suelta la sesión de quien ya salió y subió lo suyo. Default para las pruebas de JVM. */
     private val sesionesDeLaCaja: com.avoqado.pos.auth.data.SesionesDeLaCaja? = null,
+    /** hz:7f6c365e:D1: a quién le falta terminar una cancelación de cobro (conserva su sesión). Default para las pruebas de JVM. */
+    private val cancelacionDeCobro: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator? = null,
 ) : ViewModel() {
 
     /**
@@ -289,10 +291,7 @@ class AppState @Inject constructor(
                 // o con error, la venta empezada en esos segundos se queda. Si cambió se rehace también con venta a medias, que queda
                 // en «Carritos guardados» (hz:d4b40380:D1); no rehacer ahí no basta, ver
                 // docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md.
-                if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else {
-                    _reservationsEnabled.value = secureStorage.reservationsEnabled
-                    _accessVersion.value += 1
-                }
+                if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else releerLasPestanas()
                 pedirConsultaDelPapel(sesionNueva)
             }
         }
@@ -300,8 +299,8 @@ class AppState @Inject constructor(
 
     /**
      * D17: lo que `/settings` (u otro camino, como el sondeo de la pantalla del cliente) puede cambiar y la pantalla sólo lee
-     * al montarse: sucursal, rol, permisos (en cualquier orden), qué funciones da el plan y el interruptor de reservas. Con
-     * esto igual, las pestañas y la de inicio salen iguales. El plan se compara por lo que da, no por la foto guardada: ésta
+     * al montarse: sucursal, rol, permisos (en cualquier orden) y qué funciones da el plan. «Calendario» no va: la barra ya lo escucha
+     * ([_reservationsEnabled]) y rehacer se llevaría la venta (hz:d3f49dab:D1). El plan se compara por lo que da, no por la foto guardada: ésta
      * trae la hora de lectura, que cambia en cada respuesta. La terminal, el papel de vales y el modo no van: ya están en la
      * llave y la cambian solos.
      */
@@ -310,7 +309,6 @@ class AppState @Inject constructor(
         secureStorage.userRole,
         secureStorage.venuePermissions.toSet(),
         PlanManager.FEATURE_REQUIRED_TIER.keys.filter(planManager::hasFeature),
-        secureStorage.reservationsEnabled,
     )
 
     /** D17: con qué se montó la pantalla: al crearse y en cada reconstrucción de verdad ([refreshTabs]). */
@@ -386,10 +384,7 @@ class AppState @Inject constructor(
     init {
         // hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron después de la ventana: sólo las pestañas.
         authRepository.alLlegarAjustesDeLaSucursal = {
-            if (_isLoggedIn.value) {
-                _reservationsEnabled.value = secureStorage.reservationsEnabled
-                _accessVersion.value += 1
-            }
+            if (_isLoggedIn.value) releerLasPestanas()
         }
         // Reactive logout: a wiped session (failed refresh) now routes the user
         // to Landing instead of leaving a zombie session behind.
@@ -625,6 +620,17 @@ class AppState @Inject constructor(
     private val _roleVersion = MutableStateFlow(0)
     private val _accessVersion = MutableStateFlow(0)
 
+    init {
+        // hz:d3f49dab:D1: el dueño puso o quitó «Calendario», lo activaron en otra caja o cambió el plan: sólo la barra, sin rehacer la pantalla.
+        tpvSettingsRepository.alGuardarLosAjustes = ::releerLasPestanas
+    }
+
+    /** Las pestañas se calculan otra vez con lo guardado; si salen las mismas, nadie se entera. */
+    private fun releerLasPestanas() {
+        _reservationsEnabled.value = secureStorage.reservationsEnabled
+        _accessVersion.update { it + 1 }
+    }
+
     val visibleTabs: StateFlow<List<MainTab>> = combine(
         _reservationsEnabled,
         _roleVersion,
@@ -763,7 +769,7 @@ class AppState @Inject constructor(
     ) {
         if (rehacerLaPantalla) {
             // hz:e218a244:D1: rehacer destruye el carrito, así que antes se guarda su venta a medias en «Carritos guardados», entre
-            // OTRA persona o la misma con otros permisos, plan o reservas (hz:d4b40380:D1). En otra sucursal la venta se termina a
+            // OTRA persona o la misma con otros permisos o plan (hz:d4b40380:D1). En otra sucursal la venta se termina a
             // propósito: su cliente es de la anterior.
             // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
             // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
@@ -873,6 +879,8 @@ class AppState @Inject constructor(
                 wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
                 sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
+            // hz:5e806e4b:D10 y hz:7f6c365e:D1
+            sinNadaPorSubir = sinNadaPorSubir.filterNot { payLaterQueue?.faltaSubirDe(it) == true || cancelacionDeCobro?.faltaSubirDe(it) == true }
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
                 return@launch
