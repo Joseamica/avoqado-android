@@ -53,6 +53,22 @@ class TableSyncCoordinatorTest {
         coVerify(exactly = 1) { repository.refresh("v") }
     }
 
+    /**
+     * hz:7f6c365e:D3: el mesero abre una mesa sin red, entra la de cocina y vuelve la red. La cola sube la mesa y la caja relee el plano sola:
+     * va en fondo, o a la de cocina le sale «Se necesita autorización · Para ver las mesas».
+     */
+    @Test fun `P2 el plano que se relee solo al subir la cola va en fondo`() = runTest {
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val enFondo = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val repository = mockk<TableServiceRepository>(relaxed = true)
+        coEvery { repository.refresh("v") } coAnswers { enFondo += com.avoqado.pos.core.data.network.CargaDeFondo.activa(); Result.success(emptyList()) }
+        val coordinator = TableSyncCoordinator(mockk<SyncOutbox>(), TableSession(), repository, storage, mockk<SyncIntentDao>(relaxed = true))
+        coordinator.handle(SyncAck("a", "ACKED", result = buildJsonObject { put("orderId", "order") }))
+        coordinator.handle(SyncAck("b", "REJECTED", errorCode = "INVALID_PAYLOAD"))
+        coVerify(timeout = 5_000, exactly = 2) { repository.refresh("v") }
+        assertEquals(listOf(true, true), enFondo.toList())
+    }
+
     /** D20 · Codex r2 #1: una relectura que quedó en espera no carga la sucursal anterior si ya se cambió de sucursal. */
     @Test fun `a queued re-read of another venue is skipped`() = runTest {
         val storage = mockk<SecureStorage>(); var actual = "a"; every { storage.venueId } answers { actual }

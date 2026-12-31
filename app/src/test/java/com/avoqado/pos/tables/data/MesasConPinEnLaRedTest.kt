@@ -3,8 +3,10 @@ package com.avoqado.pos.tables.data
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.conUnaSolaSesion
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.AuthInterceptor
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
@@ -14,6 +16,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.di.NetworkModule
 import com.avoqado.pos.core.domain.RoleManager
 import io.mockk.Called
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -74,7 +77,9 @@ class MesasConPinEnLaRedTest {
         val borradores = mockk<TableRoundDraftStore> {
             every { loadResolved("v", any()) } answers { secondArg<String>().replace("local-1", "o1") to TableRoundDraftStore.Snapshot() }
         }
-        TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), roles, borradores, coloresDeMesaEnMemoria())
+        // Sin esto el mock contesta un plano guardado con el JSON vacío, y releer el plano truena antes de salir a la red.
+        val sinPlanoGuardado = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
+        TableServiceRepository(api, PayloadCache(sinPlanoGuardado), cola, TableSession(), roles, borradores, coloresDeMesaEnMemoria())
     }
 
     private fun json(cuerpo: String, codigo: Int = 200) =
@@ -117,6 +122,18 @@ class MesasConPinEnLaRedTest {
 
     @Test fun `pedir fichas con PIN manda autorizacion y localOrderId, y con error de red no encola nada`() = runBlocking {
         revisa("POST tab-slots/ensure", """{"autorizacion":"tok","localOrderId":"local-1"}""") { fichas() }
+    }
+
+    /** hz:7f6c365e:D3: al subir la cola la caja relee el plano sola; a la de cocina, que no ve mesas, le abría «Para ver las mesas». */
+    @Test fun `P2 releer el plano en fondo no abre el PIN de gerente, y abrir Mesas si`() = runBlocking {
+        responde = { json("""{"error":"Forbidden","message":"Permission 'tables:read' required","required":"tables:read","userRole":"KITCHEN","overridable":true}""", 403) }
+
+        kotlinx.coroutines.withContext(CargaDeFondo.enElContexto) { assertTrue(repo.refresh("v").isFailure) }
+        assertEquals(listOf("GET tables"), llegaron().map { it.linea() })
+        assertEquals("nadie tocó nada", 0, tecladosViejos)
+
+        repo.refresh("v")
+        assertTrue("quien abre Mesas sí puede pedirlo", tecladosViejos > 0)
     }
 
     @Test fun `sin PIN el cuerpo es idéntico al de develop`() = runBlocking {

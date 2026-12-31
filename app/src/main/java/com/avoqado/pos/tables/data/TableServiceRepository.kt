@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.sync.tipoDelPedido
@@ -602,7 +603,7 @@ class TableServiceRepository @Inject constructor(
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         _isLoading.value = true
         try {
-            val response = apiService.getTables(venueId)
+            val response = apiService.getTables(venueId, enFondo = if (CargaDeFondo.activa()) "1" else null)
             // Fuera del candado del plano: es una consulta de red por cuenta suelta (casi siempre ninguna).
             val mesasActivas = response.data.map { it.id }.toSet()
             val mesaDe = (cachedFloor(venueId)?.tables ?: _tables.value).flatMap { t -> t.openOrders.map { it.id to t.id } }.toMap()

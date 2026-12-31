@@ -414,7 +414,7 @@ class CartSplitContinuidadTest {
      */
     @Test
     fun `P1 si quitan al vendedor de una venta a medias, el carrito conserva su folio y su saldo`() = runTest {
-        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(com.avoqado.pos.pos.data.StaffMember(id = "user-1", firstName = "Ana", lastName = "Q")))
         every { secureStorage.userId } returns "user-1"
         val vm = createViewModel()
         vm.setSelectedCustomer("cli-1", "Ana Cliente")

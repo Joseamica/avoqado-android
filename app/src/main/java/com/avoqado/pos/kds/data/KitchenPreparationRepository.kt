@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.ColaConReloj
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
@@ -85,8 +86,9 @@ class KitchenPreparationRepository @Inject constructor(
     private suspend fun get(path: String, enFondo: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
         val token = storage.accessToken ?: error("Sin sesión")
         client.newCall(Request.Builder().url("${ApiConstants.BASE_URL}/mobile/$path")
-            // Nadie la pidió: ni su 403 abre el PIN de gerente ni su 500 pone la caja «Sin conexión».
-            .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").tag(ColaConReloj::class.java, ColaConReloj) }
+            // Nadie la pidió: ni su 403 abre el PIN de gerente ni su 500 pone la caja «Sin conexión». Con [CargaDeFondo], sólo lo del PIN.
+            .apply { if (enFondo) tag(ColaConReloj::class.java, ColaConReloj) }
+            .apply { if (enFondo || CargaDeFondo.activa()) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
             .header("Authorization", "Bearer $token").build()).execute().use { it.code to it.body?.string().orEmpty() }
     }
 

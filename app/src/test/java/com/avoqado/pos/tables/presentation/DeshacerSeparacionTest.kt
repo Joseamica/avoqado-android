@@ -164,7 +164,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         elServidorContesta { throw rechazo("SEPARACION_COBRADA", yaSeCobroLaOtra) }
         val releyendo = CompletableDeferred<Unit>()
         val sigue = CompletableDeferred<Unit>()
-        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
+        coEvery { tablet.api.getTables(SUCURSAL, any()) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
         val toque = pantalla.deshacerSeparacion()
         esperarHasta("releer el plano") { releyendo.isCompleted }
         assertEquals("montaje: se ve la original", "o1", tablet.sesion.current()?.orderId)
@@ -186,7 +186,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         elServidorContesta()
         val releyendo = CompletableDeferred<Unit>()
         val sigue = CompletableDeferred<Unit>()
-        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
+        coEvery { tablet.api.getTables(SUCURSAL, any()) } coAnswers { releyendo.complete(Unit); sigue.await(); TablesResponse(data = tablet.plano) }
         val toque = pantalla.deshacerSeparacion()
         esperarHasta("releer el plano") { releyendo.isCompleted }
         assertFalse(pantalla.cambiaraDeCuenta.value)
@@ -200,7 +200,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         val pantalla = leidaDelServidor()
         elServidorContesta { throw rechazo("SEPARACION_COBRADA", yaSeCobroLaOtra) }
         val releyendo = CompletableDeferred<Unit>()
-        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        coEvery { tablet.api.getTables(SUCURSAL, any()) } coAnswers { releyendo.complete(Unit); kotlinx.coroutines.awaitCancellation() }
         pantalla.deshacerSeparacion()
         esperarHasta("releer el plano") { releyendo.isCompleted }
         pantalla.viewModelScope.cancel()

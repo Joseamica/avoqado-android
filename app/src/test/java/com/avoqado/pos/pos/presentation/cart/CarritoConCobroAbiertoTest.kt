@@ -230,6 +230,83 @@ class CarritoConCobroAbiertoTest {
         assertEquals("user-1", vm.cartState.value.selectedStaffId)
     }
 
+    /**
+     * hz:7f6c365e:D5: el dueño apagó «Aparece como vendedor en el punto de venta» para el puesto de quien cobra. Tocar «Vendiendo: …»
+     * le borraba la venta completa y le quitaba el cliente (visto en la tablet, 30-dic).
+     */
+    @Test
+    fun `P1 abrir Vendiendo no borra la venta de quien cobra sin aparecer como vendedor`() {
+        every { secureStorage.selectedStaffIdForCurrentVenue } returns null
+        every { secureStorage.selectedStaffNameForCurrentVenue } returns null
+        val vm = carrito()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        val antes = vm.cartState.value
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(
+            StaffMember(id = "user-1", firstName = "Dueño", showAsSeller = false), StaffMember(id = "otro", firstName = "Eva", lastName = "Q")))
+
+        vm.fetchStaff()
+
+        assertEquals("ni un producto menos, y sigue vendiendo quien cobra", antes, vm.cartState.value)
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+        assertEquals("la lista no lo ofrece", listOf("otro"), vm.staffOptions.value.map { it.id })
+    }
+
+    @Test
+    fun `P1 si el dueno esconde el puesto de quien vende, esta venta sigue a su nombre y la siguiente no`() {
+        var elegido: String? = "staff-99"
+        every { secureStorage.selectedStaffIdForCurrentVenue } answers { elegido }
+        every { secureStorage.selectedStaffNameForCurrentVenue } answers { elegido?.let { "Jose Tester" } }
+        every { secureStorage.clearSelectedStaffForCurrentVenue() } answers { elegido = null }
+        val vm = carrito()
+        vm.addProduct(cafe)
+        val antes = vm.cartState.value
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(
+            StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester", showAsSeller = false)))
+
+        vm.fetchStaff()
+
+        assertEquals("ni el vendedor ni lo que cotizó el SERVIDOR con él", antes, vm.cartState.value)
+        vm.clearCart()
+        assertEquals("user-1", vm.cartState.value.selectedStaffId)
+    }
+
+    @Test
+    fun `P1 una lista vieja que llega tarde no le quita la venta a quien se eligio con la nueva`() {
+        val vm = carrito()
+        vm.addProduct(cafe)
+        val lenta = kotlinx.coroutines.CompletableDeferred<Result<List<StaffMember>>>()
+        coEvery { staffRepository.getActiveStaff() } coAnswers { lenta.await() }
+        vm.fetchStaff()
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "nueva", firstName = "Eva", lastName = "Q")))
+        vm.fetchStaff()
+        vm.selectStaff("nueva", "Eva Q")
+
+        lenta.complete(Result.success(listOf(StaffMember(id = "otro", firstName = "Ana", lastName = "Q"))))
+
+        assertEquals("nueva", vm.cartState.value.selectedStaffId)
+        assertEquals(listOf("nueva"), vm.staffOptions.value.map { it.id })
+        assertEquals(false, vm.isStaffLoading.value)
+    }
+
+    /** El disco lleno de WINDOWS: borrar al vendedor guardado falla y al leerlo sigue ahí. La venta no puede volver a su nombre. */
+    @Test
+    fun `P1 si dan de baja a quien vende, la venta sigue completa a nombre de quien cobra`() {
+        val vm = carrito()
+        vm.addProduct(cafe)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        val antes = vm.cartState.value
+        assertEquals("montaje: vende otra persona", "staff-99", antes.selectedStaffId)
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "otro", firstName = "Eva", lastName = "Q")))
+
+        vm.fetchStaff()
+
+        val despues = vm.cartState.value
+        assertEquals("user-1", despues.selectedStaffId)
+        assertEquals("sólo cambió quien vende", antes, despues.copy(selectedStaffId = antes.selectedStaffId, selectedStaffName = antes.selectedStaffName))
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+    }
+
     @Test
     fun `cambiar de sucursal termina la venta aunque quedara el cobro abierto`() {
         val vm = carrito()

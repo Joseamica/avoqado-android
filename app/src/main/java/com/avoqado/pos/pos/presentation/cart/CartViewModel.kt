@@ -13,6 +13,7 @@ import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.moneyToCents
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.formatMoney
 
@@ -1157,6 +1158,18 @@ class CartViewModel @Inject constructor(
 ) : ViewModel() {
 
     /**
+     * De quién es esta pantalla. Al entrar otra persona se pinta una nueva, pero ésta sigue viva por dentro: con el servidor sin contestar, lo
+     * que «Cobrar» pide en fila salía después, con la sesión de quien entró, y a la de cocina le abría el PIN de gerente («Para ver al
+     * equipo») sin haber tocado nada (hz:7f6c365e:D3). Lo que le falte por pedir ya no se pide.
+     */
+    private val persona = secureStorage.userId
+
+    /** Con qué sesión pide esta pantalla, o `null` si ya entró otra persona. El sello se lee ANTES: si entra justo después, la petición no sale con la suya. */
+    private fun sesionDeEstaPantalla(): PasadaConSello? = PasadaConSello(secureStorage.generacion).takeIf { secureStorage.userId == persona }
+
+    private suspend fun pedirDescuentos() { withContext(sesionDeEstaPantalla() ?: return) { discountsRepository.fetchDiscounts() } }
+
+    /**
      * Rumbo A (hz:ca384958:D3): toda escritura del carrito pasa por [sinUsarSinVencido]: «Usar sin …» aceptado se BORRA en cuanto la venta
      * cambia y no revive si vuelve a como estaba. Antes, cada renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo]).
      */
@@ -1353,7 +1366,7 @@ class CartViewModel @Inject constructor(
         // Rumbo A (A5): un «no» del SERVIDOR (premio de vuelta al carrito, o el total cambiado de D7) vence la cotización del combo.
         if (premioTrasSalir != null || correccion != null) _cartState.update { it.copy(cotizacionDelCombo = null) }
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
-        vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
+        vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
         // Mientras estuvo abierto, el carrito vivo no se pintaba en la pantalla del cliente (Codex r5 #7: la venta de tarjetas).
         if (estabaAbierto) refreshCustomerDisplay()
@@ -1376,6 +1389,7 @@ class CartViewModel @Inject constructor(
     private val _staffOptions = MutableStateFlow<List<StaffMember>>(emptyList())
     val staffOptions: StateFlow<List<StaffMember>> = _staffOptions.asStateFlow()
 
+    private var turnoDelEquipo = 0
     private val _isStaffLoading = MutableStateFlow(false)
     val isStaffLoading: StateFlow<Boolean> = _isStaffLoading.asStateFlow()
 
@@ -2225,7 +2239,7 @@ class CartViewModel @Inject constructor(
     private fun loadData() {
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            discountsRepository.fetchDiscounts()
+            pedirDescuentos()
             fetchStaff()
         }
     }
@@ -2241,19 +2255,27 @@ class CartViewModel @Inject constructor(
 
     /** Quien vende en una venta nueva: el elegido en esta sucursal o, si no hay, quien entró. */
     private fun vendedorDeLaSesion(): Pair<String, String> {
+        val (id, nombre) = quienEntro()
+        return (secureStorage.selectedStaffIdForCurrentVenue ?: id) to (secureStorage.selectedStaffNameForCurrentVenue ?: nombre)
+    }
+
+    private fun quienEntro(): Pair<String, String> {
         val loggedInStaffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName)
             .joinToString(" ")
             .trim()
             .ifEmpty { secureStorage.userEmail ?: "Staff" }
-        return (secureStorage.selectedStaffIdForCurrentVenue ?: secureStorage.userId.orEmpty()) to
-            (secureStorage.selectedStaffNameForCurrentVenue ?: loggedInStaffName)
+        return secureStorage.userId.orEmpty() to loggedInStaffName
     }
 
     fun fetchStaff() {
-        viewModelScope.launch {
+        val sesion = sesionDeEstaPantalla() ?: return
+        val turno = ++turnoDelEquipo
+        viewModelScope.launch(sesion) {
             _isStaffLoading.value = true
             _staffError.value = null
-            staffRepository.getActiveStaff().fold(
+            val respuesta = staffRepository.getActiveStaff()
+            if (turno != turnoDelEquipo) return@launch // ya se pidió otra: una lista vieja no le quita la venta a quien se eligió con la nueva
+            respuesta.fold(
                 onSuccess = { todos ->
                     // Vendedor = roles con la perilla "aparece como vendedor"
                     // prendida (default todos; el venue apaga p.ej. "Investor"
@@ -2265,12 +2287,12 @@ class CartViewModel @Inject constructor(
                     // abono y un nombre nuevo frenaba el saldo de regalo—; se aplica al cerrarlo. El disco sí se limpia ya, para
                     // que la venta siguiente no herede al vendedor dado de baja.
                     if (cobroAbierto) {
-                        vendedoresPorAplicar = staff
+                        vendedoresPorAplicar = todos
                         val guardado = _cartState.value.selectedStaffId
                         if (guardado.isNotBlank() && staff.none { it.id == guardado }) secureStorage.clearSelectedStaffForCurrentVenue()
                         return@fold
                     }
-                    aplicarVendedores(staff)
+                    aplicarVendedores(todos)
                 },
                 onFailure = { error ->
                     _staffError.value = error.message ?: "No se pudo cargar el personal"
@@ -2280,35 +2302,27 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Lo que la recarga de vendedores hace con la venta en pantalla. Una venta a medias (con abono) nunca se vacía aquí. */
-    private fun aplicarVendedores(staff: List<StaffMember>, alCerrarElCobro: Boolean = false) {
-        val selectedId = _cartState.value.selectedStaffId
-        val selected = staff.firstOrNull { it.id == selectedId }
-        if (selected != null && selected.fullName != _cartState.value.selectedStaffName) {
-            selectStaff(selected.id, selected.fullName)
-        } else if (selectedId.isNotBlank() && selected == null) {
-            secureStorage.clearSelectedStaffForCurrentVenue()
-            // 🔴 DINERO (D7, hz:248b195b:D7; Codex final r7 #6 de F1). Al cerrar un cobro, o si el carrito sigue una venta a
-            // medias («Saldo pendiente» de un abono, salida de vales o del 412), la venta sigue con su folio, su saldo y su
-            // cliente: sólo deja de llevar al vendedor dado de baja. Vaciarla borraba el vínculo y la cajera podía cobrar la
-            // compra completa en un folio nuevo: $40 en A + $100 en B por una compra de $100 (CartSplitContinuidadTest).
-            if (alCerrarElCobro || hayVentaAMedias()) {
-                val sinVendedor = defaultCartState()
-                _cartState.update { it.copy(selectedStaffId = sinVendedor.selectedStaffId, selectedStaffName = sinVendedor.selectedStaffName) }
-                return
-            }
-            // Sin venta a medias (no hay vínculo que soltar) se vacía como siempre.
-            _cartState.value = defaultCartState()
-            // El aviso era del carrito que se acaba de vaciar (igual que en `clearCart()`; A3 m1).
-            _avisoDelCarrito.value = null
-            // 🔴 Y el cliente también: este camino YA se comportaba como
-            // fin de venta (vacía el carrito), sólo le
-            // faltaba soltarlo. Pasa cuando dan de baja al mesero
-            // seleccionado desde el dashboard: el carrito se vacía solo y
-            // el cliente se quedaba en el encabezado, así que la venta
-            // siguiente —de otra persona— nacía con su id.
-            setSelectedCustomer(null)
+    /**
+     * Lo que la recarga del equipo hace con la venta en pantalla. 🔴 DINERO: nunca la vacía; sigue con sus productos, su cliente, su
+     * folio y su saldo. Vaciarla hacía capturar todo otra vez (hz:7f6c365e:D5) y, con un abono, cobrar la compra completa en un folio
+     * nuevo: $40 en A + $100 en B por una compra de $100 (hz:248b195b:D7, CartSplitContinuidadTest).
+     */
+    private fun aplicarVendedores(equipo: List<StaffMember>) {
+        val venta = _cartState.value
+        // Un equipo vacío no prueba una baja: la dueña de la organización entra a una sucursal sin equipo y la lista le llega vacía.
+        if (venta.selectedStaffId.isBlank() || equipo.isEmpty()) return
+        val vende = equipo.firstOrNull { it.id == venta.selectedStaffId }
+        if (vende != null && vende.showAsSeller != false) {
+            if (vende.fullName != venta.selectedStaffName) selectStaff(vende.id, vende.fullName)
+            return
         }
+        secureStorage.clearSelectedStaffForCurrentVenue() // la venta siguiente ya no nace a su nombre
+        // El dueño apagó «Aparece como vendedor» para su puesto, pero sigue en el equipo: lo ya acordado se respeta y el cambio vale para
+        // la venta siguiente (founder, 28-dic: docs/agentes/catalogo-de-mecanismos.md, «Regla general»).
+        if (vende != null && !venta.isEmpty) return
+        // Dado de baja: el SERVIDOR rechaza una venta nueva a su nombre (founder, 21-nov, D13). Sigue a nombre de quien entró.
+        val (id, nombre) = quienEntro()
+        _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
     }
 
     private var vendedoresPorAplicar: List<StaffMember>? = null
@@ -2338,7 +2352,7 @@ class CartViewModel @Inject constructor(
         _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            discountsRepository.fetchDiscounts()
+            pedirDescuentos()
         }
     }
 
