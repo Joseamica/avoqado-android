@@ -90,6 +90,8 @@ object CancelacionDeCobro {
         "La terminal ya está libre, pero no consta si esta venta se cobró. Si no se cobró, decláralo aquí y la venta se cancela."
     const val CUERPO_SIN_RED =
         "Sin conexión en este aparato: la cancelación se enviará en cuanto vuelva la red. La terminal podría seguir mostrando el cobro."
+    /** hz:7f6c365e:D1: ya consta que no se cobró y sólo falta cancelar la venta (p. ej. a quien canceló le falta el permiso). */
+    const val CUERPO_FALTA_LA_VENTA = "No se cobró. Falta cancelar la venta."
     /** D19 (4-nov): lo que dice una cancelación en «Por revisar». Sin red manda la red; con la terminal suelta, ya no «se cancela sola». */
     fun cuerpoDeLaFila(sinRed: Boolean, terminalLibre: Boolean): String = when {
         sinRed -> CUERPO_SIN_RED
