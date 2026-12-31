@@ -41,13 +41,14 @@ class ElPapelSobreviveAlCambioDePersonaTest {
         "AgregarProductosACuenta.kt · despacharEnFondo" to (1 to "corre en el ámbito del despachador"),
         "KDSViewModel.kt · imprimirPendientes" to (1 to "la comanda de reparto termina aunque se cierre la pantalla (`ImpresionDeComandasDeReparto`)"),
         "OnlineOrdersViewModel.kt · imprimirSiToca" to (1 to "NonCancellable; y el SERVIDOR conserva «falta imprimir»"),
+        "OnlineOrdersViewModel.kt · reimprimir" to (1 to "NonCancellable, y revisa la sucursal"),
         "MaquinaDeEfectivoViewModel.kt · imprimirTicketsPendientes" to (1 to "siguen pendientes y se vuelven a pedir"),
         "MaquinaDeEfectivoViewModel.kt · imprimirComprobante" to (1 to "se vuelve a pedir con el mismo folio"),
         "PaymentFlowViewModel.kt · imprimirPapelDelFolio" to (2 to "se vuelve a pedir con el mismo folio"),
     )
 
     @Test fun `cada papel que nace en una pantalla dice que pasa si entra otra persona`() {
-        val imprime = Regex("""\.(print[A-Z]\w*|sendPrintData|manualPrintReceipt|dispatchAreaComanda|imprimir[A-Z]\w*|despacharEnFondo)\(|""" +
+        val imprime = Regex("""\.(print[A-Z]\w*|sendPrintData|manualPrintReceipt|dispatchAreaComanda|imprimir[A-Z]\w*|reimprimir\w*|despacharEnFondo)\(|""" +
             """[cC]omandaDispatcher\.(dispatch)\(|\b(imprimirTicketDelCobro)\(""")
         val hay = raiz.walkTopDown().filter { it.extension == "kt" && ": ViewModel()" in it.readText() }.flatMap { f ->
             f.readLines().filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }.joinToString("\n")
