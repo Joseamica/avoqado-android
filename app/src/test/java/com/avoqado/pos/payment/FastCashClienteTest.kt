@@ -170,6 +170,9 @@ class FastCashClienteTest {
     /** hz:d412f812:D1: la caja ya se contó y su cierre no ha subido: el SERVIDOR no debe meter esta venta en ella. */
     @Test
     fun `P1 el efectivo cobrado tras contar la caja sale sin caja y sale al momento`() = runTest {
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), cajaDelCobro = "NINGUNA")
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pago-1", receiptAccessKey = null))
         coEvery { cashDrawerRepository.seCobroTrasContar(any(), any(), any(), any()) } returns true
         viewModel.startPaymentFlow(otroImporte())
         viewModel.confirmCashCustom(10_000)

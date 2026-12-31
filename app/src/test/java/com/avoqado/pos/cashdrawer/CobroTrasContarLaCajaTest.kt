@@ -55,6 +55,7 @@ class CobroTrasContarLaCajaTest {
         assertTrue(repo.seCobroTrasContar(venue, null, "caja-barra"))
         assertFalse(repo.seCobroTrasContar(venue, null, "PRINCIPAL"))
         assertFalse(repo.seCobroTrasContar(venue, null, "NINGUNA"))
+        io.mockk.every { almacen.st.pendingDrawerOpsJson("otra-sucursal") } returns null
         assertFalse("la cola de otra sucursal", repo.seCobroTrasContar("otra-sucursal", null, "caja-barra"))
     }
 

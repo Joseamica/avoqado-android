@@ -151,7 +151,8 @@ class Q16PrecioCapturadoTest {
                 .put("method", row.method).put("split", row.splitType)
                 .put("tender", row.tenderTypeId ?: JSONObject.NULL).put("revision", row.tenderRevision ?: JSONObject.NULL)
                 .put("cashTendered", row.cashTenderedCents ?: JSONObject.NULL).put("change", row.changeCents ?: JSONObject.NULL)
-                .put("caja", row.cashDrawerSessionId ?: JSONObject.NULL).toString()
+                .put("caja", row.cashDrawerSessionId ?: JSONObject.NULL)
+                .put("delAparato", row.cajaDelCobro ?: JSONObject.NULL).toString()
             // REPLACE, como `@Insert(onConflict = REPLACE)`: la reserva del efectivo se vuelve la fila de la cola con la misma llave.
             sql("INSERT OR REPLACE INTO pending_payments(id,venueId,syncStatus,createdAt,original,q15CaptureJson,capturedOrderRef,orderId,paymentType,amountCents,tipCents,orderRequestJson,lastError,q15ResultJson,q15Reason,q15ReviewedAt,q15ReviewedBy,q15ReviewRole,method,tenderTypeId,tenderRevision,splitType,customerId,cashTenderedCents,changeCents) VALUES(:id,:v,:s,:at,:o,:c,:ref,:orderId,:kind,:amount,:tip,:request,:error,:result,:reason,:reviewed,:actor,:role,:method,:tender,:revision,:split,:customer,:cash,:change)",
                 mapOf("id" to row.id,"v" to row.venueId,"s" to row.syncStatus,"at" to row.createdAt,"o" to original,
@@ -170,6 +171,7 @@ class Q16PrecioCapturadoTest {
                 cashTenderedCents=if(p.has("cashTendered")&&!p.isNull("cashTendered")) p.getInt("cashTendered") else null,
                 changeCents=if(p.has("change")&&!p.isNull("change")) p.getInt("change") else null,
                 cashDrawerSessionId=if(p.has("caja")) nullable("caja") else null,
+                cajaDelCobro=if(p.has("delAparato")) nullable("delAparato") else null,
                 syncStatus=row["syncStatus"] as String,retryCount=(row["retryCount"] as Number).toInt(),fallosDelServidor=(row["fallosDelServidor"] as Number).toInt(),lastRetryAt=(row["lastRetryAt"] as? Number)?.toLong(),
                 createdAt=(row["createdAt"] as Number).toLong(),
                 lastError=row["lastError"] as String?,q15InitialResultJson=row["q15InitialResultJson"] as String?,q15ResultJson=row["q15ResultJson"] as String?,
