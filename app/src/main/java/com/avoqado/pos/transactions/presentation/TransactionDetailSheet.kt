@@ -37,6 +37,8 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.Countries
 import com.avoqado.pos.designsystem.components.Country
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.campoQueManda
+import com.avoqado.pos.designsystem.components.correoCompleto
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountCircle
@@ -1076,6 +1078,7 @@ private fun ReceiptInputDialog(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
+            modifier = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess && correoCompleto(value), enviar = onConfirm),
             enabled = !isSending && !isSuccess,
             keyboardType = keyboardType,
         )
@@ -1141,6 +1144,7 @@ private fun PhoneReceiptDialog(
             onDigitsChange = onDigitsChange,
             enabled = !isSending && !isSuccess,
             placeholder = "Número",
+            campo = Modifier.campoQueManda(editable = !isSending && !isSuccess, listo = confirmEnabled && !isSuccess, enviar = onConfirm),
         )
 
         if (resultMessage != null && !isSuccess) {

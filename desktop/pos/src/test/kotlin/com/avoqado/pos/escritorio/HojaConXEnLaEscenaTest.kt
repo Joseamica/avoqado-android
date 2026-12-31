@@ -105,6 +105,22 @@ class HojaConXEnLaEscenaTest {
         onNodeWithText("Configurar impresora").assertDoesNotExist()
     }
 
+    /** hz:2d85d6fc:D8: la X se pintaba de 48 y al ratón sólo le respondía el centro de 28. */
+    @Test fun `la X de Dividir cuenta responde al raton tambien en su orilla`() = runDesktopComposeUiTest(1280, 800) {
+        var cierres = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.payment.presentation.SplitPaymentSheet(totalCents = 13000, items = emptyList(), onDismiss = { cierres++ }, onConfirm = {})
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithContentDescription("Cerrar").performMouseInput { click(center + Offset(17.dp.toPx(), 0f)) }
+        waitForIdle()
+        assertEquals(1, cierres)
+    }
+
     @Test fun `fuera de escritorio la hoja es la de Material sin X`() = runComposeUiTest {
         setContent { MaterialTheme { AvoqadoModalBottomSheet(onDismissRequest = {}) { Text("Configurar impresora") } } }
         onNodeWithText("Configurar impresora").assertExists()

@@ -1306,6 +1306,38 @@ class CashDrawerRepository @Inject constructor(
         false
     }
 
+    /**
+     * hz:d412f812:D4: la caja que dice una devolución en EFECTIVO. [CAJA_NINGUNA] si la de este aparato ya se contó y su cierre sigue por subir: el
+     * SERVIDOR aún la cree abierta, le restaba la devolución y el corte ya contado decía un sobrante falso. `null` = no se dice nada, como siempre.
+     * Si no sube, va sin caja y sale en «Efectivo sin corte»: devolver no se frena. Nunca lanza.
+     */
+    suspend fun cajaDeLaDevolucion(): String? = try {
+        CAJA_NINGUNA.takeIf { sigueSinSubirElConteo(venueId, cajaDelAparato()?.paraElCobro) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * ¿Lo que se devuelva AHORA de [caja] caería en un corte ya contado? Con el turno siguiente ya abierto aquí el dinero sale de ÉSE: primero se
+     * intenta subir el cierre (y su apertura detrás), esperándolo sólo [topeDeLaDevolucionMs].
+     */
+    suspend fun sigueSinSubirElConteo(sucursal: String, caja: String?): Boolean {
+        if (!seCobroTrasContar(sucursal, null, caja)) return false
+        try {
+            if (sesionVigenteDelCobro(caja) != null) reproducirHasta(relojMonotonico() + topeDeLaDevolucionMs)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // No se pudo intentar: abajo se vuelve a preguntar a la cola.
+        }
+        return seCobroTrasContar(sucursal, null, caja)
+    }
+
+    /** Lo más que la cajera espera a que suba el cierre del turno anterior antes de devolver. */
+    internal var topeDeLaDevolucionMs = 4_000L
+
     /** El mismo orden que [CashDrawerDao.getOpenSession]. */
     private fun masReciente(cajas: List<CashDrawerSessionEntity>): CashDrawerSessionEntity? =
         cajas.maxWithOrNull(compareBy<CashDrawerSessionEntity> { it.openedAt }.thenBy { it.id })
