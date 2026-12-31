@@ -46,8 +46,8 @@ class EscuchaDelDedoTest {
         val iniciadas = AtomicInteger()
         val capturando = MutableStateFlow(0)
         override suspend fun capturar(timeoutMs: Long): ImagenDeHuella? {
+            capturando.update { it + 1 } // antes que [iniciadas]: al revés, quien ve la toma nueva cree que la única abierta es ella y era la de antes
             iniciadas.incrementAndGet()
-            capturando.update { it + 1 }
             try {
                 return withTimeoutOrNull(timeoutMs) { ImagenDeHuella(byteArrayOf(dedos.receive().toByte()), 1, 1) }
             } finally {
