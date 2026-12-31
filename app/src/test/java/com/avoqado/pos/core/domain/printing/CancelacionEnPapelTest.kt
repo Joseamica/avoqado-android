@@ -99,6 +99,18 @@ class CancelacionEnPapelTest {
         assertEquals(listOf("CANCELADO · Taco"), nombres())
     }
 
+    @Test fun `cuenta en duda - sale solo cuando ya consta cancelada, y sin aviso si no`() = runTest {
+        val papel = papel()
+        coEvery { api.getOrderDetailEnSegundoPlano("v", "o") } returns OrderDetailResponse(order = cuenta(platillo("i1")).copy(status = "CONFIRMED"))
+        papel.cuenta("v", "o", "Mesa 5", enDuda = true)
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), nombres())
+        coEvery { api.getOrderDetailEnSegundoPlano("v", "o") } returns OrderDetailResponse(order = cuenta(platillo("i1")).copy(status = "CANCELLED"))
+        papel.cuenta("v", "o", "Mesa 5", enDuda = true)
+        advanceUntilIdle()
+        assertEquals(listOf("CANCELADO · Taco"), nombres())
+    }
+
     @Test fun `si la cuenta no se pudo leer, se dice`() = runTest {
         val papel = papel()
         coEvery { api.getOrderDetailEnSegundoPlano("v", "o") } throws IOException("sin red")

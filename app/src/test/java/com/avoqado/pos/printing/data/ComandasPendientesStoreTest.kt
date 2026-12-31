@@ -111,6 +111,9 @@ class ComandasPendientesStoreTest {
         assertEquals(setOf("sync:r:0"), porSalir(trabajo("sync:r:0", faltan = 2, copias = 2)))
         assertEquals(emptySet<String>(), porSalir(trabajo("sync:r:0", faltan = 1, copias = 2)))
         assertEquals(emptySet<String>(), porSalir(trabajo("sync:r:0", marcha = "Entradas")))
+        // Sin estaciones y con dos impresoras: la otra pudo sacarla.
+        val deLaCaja = trabajo("sync:r:0").let { f -> f.copy(trabajo = f.trabajo!!.copy(planes = f.trabajo!!.planes.map { it.copy(stationId = IMPRESORA_DE_LA_CAJA + "b") })) }
+        assertEquals(emptySet<String>(), porSalir(deLaCaja))
     }
 
     @Test

@@ -75,15 +75,19 @@ class CancelacionEnPapel @Inject constructor(
         }
     }
 
-    /** El SERVIDOR canceló la cuenta completa: sus productos se leen de ella misma. */
-    fun cuenta(venueId: String, orderId: String, etiqueta: String, noSePudo: () -> Unit): Job = alFondo {
+    /**
+     * El SERVIDOR canceló la cuenta completa: sus productos se leen de ella misma. [enDuda]: se mandó cancelar, no hubo respuesta y no va en la cola;
+     * la hoja sale sólo si la cuenta ya está cancelada.
+     */
+    fun cuenta(venueId: String, orderId: String, etiqueta: String, enDuda: Boolean = false, noSePudo: () -> Unit = {}): Job = alFondo {
         if (sinCocina(venueId)) return@alFondo
-        for (espera in listOf(0L) + ESPERAS_MS) {
+        for (espera in if (enDuda) ESPERAS_MS else listOf(0L) + ESPERAS_MS) {
             delay(espera)
             val cuenta = intentar { api.getOrderDetailEnSegundoPlano(venueId, orderId).order } ?: continue
+            if (enDuda && cuenta.status != "CANCELLED") continue
             return@alFondo sacar(venueId, cuenta, cuenta.items, etiqueta)
         }
-        noSePudo()
+        if (!enDuda) noSePudo()
     }
 
     private suspend fun sinCocina(venueId: String): Boolean {

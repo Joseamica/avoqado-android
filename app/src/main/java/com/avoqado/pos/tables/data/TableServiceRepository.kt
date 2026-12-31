@@ -1857,6 +1857,11 @@ class TableServiceRepository @Inject constructor(
             }
         }
 
+    /** Lo mismo sin respuesta y sin cola (con el PIN del gerente, o ya entró otra persona): se le pregunta al SERVIDOR si quedó cancelada. */
+    private fun preguntarSiSeCancelo(venueId: String, orderId: String, mesa: String?, error: Throwable) {
+        if (isNetworkError(error) || error.sinConfirmarTrasAutorizar()) cancelacionEnPapel?.cuenta(venueId, orderId, mesa ?: "Cuenta", enDuda = true)
+    }
+
     /** La mesa de cada cuenta que se fue a la cola para cancelarse: al subir, el plano ya no la trae. Sólo en memoria: sin ella, la hoja dice «Cuenta». */
     private val mesaDeLaCancelada = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -1893,13 +1898,15 @@ class TableServiceRepository @Inject constructor(
         autorizacion: String? = null,
         /** La sesión que pidió el PIN: con otra, la petición no sale. */
         sello: Long? = null,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> {
         val mesa = etiquetaDe(orderId)
+        return runCatching {
         val r = apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
             errorLocal = autorizacion?.let { "1" }, sello = sello?.let { com.avoqado.pos.core.data.network.SelloDePeticion(it) })
         check(r.success) { "El SERVIDOR no confirmó la cancelación" }
         syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", orderId)
         avisarACocina(venueId, orderId, mesa)
+        }.onFailure { preguntarSiSeCancelo(venueId, orderId, mesa, it) }
     }
 
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
@@ -1924,7 +1931,7 @@ class TableServiceRepository @Inject constructor(
         put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
-    }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}") }
+    }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}"); preguntarSiSeCancelo(venueId, envio.id, mesa, it) }
     }
 
     /**
