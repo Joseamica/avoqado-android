@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer
 import com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -24,7 +25,16 @@ class CajaYaContadaTest {
     private val abrioB = haceMinutos(15)
 
     private val almacen = AlmacenDelCierre()
-    private val dao = FakeCashDrawerDao()
+
+    /** Lo que pasa justo antes o justo después de leer «¿qué caja está abierta?», una sola vez. */
+    private var antesDeLeer: (suspend () -> Unit)? = null
+    private var alLeer: (suspend () -> Unit)? = null
+    private val dao = object : FakeCashDrawerDao() {
+        override suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity? {
+            antesDeLeer?.also { antesDeLeer = null }?.invoke()
+            return super.getOpenSession(venueId, cajaId).also { alLeer?.also { alLeer = null }?.invoke() }
+        }
+    }
     private val sinContestar = "/cash-drawer/open" to (500 to "{}")
     private val cierreBien = "/cash-drawer/close" to (200 to """{"success":true}""")
     private var rutas = mapOf(sinContestar, cierreBien)
@@ -118,6 +128,57 @@ class CajaYaContadaTest {
         assertEquals("nada salió de la cola", listOf("OPEN", "CLOSE"), almacen.laCola().map { it.kind })
         assertEquals(enElServidor, repo.getOpenSession()?.id)
         assertEquals(enElServidor, repo.sesionVigenteDelCobro(null))
+    }
+
+    /**
+     * Codex r2 #1: `/current` la confirmó, pero ANTES de ver la de la otra tableta: sólo hay una caja abierta a la vez, así que al ver B el SERVIDOR ya
+     * había cerrado A (el historial, que lo diría, no bajó). Contada B, no hay caja abierta.
+     */
+    @Test fun `P1 si se confirmo antes de contar la otra no se vuelve a ver`() = runBlocking {
+        val enElServidor = "cmsrvcajamia0000000000001"
+        dao.insertSession(sesionLocal(a, openedAt = abrioA, startingAmountCents = 50_000))
+        guardarCola(PendingDrawerOp("OPEN", a, 50_000, null, "ev-open", abrioA))
+        rutas = mapOf(sinContestar, "/cash-drawer/current" to (200 to sesionJson(
+            enElServidor, eventoJson("srv-open", "OPEN", "500.00", localId = "ev-open", createdAt = abrioA),
+            localId = "ev-open", openedAt = abrioA, startingAmount = 500.0,
+        )))
+        repo.syncFromApi()
+        assertEquals("confirmada, y su apertura sigue en la cola", enElServidor to 1, repo.getOpenSession()?.id to almacen.laCola().size)
+
+        rutas = mapOf(sinContestar, "/cash-drawer/current" to (200 to sesionJson(
+            b, eventoJson("srv-open-b", "OPEN", "300.00", localId = "llave-de-la-otra", createdAt = abrioB),
+            localId = "llave-de-la-otra", openedAt = abrioB, startingAmount = 300.0,
+        )))
+        repo.syncFromApi()
+        assertEquals("se ve la de la otra", b, repo.getOpenSession()?.id)
+        Thread.sleep(5) // la cajera tarda más que un milisegundo en contar
+        repo.closeSession(b, 30_000, null)
+
+        assertNull(repo.getOpenSession())
+        assertNull(repo.addCashSale(5_000, "orden-1"))
+    }
+
+    /** Codex r2 #2: mientras se lee, la apertura sube, se liga a la de la otra tableta y su fila desaparece. La venta no se cuelga de ella. */
+    @Test fun `P1 si la apertura sube mientras se lee la venta no cae en ella`() = runBlocking {
+        lasDosAbiertas()
+        repo.closeSession(b, 30_000, null)
+        alLeer = { dao.deleteSession(a); almacen.cola = null }
+
+        assertNull(repo.addCashSale(5_000, "orden-1"))
+    }
+
+    /** Y al revés: la caja se cuenta entre que se mira la cola y se lee la fila. */
+    @Test fun `P1 si se cuenta mientras se lee la venta tampoco cae en ella`() = runBlocking {
+        lasDosAbiertas()
+        antesDeLeer = {
+            guardarCola(
+                PendingDrawerOp("OPEN", a, 50_000, null, "ev-open", abrioA),
+                PendingDrawerOp("CLOSE", b, 30_000, null, "ev-close", System.currentTimeMillis()),
+            )
+            dao.updateSession(dao.getSession(b)!!.copy(status = "CLOSED"))
+        }
+
+        assertNull(repo.addCashSale(5_000, "orden-1"))
     }
 
     /** Lo de siempre: una apertura sin subir es la caja abierta mientras nadie cuente, aunque delante haya un cierre del turno anterior. */

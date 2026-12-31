@@ -1259,23 +1259,26 @@ class CashDrawerRepository @Inject constructor(
      * con el SERVIDOR ([adoptServerSession]) no: ésa sí necesita ver la apertura por subir, para mudar lo suyo.
      */
     private suspend fun cajaAbierta(sucursal: String, caja: String?): CashDrawerSessionEntity? {
+        // La cola se mira antes Y después de leer la fila (Codex r2 #2): si en medio la apertura sube o la caja se cuenta, una de las dos la ve.
+        val antes = yaContadas(sucursal, caja)
         val abierta = dao.getOpenSession(sucursal, caja) ?: return null
-        val contadas = yaContadas(sucursal, caja)
+        val contadas = antes + yaContadas(sucursal, caja)
         return if (abierta.id !in contadas) abierta else masReciente(dao.getOpenSessions(sucursal, caja).filter { it.id !in contadas })
     }
 
     /**
      * Las aperturas de este aparato que siguen por subir y cuyo cajón ya se contó: detrás de ellas, en la cola, va el cierre de OTRA sesión de la
-     * misma caja. Dos tabletas abrieron casi a la vez y aquí se contó la de la otra. La cola es el orden de los hechos, sin relojes, y sobrevive a un
-     * reinicio. En cuanto el SERVIDOR contesta esa apertura sale de la cola, y lo que él diga manda. La RECHAZADA se queda a la vista, como siempre: tiene
+     * misma caja. Dos tabletas abrieron casi a la vez y aquí se contó la de la otra. La cola es el orden de los hechos y sobrevive a un reinicio.
+     * En cuanto el SERVIDOR contesta esa apertura sale de la cola, y lo que él diga manda. La RECHAZADA se queda a la vista, como siempre: tiene
      * su aviso rojo con «Reintentar».
      */
     private suspend fun yaContadas(sucursal: String, caja: String?): Set<String> {
         val cola = pendientesDe(sucursal)
         val cierre = cola.indexOfLast { it.kind == "CLOSE" && filaDeLaCaja(it.sessionId)?.cajaId == caja }
         if (cierre < 0) return emptySet()
-        // Codex r1 #1: la que `/current` ya confirmó (sólo así nace un alias con [AliasDeCaja.servidor]) está abierta de verdad, aunque su OPEN siga en la cola.
-        val confirmadas = aliasDeCajas(sucursal).mapNotNull { it.servidor }
+        // Codex r1 #1 y r2 #1: la que `/current` confirmó (sólo así nace un alias con [AliasDeCaja.servidor]) DESPUÉS de ese conteo está abierta de verdad,
+        // aunque su OPEN siga en la cola. Confirmada antes, el SERVIDOR ya la había cerrado cuando dejó ver la que se contó: sólo hay una a la vez.
+        val confirmadas = aliasDeCajas(sucursal).filter { it.servidor != null && it.en >= cola[cierre].at }.flatMap { listOf(it.local, it.servidor) }
         return cola.take(cierre)
             .filter { it.kind == "OPEN" && it.rechazadaEn == null && it.sessionId != cola[cierre].sessionId && it.sessionId !in confirmadas }
             .map { it.sessionId }.toSet()
@@ -1343,12 +1346,14 @@ class CashDrawerRepository @Inject constructor(
     suspend fun sesionVigenteDeLaCaja(cajaId: String?): String? {
         val sucursal = venueId
         val caja = cajaId?.takeIf { it.isNotBlank() }
+        val antes = yaContadas(sucursal, caja)
         val enRoom = cajaAbierta(sucursal, caja)
         val almacen = cajaDelAparatoStore
         // vc-r6 #5: lo propio es una GAVETA (con su alias), no la caja. La propia se encuentra aunque Room ponga otra primero (la hora
         // de una apertura sin red es la del aparato).
-        val contadas = if (enRoom == null) emptySet() else yaContadas(sucursal, caja)
-        val propia = if (enRoom == null) null else dao.getOpenSessions(sucursal, caja).filter { it.id !in contadas }
+        val abiertas = if (enRoom == null) emptyList() else dao.getOpenSessions(sucursal, caja)
+        val contadas = antes + yaContadas(sucursal, caja)
+        val propia = abiertas.filter { it.id !in contadas }
             .sortedWith(compareByDescending<CashDrawerSessionEntity> { it.openedAt }.thenByDescending { it.id })
             .firstOrNull { s ->
                 val ids = idsRelacionados(s.id)
