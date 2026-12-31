@@ -86,6 +86,8 @@ class AppState @Inject constructor(
     private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
     /** hz:45c542ef:D4: suelta la sesión de quien ya salió y subió lo suyo. Default para las pruebas de JVM. */
     private val sesionesDeLaCaja: com.avoqado.pos.auth.data.SesionesDeLaCaja? = null,
+    /** hz:7f6c365e:D1: a quién le falta terminar una cancelación de cobro (conserva su sesión). Default para las pruebas de JVM. */
+    private val cancelacionDeCobro: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator? = null,
 ) : ViewModel() {
 
     /**
@@ -877,7 +879,8 @@ class AppState @Inject constructor(
                 wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
                 sinNadaPorSubir = sinNadaPorSubir.filterNot { wasteSyncCoordinator.faltaSubirDe(it) }
             }
-            sinNadaPorSubir = sinNadaPorSubir.filterNot { payLaterQueue?.faltaSubirDe(it) == true }   // hz:5e806e4b:D10
+            // hz:5e806e4b:D10 y hz:7f6c365e:D1
+            sinNadaPorSubir = sinNadaPorSubir.filterNot { payLaterQueue?.faltaSubirDe(it) == true || cancelacionDeCobro?.faltaSubirDe(it) == true }
             if (!secureStorage.siSigueLaGeneracion(sello)) {
                 android.util.Log.w("🔐", "Ya entró otra persona mientras se cerraba la sesión: no se cierra la suya")
                 return@launch

@@ -1513,13 +1513,15 @@ class AppStateVenueRecoveryTest {
         val orden = mutableListOf<String>()
         val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, configurarSesion = {
             every { userId } returns "carla"
-            every { sesionesGuardadas } returns listOf("ana", "beto").map { com.avoqado.pos.core.data.local.SesionGuardada(it, "access-$it", "refresh-$it") }
+            every { sesionesGuardadas } returns listOf("ana", "beto", "dani").map { com.avoqado.pos.core.data.local.SesionGuardada(it, "access-$it", "refresh-$it") }
             every { clearSessionSiSigueLaGeneracion(any()) } answers { orden += "cierra la de la pantalla"; true }
             every { soltarGuardada(any()) } answers { orden += "suelta ${firstArg<String>()}"; "refresh-${firstArg<String>()}" }
         }, payLaterQueue = mockk(relaxed = true) {
             every { porSubir } returns kotlinx.coroutines.flow.flowOf(1)
             every { porRevisar } returns kotlinx.coroutines.flow.flowOf(0)
-            every { faltaSubirDe(any()) } answers { firstArg<String>() != "beto" }
+            every { faltaSubirDe(any()) } answers { firstArg<String>() in listOf("ana", "carla") }
+        }, cancelacionDeCobro = mockk(relaxed = true) {   // hz:7f6c365e:D1: a Dani le falta terminar una cancelación de cobro
+            every { faltaSubirDe(any()) } answers { firstArg<String>() in listOf("dani", "carla") }
         })
         advanceUntilIdle()
 
@@ -1573,6 +1575,7 @@ class AppStateVenueRecoveryTest {
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
         payLaterQueue: com.avoqado.pos.payment.data.PayLaterQueue? = null,
+        cancelacionDeCobro: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1664,6 +1667,7 @@ class AppStateVenueRecoveryTest {
             avisosDeCambioDeMesa = avisosDeCambio,
             colaDeChecadas = colaDeChecadas,
             payLaterQueue = payLaterQueue,
+            cancelacionDeCobro = cancelacionDeCobro,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.

@@ -37,8 +37,8 @@ class CancelacionesPendientesViewModel @Inject constructor(
 
     val enCurso: StateFlow<Set<String>> = cancelacionDeCobro.enCurso
 
-    /** «Volver a consultar»: sólo pregunta — jamás cobra ni borra por su cuenta. */
-    fun volverAConsultar(id: String) = cancelacionDeCobro.procesarAhora(id)
+    /** «Volver a consultar» o «Cancelar la venta»: corre los pasos que falten con la sesión de quien toca (hz:7f6c365e:D1); jamás cobra. */
+    fun volverAConsultar(id: String) = cancelacionDeCobro.procesarPorToque(id)
 
     private val _declarando = MutableStateFlow<Set<String>>(emptySet())
     /** D19: las filas con una declaración en vuelo (el botón se apaga; un doble toque no manda dos). */
@@ -60,10 +60,11 @@ class CancelacionesPendientesViewModel @Inject constructor(
         if (id in _declarando.value) return
         _declarando.update { it + id }
         _avisos.update { it - id }
+        val quienDeclara = cancelacionDeCobro.selloDeQuienToca()
         viewModelScope.launch {
             try {
                 when (val r = terminalPaymentService.declararNoCobrado(requestId, intencion.venueId.takeIf { it.isNotBlank() })) {
-                    ResultadoDeDeclaracion.Liberada -> cancelacionDeCobro.procesarTrasDeclarar(id)
+                    ResultadoDeDeclaracion.Liberada -> cancelacionDeCobro.procesarTrasDeclarar(id, quienDeclara)
                     is ResultadoDeDeclaracion.Rechazada ->
                         // Codex r2 #2: el mesero sin `payments:reconcile-uncharged` tiene aquí mismo el teclado del gerente, como en el cobro.
                         if (r.code == CancelacionDeCobro.CODIGO_PIDE_PIN_DE_GERENTE) {
@@ -99,6 +100,7 @@ class CancelacionesPendientesViewModel @Inject constructor(
         espera.envio?.takeIf { it.isActive }?.let { return it.await() }
         val requestId = espera.intencion.requestId ?: return TECLADO_CERRADO
         val id = espera.intencion.id
+        val quienDeclara = cancelacionDeCobro.selloDeQuienToca()
         val envio = viewModelScope.async {
             val r = terminalPaymentService.declararNoCobrado(requestId, espera.intencion.venueId.takeIf { it.isNotBlank() }, supervisorPin = pin)
             if (r is ResultadoDeDeclaracion.Rechazada) when (r.code) {
@@ -107,7 +109,7 @@ class CancelacionesPendientesViewModel @Inject constructor(
             }
             if (esperaDelPin === espera) { esperaDelPin = null; _pidiendoPin.value = null }
             when (r) {
-                ResultadoDeDeclaracion.Liberada -> cancelacionDeCobro.procesarTrasDeclarar(id)
+                ResultadoDeDeclaracion.Liberada -> cancelacionDeCobro.procesarTrasDeclarar(id, quienDeclara)
                 is ResultadoDeDeclaracion.Rechazada -> _avisos.update { it + (id to r.mensaje) }
                 ResultadoDeDeclaracion.SinConexion -> _avisos.update { it + (id to CancelacionDeCobro.DECLARACION_SIN_RED) }
                 ResultadoDeDeclaracion.SesionRenovada -> _avisos.update { it + (id to CancelacionDeCobro.DECLARACION_SESION_RENOVADA) }

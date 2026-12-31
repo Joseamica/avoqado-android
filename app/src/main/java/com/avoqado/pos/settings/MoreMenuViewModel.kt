@@ -87,6 +87,8 @@ class MoreMenuViewModel @Inject constructor(
     private val memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador? = null,
     /** hz:5e806e4b:D10: las cuentas de «Pagar después» suben con la sesión de quien las hizo. Default para las pruebas a mano. */
     private val payLaterQueue: com.avoqado.pos.payment.data.PayLaterQueue? = null,
+    /** hz:7f6c365e:D1: las cancelaciones de cobro pendientes terminan con la sesión de quien canceló. Default para las pruebas a mano. */
+    private val cancelacionDeCobro: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator? = null,
 ) : ViewModel() {
 
     /** Cambiar el modo de esta caja SIEMPRE por el candado; sin él (sólo en pruebas a mano) no cambia nada. */
@@ -452,7 +454,7 @@ class MoreMenuViewModel @Inject constructor(
      */
     suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
         val relevo =
-            paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, pendingGrantQueue, payLaterQueue)
+            paraElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, wasteSyncCoordinator, memoria, pendingGrantQueue, payLaterQueue, cancelacionDeCobro)
         val blocking = relevo.frenan
         if (blocking > 0) {
             return SwitchUserResult.Error(
@@ -505,12 +507,14 @@ internal suspend fun paraElRelevo(
     memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador?,
     paquetes: com.avoqado.pos.customers.data.PendingGrantQueue?,
     pagarDespues: com.avoqado.pos.payment.data.PayLaterQueue?,
+    cancelaciones: com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator?,
 ): ParaElRelevo {
     val venueId = almacen.venueId
     val vales = almacen.areaTicketRecoveryCount(venueId)
     val porSubir = pagos.sinEnviarParaElRelevo() + (venueId?.let { cola.sinEnviarCount(it) } ?: 0) + (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
     val algoSuyo = porSubir > 0 || almacen.userId?.let {
-        merma.faltaSubirDe(it) || paquetes?.faltaSubirDe(it) == true || pagarDespues?.faltaSubirDe(it) == true
+        merma.faltaSubirDe(it) || paquetes?.faltaSubirDe(it) == true || pagarDespues?.faltaSubirDe(it) == true ||
+            cancelaciones?.faltaSubirDe(it) == true
     } == true
     val puedeConservar = algoSuyo && venueId != null && !almacen.sucursalPorLigar() &&
         withContext(Dispatchers.IO) { memoria?.accesos(venueId)?.isNotEmpty() } == true

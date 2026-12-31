@@ -124,6 +124,7 @@ class PaymentFlowCancelacionDurableTest {
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
         every { secureStorage.venueName } returns "Avoqado Test"
         every { secureStorage.userId } returns "user-456"
+        every { secureStorage.userFirstName } returns "Ana"
         every { secureStorage.venueId } returns "venue-1"
         every { areaTicketRepository.session.current() } returns null
         coEvery { printConfigRepository.refresh(any()) } returns Unit
@@ -378,6 +379,7 @@ class PaymentFlowCancelacionDurableTest {
         assertEquals("order-1", intencion.orderId)
         assertTrue("la orden la creó este flujo", intencion.borrarOrden)
         assertEquals("user-456", intencion.actorStaffId)
+        assertEquals("hz:7f6c365e:D1: quién tenía la sesión", listOf("user-456", "Ana"), listOf(intencion.operadorId, intencion.operadorNombre))
         assertEquals(FaseDeCancelacion.PEDIR_CANCEL, intencion.faseActual)
     }
 
