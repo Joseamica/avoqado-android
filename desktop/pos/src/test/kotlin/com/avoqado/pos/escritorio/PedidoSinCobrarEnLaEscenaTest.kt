@@ -23,6 +23,7 @@ import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.onlineorders.domain.BeneficioDelFolio
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.presentation.OnlineOrderCard
@@ -96,5 +97,25 @@ class PedidoSinCobrarEnLaEscenaTest {
         waitForIdle()
         onNodeWithTag("aceptar-p1").assertIsEnabled()
         onNodeWithText("Falta cobrarlo").assertDoesNotExist()
+    }
+
+    /** hz:6124f3f4:D1: 2 tacos + 1 agua por $28.00 se entienden si la tarjeta dice el premio, como en «Por pagar». */
+    @Test fun `every section shows the reward or discount that lowered the total`() = runComposeUiTest {
+        val conPremio = pedido("PENDING", 2800).copy(totalCents = 2800, beneficios = listOf(BeneficioDelFolio("Premio: Taco + bebida", 5800)), beneficiosTotal = 3)
+        var seccion by mutableStateOf(SeccionDePedido.POR_ACEPTAR)
+        setContent { Tarjeta(conPremio, seccion) }
+        for (s in SeccionDePedido.entries) {
+            seccion = s
+            waitForIdle()
+            onNodeWithText("Premio: Taco + bebida").assertExists()
+            onNodeWithText("−$58.00").assertExists()
+            onNodeWithText("y 2 más").assertExists()
+            onNodeWithText("Cobrar al recoger $28.00").assertExists()
+        }
+    }
+
+    @Test fun `an order without benefits looks like today`() = runComposeUiTest {
+        setContent { Tarjeta(pedido("PENDING", 13400), SeccionDePedido.POR_ACEPTAR) }
+        onNodeWithTag("folio-beneficios-p1").assertDoesNotExist()
     }
 }

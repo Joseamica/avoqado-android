@@ -173,6 +173,8 @@ fun OnlineOrderCard(
             pedido.note?.takeIf { it.isNotBlank() }?.let {
                 Text("Nota: $it", style = MaterialTheme.typography.bodyMedium)
             }
+            // hz:6124f3f4:D1: por qué el total es menor que la suma de sus productos, igual que en «Por pagar».
+            BeneficiosDelFolio(pedido)
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(textoDeDinero(pedido), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
