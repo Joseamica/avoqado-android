@@ -17,6 +17,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.DescuentoDelCliente
 import com.avoqado.pos.giftcards.domain.FotoDeLaVenta
+import com.avoqado.pos.loyalty.data.FichaDelEscaneo
 import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PayLaterQueue
@@ -1078,7 +1079,7 @@ class CartViewModelDescuentoDelClienteTest {
         val vm = carrito()
         vm.addProduct(playera)
 
-        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0))
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", FichaDelEscaneo(DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0)))
 
         assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
         assertEquals(DESCUENTO_DEL_CLIENTE_SOURCE, vm.cartState.value.orderDiscount?.source)
@@ -1090,7 +1091,7 @@ class CartViewModelDescuentoDelClienteTest {
         val vm = carrito().conPlayeraYCecilia()
         assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
 
-        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", null)
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", FichaDelEscaneo())
 
         assertNull(vm.cartState.value.orderDiscount)
         assertNull(vm.selectedCustomer.value?.descuentoDelCliente)

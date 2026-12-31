@@ -84,6 +84,7 @@ class UpsellAcceptorTest {
         val flow = MutableStateFlow(initial)
         val vm = mockk<CartViewModel>(relaxed = true)
         every { vm.cartState } returns flow
+        every { vm.selectedCustomer } returns MutableStateFlow(null)
         every { vm.ahoraDelNegocio() } returns java.time.ZonedDateTime.parse("2026-12-28T$ahora:00-06:00[America/Mexico_City]")
 
         // El acomodador consulta el catálogo VIVO de descuentos antes de atar uno

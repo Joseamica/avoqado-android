@@ -313,6 +313,48 @@ class PagarDespuesCarritoTest {
         assertEquals("firma-1" to "2026-12-29T00:30:00Z", autoDe(guardada.cuerpo))
     }
 
+    /** hz:2eb4740a:D14: la venta guardada reenvía lo mismo; si el SERVIDOR la rechaza, regresa con su grupo y sin decidir nada otra vez. */
+    @Test
+    fun `P1 cada producto manda cuando se agrego y los que se le quitaron, y la que regresa conserva su grupo`() = runTest {
+        val deGrupo = com.avoqado.pos.pos.data.model.ReglaAutomatica(
+            id = "socias", name = "Socias", porcentaje = 30.0, customerGroupId = "grupo-a", requiere = listOf("GRUPO"), scope = "ITEM", firma = "firma-socias",
+        )
+        val hora = com.avoqado.pos.tables.presentation.HoraFelizDePrueba(reglas = listOf(deGrupo))
+        val agregado = com.avoqado.pos.tables.presentation.HoraFelizDePrueba.AGREGADO
+        val ana = com.avoqado.pos.customers.data.model.Customer(
+            id = "cli-1", firstName = "Ana", customerGroup = com.avoqado.pos.customers.data.model.GrupoDelCliente("grupo-a", "Socias"),
+        )
+        val vm = createViewModel(automaticos = hora.pon)
+        fun armar() {
+            hora.empieza()
+            vm.setSelectedCustomer(ana)
+            vm.addProduct(cafe)
+            vm.addProduct(pan)
+            vm.quitarAutomatico(vm.cartState.value.items.last().id)
+            vm.addCustomAmount("Envío", 1_000)
+            assertEquals(7_000 + 2_000 + 1_000, vm.cartState.value.totalCents)
+            hora.termina() // se manda dos horas después
+        }
+        fun renglones(cuerpo: String) = JSONObject(cuerpo).getJSONArray("items").let { a -> List(a.length()) { a.getJSONObject(it) } }
+
+        armar()
+        responde(400, """{"message":"No se pudo"}""")
+        vm.createPayLaterOrder("cli-1")
+        assertEquals("grupo-a", vm.selectedCustomer.value?.grupoId)
+        assertEquals(10_000, vm.cartState.value.totalCents)
+        assertEquals(listOf(agregado, agregado, null), vm.cartState.value.items.map { it.agregadoEn })
+
+        vm.clearCart()
+        armar()
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+        listOf(enviados.first(), fila.filas.value.single().cuerpo).map(::renglones).forEach { mandados ->
+            assertEquals(listOf(agregado, agregado, ""), mandados.map { it.optString("addedAt") })
+            assertEquals(listOf("", """["socias"]""", ""), mandados.map { it.optString("removedAutoDiscounts") })
+            assertEquals(listOf("firma-socias", null, null), mandados.map { it.optJSONObject("autoDiscount")?.getString("firma") })
+        }
+    }
+
     @Test
     fun `una firma que el SERVIDOR no reconoce regresa la venta al carrito con su texto`() = runTest {
         val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."

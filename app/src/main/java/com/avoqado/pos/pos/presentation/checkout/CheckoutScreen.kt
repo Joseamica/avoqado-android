@@ -942,7 +942,8 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio) != null) return
+        val grupo = cartViewModel.selectedCustomer.value?.grupoId
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, grupo, cartViewModel::ahoraDelNegocio) != null) return
 
         proceedToPayment()
     }
@@ -1410,7 +1411,7 @@ fun CheckoutScreen(
         // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }
+        val automatico = remember(product.id, selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
@@ -1467,7 +1468,7 @@ fun CheckoutScreen(
             scaleCaptureViewModel.start(areaOperationsState.settings?.scaleIntegration)
         }
         // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember { cartViewModel.automaticoDe(product) }
+        val automatico = remember(selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
@@ -2001,7 +2002,7 @@ fun CheckoutScreen(
                         // como siempre: el MISMO cliente conserva el descuento que ya se sabía.
                         val ficha = result.card.ficha
                         if (ficha != null) {
-                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha.descuentoDelCliente)
+                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha)
                         } else {
                             cartViewModel.setSelectedCustomer(c.id, nombre)
                             // Codex B r3 #4, r4 #3: su ficha no se leyó y su descuento no está puesto: que la cajera lo sepa (cada vez).
@@ -3007,7 +3008,7 @@ fun CheckoutScreen(
                     // queda creado, pero no se liga solo a la venta (Codex, cliente en cobrar r3 #1 y r4 #2; saldo a favor r5).
                     onCustomerCreated = { customer ->
                         val fromPayLater = customerSelectionContext == CustomerSelectionContext.PAY_LATER
-                        cartViewModel.setSelectedCustomer(customer.id, customer.fullName)
+                        cartViewModel.setSelectedCustomer(customer)
                         showCreateCustomer = false
                         showCustomersSheet = false
                         if (fromPayLater) {

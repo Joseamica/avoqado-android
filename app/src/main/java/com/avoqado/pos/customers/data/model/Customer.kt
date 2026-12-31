@@ -14,6 +14,10 @@ data class DescuentoDelCliente(
     val maxDiscountAmount: Double? = null,
 )
 
+/** Su grupo de clientes, si tiene (hz:2eb4740a:D14): decide qué descuento automático le toca a cada producto. */
+@Serializable
+data class GrupoDelCliente(val id: String, val name: String, val color: String? = null)
+
 const val TELEFONO_OCULTO = "Teléfono oculto"
 const val CORREO_OCULTO = "Correo oculto"
 
@@ -42,7 +46,8 @@ data class Customer(
     val averageOrderValue: Double? = null,
     val totalSpent: Double? = null,
     val loyaltyPoints: Int? = null,
-    val groups: List<String>? = null,
+    /** `null` = sin grupo o servidor anterior. */
+    val customerGroup: GrupoDelCliente? = null,
     /** Saldo a favor (aditivo): `null` = sin sobre o servidor anterior. */
     @Serializable(with = CustomerStoreCreditTolerante::class)
     val storeCredit: CustomerStoreCredit? = null,

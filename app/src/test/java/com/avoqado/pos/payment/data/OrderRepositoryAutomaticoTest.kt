@@ -58,7 +58,7 @@ class OrderRepositoryAutomaticoTest {
     }
 
     /** Lo que queda escrito en la fila sin red: `PaymentSyncService` reenvía este texto tal cual, también tras reiniciar o actualizar la app. */
-    private suspend fun enLaFila(item: CartItem): String {
+    private suspend fun enLaFila(item: CartItem, clienta: String? = null): String {
         val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
         val fila = slot<PendingPaymentEntity>()
         val dao = mockk<PendingPaymentDao>(relaxed = true) {
@@ -67,7 +67,7 @@ class OrderRepositoryAutomaticoTest {
             coEvery { insert(capture(fila)) } returns Unit
         }
 
-        CashPaymentRepository(storage, dao).queueCashPayment(venta(delCarrito(item)), "staff-1", 10_000, 1_500, null)
+        CashPaymentRepository(storage, dao).queueCashPayment(venta(delCarrito(item)), "staff-1", 10_000, 1_500, null, customerId = clienta)
         return fila.captured.orderRequestJson!!
     }
 
@@ -83,6 +83,30 @@ class OrderRepositoryAutomaticoTest {
         listOf(OrderRepository.buildCreateOrderPayload(venta(delCarrito(corte)), "staff-1"), enLaFila(corte)).forEach { cuerpo ->
             assertEquals(enElCable, renglon(cuerpo)["autoDiscount"])
             assertFalse(cuerpo, "montoCents" in cuerpo)
+        }
+    }
+
+    /** hz:2eb4740a:D14: con eso el SERVIDOR decide otra vez si cambia la clienta. La fila lo guarda escrito: nunca es la hora de subirlo. */
+    @Test
+    fun `P1 cuando se agrego y los que se le quitaron viajan en el renglon, en linea y en la fila, lleve o no descuento`() = runTest {
+        val deLupita = limonada.copy(agregadoEn = "2026-12-29T00:20:00Z", automaticosQuitados = setOf("regla-9"))
+        val quitado = deLupita.copy(automaticoQuitado = true)
+        val deCortesia = deLupita.copy(isCortesia = true, cortesiaReason = "Demora")
+        listOf(
+            Triple(deLupita, enElCable, """["regla-9"]"""),
+            Triple(quitado, null, """["regla-9","regla-1"]"""),
+            Triple(deCortesia, null, """["regla-9"]"""),
+            Triple(deLupita.copy(automatico = null, automaticosQuitados = emptySet()), null, null),
+        ).forEach { (item, automatico, quitados) ->
+            val enLinea = OrderRepository.buildCreateOrderPayload(venta(delCarrito(item)), "staff-1", customerId = "c-lupita")
+            val fila = enLaFila(item, clienta = "c-lupita")
+            listOf(enLinea, fila).forEach { cuerpo ->
+                val r = renglon(cuerpo)
+                assertEquals("\"2026-12-29T00:20:00Z\"", r["addedAt"].toString())
+                assertEquals(quitados, r["removedAutoDiscounts"]?.toString())
+                assertEquals(automatico, r["autoDiscount"])
+                assertEquals("\"c-lupita\"", Json.parseToJsonElement(cuerpo).jsonObject["customerId"].toString())
+            }
         }
     }
 

@@ -137,6 +137,13 @@ class UpsellViewModelTest {
         io.mockk.verify { display.show(match { it is CustomerContent.Upsell && it.cards == listOf(tarjeta) }) }
     }
 
+    /** hz:2eb4740a:D14: si al aceptar la venta es de otro grupo, el descuento se elige otra vez (`GrupoEnCobrarTest`). */
+    @Test
+    fun `la tarjeta recuerda de que grupo era la clienta al ofrecerla`() {
+        val tarjeta = viewModel().offer(cart("cafe"), UpsellContext.COUNTER, automaticoDe = { null }, grupoId = "grupo-a")!!.cards.single()
+        assertEquals("grupo-a", tarjeta.grupoConQueSeArmo)
+    }
+
     // ── todo lo que hace que el cobro siga de largo ───────────────────────────
 
     @Test

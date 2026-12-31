@@ -30,6 +30,8 @@ data class FotoDeLaVenta(
     val clienteNombre: String? = null,
     /** D2: el descuento que el negocio le asignó al cliente, el PIN del gerente (token y tope) y los clientes quitados en esta venta. */
     val clienteDescuento: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
+    /** hz:2eb4740a:D14: su grupo, para lo que se agregue después. Nulo en fotos viejas. */
+    val clienteGrupoId: String? = null,
     val autorizacionDelDescuento: AutorizacionDelDescuento? = null,
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
     /** Codex código POS r7 #1: la venta ya mandó un cobro con tarjeta (pegajoso): la foto restaurada tampoco va a la máquina. */
@@ -60,7 +62,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     reservationId = reservationId, carritoGuardadoId = carritoGuardadoId, vinoDeCarritoGuardado = vinoDeCarritoGuardado,
     descuentoDeCuentaCongelado = descuentoDeCuentaCongelado?.copy(huellas = descuentoDeCuentaCongelado.huellas.toMap()),
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues, clienteId = cliente?.id, clienteNombre = cliente?.name,
-    clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
+    clienteDescuento = cliente?.descuentoDelCliente, clienteGrupoId = cliente?.grupoId, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
     minimoConocido = true, llaveDeLaMaquina = llaveParaLaMaquina,
     productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita, referido = referido, valesVencidos = valesVencidos,
