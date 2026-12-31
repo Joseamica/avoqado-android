@@ -12,6 +12,8 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.PersonaRecordada
+import com.avoqado.pos.timeclock.data.Reconocido
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.mockk.coEvery
 import io.mockk.every
@@ -24,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -107,6 +110,23 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals("staff-ana", almacen.userId)
     }
 
+    /** El gerente le cambió el PIN un momento y se lo regresó. El reloj checador preguntó después que «Cambiar usuario», y le contestaron antes. */
+    @Test fun `el rechazo que llega tarde no borra a quien se identifico despues con ese PIN (Codex r7 #2)`() = runBlocking {
+        val beto = PersonaRecordada("staff-beto", "beto", firma = "f", vistoEn = reloj)
+        for ((ruta, pregunta) in listOf<Pair<String, suspend () -> Any>>(
+            abrirOtra to { repo.switchUser("2468") }, abrirOtra.replace("switch-user", "screen-unlock") to { repo.destaparPantalla("2468", puedeRelevo = true) },
+        )) {
+            servidor.pines -= "2468"
+            val llegando = retener(ruta)
+            val cambio = async(Dispatchers.IO) { pregunta() }
+            esperar(llegando)
+            memoria.recordar("v1", "2468", beto, memoria.epoca())
+            soltar(ruta)
+            assertTrue("$ruta: ${cambio.await()}", cambio.await().let { it is SwitchUserResult.Error || it is RespuestaDelServidor.Incorrecto })
+            assertEquals(ruta, Reconocido.Es(beto), memoria.buscar("v1", "2468"))
+        }
+    }
+
     @Test fun `P1 cerrar la hoja a media espera no mete a nadie`() = runBlocking {
         yaEntraronBetoYAna()
         hayRed = true
@@ -125,6 +145,15 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468")))
         assertEquals("staff-ana", almacen.userId)
         assertEquals("staff-ana", almacen.selectedStaffIdForCurrentVenue)
+    }
+
+    /** hz:15ec4b14:D12 (Codex r3 #5): Ana entró con su correo; que Beto no haya podido entrar con PIN no la vuelve a ella «con PIN». */
+    @Test fun `si el aparato no puede guardar a quien entra, quien estaba con su correo sigue con su correo`() = runBlocking {
+        assertTrue(repo.loginWithEmail("ana@x.com", "secreta") is LoginResult.Success)
+        assertFalse(almacen.entroConPin)
+        fallaElDisco = true
+        assertEquals(AuthRepository.NO_SE_PUDO_CAMBIAR, error(repo.switchUser("2468", conservar = true)))
+        assertFalse(almacen.entroConPin)
     }
 
     /** Si la app muere en cuanto entró, al reabrir sin internet la caja ya la conoce: se recuerda antes de instalarla, no por detrás. */
@@ -254,6 +283,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         var enLinea = false
         var falta = true
         var faltaUnaCuenta = false
+        var faltaUnaCancelacion = false
         val sesiones = SesionesDeLaCaja(
             almacen, repo,
             cobros = mockk { coEvery { faltaSubirDe(any()) } returns false },
@@ -262,6 +292,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
             merma = mockk { coEvery { faltaSubirDe(any()) } returns false },
             paquetes = mockk { every { faltaSubirDe(any()) } returns false },
             pagarDespues = mockk { every { faltaSubirDe("staff-ana") } answers { faltaUnaCuenta } },
+            cancelaciones = mockk { every { faltaSubirDe("staff-ana") } answers { faltaUnaCancelacion } },
             conexion = mockk<ConnectivityMonitor> { every { isOnline() } answers { enLinea } },
         )
         enLinea = true
@@ -274,6 +305,11 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals("Y una cuenta de «Pagar después» (hz:5e806e4b:D10)", 1, almacen.sesionesGuardadas.size)
 
         faltaUnaCuenta = false
+        faltaUnaCancelacion = true
+        sesiones.soltarLasQueYaSubieron()
+        assertEquals("Y una cancelación de cobro (hz:7f6c365e:D1)", 1, almacen.sesionesGuardadas.size)
+
+        faltaUnaCancelacion = false
         enLinea = false
         sesiones.soltarLasQueYaSubieron()
         assertEquals(1, almacen.sesionesGuardadas.size)

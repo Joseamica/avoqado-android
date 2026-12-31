@@ -19,6 +19,9 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     /** El disco que se niega (lleno o dañado). */
     var guarda = true
 
+    /** Corre una vez, justo antes de leer lo de una persona. */
+    var antesDeLeer: (() -> Unit)? = null
+
     private val db: Connection = DriverManager.getConnection("jdbc:sqlite::memory:").apply {
         createStatement().use {
             it.executeUpdate(ChecadasPendientesSql.CREAR_TABLA)
@@ -77,7 +80,10 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     /** Todas, en orden: sólo para mirar en las pruebas. */
     fun todas(): List<ChecadaPendienteEntity> = leer("SELECT * FROM checadas_pendientes ORDER BY orden", fila = ::aFila)
 
-    override suspend fun pendientesDe(staffId: String) = leer(ChecadasPendientesSql.PENDIENTES_DE, "staffId" to staffId, fila = ::aFila)
+    override suspend fun pendientesDe(staffId: String): List<ChecadaPendienteEntity> {
+        antesDeLeer?.let { antesDeLeer = null; it() }
+        return leer(ChecadasPendientesSql.PENDIENTES_DE, "staffId" to staffId, fila = ::aFila)
+    }
     override suspend fun personasConPendientes() = leer(ChecadasPendientesSql.PERSONAS) { it.getString(1) }
     override suspend fun porLlave(llave: String) = leer(ChecadasPendientesSql.POR_LLAVE, "llave" to llave, fila = ::aFila).singleOrNull()
     override suspend fun foto(llave: String) = leer(ChecadasPendientesSql.FOTO, "llave" to llave) { it.getBytes(1) }.singleOrNull()
@@ -89,6 +95,13 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
     override suspend fun marcarEnRevision(llave: String, codigo: String?, mensaje: String?) =
         actualizar(ChecadasPendientesSql.MARCAR_EN_REVISION, "llave" to llave, "codigo" to codigo, "mensaje" to mensaje)
     override suspend fun soltarEntrada(llave: String) = actualizar(ChecadasPendientesSql.SOLTAR_ENTRADA, "llave" to llave)
+    override suspend fun yaEstaSuEntrada(llave: String) = actualizar(ChecadasPendientesSql.YA_ESTA_SU_ENTRADA, "llave" to llave)
+    override suspend fun yaAcabo(llave: String, timeEntryId: String) = actualizar(ChecadasPendientesSql.YA_ACABO, "llave" to llave, "timeEntryId" to timeEntryId)
+    override suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String) = actualizar(
+        ChecadasPendientesSql.LAS_DE_ANTES_YA_ACABARON, "llave" to llave, "venueId" to venueId, "staffId" to staffId, "timeEntryId" to timeEntryId,
+    )
+    override suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String) =
+        leer(ChecadasPendientesSql.ENTRADAS_SIN_CONFIRMAR, "llave" to llave, "venueId" to venueId, "staffId" to staffId) { it.getString(1) }
     override suspend fun soltarEsperas() = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS)
     override suspend fun soltarEsperasDe(staffId: String) = actualizar(ChecadasPendientesSql.SOLTAR_ESPERAS_DE, "staffId" to staffId)
     override suspend fun reintentar(llave: String) = actualizar(ChecadasPendientesSql.REINTENTAR, "llave" to llave)

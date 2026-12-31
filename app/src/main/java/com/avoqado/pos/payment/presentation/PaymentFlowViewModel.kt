@@ -246,6 +246,9 @@ const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
 
+/** «Cobrar» no pudo preguntar cómo quedó la cuenta de vales: pudo cambiar (hz:afea9bc6:D7) o sólo pasársele el tiempo (hz:4683c57c:D1). */
+const val VALES_SIN_CONFIRMAR = "No hay conexión con Avoqado y no pudimos confirmar los vales de la cuenta. Inténtalo otra vez."
+
 /** hz:afea9bc6:D2: por qué «Dividir importe» va en gris con la cuenta de los vales ya armada ([PaymentFlowViewModel.motivoSinDividir]). */
 const val VALES_YA_ARMADOS = "Para dividir, cierra el cobro y vuelve a escanear el vale"
 
@@ -4103,7 +4106,7 @@ class PaymentFlowViewModel @Inject constructor(
                 if (idDelPago == null || ordenDelPago != apertura.orderId) {
                     _state.value = leyendo.copy(paso = Paso.REINTENTAR)
                     if (contextoIncompatible || idDelPago != null && ordenDelPago != null) {
-                        resolverCobroAnterior("El cobro anterior sí se había realizado")
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO)
                     }
                     return@launch
                 }
@@ -5813,7 +5816,7 @@ class PaymentFlowViewModel @Inject constructor(
      * «Cobrar» antes de abrir. Lo que armar la cuenta va a rechazar de todos modos ([motivoParaNoCobrarLosVales]) se dice aquí, y no
      * después de recibir la transferencia (visto en la D3). true = todavía no se ofrece cómo pagar.
      */
-    private fun detenerCobroDeLosVales(): Boolean {
+    private fun detenerCobroDeLosVales(yaPregunto: Boolean = false): Boolean {
         val sesion = areaTicketRepository.session
         val apartado = sesion.current()?.takeIf { esCobroDeVales() } ?: return false
         fun noSeCobra(motivo: String) {
@@ -5825,7 +5828,10 @@ class PaymentFlowViewModel @Inject constructor(
         if (!apartado.armadaSinAbono(sesion.cobroQueLaArmo)) {
             // hz:afea9bc6:D7: un vale escaneado o quitado sin respuesta. Antes se ofrecía cobrar lo que decía la pantalla y el SERVIDOR lo
             // rechazaba al armar la cuenta, con la transferencia ya recibida. Se lee cómo quedó; si es lo de la pantalla, se cobra normal.
-            if (sesion.cambioSinRespuesta != apartado.id) return false
+            // hz:4683c57c:D1: tampoco la que se le pasó el tiempo y el latido todavía no revive: se pregunta una vez (el reloj de la tablet puede ir mal).
+            val pasada = !yaPregunto && apartado.status == "OPEN" &&
+                !com.avoqado.pos.areatickets.data.isAreaTicketCheckoutUsable(apartado.status, apartado.expiresAt)
+            if (sesion.cambioSinRespuesta != apartado.id && !pasada) return false
             cerradoPorElTotal = true
             _state.value = PaymentFlowState.Loading
             lecturaDeLosVales = viewModelScope.launch {
@@ -5837,10 +5843,10 @@ class PaymentFlowViewModel @Inject constructor(
                     lectura?.isSuccess != true -> noSeCobra(
                         (lectura?.exceptionOrNull() as? com.avoqado.pos.areatickets.data.AreaTicketException)
                             ?.takeIf { it.code != com.avoqado.pos.areatickets.data.SIN_CONEXION }?.message
-                            ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR,
+                            ?: VALES_SIN_CONFIRMAR,
                     )
                     sesion.current()?.let { cobraLosValesDeLaSesion(cartState?.items.orEmpty(), it) } != true -> volverALaCuentaConSusVales()
-                    !detenerCobroDeLosVales() -> {
+                    !detenerCobroDeLosVales(yaPregunto = true) -> {
                         cerradoPorElTotal = false
                         abrirSinLeer(currentBaseAmount())
                     }
@@ -6609,7 +6615,7 @@ class PaymentFlowViewModel @Inject constructor(
                 pedirLecturaDelPagoMixto(LecturaMixta.APROBADO_HEREDADO, solicitudAprobada = requestId)
                 return
             }
-            resolverCobroAnterior("El cobro anterior sí se había realizado", cobroQueSiPaso = requestId)
+            resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO, cobroQueSiPaso = requestId)
             return
         }
         if (requestId == undeterminedRequestId) {
@@ -7025,7 +7031,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeEstaVenta, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                                     } else {
                                         // N1: con tarjeta nadie la va a cobrar: se cancela por la vía durable, sin escribir nada en la nueva.
-                                        cancelarLaOrdenDeOtraVenta(ordenDeEstaVenta, response.data?.orderNumber, total, venueCapturado, empleadoCapturado)
+                                        cancelarLaOrdenDeOtraVenta(ordenDeEstaVenta, response.data?.orderNumber, total, venueCapturado, empleadoCapturado, actorCapturado, nombreActorCapturado)
                                     }
                                     return@fold
                                 }
@@ -9388,7 +9394,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // viejo pasara volando mientras la pantalla ya le pedía otra cosa.
                         // Vuelve a donde estaba, con el carrito intacto, y él decide. H2: la entrada queda marcada en
                         // disco hasta que se cierre «Cobro anterior resuelto» (o venza su ventana).
-                        resolverCobroAnterior("El cobro anterior sí se había realizado", cobroQueSiPaso = requestId)
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO, cobroQueSiPaso = requestId)
                     } else {
                         applyCardCharged(outcome.copy(requestId = outcome.requestId ?: requestId), total, intentoMixto = intentoMixto)
                     }
@@ -9405,7 +9411,7 @@ class PaymentFlowViewModel @Inject constructor(
                         releerTrasCambioDeOtraCaja(outcome.message,
                             if (outcome.cuentaCambio || outcome.cuentaNoCobrable) LecturaMixta.SALDO_CAMBIO else LecturaMixta.RECONEXION)
                     } else if (fromPreviousSale) {
-                        resolverCobroAnterior("El cobro anterior no se realizó")
+                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_NO_PASO)
                     } else if (releerPagoMixtoPorCambio(outcome)) {
                         return@launch
                     } else if (outcome.cuentaCambio && (apartadoDelCobro != null || esCobroDeVales())) {
@@ -9784,7 +9790,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.CancelandoCobro || estado is PaymentFlowState.CancelacionPendiente) return
 
         val esDeVales = esCobroDeVales()
-        // D1: el cobro ya conservado consta cancelado: nunca se vuelve a cancelar. «Cancelar venta», o «Cancelar» tras «Reintentar
+        // D1: el cobro ya conservado consta cancelado: nunca se vuelve a cancelar. «Volver al carrito», o «Cancelar» tras «Reintentar
         // tarjeta» antes de que salga el cobro nuevo, borran la orden directo.
         val cobro = if (estado is PaymentFlowState.Error && estado.source == PaymentErrorSource.CANCELADO) null
         else objetivoDeCancelacion(estado)?.takeIf { it.requestId != cobroConservado }
@@ -9804,6 +9810,8 @@ class PaymentFlowViewModel @Inject constructor(
                     orderId = orderId ?: cobro.orderId,
                     borrarOrden = puedeBorrarLaOrden,
                     actorStaffId = selectedStaffId().takeIf { it.isNotBlank() },
+                    operadorId = secureStorage.userId,
+                    operadorNombre = secureStorage.userFirstName,
                     montoCents = currentBaseAmount() + currentTipCents,
                     orderNumber = createdOrderNumber,
                     creadaEn = System.currentTimeMillis(),
@@ -9902,7 +9910,7 @@ class PaymentFlowViewModel @Inject constructor(
         (_state.value as? PaymentFlowState.CancelacionPendiente)?.let {
             _state.value = it.copy(checking = true, avisoDeDeclaracion = null)
         }
-        cancelacionDeCobro.procesarAhora(id)
+        cancelacionDeCobro.procesarPorToque(id)
     }
 
     /**
@@ -9973,7 +9981,7 @@ class PaymentFlowViewModel @Inject constructor(
             is ResultadoDeDeclaracion.Liberada -> {
                 liberadaPorDeclaracion = id
                 _state.value = actual.copy(declarando = false, checking = true)
-                cancelacionDeCobro.procesarAhora(id)
+                cancelacionDeCobro.procesarPorToque(id)
             }
             // En los tres que siguen la intención SE CONSERVA (nada se resolvió) y la respuesta se ve en la misma pantalla.
             // `checking` no se toca: es del coordinador, que puede seguir consultando.
@@ -10069,6 +10077,8 @@ class PaymentFlowViewModel @Inject constructor(
             externalId = llave,
             borrarOrden = true,
             actorStaffId = selectedStaffId().takeIf { it.isNotBlank() },
+            operadorId = secureStorage.userId,
+            operadorNombre = secureStorage.userFirstName,
             montoCents = currentBaseAmount() + currentTipCents,
             creadaEn = System.currentTimeMillis(),
             fase = com.avoqado.pos.payment.data.FaseDeCancelacion.BUSCAR_POR_LLAVE.name,
@@ -10100,6 +10110,8 @@ class PaymentFlowViewModel @Inject constructor(
         orderId = orderId,
         borrarOrden = true,
         actorStaffId = selectedStaffId().takeIf { it.isNotBlank() },
+        operadorId = secureStorage.userId,
+        operadorNombre = secureStorage.userFirstName,
         montoCents = currentBaseAmount() + currentTipCents,
         orderNumber = createdOrderNumber,
         creadaEn = System.currentTimeMillis(),
@@ -10133,7 +10145,9 @@ class PaymentFlowViewModel @Inject constructor(
      * SU número. Sólo se registra la intención y se pide al coordinador que la procese: no se llama [empezarACancelar] ni se
      * escribe nada en la venta nueva (ni su estado, ni su aviso). Con premio, cancelarla también suelta el premio.
      */
-    private fun cancelarLaOrdenDeOtraVenta(orderId: String?, orderNumber: String?, montoCents: Int, venueId: String, actor: String) {
+    private fun cancelarLaOrdenDeOtraVenta(
+        orderId: String?, orderNumber: String?, montoCents: Int, venueId: String, actor: String, operadorId: String, operadorNombre: String,
+    ) {
         val id = orderId?.takeIf { it.isNotBlank() } ?: return
         val intencion = com.avoqado.pos.payment.data.IntencionDeCancelarCobro(
             id = "orden:$id",
@@ -10143,6 +10157,9 @@ class PaymentFlowViewModel @Inject constructor(
             orderId = id,
             borrarOrden = true,
             actorStaffId = actor.takeIf { it.isNotBlank() },
+            // hz:7f6c365e:D1: la de quien mandó ESE cobro; en la pantalla ya puede haber otra persona.
+            operadorId = operadorId.takeIf { it.isNotBlank() },
+            operadorNombre = operadorNombre,
             montoCents = montoCents,
             orderNumber = orderNumber,
             creadaEn = System.currentTimeMillis(),
@@ -10202,7 +10219,7 @@ class PaymentFlowViewModel @Inject constructor(
         paymentIdempotencyKey = null
         _state.value = PaymentFlowState.CancelandoCobro(currentBaseAmount() + currentTipCents)
         observarLaCancelacion(id)
-        cancelacionDeCobro.procesarAhora(id)
+        cancelacionDeCobro.procesarPorToque(id)
     }
 
     /**
@@ -10260,7 +10277,7 @@ class PaymentFlowViewModel @Inject constructor(
                         ?.takeUnless { !estado.sinRed && CancelacionDeCobro.motivoCaducado(it, estado.terminalLibre) },
                     declarando = declaracionEnVuelo == id,
                 )
-                if (repreguntar) cancelacionDeCobro.procesarAhora(id)
+                if (repreguntar) cancelacionDeCobro.procesarPorToque(id)
             }
             // Consta que no se cobró: el dinero ya está resuelto. Lo que quede de la orden lo
             // termina el coordinador solo, y el cajero puede seguir vendiendo.

@@ -57,6 +57,13 @@ internal fun resolveMainGraphSnapshot(
 }
 
 /**
+ * Las pestañas que abre un aviso: las permitidas, y «Calendario» sólo si está en la barra. Si el dueño lo quitó (o el plan ya no lo trae),
+ * el aviso sólo queda leído, como uno sin destino (hz:d3f49dab:D1, Codex código r2 #3).
+ */
+internal fun MainGraphSnapshot.abreDesdeUnAviso(tab: MainTab): Boolean =
+    tab in allowedTabs && (tab != MainTab.CALENDAR || tab in visibleTabs)
+
+/**
  * Chooses the first surface for the current physical terminal.
  *
  * STANDARD_POS preserves the venue mode's existing first tab. An

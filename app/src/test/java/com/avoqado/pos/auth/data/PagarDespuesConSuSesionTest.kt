@@ -276,7 +276,7 @@ class PagarDespuesConSuSesionTest : CajaConVariasSesiones() {
         val mesas = mockk<SyncOutbox> { coEvery { sinEnviarCount(any()) } returns 0; coEvery { enCaminoCount(any()) } returns 0 }
         val merma = mockk<WasteSyncCoordinator> { coEvery { faltaSubirDe(any()) } returns false }
         val memoria = MemoriaDelChecador(AlmacenEnMemoria()).apply { recordarAcceso("v1", "2468", persona("beto"), "sv-beto:1", "credencial-beto", epoca()) }
-        suspend fun relevo() = paraElRelevo(sinNada, mesas, almacen, null, merma, memoria, null, q)
+        suspend fun relevo() = paraElRelevo(sinNada, mesas, almacen, null, merma, memoria, null, q, null)
         assertEquals("No dejó nada", ParaElRelevo(), relevo())
 
         q.guardar(fila("ana", "ana"))
