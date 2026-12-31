@@ -232,6 +232,7 @@ private fun UpsellRule.toCard(product: Product, automatico: AutomaticoDelRenglon
         linkedDiscount = linkedDiscount,
         modifiers = opciones,
         automatico = automatico,
+        precioConQueSeArmo = product.priceValue,
     )
 }
 

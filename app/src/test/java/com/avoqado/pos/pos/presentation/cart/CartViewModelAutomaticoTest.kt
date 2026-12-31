@@ -309,6 +309,36 @@ class CartViewModelAutomaticoTest {
         }
     }
 
+    /** hz:2eb4740a:D14 · Con montos, el precio decide cuál gana: si cambió con la tarjeta a la vista, el de la tarjeta ya no era el mejor. */
+    @Test
+    fun `P1 si el precio cambio con la sugerencia a la vista, entra el descuento que gana con el precio nuevo`() = kotlinx.coroutines.runBlocking {
+        bajan(regla(porcentaje = 20.0), diezMenos().copy(id = "regla-2"))
+        val simple = UpsellRule(id = "r", suggestedProductId = "limonada")
+        val grande = simple.copy(suggestedModifiers = listOf(ResolvedModifier("g", "m", "Grande", 15.0)))
+        val despues = Duration.ofHours(2).toMillis()
+        data class Caso(val regla: UpsellRule, val antes: Double, val alTocar: Double, val decia: Int, val entra: Int, val hora: Long = 0)
+        listOf(
+            Caso(simple, 100.0, 40.0, decia = 8_000, entra = 3_000), // el 20 % la dejaba en $32
+            Caso(simple, 40.0, 100.0, decia = 3_000, entra = 8_000), // los $10, en $90
+            Caso(grande, 100.0, 40.0, decia = 9_200, entra = 4_500),
+            Caso(grande, 40.0, 100.0, decia = 4_500, entra = 9_200),
+            Caso(simple, 100.0, 100.0, decia = 8_000, entra = 8_000, hora = despues), // mismo precio: el que se leyó, como siempre
+            Caso(grande, 100.0, 100.0, decia = 9_200, entra = 9_200, hora = despues),
+        ).forEach { caso ->
+            transcurrido = 0
+            val vm = createViewModel()
+            fun catalogo(precio: Double) = mapOf("limonada" to limonada.copy(upsellEnabled = true, priceValue = precio))
+            val tarjeta = resolveUpsellSuggestions(
+                listOf(caso.regla), emptySet(), emptySet(), catalogo(caso.antes), java.time.LocalDateTime.of(2026, 12, 28, 18, 30), automaticoDe = vm::automaticoDe,
+            ).single()
+            assertEquals("$caso", caso.decia, tarjeta.displayPriceCents)
+
+            transcurrido = caso.hora
+            CounterUpsellAcceptor(vm).accept(listOf(tarjeta), catalogo(caso.alTocar))
+            assertEquals("$caso", caso.entra, vm.cartState.value.totalCents)
+        }
+    }
+
     @Test
     fun `P1 la ficha y la ventana de peso agregan con el descuento que ensenaron`() {
         val vm = createViewModel()
