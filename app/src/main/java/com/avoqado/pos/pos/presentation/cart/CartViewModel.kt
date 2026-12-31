@@ -1361,7 +1361,7 @@ class CartViewModel @Inject constructor(
         // Rumbo A (A5): un «no» del SERVIDOR (premio de vuelta al carrito, o el total cambiado de D7) vence la cotización del combo.
         if (premioTrasSalir != null || correccion != null) _cartState.update { it.copy(cotizacionDelCombo = null) }
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
-        vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
+        vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
         // Mientras estuvo abierto, el carrito vivo no se pintaba en la pantalla del cliente (Codex r5 #7: la venta de tarjetas).
         if (estabaAbierto) refreshCustomerDisplay()
@@ -2281,34 +2281,20 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Lo que la recarga de vendedores hace con la venta en pantalla. Una venta a medias (con abono) nunca se vacía aquí. */
-    private fun aplicarVendedores(staff: List<StaffMember>, alCerrarElCobro: Boolean = false) {
+    /** Lo que la recarga de vendedores hace con la venta en pantalla: nunca la vacía, sólo cambia a quien vende. */
+    private fun aplicarVendedores(staff: List<StaffMember>) {
         val selectedId = _cartState.value.selectedStaffId
         val selected = staff.firstOrNull { it.id == selectedId }
         if (selected != null && selected.fullName != _cartState.value.selectedStaffName) {
             selectStaff(selected.id, selected.fullName)
         } else if (selectedId.isNotBlank() && selected == null) {
             secureStorage.clearSelectedStaffForCurrentVenue()
-            // 🔴 DINERO (D7, hz:248b195b:D7; Codex final r7 #6 de F1). Al cerrar un cobro, o si el carrito sigue una venta a
-            // medias («Saldo pendiente» de un abono, salida de vales o del 412), la venta sigue con su folio, su saldo y su
-            // cliente: sólo deja de llevar al vendedor dado de baja. Vaciarla borraba el vínculo y la cajera podía cobrar la
-            // compra completa en un folio nuevo: $40 en A + $100 en B por una compra de $100 (CartSplitContinuidadTest).
-            if (alCerrarElCobro || hayVentaAMedias()) {
-                val sinVendedor = defaultCartState()
-                _cartState.update { it.copy(selectedStaffId = sinVendedor.selectedStaffId, selectedStaffName = sinVendedor.selectedStaffName) }
-                return
-            }
-            // Sin venta a medias (no hay vínculo que soltar) se vacía como siempre.
-            _cartState.value = defaultCartState()
-            // El aviso era del carrito que se acaba de vaciar (igual que en `clearCart()`; A3 m1).
-            _avisoDelCarrito.value = null
-            // 🔴 Y el cliente también: este camino YA se comportaba como
-            // fin de venta (vacía el carrito), sólo le
-            // faltaba soltarlo. Pasa cuando dan de baja al mesero
-            // seleccionado desde el dashboard: el carrito se vacía solo y
-            // el cliente se quedaba en el encabezado, así que la venta
-            // siguiente —de otra persona— nacía con su id.
-            setSelectedCustomer(null)
+            // 🔴 DINERO: quien vende ya no sale en la lista (lo dieron de baja, el dueño apagó «Aparece como vendedor» para su puesto, o
+            // la copia guardada no lo trae). La venta sigue con sus productos, su cliente, su folio y su saldo, a nombre de quien
+            // entró. Vaciarla hacía capturar todo otra vez (hz:7f6c365e:D5) y, con un abono, cobrar la compra completa en un folio
+            // nuevo: $40 en A + $100 en B por una compra de $100 (hz:248b195b:D7, CartSplitContinuidadTest).
+            val (id, nombre) = vendedorDeLaSesion()
+            _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
         }
     }
 
