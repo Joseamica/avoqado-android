@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
@@ -45,6 +48,7 @@ import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.presentation.checkout.CartItemDetailPanel
 import com.avoqado.pos.pos.presentation.checkout.VoidItemRow
@@ -212,13 +216,39 @@ class RenglonAutomaticoPantallaTest {
         compose.onNodeWithText("Quitar producto").performClick()
         assertEquals(1, quitados)
 
-        // Con una nota larga ya no cabe todo: lo de en medio se desplaza, y el encabezado y «Quitar producto» no se mueven.
+        // Con una nota larga ya no cabe todo: se desplaza, y sólo «Quitar producto» no se mueve.
         suelto = suelto.copy(itemNote = "Sin azúcar, con la leche aparte y la canela en la mesa")
         listOf("Cortesía", "Quitar").forEach {
             leer(it).performScrollTo()
             assertEquals("«$it»: nada lo tapa", leer(it).getUnclippedBoundsInRoot(), leer(it).getBoundsInRoot())
-            listOf("$150.00", "Café de olla", it, "Quitar producto").forEach(::cabe)
+            listOf(it, "Quitar producto").forEach(::cabe)
         }
+    }
+
+    /** hz:2eb4740a:D14 · Con el encabezado fijo, 8 extras largos dejaban sin alto a todo lo de abajo. */
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun `en un celular acostado, con 8 extras largos y la letra al maximo, se llega a todos los botones`() {
+        RuntimeEnvironment.setFontScale(2f)
+        val tocados = mutableListOf<String>()
+        suelto = corte.copy(selectedModifiers = (1..8).map { SelectedModifier("g", "Extras", "m$it", "Tratamiento hidratante de la casa número $it", 1_000) })
+        detalleSuelto(onCambiar = { tocados += if (it) "quitar" else "poner" }, alQuitarProducto = { tocados += "producto" }, alCerrar = { tocados += "cerrar" })
+        // Sin alto, `performScrollTo` no termina nunca.
+        val loQueSeDesplaza = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("lo que se desplaza: $loQueSeDesplaza", loQueSeDesplaza.bottom - loQueSeDesplaza.top > 100.dp)
+        fun seToca(boton: String) {
+            // Sin juntar: el fondo del detalle junta a sus hijos, y `performScrollTo` tomaría toda la pantalla como lo que se desplaza.
+            val nodo = compose.onNodeWithContentDescription(boton, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            assertEquals("«$boton»: nada lo tapa", nodo.getUnclippedBoundsInRoot(), nodo.getBoundsInRoot())
+            cabe("Quitar producto")
+            nodo.performClick()
+        }
+        seToca("Quitar Hora feliz")
+        suelto = suelto.copy(automaticoQuitado = true)
+        compose.waitForIdle()
+        listOf("Volver a poner Hora feliz", "Cerrar").forEach(::seToca)
+        compose.onNodeWithText("Quitar producto").performClick()
+        assertEquals(listOf("quitar", "poner", "cerrar", "producto"), tocados)
     }
 
     // MARK: - El detalle, con el carrito de verdad
@@ -320,14 +350,15 @@ class RenglonAutomaticoPantallaTest {
     private var suelto by mutableStateOf(corte)
 
     private fun detalleSuelto(
-        oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, tipo: String? = null, alQuitarProducto: () -> Unit = {}, fondo: (Color) -> Unit = {},
+        oscuro: Boolean = false, onCambiar: ((Boolean) -> Unit)? = {}, tipo: String? = null, alQuitarProducto: () -> Unit = {}, alCerrar: () -> Unit = {},
+        fondo: (Color) -> Unit = {},
     ) =
         compose.setContent {
             AvoqadoTheme(darkTheme = oscuro) {
                 fondo(MaterialTheme.colorScheme.surface)
                 CartItemDetailPanel(
                     item = suelto, isTablet = false, tipoDeLaVenta = tipo, onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
-                    onUpdatePriceAdjustment = {}, onDelete = alQuitarProducto, onDismiss = {}, onCambiarAutomatico = onCambiar,
+                    onUpdatePriceAdjustment = {}, onDelete = alQuitarProducto, onDismiss = alCerrar, onCambiarAutomatico = onCambiar,
                 )
             }
         }

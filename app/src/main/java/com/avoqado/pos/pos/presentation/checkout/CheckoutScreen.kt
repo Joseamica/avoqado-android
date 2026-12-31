@@ -3508,6 +3508,8 @@ private fun CartItemDetailContent(
     HojaConAtajo(Key.Escape, activo = true, accion = onDismiss)
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Con la letra grande, un nombre largo o muchos extras no cabe todo: se desplaza, y sólo «Quitar producto» se queda (hz:2eb4740a:D14).
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         // Header
         Row(
             modifier = Modifier
@@ -3563,8 +3565,6 @@ private fun CartItemDetailContent(
 
         HorizontalDivider()
 
-        // Con la letra grande y un nombre largo no cabe todo: esto se desplaza, y el encabezado y «Quitar producto» se quedan (hz:2eb4740a:D14).
-        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         AutomaticoEnElDetalle(item, onCambiarAutomatico)
 
         // Quantity selector — oculto en líneas por peso (D9: cada pesada es 1 línea con cantidad 1)
