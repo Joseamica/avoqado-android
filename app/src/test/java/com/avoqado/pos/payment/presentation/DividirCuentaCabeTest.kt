@@ -13,11 +13,11 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.llegaA
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -67,15 +67,13 @@ class DividirCuentaCabeTest {
     }
 
     private fun abre(opcion: String) {
-        val nodo = compose.onNodeWithText(opcion)
-        runCatching { nodo.performScrollTo() }
+        val nodo = compose.llegaA(compose.onNodeWithText(opcion))
         revisa("la opción «$opcion»", nodo).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
     }
 
     private fun atras() {
-        val nodo = compose.onNodeWithText("Atrás")
-        runCatching { nodo.performScrollTo() }
+        val nodo = compose.llegaA(compose.onNodeWithText("Atrás"))
         revisa("«Atrás»", nodo).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
     }
@@ -89,16 +87,14 @@ class DividirCuentaCabeTest {
         }
 
         abre("Por producto")
-        listOf("Producto 20 x1", "Producto 1 x1").forEach { revisa(it, compose.onNodeWithText(it).performScrollTo()).performClick() }
+        listOf("Producto 20 x1", "Producto 1 x1").forEach { revisa(it, compose.llegaA(compose.onNodeWithText(it))).performClick() }
         toca("Confirmar selección")
         atras()
         abre("Partes iguales")
         toca("Dividir en 2 partes")
         atras()
         abre("Monto personalizado")
-        val campo = compose.onNode(hasSetTextAction())
-        runCatching { campo.performScrollTo() }
-        revisa("el monto", campo).performTextInput("100")
+        revisa("el monto", compose.llegaA(compose.onNode(hasSetTextAction()))).performTextInput("100")
         toca("Cobrar $100.00")
 
         val todo = listOf(

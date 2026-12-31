@@ -12,11 +12,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.llegaA
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -127,7 +127,7 @@ class MesaAutomaticoPantallaTest {
 
     /** Se lee completo en 360 dp: ni «…» ni una palabra partida. */
     private fun entero(texto: String) {
-        val nodo = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val nodo = compose.llegaA(compose.onNodeWithText(texto, useUnmergedTree = true)).assertIsDisplayed()
         assertTrue("«$texto» se sale", nodo.getUnclippedBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
         val medida = mutableListOf<TextLayoutResult>().also { nodo.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { f -> f(it) } }.single()
         assertTrue("«$texto» sale cortado: ${medida.lineCount} renglones en ${medida.size}", !medida.multiParagraph.didExceedMaxLines)
@@ -157,7 +157,7 @@ class MesaAutomaticoPantallaTest {
             }
         }
         loQueLlevan.forEach(::entero)
-        val nuez = compose.onNodeWithText("Nuez", useUnmergedTree = true).performScrollTo().getUnclippedBoundsInRoot()
+        val nuez = compose.llegaA(compose.onNodeWithText("Nuez", useUnmergedTree = true)).getUnclippedBoundsInRoot()
         val quitar = compose.onAllNodesWithText("Quitar")[1]
         assertTrue("va en su fila", quitar.getUnclippedBoundsInRoot().run { top < nuez.bottom && bottom > nuez.top })
         quitar.performClick()
@@ -200,7 +200,7 @@ class MesaAutomaticoPantallaTest {
             items = listOf(OrderDetailItem("i1", "limonada", "Limonada", 1, 100.0, 100.0), OrderDetailItem("i2", "agua", "Agua", 1, 30.0, 30.0)),
             discounts = listOf(AppliedOrderDiscount("d1", "Hora feliz", 20.0, itemId = "i1"), AppliedOrderDiscount("d2", "Cliente frecuente", 5.0)))
         mesa()
-        fun leer(texto: String) = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed().getBoundsInRoot()
+        fun leer(texto: String) = compose.llegaA(compose.onNodeWithText(texto, useUnmergedTree = true)).assertIsDisplayed().getBoundsInRoot()
         val rebaja = leer("Hora feliz")
         assertTrue("bajo la Limonada y sobre el Agua", rebaja.top >= leer("Limonada").bottom && rebaja.bottom <= leer("Agua").top)
         assertTrue("cabe en 360 dp", leer("−$20.00").right <= 360.dp)

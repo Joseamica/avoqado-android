@@ -11,8 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -30,16 +28,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.dp
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.designsystem.theme.ActionRed
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.llegaA
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.DiscountsRepository
@@ -222,7 +219,7 @@ class RenglonAutomaticoPantallaTest {
         // Con una nota larga ya no cabe todo: se desplaza, y sólo «Quitar producto» no se mueve.
         suelto = suelto.copy(itemNote = "Sin azúcar, con la leche aparte y la canela en la mesa")
         listOf("Cortesía", "Quitar").forEach {
-            leer(it).performScrollTo()
+            compose.llegaA(leer(it))
             assertEquals("«$it»: nada lo tapa", leer(it).getUnclippedBoundsInRoot(), leer(it).getBoundsInRoot())
             listOf(it, "Quitar producto").forEach(::cabe)
         }
@@ -236,12 +233,9 @@ class RenglonAutomaticoPantallaTest {
         val tocados = mutableListOf<String>()
         suelto = corte.copy(selectedModifiers = (1..8).map { SelectedModifier("g", "Extras", "m$it", "Tratamiento hidratante de la casa número $it", 1_000) })
         detalleSuelto(onCambiar = { tocados += if (it) "quitar" else "poner" }, alQuitarProducto = { tocados += "producto" }, alCerrar = { tocados += "cerrar" })
-        // Sin alto, `performScrollTo` no termina nunca.
-        val loQueSeDesplaza = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange), useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("lo que se desplaza: $loQueSeDesplaza", loQueSeDesplaza.bottom - loQueSeDesplaza.top > 100.dp)
         fun seToca(boton: String) {
-            // Sin juntar: el fondo del detalle junta a sus hijos, y `performScrollTo` tomaría toda la pantalla como lo que se desplaza.
-            val nodo = compose.onNodeWithContentDescription(boton, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            // Sin juntar: el fondo del detalle junta a sus hijos, y toda la pantalla pasaría por lo que se desplaza.
+            val nodo = compose.llegaA(compose.onNodeWithContentDescription(boton, useUnmergedTree = true)).assertIsDisplayed()
             assertEquals("«$boton»: nada lo tapa", nodo.getUnclippedBoundsInRoot(), nodo.getBoundsInRoot())
             cabe("Quitar producto")
             nodo.performClick()
@@ -511,7 +505,7 @@ class RenglonAutomaticoPantallaTest {
         ahora = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
         val vm = caja()
         compose.setContent { AvoqadoTheme { CortesiaSubView(vm, onBack = {}) } }
-        compose.onNode(hasText("Aplicar cortesía") and hasClickAction()).performScrollTo().performClick()
+        compose.llegaA(compose.onNode(hasText("Aplicar cortesía") and hasClickAction())).assertIsDisplayed().performClick()
         leer("Se aplicará un descuento del 100% ($40.00) a la cuenta.").assertExists()
         compose.onNodeWithText("Confirmar").performClick()
         assertEquals(4_000 to 0, vm.cartState.value.run { orderDiscountCents to totalCents })
