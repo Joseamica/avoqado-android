@@ -3,6 +3,7 @@ package com.avoqado.pos.pos.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,8 @@ class StaffRepository @Inject constructor(
                 if (deFondo) throw java.io.IOException("staff $code") // al catch: misma copia guardada que sin red
                 Result.failure(Exception("No se pudo cargar el personal ($code)"))
             }
+        } catch (e: SesionCambiada) {
+            Result.failure(e) // hz:7f6c365e:D3 (Codex r4): no es un corte de red; una copia vieja sin quien vende le vaciaría el carrito
         } catch (e: Exception) {
             // Sin red: la lista cacheada sigue sirviendo (snapshot honesto).
             val cached = payloadCache.load("staff", venueId)

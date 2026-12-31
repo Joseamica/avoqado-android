@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.PasadaConSello
+import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.sello
 import io.mockk.coEvery
 import io.mockk.every
@@ -48,6 +49,16 @@ class StaffRepositoryDeFondoTest {
         val r = repo(403, """{"success":true,"data":[{"id":"staff-9","firstName":"Ana"}]}""")
         assertTrue(r.getActiveStaff().isFailure)
         assertEquals(listOf<String?>(null), headers)
+    }
+
+    /** hz:7f6c365e:D3 (Codex r4): la misma cajera volvió a entrar en ese instante. No es un corte de red: la copia vieja no da de baja a nadie. */
+    @Test fun si_la_sesion_cambio_no_usa_la_copia_guardada() = runTest {
+        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns "FULLTEST-A" }
+        val copia = mockk<PayloadCache>(relaxed = true).also {
+            coEvery { it.load("staff", "FULLTEST-A") } returns PayloadCache.Cached("""{"success":true,"data":[{"id":"staff-9","firstName":"Ana"}]}""", 0)
+        }
+        val r = StaffRepository(storage, OkHttpClient.Builder().addInterceptor { throw SesionCambiada() }.build(), copia)
+        assertTrue(r.getActiveStaff().exceptionOrNull() is SesionCambiada)
     }
 
     /** hz:7f6c365e:D3: sale con la sesión de quien lo pidió; si entra otra persona en ese instante, su 403 no le abre el PIN a ella. */
