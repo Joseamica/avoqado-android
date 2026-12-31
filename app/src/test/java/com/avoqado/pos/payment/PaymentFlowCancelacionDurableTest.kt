@@ -2229,7 +2229,7 @@ class PaymentFlowCancelacionDurableTest {
     // MARK: - D10 (hz:afea9bc6:D10): de «Revisar ese cobro» se regresa a la venta que ya nació
 
     /** La terminal está ocupada por [ocupante]; el siguiente envío ya pasa. La venta de la cajera ya nació. */
-    private fun cobrarConLaTerminalOcupada(alcance: String = "TERMINAL", tardaElCobro: Long = 0) {
+    private fun cobrarConLaTerminalOcupada(alcance: String = "TERMINAL", tardaElCobro: Long = 0, cart: CartState = cardCart()) {
         stubOrdenCreada()
         cobradoEnLaTerminal.clear()
         var envios = 0
@@ -2243,7 +2243,7 @@ class PaymentFlowCancelacionDurableTest {
                 TerminalPaymentResult.Success(paymentId = "pago-1", requestId = "req-2")
             }
         }
-        cobrarConTarjeta()
+        cobrarConTarjeta(cart)
     }
 
     private fun elOtroCobro(desenlace: TerminalPaymentResult) {
@@ -2295,6 +2295,41 @@ class PaymentFlowCancelacionDurableTest {
         runCurrent()
         assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
         assertTrue(viewModel.debeSalir.value)
+    }
+
+    /** D10 con hz:15ec4b14:D11: nadie contestó del otro cobro. No es «no se realizó», y menos si es de este mismo carrito. */
+    @Test
+    fun `P1 D11 - del otro cobro nadie contesto - al regresar a esta venta dice que revise la terminal, no que no se realizo`() = runTest {
+        val nadie = TerminalPaymentResult.Error(CardChargeDecision.NADIE_CONTESTO_MENSAJE, requestId = "req-otra", nadieContesto = true)
+        val deOtra = pendienteDeAqui("req-otra", 3_000)
+        for (loSupoElSelector in listOf(false, true)) for (deEstaVenta in listOf(false, true)) {
+            val caso = "loSupoElSelector=$loSupoElSelector · deEstaVenta=$deEstaVenta"
+            setup()
+            elOtroCobro(if (loSupoElSelector) otroEnDuda else nadie)
+            val carrito = cardCart()
+            cobrarConLaTerminalOcupada(cart = carrito)
+            advanceUntilIdle()
+            val suyo = if (deEstaVenta) deOtra.copy(venta = carrito.llaveParaLaMaquina) else deOtra
+            esteAparatoGuarda(suyo)
+            viewModel.revisarCobroQueOcupa()
+            advanceUntilIdle()
+            if (loSupoElSelector) {
+                every { terminalPaymentService.loteDeRevision(any()) } returns listOf(suyo)
+                elOtroCobro(nadie)
+                viewModel.salirDejandoPendiente()
+                advanceUntilIdle()
+            }
+
+            regresoASuVenta()
+            val texto = viewModel.avisoDeLoRevisado.value!!.texto
+            assertTrue("$caso: $texto", texto.startsWith("Quedó un cobro de \$30.00 ${if (deEstaVenta) "de esta venta " else ""}sin confirmar"))
+            assertFalse(caso, viewModel.avisoDeLoRevisado.value!!.yaCobrado)
+
+            // Otra consulta de esta caja (el carrito, la cancelación) supo después que SÍ pasó: la línea cambia sola.
+            every { terminalPaymentService.contextoDe("req-otra") } returns suyo.copy(cobrado = true)
+            viewModel.releerAvisosDelSelector()
+            assertTrue("$caso: lo que ya consta manda", viewModel.avisoDeLoRevisado.value!!.texto.contains("SÍ pasó"))
+        }
     }
 
     @Test

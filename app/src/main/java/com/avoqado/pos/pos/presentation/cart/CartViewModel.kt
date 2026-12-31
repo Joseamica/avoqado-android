@@ -1353,6 +1353,7 @@ class CartViewModel @Inject constructor(
             }
         }
         cobroAbierto = false
+        soltarVentaYaCobrada()   // sus vales se soltaron con el cobro abierto (hz:15ec4b14:D11)
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {
@@ -2089,10 +2090,11 @@ class CartViewModel @Inject constructor(
                 if (habiaApartado && apartado == null) {
                     val vencio = areaTicketRepository.session.terminoVencida
                     _cartState.update { state ->
-                        val aviso = if (vencio) avisoDeValesVencidos(state.items) else null
+                        val aviso = if (vencio) avisoDeValesVencidos(state.items)?.let { conLoDeLaTarjeta(it) } else null
                         state.conRenglones(state.items.filter { it.areaTicketId == null }) // el anterior que nadie leyó también se queda
                             .copy(valesVencidos = listOfNotNull(state.valesVencidos, aviso).joinToString("\n\n").ifEmpty { null })
                     }
+                    soltarVentaYaCobrada()
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2926,7 +2928,7 @@ class CartViewModel @Inject constructor(
             // copia del aparato, que nunca retrocede: un latido pudo traer algo más nuevo que esta relectura (auditoría r1 N2 y N3).
             com.avoqado.pos.areatickets.data.VALE_FUERA_DE_LA_VENTA, com.avoqado.pos.areatickets.data.VALE_EN_OTRA_VENTA -> {
                 runCatching { areaTicketRepository.refresh() }
-                sesion.current()?.let { replaceAreaTicketLines(it, venta) }
+                sesion.current()?.let { replaceAreaTicketLines(it, venta, soltarSiQuedaVacia = false) }
                 VALE_YA_NO_ESTA
             }
             else -> error.message
@@ -2972,12 +2974,24 @@ class CartViewModel @Inject constructor(
     }
 
     /**
-     * hz:15ec4b14:D12: quitar uno por uno todo lo de una venta que SÍ se cobró es «Vaciar»: sin otra llave, la venta siguiente se volvía a
-     * frenar con «Esta venta ya se cobró». Con la tarjeta en duda no: esa venta sigue preguntando por ella.
+     * hz:15ec4b14:D11 y D12: quedarse sin nada en una venta que la tarjeta cobró, o que nadie sabe si cobró, es «Vaciar» (se quitó uno por
+     * uno, o se soltó el apartado de sus vales): ni esa tarjeta, ni su copia guardada, ni su cliente se le pegan a la venta siguiente.
+     * Con el cobro abierto espera a [cerrarCobro]; con una parte cobrada la venta sigue viva.
      */
     private fun soltarVentaYaCobrada() {
-        if (_cartState.value.isEmpty && yaCobradoConTarjeta() != null) vaciar()
+        if (cobroAbierto || hayVentaAMedias() || !_cartState.value.isEmpty) return
+        if (yaCobradoConTarjeta() == null && !tieneCobroEnDuda()) return
+        val vencidos = _cartState.value.valesVencidos?.let { conLoDeLaTarjeta(it) } // se sigue leyendo aunque la venta termine
+        vaciar()
+        if (vencidos != null) _cartState.update { it.copy(valesVencidos = vencidos) }
     }
+
+    /**
+     * El aviso de los vales vencidos pide escanearlos y cobrar, y la venta que sigue ya no pregunta por la tarjeta de ésta: se dice aquí,
+     * primero (auditoría caja r7 #1 y r8 #1). Ya cobrada, no hay nada que volver a cobrar.
+     */
+    private fun conLoDeLaTarjeta(vales: String): String = yaCobradoConTarjeta()?.let(::textoVentaYaCobrada)
+        ?: listOfNotNull(avisoDeTarjetaSinConfirmar()?.takeIf { it !in vales }, vales).joinToString("\n\n")
 
     /**
      * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
@@ -3941,8 +3955,12 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (regla 8, Codex r6 #5). Sólo se proyecta a la venta [venta] que pidió la respuesta, si el carrito sigue en
      * ella y el apartado es suyo (sin dueño, tras reiniciar, lo adopta). La respuesta atrasada de una venta que ya se fue no
      * mete sus vales en la siguiente.
+     *
+     * [soltarSiQuedaVacia] (hz:15ec4b14:D11): el apartado puede volver abierto y ya sin vales, y se suelta en ese momento: la CAJERA puede
+     * agregar lo del siguiente cliente aunque falten vales por quitar. Sólo la relectura de un vale que ya no estaba pasa false:
+     * [cambiarVales] la suelta enseguida, sin esperar nada, después de decirlo.
      */
-    private fun replaceAreaTicketLines(checkout: AreaTicketCheckout, venta: String): Boolean {
+    private fun replaceAreaTicketLines(checkout: AreaTicketCheckout, venta: String, soltarSiQuedaVacia: Boolean = true): Boolean {
         // 🔴 D10 (Codex r1 #1): tampoco por la restauración al entrar a Cobrar. Mientras «Pagar después» manda esta venta, sus
         // vales se quedan apartados (sin dueño nuevo) y siguen la regla 8 cuando termine.
         if (pagarDespuesTomoLaFoto) return false
@@ -3970,6 +3988,7 @@ class CartViewModel @Inject constructor(
                 orderTaxPercent = null,
             )
         }
+        if (soltarSiQuedaVacia) soltarVentaYaCobrada()
         // D2: si ya no queda vale, el descuento del cliente vuelve a ponerse solo (con vales no se pone).
         ponerDescuentoDelClienteSiToca()
         return true
@@ -4744,17 +4763,34 @@ class CartViewModel @Inject constructor(
     fun tieneCobroEnDuda(): Boolean = terminalPaymentService?.hayDudaDe(_cartState.value.llaveParaLaMaquina) == true
 
     /**
+     * hz:15ec4b14:D11: lo que se le dice a la cajera antes de cobrar OTRA VEZ una venta con una tarjeta de la que nadie sabe si pasó; null = no
+     * hay ninguna. No frena: ella decide (founder, 2-nov: «se deja cobrar y sólo se avisa»). Se dice en cada «Cobrar» mientras no se sepa:
+     * quien aceptó y canceló antes de recibir el dinero lo vuelve a leer.
+     */
+    fun avisoDeTarjetaSinConfirmar(): String? = terminalPaymentService?.porConfirmarDe(_cartState.value.llaveParaLaMaquina)?.lastOrNull()?.let { tarjeta ->
+        val importe = tarjeta.amountCents?.let { " de ${com.avoqado.pos.core.util.formatMoneyFromCents(it + (tarjeta.tipCents ?: 0))}" }.orEmpty()
+        "La tarjeta$importe de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez."
+    }
+
+    /**
      * Pregunta y espera hasta 5 s; después la consulta sigue sola y su respuesta queda guardada. Sin respuesta la caja deja cobrar, como
-     * siempre: la cajera ya vio «¿Se cobró esta venta?» al salir de ese cobro.
+     * siempre, y lo dice ([avisoDeTarjetaSinConfirmar]).
      */
     suspend fun revisarCobroEnDuda() {
         val consulta = preguntarPor(setOf(_cartState.value.llaveParaLaMaquina))
         kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
     }
 
-    private val _revisionDeTarjetas = MutableStateFlow(0)
-    /** Sube cada vez que termina una revisión de cobros en duda: «Carritos guardados» vuelve a leer cuáles ya se cobraron. */
-    val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
+    /** Mientras se lee [avisoDeTarjetaSinConfirmar]: la terminal puede volver y registrar su cobro en esos segundos. */
+    suspend fun seguirPreguntandoPorLaTarjeta() {
+        while (tieneCobroEnDuda()) {
+            kotlinx.coroutines.delay(3_000)
+            preguntarPor(setOf(_cartState.value.llaveParaLaMaquina)).join()
+        }
+    }
+
+    /** Sube cuando la caja sabe algo nuevo de un cobro con tarjeta: los avisos y «Carritos guardados» vuelven a leer. */
+    val revisionDeTarjetas: StateFlow<Int> = terminalPaymentService?.revisionDeTarjetas ?: MutableStateFlow(0)
 
     /** Al abrir «Carritos guardados»: el que la tarjeta ya pagó lo dice en su tarjeta sin que nadie toque nada. */
     fun revisarCarritosEnDuda() {
@@ -4763,7 +4799,6 @@ class CartViewModel @Inject constructor(
 
     private fun preguntarPor(ventas: Set<String>) = viewModelScope.launch {
         terminalPaymentService?.revisarDudasDe(ventas)
-        _revisionDeTarjetas.update { it + 1 }
     }
 
     /** La venta de una copia guardada: la misma en cada restauración (la máquina de efectivo y la tarjeta la usan igual). */

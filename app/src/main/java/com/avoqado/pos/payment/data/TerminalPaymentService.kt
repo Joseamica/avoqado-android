@@ -18,6 +18,10 @@ import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -247,6 +251,7 @@ class TerminalPaymentService @Inject constructor(
             // Ronda 2: la ventana de 10 min arranca en el cobro (`creadoEn`); si no consta, en cuándo se CONFIRMÓ.
             desdeMillis = if (datos.has("creadoEn")) datos.optLong("creadoEn") else entrada.cobradoEn,
             cobrado = entrada.cobrado,
+            venta = PendientesDeTarjeta.ventaDe(entrada.contexto),
             deLaBandeja = if (datos.has(BANDEJA_SALDO)) {
                 com.avoqado.pos.onlineorders.data.CobroDeLaBandeja(datos.optLong(BANDEJA_SALDO), datos.optBoolean(BANDEJA_FOLIO),
                     fueraDeLaBandeja = datos.optBoolean(BANDEJA_FUERA))
@@ -279,6 +284,7 @@ class TerminalPaymentService @Inject constructor(
             if (entrada.cobrado) return
             synchronized(soltados) { soltados[requestId] = entrada }
             secureStorage.removePendingCardCharge(requestId)
+            _revisionDeTarjetas.update { it + 1 }
         }
     }
 
@@ -425,7 +431,7 @@ class TerminalPaymentService @Inject constructor(
                 cobrado = true,
                 cobradoEn = System.currentTimeMillis(),
             ),
-        )
+        ).also { _revisionDeTarjetas.update { it + 1 } }
     }
 
     private fun guardarMarca(marca: CobroPendiente): Boolean =
@@ -463,7 +469,7 @@ class TerminalPaymentService @Inject constructor(
             requestId,
             previo?.orderId,
             previo?.contexto ?: JSONObject().put("requestId", requestId).toString(),
-        ).also { if (!it) Log.e("💳", "❌ No se pudo guardar el cobro pendiente $requestId en disco") }
+        ).also { _revisionDeTarjetas.update { n -> n + 1 } }.also { if (!it) Log.e("💳", "❌ No se pudo guardar el cobro pendiente $requestId en disco") }
     }
 
     /**
@@ -515,8 +521,59 @@ class TerminalPaymentService @Inject constructor(
     private fun dudasDe(ventas: Set<String>): List<String> = vigentes()
         .filter { !it.cobrado && PendientesDeTarjeta.ventaDe(it.contexto) in ventas }.map { it.requestId }
 
-    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? */
-    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty()
+    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? También los de [nadieContesto]. */
+    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty() || nadieContestoDe(venta).isNotEmpty()
+
+    /**
+     * hz:15ec4b14:D11: los cobros que el SERVIDOR dio por no cobrados sólo porque nadie contestó en su ventana: la terminal sin conexión pudo
+     * aprobarlos, y el registro llega cuando la recupera. Se sueltan como siempre (ni frenan la terminal ni salen como duda de otras ventas);
+     * sólo su MISMA venta vuelve a preguntar por ellos antes de cobrarse otra vez. Se guarda la entrada entera porque [soltados] tiene tope.
+     * ponytail: en memoria. Si la app se reinicia y se retoma el carrito guardado, no pregunta; la terminal lo sigue diciendo y, si pasó, el
+     * SERVIDOR les avisa al dueño y a los gerentes («El banco aprobó tarde un cobro»). Guardarlo en disco si algún día pasa.
+     */
+    private val nadieContesto = LinkedHashMap<String, CobroPendiente>()
+
+    private val _revisionDeTarjetas = MutableStateFlow(0)
+
+    /**
+     * Sube cada vez que esta caja sabe algo nuevo de un cobro con tarjeta (pasó, no pasó, nadie contestó, quedó en duda), lo haya preguntado
+     * quien lo haya preguntado: el cobro, el carrito o la cancelación en segundo plano. Quien enseña un aviso vuelve a leerlo.
+     * 🔴 Nunca desde una lectura ([pendientes], [vigentes]): con el disco lleno se quedaría repintando sin fin.
+     */
+    val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
+
+    /**
+     * El único lugar que anota lo que el SERVIDOR contestó de un cobro. Lo llaman los dos caminos por los que llega su estado: la consulta y
+     * la respuesta de «cancelar», también la que se reenvía sola en segundo plano y nadie lee (Codex caja r6 #1).
+     *
+     * 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
+     * ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que este
+     * proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se reconoció o
+     * adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
+     */
+    private fun anotarLoQueContesto(requestId: String, estado: ChargeStatusProbe) {
+        val desenlace = (CardChargeDecision.decide(estado, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome
+        synchronized(attemptLock) {
+            if (desenlace is CardChargeOutcome.Charged &&
+                (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
+            ) marcarCobrado(requestId)
+            if (desenlace is CardChargeOutcome.NotCharged && desenlace.nadieContesto) {
+                (pendientes().firstOrNull { it.requestId == requestId } ?: soltado(requestId))?.takeIf { !it.cobrado }?.let { nadieContesto[requestId] = it }
+            } else if (desenlace != null && desenlace !is CardChargeOutcome.Undetermined) {
+                nadieContesto.remove(requestId) // ya consta: se cobró o no
+            }
+            if (desenlace != null) _revisionDeTarjetas.update { it + 1 }
+        }
+    }
+
+    private fun nadieContestoDe(venta: String): List<String> = synchronized(attemptLock) {
+        nadieContesto.values.filter { PendientesDeTarjeta.ventaDe(it.contexto) == venta }.map { it.requestId }
+    }
+
+    /** Las tarjetas de esa [venta] de las que nadie sabe si pasaron: las que siguen en duda y las de [nadieContesto]. La última, la más nueva. */
+    fun porConfirmarDe(venta: String): List<ContextoDeCobro> = synchronized(attemptLock) {
+        (dudasDe(setOf(venta)) + nadieContestoDe(venta)).distinct().mapNotNull(::contextoDe).sortedBy { it.desdeMillis ?: 0 }
+    }
 
     /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */
     fun ventaCobradaEn(venta: String): Long? = synchronized(attemptLock) {
@@ -535,6 +592,8 @@ class TerminalPaymentService @Inject constructor(
      */
     suspend fun revisarDudasDe(ventas: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
         dudasDe(ventas).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
+        // Las que nadie contestó sólo se consultan: `resolveOutcome` sin red las volvería a poner como duda en el disco.
+        ventas.flatMap(::nadieContestoDe).forEach { launch { consultarEstado(it, venueId = null, enSegundoPlano = true) } }
     }
 
     /**
@@ -594,7 +653,13 @@ class TerminalPaymentService @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CobroPendiente>?) = size > PendientesDeTarjeta.TOPE
     }
 
-    private fun soltado(requestId: String): CobroPendiente? = synchronized(soltados) { soltados[requestId] }
+    private fun soltado(requestId: String): CobroPendiente? =
+        synchronized(soltados) { soltados[requestId] } ?: synchronized(attemptLock) { nadieContesto[requestId] }
+
+    /** ¿Este proceso ya lo soltó por un «no se cobró» y nada lo desmintió después? Lo que sí pasó y ya se aplicó o se reconoció no cuenta. */
+    private fun constaSinCobro(requestId: String): Boolean = synchronized(attemptLock) {
+        soltado(requestId) != null && requestId !in reconocidos && pendientes().none { it.requestId == requestId }
+    }
 
     /** Compatibilidad con callers antiguos: una advertencia no resuelve el dinero. */
     fun forgetUnresolvedCharge() { /* Financial uncertainty cannot be dismissed. */ }
@@ -1148,13 +1213,7 @@ class TerminalPaymentService @Inject constructor(
             Log.e("💳", "Error fetching payment status: ${e.message}")
             ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
         }
-        // 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
-        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que
-        // este proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se
-        // reconoció o adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
-        if ((CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome is CardChargeOutcome.Charged &&
-            (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
-        ) marcarCobrado(requestId)
+        anotarLoQueContesto(requestId, consulta.probe)
         return consulta
     }
 
@@ -1293,12 +1352,21 @@ class TerminalPaymentService @Inject constructor(
             TerminalPaymentResult.Error(
                 message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
                 cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
-                cuentaCancelada = cuentaCancelada,
+                cuentaCancelada = cuentaCancelada, nadieContesto = nadieContesto,
             ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
-        is CardChargeOutcome.Undetermined -> {
+        is CardChargeOutcome.Undetermined -> if (!ajeno && constaSinCobro(requestId)) {
+            // hz:15ec4b14:D11: mientras esta consulta esperaba, otra respuesta (la cancelación, el cobro) ya dijo cómo terminó: vale ésa.
+            // Ni vuelve a la lista ni se le dice a la cajera que no se sabe.
+            Log.i("💳", "🧾 Desenlace indeterminado IGNORADO: de $requestId ya consta cómo terminó")
+            val sinContestar = requestId in nadieContesto
+            CardChargeOutcome.NotCharged(
+                if (sinContestar) CardChargeDecision.NADIE_CONTESTO_MENSAJE else CardChargeDecision.CANCEL_ALREADY_RESOLVED_MESSAGE,
+                sinCobroNiRechazo = true, nadieContesto = sinContestar,
+            ).toResult(requestId)
+        } else {
             // Sigue sin saberse: se conserva el requestId para poder volver a preguntar.
             if (ajeno) {
                 // C1 (Review Focus #5): la duda de OTRO aparato se muestra, pero no se guarda: no frena ninguna venta de
@@ -1357,13 +1425,16 @@ class TerminalPaymentService @Inject constructor(
             }
             val dto = runCatching { json.decodeFromString(CancelPaymentResponseDto.serializer(), body) }.getOrNull()
             Log.d("💳", "Cancel payment response: $code (intent=${dto?.cancelIntent}, emitido=${dto?.cancelEmitted})")
+            // D11: ANTES de que la cancelación suelte la llave: quien canceló vuelve al carrito, y esa venta también se puede volver a cobrar.
+            val estado = dto?.payment?.aProbe()
+            if (estado != null) anotarLoQueContesto(requestId, estado)
             RespuestaDeCancelacion(
                 http = code,
                 success = dto?.success,
                 cancelIntent = dto?.cancelIntent,
                 cancelEmitted = dto?.cancelEmitted,
                 // El servidor nuevo devuelve el estado ya releído: una consulta menos.
-                estado = dto?.payment?.aProbe(),
+                estado = estado,
                 mensaje = dto?.message,
             )
         } catch (e: Exception) {
@@ -1674,6 +1745,8 @@ sealed class TerminalPaymentResult {
         val cuentaInexistente: Boolean = false,
         /** Fase 2 (hz:ca384958:D3): la venta ya estaba cancelada (`ORDER_CANCELLED_NO_NEW_CHARGE` o la lápida `REJECTED_ORDER_CANCELLED`). */
         val cuentaCancelada: Boolean = false,
+        /** hz:15ec4b14:D11: ver [CardChargeOutcome.NotCharged.nadieContesto]. */
+        val nadieContesto: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**
@@ -1837,6 +1910,8 @@ data class ContextoDeCobro(
     val desdeMillis: Long? = null,
     /** H2: consta que SÍ pasó: no se vuelve a consultar y dura 10 min desde el cobro (o hasta su «Entendido»). */
     val cobrado: Boolean = false,
+    /** La venta de mostrador (la llave del carrito) que cobraba; null en mesas o en uno de una versión anterior. */
+    val venta: String? = null,
     /** R100: salió de la bandeja «Pedidos en línea» (lo que debía la orden y si es folio); null = cualquier otro cobro. */
     val deLaBandeja: com.avoqado.pos.onlineorders.data.CobroDeLaBandeja? = null,
 )
