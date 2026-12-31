@@ -4563,8 +4563,7 @@ internal fun SplitCheckDialog(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${item.quantity}× ${item.productName ?: "Producto"}", style = MaterialTheme.typography.bodyMedium)
-                            ResumenDePeso(item.resumenDePeso)
-                            item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            LoQueLoDistingue(item)
                         }
                         Text(centsDisplay(item.parteCents ?: kotlin.math.round(item.total * 100).toInt()))
                     }

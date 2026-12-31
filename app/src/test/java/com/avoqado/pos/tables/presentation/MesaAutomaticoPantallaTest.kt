@@ -164,6 +164,35 @@ class MesaAutomaticoPantallaTest {
         assertEquals("d-i2", quitado)
     }
 
+    @Test fun `al separar la cuenta se lee cual de los dos dulces de 13 es`() {
+        var separados: List<String>? = null
+        compose.setContent { AvoqadoTheme { SplitCheckDialog(dulces, onDismiss = {}, onConfirm = { separados = it }) } }
+        assertEquals(2, compose.onAllNodesWithText("$13.00", useUnmergedTree = true).fetchSemanticsNodes().size)
+        loQueLlevan.forEach(::entero)
+        compose.onNodeWithText("Nuez").performClick()
+        compose.onNodeWithText("Separar y cobrar").performClick()
+        assertEquals(listOf("i2"), separados)
+    }
+
+    @Test fun `con la letra al maximo los extras se leen enteros al quitar y al separar`() {
+        RuntimeEnvironment.setFontScale(2f)
+        var separar by mutableStateOf(false)
+        compose.setContent {
+            AvoqadoTheme {
+                if (separar) SplitCheckDialog(dulces, onDismiss = {}, onConfirm = {})
+                else OrderDiscountsDialog(
+                    available = emptyList(), configurados = 0, fueraDeHora = { null },
+                    applied = listOf(AppliedOrderDiscount("d1", "Promo de la tarde", 10.0, itemId = "i1")), renglones = dulces,
+                    seVeQuitar = true, enCurso = null, enLaCola = emptySet(), quitados = emptySet(), onApply = {}, onRemove = {}, onDismiss = {},
+                )
+            }
+        }
+        entero(loQueLlevan.first())
+        separar = true
+        compose.waitForIdle()
+        entero(loQueLlevan.first())
+    }
+
     /** Ya en cocina, la rebaja sigue dicha bajo su producto. El precio del renglón es el de lista, como antes. */
     @Test fun `enviado conserva el nombre de su descuento y su precio de siempre`() {
         pendientes = emptyList()
