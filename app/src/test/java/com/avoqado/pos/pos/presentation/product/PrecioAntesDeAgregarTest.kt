@@ -107,8 +107,8 @@ class PrecioAntesDeAgregarTest {
         val app = "src/main/java/com/avoqado/pos"
         mapOf(
             "$app/pos/presentation/checkout/CheckoutScreen.kt" to listOf(
-                "cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio)",
-                "val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }",
+                "cartViewModel::automaticoDe, grupo, cartViewModel::ahoraDelNegocio)",
+                "val automatico = remember(product.id, selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }",
                 "                    automatico = automatico,\n                )\n                selectedProduct = null",
                 "cartViewModel.addProductByWeight(product, weightKg, automatico)",
                 "cartViewModel.addProduct(product, automatico)",
