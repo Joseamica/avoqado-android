@@ -20,7 +20,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -51,6 +53,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.domain.PonAutomaticos
 import com.avoqado.pos.pos.presentation.checkout.CartItemDetailPanel
+import com.avoqado.pos.pos.presentation.checkout.CortesiaSubView
 import com.avoqado.pos.pos.presentation.checkout.VoidItemRow
 import io.mockk.coEvery
 import io.mockk.every
@@ -500,6 +503,19 @@ class RenglonAutomaticoPantallaTest {
     @Test fun `en claro la fila marcada de cancelar se lee`() = cancelarSeLeeBien(marcada = true, oscuro = false)
     @Test fun `en oscuro la fila de cancelar se lee`() = cancelarSeLeeBien(marcada = false, oscuro = true)
     @Test fun `en oscuro la fila marcada de cancelar se lee`() = cancelarSeLeeBien(marcada = true, oscuro = true)
+
+    // MARK: - Cortesía de toda la cuenta
+
+    /** hz:2eb4740a:D14 · Prometía «($50.00)» cuando sólo quedaban $40.00 por regalar. */
+    @Test fun `P1 la cortesia de la cuenta dice lo que de verdad va a rebajar`() {
+        ahora = horaFeliz.copy(porcentaje = 0.0, montoCents = 1_000)
+        val vm = caja()
+        compose.setContent { AvoqadoTheme { CortesiaSubView(vm, onBack = {}) } }
+        compose.onNode(hasText("Aplicar cortesía") and hasClickAction()).performScrollTo().performClick()
+        leer("Se aplicará un descuento del 100% ($40.00) a la cuenta.").assertExists()
+        compose.onNodeWithText("Confirmar").performClick()
+        assertEquals(4_000 to 0, vm.cartState.value.run { orderDiscountCents to totalCents })
+    }
 
     // MARK: - La pantalla de Cobrar
 
