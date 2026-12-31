@@ -2297,7 +2297,8 @@ class CartViewModel @Inject constructor(
      */
     private fun aplicarVendedores(equipo: List<StaffMember>) {
         val venta = _cartState.value
-        if (venta.selectedStaffId.isBlank()) return
+        // Un equipo vacío no prueba que dieron de baja a nadie: siempre está, por lo menos, quien entró.
+        if (venta.selectedStaffId.isBlank() || equipo.isEmpty()) return
         val vende = equipo.firstOrNull { it.id == venta.selectedStaffId }
         if (vende != null && vende.showAsSeller != false) {
             if (vende.fullName != venta.selectedStaffName) selectStaff(vende.id, vende.fullName)
