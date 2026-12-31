@@ -515,6 +515,10 @@ class RoleManager internal constructor(
         }
     }
 
+    /** hz:e255fb63:D1: quien está adentro no ve lo que cuestan los productos ni las compras (`conMarcaDeCostos`). */
+    val ocultaCostos: Boolean
+        get() = MARCA_COSTOS_OCULTOS in secureStorage.venuePermissions
+
     /**
      * hz:e0b12f00:D2: dar una cortesía (`orders:comp`; de fábrica gerente, admin y dueño). Lo pide un «Descuento de la cuenta» que deja
      * los productos en $0. Sin él la app pide el PIN de un gerente ANTES de mandar la venta; el juez sigue siendo el SERVIDOR.

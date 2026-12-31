@@ -1,6 +1,7 @@
 package com.avoqado.pos.tpvsettings.data
 
 import android.util.Log
+import com.avoqado.pos.core.domain.conMarcaDeCostos
 import com.avoqado.pos.core.data.local.PreferencesDataStore
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
@@ -236,6 +237,8 @@ class TpvSettingsRepository internal constructor(
     private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
     /** Varias cajas (hz:de3ca3e4:D1): aquí se guarda `deviceTerminal.caja`. null en pruebas viejas = no se guarda nada. */
     private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
+    /** Con qué permisos entra sin internet quien está en la pantalla (hz:e255fb63:D1). */
+    private val memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador? = null,
 ) {
     @Inject
     constructor(
@@ -250,6 +253,7 @@ class TpvSettingsRepository internal constructor(
         fotosDeMesas: com.avoqado.pos.core.data.sync.FotosDeMesas,
         activeCartState: com.avoqado.pos.pos.data.ActiveCartState,
         cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore,
+        memoria: com.avoqado.pos.timeclock.data.MemoriaDelChecador,
     ) : this(
         secureStorage = secureStorage,
         client = client,
@@ -262,6 +266,7 @@ class TpvSettingsRepository internal constructor(
         fotosDeMesas = fotosDeMesas,
         activeCartState = activeCartState,
         cajaDelAparatoStore = cajaDelAparatoStore,
+        memoria = memoria,
     )
 
     // `coerceInputValues`: un server NUEVO con un modo de panel que esta versión
@@ -689,7 +694,16 @@ class TpvSettingsRepository internal constructor(
 
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
-            result.data.permisosDeLaSesion?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
+            result.data.permisosDeLaSesion?.conMarcaDeCostos(result.data.costosOcultos)?.let { lista ->
+                var deQuien: String? = null
+                whileCurrent {
+                    val cambio = secureStorage.venuePermissions.toSet() != lista.toSet()
+                    val quien = secureStorage.userId
+                    if (secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) && cambio) deQuien = quien
+                }
+                // Si no, al volver a entrar con su PIN sin internet recuperaría lo que le acaban de quitar (Codex ANDROID r1 #1).
+                deQuien?.let { withContext(Dispatchers.IO) { memoria?.ponerPermisosAlDia(venueId, it, lista) } }
+            }
 
             // El nombre del puesto (hz:2d212ea6:D3): una caja que nunca cierra sesión también lo pone al día. Mismo boleto, sello y sucursal.
             result.data.puestoDeLaSesion?.let { p -> whileCurrent { secureStorage.guardarNombreDelPuestoSi(sello, venueId, p.role, p.nombre) } }
@@ -1286,6 +1300,9 @@ internal data class VenueSettingsData(
     val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
+    /** Quien pide no ve costos (hz:e255fb63:D1). Ausente ⇒ null ⇒ se ven, como siempre. */
+    @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
+    val costosOcultos: Boolean? = null,
     /** El puesto de quien pide, como lo llama el negocio (hz:2d212ea6:D3). Ausente (servidor viejo) ⇒ null ⇒ se conserva el guardado. */
     val puestoDeLaSesion: PuestoDeLaSesion? = null,
     /**

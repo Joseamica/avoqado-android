@@ -200,6 +200,17 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
+    /** El SERVIDOR acaba de decir qué puede hacer hoy quien está en la pantalla: con eso vuelve a entrar sin internet, no con lo de cuando puso su PIN. */
+    fun ponerPermisosAlDia(venueId: String, staffId: String, permisos: List<String>) = seguro(Unit) {
+        synchronized(candado) {
+            val epoca = almacen.epoca()
+            val r = leer(venueId)
+            val (llave, a) = r.accesos.entries.firstOrNull { it.value.quien.id == staffId } ?: return@seguro
+            val venues = a.quien.venues.map { if (it.id == venueId) it.copy(permissions = permisos, permisosVigentes = true, costosOcultos = null) else it }
+            if (venues != a.quien.venues) escribir(epoca, venueId, r.copy(accesos = r.accesos + (llave to a.copy(quien = a.quien.copy(venues = venues)))))
+        }
+    }
+
     // MARK: - El turno
 
     /** El SERVIDOR confirmó una checada de [staffId]: cambia su turno aquí, sin saber su PIN, y lo que conteste una pregunta que ya iba en camino. */

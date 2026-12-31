@@ -2,6 +2,7 @@ package com.avoqado.pos.timeclock
 
 import com.avoqado.pos.auth.data.model.UserData
 import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.core.domain.MARCA_COSTOS_OCULTOS
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.dactilar.LlavesDactilares
 import com.avoqado.pos.timeclock.data.AccesoRecordado
@@ -225,6 +226,19 @@ class MemoriaDelChecadorTest {
         memoria.confirmarAccesos(VENUE, preguntados, emptyMap())
 
         assertEquals("ana", entra("9753"))
+    }
+
+    @Test fun `lo que le quitan con la caja abierta tampoco vuelve al entrar sin internet`() {
+        recordarAcceso("2468", acceso("ana"))
+        recordarAcceso("1357", acceso("beto"))
+        val deBeto = memoria.acceso(VENUE, "1357")
+
+        memoria.ponerPermisosAlDia(VENUE, "ana", listOf("orders:read", MARCA_COSTOS_OCULTOS))
+        memoria.ponerPermisosAlDia(VENUE, "nadie", emptyList())
+
+        val ana = (memoria.acceso(VENUE, "2468") as Reconocido.Es).quien.quien.venues.single()
+        assertEquals(listOf("orders:read", MARCA_COSTOS_OCULTOS), ana.permisosPorGuardar)
+        assertEquals(deBeto, memoria.acceso(VENUE, "1357"))
     }
 
     // MARK: - PIN que nadie conoce
