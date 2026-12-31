@@ -1,9 +1,16 @@
 package com.avoqado.pos.escritorio.teclado
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -49,6 +56,8 @@ import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
+import com.avoqado.pos.designsystem.components.sinTeclasDetrasDelCobro
+import com.avoqado.pos.designsystem.components.tabEntraAqui
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
@@ -237,6 +246,29 @@ class TecladoEnLaCapaDeArribaTest {
         assertEquals(0, nodos(sinPropina).size, "la propina sigue abierta")
         val vistos = List(4) { tab(atras = false); rotulo() }
         assertTrue(vistos.any { "Dividir importe" in it }, "Tab marcó $vistos")
+    }
+
+    /** Una cuenta abierta encima del cobro («saldo recuperado»): al cerrarla, Tab vuelve a entrar al cobro que queda. */
+    @Test fun `al cerrar el cobro de encima, Tab entra al que queda`() = runDesktopComposeUiTest(400, 300) {
+        val encima = mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                Column {
+                    Box(Modifier.sinTeclasDetrasDelCobro { true }) { Box(Modifier.testTag("venta").size(40.dp).focusable()) }
+                    Box(Modifier.tabEntraAqui()) { Box(Modifier.testTag("abajo").size(40.dp).focusable()) }
+                    if (encima.value) Box(Modifier.tabEntraAqui()) { Box(Modifier.testTag("encima").size(40.dp).focusable()) }
+                }
+            }
+        }
+        fun tabDesdeLaVenta(llegaA: String) {
+            onNodeWithTag("venta").performSemanticsAction(SemanticsActions.RequestFocus)
+            onNodeWithTag("venta").performKeyInput { pressKey(Key.Tab) }
+            waitForIdle()
+            assertEquals(1, nodos(hasTestTag(llegaA) and isFocused()).size, "Tab no llegó a «$llegaA»")
+        }
+        tabDesdeLaVenta("encima")
+        encima.value = false; waitForIdle()
+        tabDesdeLaVenta("abajo")
     }
 
     @Test fun `la pistola abre la ficha debajo del detalle`() = runDesktopComposeUiTest(1280, 800) {
