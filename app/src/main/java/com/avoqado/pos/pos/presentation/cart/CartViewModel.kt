@@ -4760,6 +4760,14 @@ class CartViewModel @Inject constructor(
         kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
     }
 
+    /** Mientras se lee [avisoDeTarjetaSinConfirmar]: la terminal puede volver y registrar su cobro en esos segundos. */
+    suspend fun seguirPreguntandoPorLaTarjeta() {
+        while (tieneCobroEnDuda()) {
+            kotlinx.coroutines.delay(3_000)
+            preguntarPor(setOf(_cartState.value.llaveParaLaMaquina)).join()
+        }
+    }
+
     /** Sube cuando la caja sabe algo nuevo de un cobro con tarjeta: los avisos y «Carritos guardados» vuelven a leer. */
     val revisionDeTarjetas: StateFlow<Int> = terminalPaymentService?.revisionDeTarjetas ?: MutableStateFlow(0)
 

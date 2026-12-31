@@ -586,6 +586,23 @@ class CarritoGuardadoDurableTest {
         assertNull(vm.yaCobradoConTarjeta())
     }
 
+    /** Visto en la tableta el 30-dic: la terminal registró su cobro 10 s después de salir el aviso y la caja no se enteró. */
+    @Test
+    fun `D11 con el aviso a la vista la caja sigue preguntando hasta saber que la tarjeta si paso`() = kotlinx.coroutines.test.runTest {
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val venta = vm.venta()
+        var preguntas = 0
+        io.mockk.every { terminal.hayDudaDe(venta) } answers { preguntas < 3 }
+        io.mockk.coEvery { terminal.revisarDudasDe(setOf(venta)) } answers { preguntas++; Unit }
+
+        vm.seguirPreguntandoPorLaTarjeta()
+
+        assertEquals("se detiene al saberlo", 3, preguntas)
+        assertEquals("una cada 3 s, nunca dos a la vez", 9_000L, testScheduler.currentTime)
+    }
+
     @Test
     fun `D5 al abrir Carritos guardados se pregunta por sus ventas`() {
         val repo = SavedCartsRepository(PrefsDeDosCapas().context)
