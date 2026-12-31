@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -262,6 +263,20 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         assertNull("de una cuenta que nadie ha abierto no se dice que no tiene", tablet.repo.notaAhora(SUCURSAL, "o-otra"))
     }
 
+    /** Codex r2: la caja vio la alergia en Cuentas, su copia de la mesa es de antes y se fue el internet: la hoja lleva las dos lecturas. */
+    @Test fun `Cuentas sin internet no imprime menos de lo que esta caja ya vio`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota(null))
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } throws UnknownHostException("sin red")
+        suspend fun sale(enPantalla: String?) = conRelojDeVerdad { tablet.repo.notaAhora(SUCURSAL, "o1", enPantalla, tablet.repo.alPedirLaCuenta(SUCURSAL)) }
+        assertEquals(nuez, sale(nuez))
+        assertNull(sale(null))
+        tablet.conRed.value = false
+        escribe(pantalla, "mesa de Ana")
+        assertEquals("lo escrito aquí después no se pierde", "mesa de Ana · $nuez", sale(nuez))
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } returns OrderDetailResponse(order = conNota("al cacahuate"))
+        assertEquals("con el SERVIDOR manda la suya, y encima lo que sigue por subir", "mesa de Ana", sale(nuez))
+    }
+
     @Test fun `en una cuenta cancelada lo que dice ese campo no es una nota`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("Cancelada: se fue").copy(status = "CANCELLED"))
         assertNull(letrero(pantalla).nota)
@@ -300,6 +315,29 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         val cadaVez = preguntas.get()
         assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta, ahora = System.currentTimeMillis() + 6_000) })
         assertEquals("a los 5 s sí vuelve a preguntar", cadaVez * 2, preguntas.get())
+    }
+
+    /** Codex r2: que el SERVIDOR no conozca una cuenta no calla la pregunta por las demás. */
+    @Test fun `el no de una cuenta no impide preguntar por otra`() = runTest {
+        val cuenta = letrero(mesa4EnPantalla(sinRed = false)).cuenta!!
+        tablet.cuentas["o1"] = conNota(nuez, version = 4)
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, "o-otra") } throws
+            retrofit2.HttpException(retrofit2.Response.error<Any>(404, "".toResponseBody()))
+        assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta.copy(id = "o-otra")) })
+        assertEquals(NotaDeHoy(nuez), conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) })
+    }
+
+    /** Codex r2: entre que A la abrió y el SERVIDOR le dijo que no, otra caja puso la alergia: la rectificación dice la del SERVIDOR. */
+    @Test fun `la rectificacion de una nota rechazada lleva la del SERVIDOR, no la que se veia aqui`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { puerta.await(); throw IllegalStateException("Sin permiso") }
+        pantalla.updateDetails(notes = "Cumpleaños")
+        esperarHasta("avisar") { avisos().size == 1 }
+        tablet.cuentas["o1"] = conNota(nuez, version = 4)
+        puerta.complete(Unit)
+        esperarHasta("rechazar la nota") { quieta(pantalla) && tablet.disco.filas.isEmpty() && avisos().size == 2 }
+        assertEquals(listOf(listOf("Cumpleaños"), listOf(nuez)), avisos().map { it.dice() })
     }
 
     /** Codex r1: el MESERO la borra, la cocina lee «SE QUITÓ LA NOTA» y el SERVIDOR no lo acepta: la alergia sigue y hay que decirlo otra vez. */

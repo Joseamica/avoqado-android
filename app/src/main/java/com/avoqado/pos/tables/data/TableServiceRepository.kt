@@ -1774,11 +1774,22 @@ class TableServiceRepository @Inject constructor(
         notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { alPedir?.leidaHasta(it) ?: 0 })
 
     /**
-     * La nota de una cuenta que nadie tiene abierta (Cuentas y Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta
-     * guardada en este aparato. Encima, lo escrito aquí. `null` = no se sabe: este aparato nunca la abrió.
+     * La nota de una cuenta que nadie tiene abierta (Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta guardada en
+     * este aparato. Encima, lo escrito aquí. `null` = no se sabe: este aparato nunca la abrió.
      */
-    suspend fun notaAhora(venueId: String, orderId: String): NotaDeHoy? {
-        notaDelServidor(venueId, orderId)?.let { return it }
+    suspend fun notaAhora(venueId: String, orderId: String): NotaDeHoy? = notaDelServidor(venueId, orderId) ?: notaGuardada(venueId, orderId)
+
+    /**
+     * Lo mismo, con el detalle abierto en Cuentas ([enPantalla], pedido en [alPedir]). Sin el SERVIDOR no se sabe cuál de las dos lecturas de esta
+     * caja es la más nueva: van las dos, y la cocina no se queda sin una alergia que aquí ya se vio (Codex, código r2).
+     */
+    suspend fun notaAhora(venueId: String, orderId: String, enPantalla: String?, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? {
+        notaDelServidor(venueId, orderId)?.let { return it.texto }
+        return listOfNotNull(notaGuardada(venueId, orderId)?.texto, notaDeLaCuenta(venueId, orderId, enPantalla, alPedir))
+            .distinct().joinToString(" · ").ifEmpty { null }
+    }
+
+    private suspend fun notaGuardada(venueId: String, orderId: String): NotaDeHoy? {
         val guardada = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId) } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return null }
         val (leida, hasta) = guardada.laNotaVista
@@ -1788,13 +1799,20 @@ class TableServiceRepository @Inject constructor(
         return if (seSabe) NotaDeHoy(nota) else null
     }
 
-    private suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? {
+    /** La que tiene el SERVIDOR, con lo escrito aquí que todavía no le llega. `null` = no contestó a tiempo, o no pudo decir de esta cuenta. */
+    suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? {
         val alPedir = alPedirLaCuenta(venueId)
-        val leida = kotlinx.coroutines.withTimeoutOrNull(1_500L) { cuentaEnSegundoPlano(venueId, idAlEnviar(venueId, orderId)) } ?: return null
+        val id = idAlEnviar(venueId, orderId)
+        val respuesta = try { kotlinx.coroutines.withTimeoutOrNull(1_500L) { apiService.getOrderDetailEnSegundoPlano(venueId, id) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            // Contestó que de ESTA no (una cuenta que todavía no le llega): por las demás sí se le pregunta (Codex, código r2).
+            catch (e: Exception) { if (isNetworkError(e)) null else return null }
+        if (respuesta == null) sinPreguntarLaNotaHasta = System.currentTimeMillis() + 5_000L
+        val leida = respuesta?.order?.takeIf { it.id == id } ?: return null
         return NotaDeHoy(if (leida.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, leida.specialRequests, alPedir))
     }
 
-    /** Sin respuesta, la hoja que sigue no espera otra vez (como `LoCancelado`). */
+    /** Sin conexión con el SERVIDOR, la hoja que sigue no espera otra vez (como `LoCancelado`). */
     @Volatile private var sinPreguntarLaNotaHasta = 0L
 
     /**
@@ -1802,15 +1820,13 @@ class TableServiceRepository @Inject constructor(
      * escribió en este aparato después de armarla. `null` = no se sabe de otra más nueva: vale la que trae.
      */
     suspend fun notaDeHoy(venueId: String, cuenta: CuentaDeLaNota, ahora: Long = System.currentTimeMillis()): NotaDeHoy? {
-        if (ahora >= sinPreguntarLaNotaHasta) {
-            notaDelServidor(venueId, cuenta.id)?.let { return it }
-            sinPreguntarLaNotaHasta = System.currentTimeMillis() + 5_000L
-        }
+        if (ahora >= sinPreguntarLaNotaHasta) notaDelServidor(venueId, cuenta.id)?.let { return it }
         return notasDe(venueId, cuenta.id).lastOrNull { it.seq > cuenta.hasta }?.let { NotaDeHoy(notaParaCocina(it.tipo)) }
     }
 
-    /** Lo que lleva una hoja de esta cuenta para volver a leer su nota ([notaDeHoy]). */
-    suspend fun cuentaDeLaNota(venueId: String, orderId: String): CuentaDeLaNota = CuentaDeLaNota(orderId, notasDe(venueId, orderId).lastOrNull()?.seq ?: 0)
+    /** Lo que lleva una hoja de esta cuenta para volver a leer su nota ([notaDeHoy]). Se pide ANTES de leerla: lo que se escriba en medio cuenta. */
+    suspend fun cuentaDeLaNota(venueId: String, orderId: String): CuentaDeLaNota =
+        CuentaDeLaNota(orderId, notasDe(venueId, orderId).lastOrNull()?.seq ?: 0, leida = System.currentTimeMillis())
 
     private suspend fun notasDe(venueId: String, orderId: String): List<com.avoqado.pos.core.data.sync.TipoElegido> = try {
         val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }

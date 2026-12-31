@@ -24,6 +24,7 @@ import com.avoqado.pos.core.domain.pinAtado
 import com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA
 import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
 import com.avoqado.pos.core.domain.printing.LetreroDeCocina
+import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
 import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.core.domain.printing.notaParaCocina
@@ -3007,13 +3008,14 @@ class TableOrderViewModel @Inject constructor(
         }
         leyendoParaCocina = leyendo
         val elegidos = withTimeoutOrNull(ESPERA_DEL_TIPO_MS) { leyendo.await() } ?: return LetreroDeCocina(
-            etiquetaConTipo(mesa, tipoEscrito(s, visto)), notaDe(s, leida, visto), CuentaDeLaNota(s.orderId, ultimaNota(notasEnMemoria(s)))) // el disco no contestó: lo último que se supo
+            etiquetaConTipo(mesa, tipoEscrito(s, visto)), notaDe(s, leida, visto), cuentaDeLaNota(s, notasEnMemoria(s))) // el disco no contestó: lo último que se supo
         return LetreroDeCocina(etiquetaConTipo(mesa, tipoDelPedido(elegidos.tipos, visto.hasta, visto.tipo)), notaDe(s, leida, visto, elegidos.notas),
-            CuentaDeLaNota(s.orderId, ultimaNota(elegidos.notas)))
+            cuentaDeLaNota(s, elegidos.notas))
     }
 
     private fun notasEnMemoria(s: TableSession.Active) = tiposElegidos?.takeIf { it.first in s.idsDeLaOrden }?.second?.notas.orEmpty()
-    private fun ultimaNota(notas: List<TipoElegido>): Long = notas.lastOrNull()?.seq ?: 0
+    private fun cuentaDeLaNota(s: TableSession.Active, notas: List<TipoElegido>) =
+        CuentaDeLaNota(s.orderId, notas.lastOrNull()?.seq ?: 0, leida = System.currentTimeMillis())
 
     /** hz:15ec4b14:D25: la nota de la cuenta: la última que se escribió aquí y su lectura todavía no trae; si no, la leída. `null` = sin nota. */
     private fun notaDe(s: TableSession.Active, leida: OrderDetail?, visto: TipoVisto,
@@ -3040,7 +3042,7 @@ class TableOrderViewModel @Inject constructor(
         val eligiendo = if (orderType == null && notes == null) null else GuardandoTipo(session.orderId,
             orderType ?: guardandoTipo?.takeIf { it.cuenta in session.idsDeLaOrden }?.tipo).also { guardandoTipo = it }
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
-        suspend fun avisar() = runCatching { avisarLaNotaACocina(vId, session) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
+        suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
         suspend fun guardar() = repository.updateOrderDetails(
             vId, session.orderId,
@@ -3058,7 +3060,7 @@ class TableOrderViewModel @Inject constructor(
             }
             if (orderType != null || notes != null) leerTipos(vId, session)
             // Codex r1: el SERVIDOR no la aceptó y la cocina ya la leyó («SE QUITÓ LA NOTA»): sale otra hoja con la que vale.
-            if (avisada && it.isFailure) avisar()
+            if (avisada && it.isFailure) avisar(rechazada = true)
         }
         viewModelScope.gesto {
             val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) {
@@ -4535,8 +4537,11 @@ class TableOrderViewModel @Inject constructor(
      *
      * La pantalla de cocina la lee sola del SERVIDOR, pero lo que salió en papel de RESPALDO ya no lo enseña: una estación «sólo pantalla» recibe
      * la hoja donde sale ese respaldo. Sin en qué sacarlo tampoco hubo papel que corregir.
+     *
+     * [rechazada]: el SERVIDOR no aceptó la que la cocina ya leyó. La que vale es la suya, que pudo cambiarla otra caja: no la que se veía aquí
+     * (Codex, código r2). Si no contesta, la hoja pide preguntar.
      */
-    private fun avisarLaNotaACocina(vId: String, session: TableSession.Active) {
+    private fun avisarLaNotaACocina(vId: String, session: TableSession.Active, rechazada: Boolean = false) {
         fun enviado(productId: String?, categoryId: String?) =
             RoutableItem(orderItemId = RENGLON_DE_NOTA + session.orderId, productId = productId, categoryId = categoryId, productName = "", quantity = 1)
         val enCocina = _check.value?.items.orEmpty().filter { it.productId != null && it.quantity > 0 }.map { item ->
@@ -4548,7 +4553,9 @@ class TableOrderViewModel @Inject constructor(
         val hayRespaldo = soloPantalla.isEmpty() || hayEnQueSacarRespaldo(printerService.savedPrinters.value, vigente)
         val config = KitchenDeliveryPolicy.conRespaldo(vigente, soloPantalla)
         haciaCocina {
-            val letrero = letreroDeCocina(session)
+            val letrero = letreroDeCocina(session).let { l ->
+                if (rechazada) l.copy(nota = repository.notaDelServidor(vId, session.orderId).let { if (it == null) NOTA_SIN_CONFIRMAR else it.texto }) else l
+            }
             // Con todos sus ids: la que quedó pendiente antes de que la cuenta subiera es de la misma cuenta.
             val cuentas = session.idsDeLaOrden + runCatching { llavesDeLaCuenta(draftStore, tableSession, vId, session.orderId, discoParaFusionar) }.getOrDefault(emptySet())
             // Un renglón por estación, limpio: sin extras, combo ni tiempo; el producto sólo dice a dónde va.

@@ -259,9 +259,10 @@ class PreparationServiceViewModel @Inject constructor(
     private suspend fun sinSuMesa(venueId: String, selected: List<PreparationLine>): LetreroDeCocina? =
         selected.firstOrNull()?.orderId?.let { id ->
             val repo = cuentas ?: return@let null
+            val cuenta = repo.cuentaDeLaNota(venueId, id)
             val nota = repo.notaAhora(venueId, id)
             // Codex r1: con el internet lento o caído, y sin haberla abierto aquí, la hoja lo dice en vez de salir como si no tuviera.
-            LetreroDeCocina(etiqueta = null, nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto, cuenta = repo.cuentaDeLaNota(venueId, id))
+            LetreroDeCocina(etiqueta = null, nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto, cuenta = cuenta)
         }
 
     fun sendUrgent(keys: Set<String>, letrero: suspend () -> LetreroDeCocina? = { null }, onSuccess: () -> Unit) {

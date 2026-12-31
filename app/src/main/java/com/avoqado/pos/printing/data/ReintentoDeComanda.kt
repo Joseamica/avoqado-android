@@ -302,11 +302,9 @@ class ReintentoDeComanda @Inject constructor(
         yaEnSuPantalla: (suspend (TicketPlan) -> Boolean?)? = null,
         /** Ver [TrabajoPendiente.cuenta]. */
         cuenta: CuentaDeLaNota? = null,
-        /** hz:15ec4b14:D25: ya pasó un rato desde que se armó ([reintentar]): su nota se lee otra vez también en el primer intento. */
-        atrasada: Boolean = false,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
-        var pasoUnRato = atrasada
+        var pasoUnRato = false
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
             planes = planes,
             copiasPendientes = copias,
@@ -338,7 +336,7 @@ class ReintentoDeComanda @Inject constructor(
             planes: List<TicketPlan>, copias: Map<String?, Int>, ocupadas: Set<String> = emptySet(), con: PrintConfig = config,
         ): ComandaPrinter.Result {
             // hz:15ec4b14:D25: sólo cambia el PAPEL: lo que siga faltando se guarda como estaba, que es su identidad en la libreta.
-            val hoy = if (cuenta == null || venueId == null || !pasoUnRato) null else cuentas?.notaDeHoy(venueId, cuenta)
+            val hoy = if (cuenta == null || venueId == null || !(pasoUnRato || cuenta.esVieja)) null else cuentas?.notaDeHoy(venueId, cuenta)
             suspend fun sacar(lote: List<TicketPlan>): ComandaPrinter.Result {
                 val r = comandaPrinter.printComandas(lote, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas, hoy)
                 salieron += lote - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
@@ -537,6 +535,5 @@ class ReintentoDeComanda @Inject constructor(
         leLlegaSola = leLlegaSola,
         yaEnSuPantalla = yaEnSuPantalla,
         cuenta = trabajo.cuenta,
-        atrasada = true,
     )
 }

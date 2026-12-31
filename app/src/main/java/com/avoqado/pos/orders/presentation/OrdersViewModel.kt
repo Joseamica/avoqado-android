@@ -473,15 +473,16 @@ class OrdersViewModel @Inject constructor(
                 val tipo = venueId?.let { cuentas?.tipoElegidoAqui(it, order.id, ultimaLectura?.takeIf { leida -> leida.first == alDia }?.second) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
                 // hz:15ec4b14:D25: con la misma lectura, la nota de la cuenta. En una cancelada, ese texto es «Cancelada: …».
                 val sucursal = venueId
+                val alPedir = ultimaLectura?.takeIf { it.first == alDia }?.second
+                // El detalle pudo quedarse abierto mientras el MESERO la cambiaba, y la impresora puede tardar en volver: se lee ahora y, si la hoja
+                // espera, otra vez (Codex, código r1 y r2). La de una app de reparto se acaba de releer.
+                val cuenta = if (sucursal == null || alDia.status == "CANCELLED" || order.source in fuentesDePlataforma) null
+                    else cuentas?.cuentaDeLaNota(sucursal, order.id)
                 val nota = when {
                     alDia.status == "CANCELLED" -> null
                     sucursal == null || cuentas == null -> alDia.specialRequests
-                    else -> {
-                        // Codex r1: el detalle pudo quedarse abierto mientras el MESERO la cambiaba. La de una app de reparto se acaba de releer.
-                        val ahora = if (order.source in fuentesDePlataforma) null else cuentas.notaAhora(sucursal, order.id)
-                        if (ahora != null) ahora.texto
-                        else cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, ultimaLectura?.takeIf { it.first == alDia }?.second)
-                    }
+                    cuenta == null -> cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, alPedir)
+                    else -> cuentas.notaAhora(sucursal, order.id, alDia.specialRequests, alPedir)
                 }
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
@@ -492,6 +493,7 @@ class OrdersViewModel @Inject constructor(
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
                     encabezado = com.avoqado.pos.core.domain.printing.lineasDeNota(nota).ifEmpty { null },
+                    cuenta = cuenta,
                 )
                 _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, mensajeDeEstado(estado))
             } catch (e: kotlinx.coroutines.CancellationException) {

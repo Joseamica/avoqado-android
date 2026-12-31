@@ -130,24 +130,29 @@ class EncabezadoDeComandaTest {
         assertNull("el aviso ya la dice en grande", con.encabezado)
     }
 
-    /** El primer intento es de ahorita; el que espera, y «Volver a imprimir», leen otra vez la nota. Lo que se guarda no cambia: es su identidad. */
+    /** El primer intento de una hoja recién hecha es de ahorita; la que esperó, por lo que sea, lee otra vez la nota. Lo que se guarda no cambia: es su identidad. */
     @Test
     fun `hz15ec4b14 D25 solo el papel que espero vuelve a leer la nota`() = runTest {
         val notas = mutableListOf<NotaDeHoy?>()
         val printer = mockk<ComandaPrinter> {
             coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { notas += arg<NotaDeHoy?>(9); fallo() }
         }
-        val cuenta = CuentaDeLaNota("o1", hasta = 7)
+        val cuenta = CuentaDeLaNota("o1", hasta = 7, leida = System.currentTimeMillis())
         val hoy = NotaDeHoy("sin gluten")
-        val cuentas = mockk<TableServiceRepository> { coEvery { notaDeHoy("v1", cuenta, any()) } returns hoy }
+        val cuentas = mockk<TableServiceRepository> { coEvery { notaDeHoy("v1", match { it.id == "o1" }, any()) } returns hoy }
         val sut = ReintentoDeComanda(printer, esperar = { }, reporteDeComandas = mockk(relaxed = true), cuentas = cuentas)
         val quedo = sut.insistir(listOf(planCocina), config, "1", "Mesa 4", null, emptyMap(), maxIntentos = 2, venueId = "v1",
             encabezado = lineasDeNota("sin nuez"), cuenta = cuenta) as EstadoDeComanda.NoSalio
         assertEquals(listOf(null, hoy), notas)
         assertEquals(lineasDeNota("sin nuez") to cuenta, quedo.trabajo!!.run { encabezado to this.cuenta })
 
+        // Codex r2: «Liberar» sale por aquí con su nota recién leída: no se pregunta dos veces antes del primer papel.
         notas.clear()
         sut.reintentar(quedo.trabajo!!)
+        assertNull(notas.first())
+        // La que esperó su turno, o quedó de antes: sí, desde el primer intento.
+        notas.clear()
+        sut.reintentar(quedo.trabajo!!.copy(cuenta = cuenta.copy(leida = cuenta.leida - 3_500)))
         assertEquals(hoy, notas.first())
         // Una hoja que no es de una cuenta de mesa no pregunta nada.
         notas.clear()

@@ -9,11 +9,15 @@ import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 data class LetreroDeCocina(val etiqueta: String?, val nota: String?, val cuenta: CuentaDeLaNota? = null)
 
 /**
- * De qué cuenta es la nota de una hoja y hasta qué fila de la cola de este aparato se leyó al armarla. Viaja con la hoja: si sale tarde, se vuelve
- * a leer justo antes de imprimirla ([com.avoqado.pos.tables.data.TableServiceRepository.notaDeHoy]) y la cocina nunca lee la de entonces.
+ * De qué cuenta es la nota de una hoja, hasta qué fila de la cola de este aparato se leyó y a qué hora ([leida]). Viaja con la hoja, y ahí se decide
+ * todo (Codex, código r2): si ya [esVieja] cuando le toca imprimirse, por lo que sea que haya esperado, se vuelve a leer en ese momento
+ * ([com.avoqado.pos.tables.data.TableServiceRepository.notaDeHoy]) y la cocina nunca lee la de entonces.
  */
 @kotlinx.serialization.Serializable
-data class CuentaDeLaNota(val id: String, val hasta: Long)
+data class CuentaDeLaNota(val id: String, val hasta: Long, val leida: Long = 0) {
+    /** Tres segundos: una comanda recién hecha, que espera hasta 1.5 s a sus estaciones, no se pregunta dos veces. Con el reloj movido, se lee. */
+    val esVieja: Boolean get() = System.currentTimeMillis() - leida !in 0..3_000L
+}
 
 /** Lo que dice la nota ahora; [texto] `null` = la cuenta no tiene. Sin poder saberlo no hay [NotaDeHoy]. */
 data class NotaDeHoy(val texto: String?)
