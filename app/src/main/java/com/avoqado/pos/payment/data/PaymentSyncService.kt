@@ -1858,7 +1858,7 @@ class PaymentSyncService @Inject constructor(
                 }
                 originalId to requireNotNull(resolvedOrderId)
             } else null
-            val bodyJson = buildReplayBody(payment, venueId, esCobroDeOrden, cajaParaElServidor)
+            val bodyJson = buildReplayBody(conLaCajaQueViaja(payment, venueId), venueId, esCobroDeOrden, cajaParaElServidor)
 
             val request = Request.Builder()
                 .url(url)
@@ -1908,6 +1908,18 @@ class PaymentSyncService @Inject constructor(
         payment.cashDrawerSessionId?.takeIf { it.isNotBlank() }
             ?.let { cajon.cajaDelCobroParaElServidor(it, venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= LARGO_MAXIMO_DE_LA_CAJA }
+
+    /**
+     * hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). La fila no cambia.
+     * ponytail: un tipo del catálogo también lleva la marca, porque la cola no sabe si entra al cajón. Marcar de más sólo lo saca de «Métodos de pago» de ese
+     * corte (y, en una caja extra, lo cuenta en el turno de la principal); marcar de menos inventaría un faltante. Si importa: guardar `opensCashDrawer` en la fila.
+     */
+    private suspend fun conLaCajaQueViaja(payment: PendingPaymentEntity, venueId: String): PendingPaymentEntity {
+        val porOtroMedio = payment.tenderTypeId == null &&
+            com.avoqado.pos.payment.domain.ManualPaymentMethod.entries.any { it.name == payment.method }
+        if (porOtroMedio || !cajon.seCobroTrasContar(venueId, payment.cashDrawerSessionId, payment.cajaDelCobro, payment.createdAt)) return payment
+        return payment.copy(cajaDelCobro = com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA)
+    }
 
     private suspend fun resolveMissingOrderId(payment: PendingPaymentEntity, venueId: String, cajaParaElServidor: String?): OrderResolution {
         val orderRequestJson = payment.orderRequestJson

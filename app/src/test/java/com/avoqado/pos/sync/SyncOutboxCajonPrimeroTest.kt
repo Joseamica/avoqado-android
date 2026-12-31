@@ -317,6 +317,23 @@ class SyncOutboxCajonPrimeroTest {
         outbox.stop()
     }
 
+    /** hz:d412f812:D1: la mesa cobrada en efectivo después de contar la caja, con el cierre por subir. */
+    @Test
+    fun `P1 el PAY_CASH cobrado tras contar la caja viaja sin caja y lo de disco no cambia`() = runTest {
+        coEvery { cajon.sincronizarCajonPrimero() } returns true
+        coEvery { cajon.seCobroTrasContar(VENUE, null, "PRINCIPAL", any()) } returns true
+        val texto = """{"orderId":"order-cajon","amountCents":13300,"tipCents":0,"cajaDelCobro":"PRINCIPAL"}"""
+        val fila = intent("i1", 1, "PAY_CASH").copy(payloadJson = texto, q15CaptureJson = requireNotNull(ConciliacionDelCobro.capturarIntent(VENUE, "i1", texto)))
+        val outbox = outbox(listOf(fila))
+        outbox.start(VENUE)
+
+        outbox.replayNow(VENUE)
+
+        assertEquals("NINGUNA", (pedidos.flatMap { it.intents }.single().payload["cajaDelCobro"] as JsonPrimitive).content)
+        assertEquals(texto, fila.payloadJson)
+        outbox.stop()
+    }
+
     /** P1 (Codex r4 #1) — el OPEN_TABLE de una mesa abierta en la caja B espera a la apertura de B; lo de detrás también. */
     @Test
     fun `P1 el OPEN_TABLE de una caja cuya apertura sigue pendiente espera y lo de detras tambien`() = runTest {
