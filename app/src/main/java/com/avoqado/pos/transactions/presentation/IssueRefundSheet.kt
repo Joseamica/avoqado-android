@@ -456,6 +456,7 @@ fun IssueRefundSheet(
     // Lo elegido se calcula más abajo; aquí se lee al tocar.
     var importeEnTerminal: ImporteParaLaTerminal? = null
     var noSeAbre = false
+    val quedaPropina = (transaction.remainingRefundableTip ?: transaction.tipAmount) > 0
     fun mandarATerminal(terminalId: String) {
         val pago = tarjetaPorAbrir ?: transaction.id
         if (!puedeEnviar() || !sePuedeAbrir(pago) || tarjetaPorAbrir == null && noSeAbre) return
@@ -463,7 +464,6 @@ fun IssueRefundSheet(
         // Una tarjeta de la lista se reembolsa completa, y así lo dice la lista.
         val importe = importeEnTerminal.takeIf { tarjetaPorAbrir == null }
         val yaSeDevolvioParte = centavosDelImporte(maxRefundable) < centavosDelImporte(transaction.amount + transaction.tipAmount)
-        val quedaPropina = (transaction.remainingRefundableTip ?: transaction.tipAmount) > 0
         val paraEstos = itemsParaEnvio.takeIf { tarjetaPorAbrir != null }
         scope.launch {
             terminalMsg = null
@@ -593,7 +593,8 @@ fun IssueRefundSheet(
     importeEnTerminal = importeParaLaTerminal(
         porArticulos = tab == RefundTab.ITEMS,
         importe = amountToRefund,
-        propinaCents = if (tab == RefundTab.AMOUNT) tipRefundCentsParaEnvio(paymentTipAmount, includeTip) else (propinaArticulosCents ?: 0).takeIf { paymentTipAmount > 0 },
+        // Si ya se devolvió toda, se dice que no va: la terminal anunciaba que la incluye.
+        propinaCents = if (tab == RefundTab.AMOUNT) tipRefundCentsParaEnvio(paymentTipAmount, includeTip && quedaPropina) else (propinaArticulosCents ?: 0).takeIf { paymentTipAmount > 0 },
         tope = topeActual,
         disponible = maxRefundable,
         // La propina que se queda no es centavo de reparto, por chica que sea.

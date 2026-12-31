@@ -935,6 +935,17 @@ class ReembolsoRepartidoEnLaEscenaTest {
         assertEquals(2, aLaTerminal.size)
     }
 
+    /** Codex r3 #4: con la propina ya devuelta, la terminal decía «Incluye la propina» y la caja pedía comparar eso. */
+    @Test fun `P1 D7 si la propina ya se devolvio, la hoja y la terminal dicen que no va`() = pantalla(
+        alto = 900, operacion = conTarjeta.copy(remainingRefundable = 60.0, remainingRefundableSale = 60.0, remainingRefundableTip = 0.0),
+    ) {
+        alAbrir = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}"""
+        escribir("30")
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("Si ahí está abierto, confírmalo sólo si dice $30.00 y «Es el importe que se eligió en la caja. La propina no se reembolsa.»")
+        assertEquals("3000" to "0", campo(aLaTerminal.single(), "amountCents") to campo(aLaTerminal.single(), "tipRefundCents"))
+    }
+
     /** Codex r1 #7: la tolerancia de 2 centavos del reparto de unidades se llevaba la propina que la CAJERA dejó. */
     @Test fun `P1 D7 todos los productos sin la propina no abren con todo, por chica que sea la propina`() = pantalla(
         alto = 900,
