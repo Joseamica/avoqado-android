@@ -550,8 +550,8 @@ object CorteTicketBuilder {
                 // así que la propina tiene que estar adentro para que cuadre (el efectivo
                 // esperado del server ya la incluye). El egreso sólo haría falta si se
                 // repartiera a media jornada, y eso desharía el cuadre del cierre.
-                p.printLine("De estas, " + money(propinaEfectivo) + " estan en el cajon")
-                p.printLine("y le tocan al personal. Repartelas al cerrar.")
+                listOf("De estas, " + money(propinaEfectivo) + " están en el cajón", "y le tocan al personal. Repártelas al cerrar.")
+                    .forEach { ReceiptText.wrap(it, p.columnas).forEach { l -> p.printLine(l) } }
             }
             p.printDivider()
         }
