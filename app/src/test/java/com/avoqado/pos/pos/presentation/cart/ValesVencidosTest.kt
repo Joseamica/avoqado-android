@@ -554,8 +554,67 @@ class ValesVencidosTest {
         assertNull(vm.aviso)
     }
 
+    /** hz:15ec4b14:D11 termina esa venta y la caja queda para la siguiente: el aviso no se va con ella. */
+    @Test
+    fun `los vales vencen en una venta de puros vales que la tarjeta ya cobro - la venta termina y el aviso no pide cobrarla`() = runTest {
+        val vm = venceCon { venta ->
+            every { ventaYaCobrada(venta) } returns true
+            every { ventaCobradaEn(venta) } returns 1_000L
+        }
+        assertEquals(textoVentaYaCobrada(1_000L), vm.aviso)
+    }
+
+    /** Auditoría caja r7 #1: «vuelve a escanearlos antes de cobrar» salía solo, y la venta siguiente ya no pregunta por esa tarjeta. */
+    @Test
+    fun `los vales vencen con la tarjeta de esa venta sin confirmar - el aviso lo dice primero`() = runTest {
+        val vm = venceCon { venta ->
+            every { hayDudaDe(venta) } returns true
+            every { porConfirmarDe(venta) } returns listOf(
+                com.avoqado.pos.payment.data.ContextoDeCobro("r1", venueId = VENUE, terminalId = null, orderId = null, amountCents = 10_000),
+            )
+        }
+        assertEquals("La tarjeta de $100.00 de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez.\n\n$AVISO", vm.aviso)
+    }
+
+    /** Auditoría caja r8 #1: con el cobro abierto la venta todavía no se suelta, y «Entendido» quitaba el aviso antes de que dijera lo de la tarjeta. */
+    @Test
+    fun `los vales vencen con el cobro abierto y la tarjeta sin confirmar - lo dice desde que sale y una sola vez`() = runTest {
+        val vm = venceCon(cobrando = true) { venta ->
+            every { hayDudaDe(venta) } returns true
+            every { porConfirmarDe(venta) } returns listOf(
+                com.avoqado.pos.payment.data.ContextoDeCobro("r1", venueId = VENUE, terminalId = null, orderId = null, amountCents = 10_000),
+            )
+        }
+        val conLaTarjeta = "La tarjeta de $100.00 de esta venta quedó sin confirmar. Si la terminal dice que se aprobó, no la cobres otra vez.\n\n$AVISO"
+        assertEquals(conLaTarjeta, vm.aviso)
+
+        vm.cerrarCobro(correccion = null, premioTrasSalir = null)
+        assertEquals(conLaTarjeta, vm.aviso)
+    }
+
+    /** Una venta de puros vales con lo que la caja sabe de su tarjeta, y su cuenta vence. */
+    private suspend fun kotlinx.coroutines.test.TestScope.venceCon(
+        cobrando: Boolean = false,
+        tarjeta: com.avoqado.pos.payment.data.TerminalPaymentService.(venta: String) -> Unit,
+    ): CartViewModel {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = caja(terminal)
+        vm.quitarPorElCajero(vm.cartState.value.items.first { it.areaTicketId == null }.id)
+        val venta = vm.cartState.value.identidadDeVenta
+        terminal.tarjeta(vm.cartState.value.llaveParaLaMaquina)
+        if (cobrando) vm.abrirCobro()
+        muerta = true
+        vm.heartbeatAreaTicketSession()
+        advanceUntilIdle()
+
+        assertTrue(vm.cartState.value.isEmpty)
+        assertEquals("la siguiente es otra venta, salvo con el cobro abierto", !cobrando, vm.cartState.value.identidadDeVenta != venta)
+        return vm
+    }
+
     /** Un producto normal de $30 y dos vales de $50, como en la CPAD. */
-    private fun caja(): CartViewModel = CartViewModel(
+    private fun caja(terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null): CartViewModel = CartViewModel(
+        terminalPaymentService = terminal,
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = savedCartsRepository,

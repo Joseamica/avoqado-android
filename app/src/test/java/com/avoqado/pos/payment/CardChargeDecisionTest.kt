@@ -138,7 +138,8 @@ class CardChargeDecisionTest {
     fun `FAILED con NO_EVIDENCE_AFTER_WINDOW es NotCharged y lo dice sin llamarlo rechazo`() {
         val r = CardChargeDecision.decide(ChargeStatusProbe.Known(status = "FAILED", inProgress = false, outcome = "NOT_CHARGED", outcomeEvidence = "NO_EVIDENCE_AFTER_WINDOW"), isFinalAttempt = true)
         val out = (r as ProbeDecision.Resolved).outcome as CardChargeOutcome.NotCharged
-        assertTrue(out.message, out.message.contains("No se confirmó el cobro en 30 s"))
+        assertEquals("Este cobro quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez.", out.message)
+        assertTrue("D11: nadie comprobó que no pasó", out.nadieContesto)
         assertFalse(out.message, out.message.contains("rechazado"))
     }
 

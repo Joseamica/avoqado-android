@@ -489,8 +489,8 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
-    private suspend fun sincronizar(): Boolean =
-        candadoDelSync.withLock { repository.syncFromApi().also { _confirmadoConServidor.value = it } }
+    private suspend fun sincronizar(alDia: Boolean = false): Boolean =
+        candadoDelSync.withLock { repository.syncFromApi(alDia).also { _confirmadoConServidor.value = it } }
 
     /**
      * 🔴 D7 (Codex r3 #1 y r4 #1, #2): entrar a Caja, abrir «Corte parcial» y tocar «Imprimir corte» le preguntan al SERVIDOR.
@@ -582,6 +582,10 @@ class CashDrawerViewModel @Inject constructor(
      */
     suspend fun seguirAlDia() {
         var volvioLaRed = false
+        // hz:054be7fb:D1: la primera vuelta de cada visita y la de volver la red bajan el historial entero; las demás, sólo la última caja
+        // cerrada. Empieza en `true` porque esto arranca de cero al volver a la pantalla (WINDOWS minimizada, tableta bloqueada), y ahí
+        // nadie más pregunta: la red pudo irse y volver sin que se viera.
+        var historialEntero = true
         combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
             .distinctUntilChanged()
             .collectLatest { enLinea ->
@@ -590,12 +594,14 @@ class CashDrawerViewModel @Inject constructor(
                     return@collectLatest
                 }
                 while (true) {
-                    if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                    if (volvioLaRed) historialEntero = true else delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
                     volvioLaRed = false
                     if (!puedePonerseAlDia()) continue
+                    val alDia = !historialEntero
+                    historialEntero = false
                     // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
                     viewModelScope.launch {
-                        sincronizar()
+                        sincronizar(alDia)
                         releerSinTronar()
                     }.join()
                 }

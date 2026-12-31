@@ -90,8 +90,11 @@ object CancelacionDeCobro {
         "La terminal ya está libre, pero no consta si esta venta se cobró. Si no se cobró, decláralo aquí y la venta se cancela."
     const val CUERPO_SIN_RED =
         "Sin conexión en este aparato: la cancelación se enviará en cuanto vuelva la red. La terminal podría seguir mostrando el cobro."
-    /** hz:7f6c365e:D1: ya consta que no se cobró y sólo falta cancelar la venta (p. ej. a quien canceló le falta el permiso). */
-    const val CUERPO_FALTA_LA_VENTA = "No se cobró. Falta cancelar la venta."
+    /**
+     * hz:7f6c365e:D1: sólo falta cancelar la venta (p. ej. a quien canceló le falta el permiso). No dice «no se cobró»: el SERVIDOR también lo da por
+     * no cobrado cuando nadie contestó, y la terminal sin conexión pudo aprobarlo (hz:15ec4b14:D11).
+     */
+    const val CUERPO_FALTA_LA_VENTA = "Falta cancelar la venta."
     /** D19 (4-nov): lo que dice una cancelación en «Por revisar». Sin red manda la red; con la terminal suelta, ya no «se cancela sola». */
     fun cuerpoDeLaFila(sinRed: Boolean, terminalLibre: Boolean): String = when {
         sinRed -> CUERPO_SIN_RED
@@ -116,7 +119,7 @@ object CancelacionDeCobro {
     const val TEXTO_CANCELADO_REINTENTAR = "El cobro se canceló. No se cobró la tarjeta."
     const val BOTON_REINTENTAR_TARJETA = "Reintentar tarjeta"
 
-    // «Cobro anterior resuelto»: el mismo aviso en Cobrar, Mesas y Pedidos en línea.
+    // «Cobro anterior»: el mismo aviso en Cobrar, Mesas y Pedidos en línea.
     const val COBRO_ANTERIOR_SI_PASO = "El cobro anterior sí se había realizado"
     const val COBRO_ANTERIOR_NO_PASO = "El cobro anterior no se realizó"
 

@@ -22,7 +22,9 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -44,14 +46,23 @@ class CajaSeQuedaAlDiaTest {
     private val hayRed = MutableStateFlow(true)
     private val contestaElServidor = MutableStateFlow(true)
 
+    /** hz:054be7fb:D1: con esto prendido el SERVIDOR contesta (sin cajas) y aquí queda de a cuántas se pidió el historial. */
+    @Volatile private var contestaBien = false
+    private val historiales = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     /** Cuenta los `/current`; todo contesta «sin red» (aquí sólo importa si se vuelve a preguntar). */
     private fun cliente(): OkHttpClient = mockk {
         every { newCall(any()) } answers {
-            val ruta = firstArg<okhttp3.Request>().url.encodedPath
+            val peticion = firstArg<okhttp3.Request>()
+            val ruta = peticion.url.encodedPath
             llamadaFalsa().also { call ->
                 every { call.execute() } answers {
                     if (ruta.endsWith("/cash-drawer/current")) preguntas.incrementAndGet()
-                    throw IOException("sin red")
+                    if (!contestaBien) throw IOException("sin red")
+                    if (ruta.endsWith("/history")) historiales += peticion.url.queryParameter("pageSize") ?: "20"
+                    val cuerpo = if (ruta.endsWith("/history")) """{"success":true,"sessions":[],"pagination":{"total":0}}""" else """{"success":true,"data":null}"""
+                    okhttp3.Response.Builder().request(peticion).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(cuerpo.toResponseBody("application/json".toMediaType())).build()
                 }
             }
         }
@@ -82,6 +93,12 @@ class CajaSeQuedaAlDiaTest {
         return vm
     }
 
+    private fun hasta(listo: () -> Boolean) = try {
+        rule.waitUntil(10_000, listo)
+    } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        throw AssertionError("se pidió $historiales con ${preguntas.get()} preguntas por la caja abierta", e)
+    }
+
     private fun pasan(ms: Long) {
         rule.mainClock.advanceTimeBy(ms)
         rule.waitForIdle()
@@ -98,6 +115,39 @@ class CajaSeQuedaAlDiaTest {
             pasan(31_000)
             preguntas.get() >= alEntrar + 2
         }
+    }
+
+    @Test
+    fun `cada 30 segundos pide una caja cerrada, y las 20 al entrar y al volver la red`() {
+        contestaBien = true
+        entrar()
+        hasta { historiales.isNotEmpty() }
+        assertEquals("al entrar", "20", historiales.first())
+        hasta { pasan(31_000); "1" in historiales }
+        val desdeLaCorta = historiales.indexOf("1")
+        pasan(31_000)
+        assertEquals("de ahí en adelante, sólo la última", setOf("1"), historiales.drop(desdeLaCorta).toSet())
+        hayRed.value = false
+        rule.waitForIdle()
+        val antes = historiales.size
+        hayRed.value = true
+        // Una vuelta corta que ya iba en camino puede terminar antes; las 20 llegan de todas formas.
+        hasta { pasan(31_000); "20" in historiales.drop(antes) }
+    }
+
+    /** hz:054be7fb:D1 (auditoría r1 #2): mientras no se veía, la red pudo irse y volver sin que nadie lo notara. */
+    @Test
+    fun `al volver a la pantalla la primera vuelta pide las 20 y luego sólo la última`() {
+        contestaBien = true
+        entrar()
+        hasta { pasan(31_000); "1" in historiales }
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        rule.waitForIdle()
+        val antes = historiales.size
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+        hasta { pasan(31_000); historiales.size >= antes + 2 }
+        assertEquals(listOf("20", "1"), historiales.drop(antes).take(2))
     }
 
     @Test

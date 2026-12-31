@@ -18,6 +18,7 @@ import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
@@ -103,6 +104,9 @@ class AvisoDuraderoDeOtrasVentasTest {
     private var respuestaDelPost = """{"status":"unknown"}"""
     private var codigoDelPost = 200
 
+    /** Lo que pasa en la caja mientras una consulta del estado viaja. */
+    private var alConsultar: () -> Unit = {}
+
     /** Fix round 1 de C1 (O1): la tablet se queda SIN RED — ninguna petición llega al servidor. */
     private var sinRed = false
 
@@ -123,9 +127,12 @@ class AvisoDuraderoDeOtrasVentasTest {
                 postsEnviados += JSONObject(enviado).getString("requestId")
                 codigoDelPost to respuestaDelPost
             }
+            // D11: «cancelar» contesta con el estado del cobro ya releído.
+            peticion.method == "POST" && ruta.endsWith("/terminal-payment/cancel") -> 200 to """{"success":true,"payment":${estados.values.last()}}"""
             peticion.method == "GET" && ruta.contains("/terminal-payment/") -> {
                 val id = ruta.substringAfterLast('/')
                 consultados += id
+                alConsultar()
                 200 to (estados[id] ?: """{"status":"TIMED_OUT","inProgress":false}""")
             }
             else -> 404 to "{}"
@@ -924,6 +931,300 @@ class AvisoDuraderoDeOtrasVentasTest {
         servicio.revisarDudasDe(setOf("venta-1"))
         assertTrue(servicio.hayDudaDe("venta-1"))
         assertFalse(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    // MARK: - D11: «no se cobró» que nadie comprobó (la ventana de 30 s del SERVIDOR, con la terminal sin conexión)
+
+    private val sinEvidencia = """{"status":"FAILED","inProgress":false,"outcome":"NOT_CHARGED","outcomeEvidence":"NO_EVIDENCE_AFTER_WINDOW"}"""
+
+    @Test
+    fun `D11 una tarjeta dada por no cobrada porque nadie contesto sigue por confirmar en su venta y se vuelve a preguntar`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        assertFalse("se suelta como siempre: la terminal y las demás ventas siguen", id in ids())
+        assertEquals(listOf(id), servicio.porConfirmarDe("venta-1").map { it.requestId })
+        assertEquals("el importe que va en la ventana", 1500, servicio.porConfirmarDe("venta-1").single().amountCents)
+        assertTrue("otra venta no pregunta", servicio.porConfirmarDe("venta-9").isEmpty())
+
+        estados[id] = cobrado("pay-1") // la terminal recuperó su conexión y registró lo aprobado
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+        assertTrue("ya consta", servicio.porConfirmarDe("venta-1").isEmpty())
+    }
+
+    @Test
+    fun `D11 revisar sin red no revive la duda en disco y sigue por confirmar`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        sinRed = true
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertFalse("no vuelve a frenar como duda", id in ids())
+        assertEquals(listOf(id), servicio.porConfirmarDe("venta-1").map { it.requestId })
+    }
+
+    @Test
+    fun `D11 lo que si consta que no paso no pregunta nada`() = runTest {
+        for (evidencia in listOf("PROCESSOR_DECLINED", "OPERATOR_RECONCILED", CardChargeDecision.EVIDENCIA_SIN_AUTORIZACION)) {
+            servicio.mandar()
+            val id = postsEnviados.last()
+            estados[id] = """{"status":"FAILED","inProgress":false,"outcome":"NOT_CHARGED","outcomeEvidence":"$evidencia"}"""
+            servicio.resolveOutcome(id)
+            assertTrue(evidencia, servicio.porConfirmarDe("venta-1").isEmpty())
+        }
+        // Y la que nadie había contestado deja de preguntar cuando el banco dice que la rechazó.
+        servicio.mandar()
+        val id = postsEnviados.last()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        estados[id] = """{"status":"FAILED","inProgress":false,"outcome":"NOT_CHARGED","outcomeEvidence":"PROCESSOR_DECLINED"}"""
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
+    }
+
+    @Test
+    fun `D11 la que sigue en duda en el disco tambien esta por confirmar`() = runTest {
+        servicio.mandar()
+        assertEquals(postsEnviados, servicio.porConfirmarDe("venta-1").map { it.requestId })
+    }
+
+    @Test
+    fun `D11 cancelar tampoco pierde que nadie contesto, y una cancelacion aceptada no pregunta nada`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        servicio.pedirCancelacion(id, "t1", "venue-1")
+        servicio.soltarLlaveSiEs(id) // lo que hace la cancelación con «no se cobró»
+        assertFalse(id in ids())
+        assertEquals(listOf(id), servicio.porConfirmarDe("venta-1").map { it.requestId })
+
+        estados[id] = """{"status":"CANCELLED","inProgress":false,"outcome":"NOT_CHARGED","cancelDisposition":"ACCEPTED"}"""
+        servicio.pedirCancelacion(id, "t1", "venue-1")
+        assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
+    }
+
+    /** Codex caja r3 #2: la cancelación que sigue en segundo plano se enteraba, y el aviso abierto seguía diciendo que nadie sabe. */
+    @Test
+    fun `D11 lo que se sabe de una tarjeta avisa a las pantallas, lo pregunte quien lo pregunte, y leer no avisa`() = runTest {
+        suspend fun seEntera(que: String, paso: suspend (String) -> Unit) {
+            servicio.mandar()
+            val antes = servicio.revisionDeTarjetas.value
+            servicio.hayDudaDe("venta-1"); servicio.porConfirmarDe("venta-1"); servicio.ventaYaCobrada("venta-1")
+            assertEquals("leer no avisa", antes, servicio.revisionDeTarjetas.value)
+            paso(postsEnviados.last())
+            assertTrue(que, servicio.revisionDeTarjetas.value > antes)
+        }
+        seEntera("nadie contestó") { estados[it] = sinEvidencia; servicio.consultarEstado(it, "venue-1", enSegundoPlano = true) }
+        seEntera("la terminal aceptó cancelarla") { servicio.soltarLlaveSiEs(it) }
+        seEntera("sí pasó") { servicio.aplicarDesenlaceTardio(it, com.avoqado.pos.payment.domain.CardChargeOutcome.Charged("pay-1"), aunSiFueDeclarado = true) }
+    }
+
+    @Test
+    fun `D11 despues de muchos otros cobros sigue sabiendo de cual venta era, y su aprobacion tardia la frena`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        repeat(PendientesDeTarjeta.TOPE + 1) { n ->
+            servicio.armarLlave("otro-$n")
+            servicio.soltarLlaveSiEs("otro-$n")
+        }
+        assertEquals(1500, servicio.porConfirmarDe("venta-1").single().amountCents)
+        assertTrue(servicio.hayDudaDe("venta-1"))
+        estados[id] = cobrado("pay-1")
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D11 en el cobro dice que revise la terminal antes de ofrecer otra, y Reintentar la ofrece`() = runTest {
+        val vm = nuevaVenta()
+        val venta = cuenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.Undetermined)
+
+        // La consulta («Volver a consultar» o la automática) trae que nadie contestó: antes regresaba al selector sin decir nada.
+        estados[postsEnviados.single()] = sinEvidencia
+        vm.recheckCardCharge()
+        advanceUntilIdle()
+        val aviso = vm.state.value as PaymentFlowState.Error
+        assertEquals("Revisa la terminal", aviso.titulo)
+        assertEquals(CardChargeDecision.NADIE_CONTESTO_MENSAJE, aviso.message)
+
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingTerminal)
+        assertEquals("nada se mandó solo", 1, postsEnviados.size)
+        assertEquals("y la venta la sigue recordando", postsEnviados, servicio.porConfirmarDe(venta.llaveParaLaMaquina).map { it.requestId })
+    }
+
+    /** Codex caja r1 #1: la terminal subió su aprobado mientras la cajera la iba a ver; «Reintentar» ofrecía cobrar otra vez. */
+    @Test
+    fun `D11 Reintentar pregunta otra vez y, si la tarjeta ya paso, la aplica en vez de ofrecer otra terminal`() = runTest {
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(cuenta())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        estados[postsEnviados.single()] = sinEvidencia
+        vm.recheckCardCharge()
+        advanceUntilIdle()
+        assertEquals("Revisa la terminal", (vm.state.value as PaymentFlowState.Error).titulo)
+
+        estados[postsEnviados.single()] = cobrado("pay-tarde")
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.Success)
+        assertEquals("no se mandó otra tarjeta", 1, postsEnviados.size)
+    }
+
+    /** Codex caja r1 #2: «Revisar» decía «no se realizó» de un cobro que nadie sabe cómo terminó. */
+    @Test
+    fun `D11 Revisar un cobro que nadie contesto no dice que no se realizo`() = runTest {
+        val venta = cuenta()
+        servicio.ventaDelProximoEnvio = venta.llaveParaLaMaquina
+        servicio.sendPaymentToTerminal("t1", 1500)
+        val id = postsEnviados.single()
+        estados[id] = sinEvidencia
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.revisarCobroDeOtraVenta(id)
+        val revisando = vm.state.value as PaymentFlowState.Undetermined
+        assertTrue(revisando.message, revisando.message.startsWith("Quedó un cobro sin confirmar de esta venta."))
+        advanceUntilIdle()
+        assertEquals("El cobro anterior quedó sin confirmar. Si la terminal dice que se aprobó, no lo cobres otra vez", vm.previousChargeResolved.value)
+    }
+
+    /** Codex caja r4 #2: la consulta salió antes de que la terminal aceptara cancelar y contesta (sin saber nada) después. */
+    @Test
+    fun `D11 una consulta atrasada no revive la tarjeta que mientras tanto ya se resolvio`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        assertTrue(id in ids())
+        alConsultar = { servicio.soltarLlaveSiEs(id) } // la cancelación se confirma con la consulta en vuelo
+        val dicho = servicio.resolveOutcome(id) as TerminalPaymentResult.Error
+        assertFalse("la cancelación consta: no se cobró", dicho.nadieContesto)
+        assertFalse("no vuelve al disco", id in ids())
+        assertFalse(servicio.hayDudaDe("venta-1"))
+        assertTrue(servicio.porConfirmarDe("venta-1").isEmpty())
+
+        // Si lo que consta es que nadie contestó, no se afirma que no pasó.
+        alConsultar = {}
+        servicio.mandar()
+        val callada = postsEnviados.last()
+        estados[callada] = sinEvidencia
+        servicio.pedirCancelacion(callada, "t1", "venue-1")
+        servicio.soltarLlaveSiEs(callada)
+        estados.remove(callada)
+        assertTrue((servicio.resolveOutcome(callada) as TerminalPaymentResult.Error).nadieContesto)
+        assertEquals(listOf(callada), servicio.porConfirmarDe("venta-1").map { it.requestId })
+
+        // Sin nadie que la resolviera, sigue en duda como siempre; y lo cobrado manda aunque ya estuviera soltada.
+        servicio.mandar()
+        val otra = postsEnviados.last()
+        servicio.resolveOutcome(otra)
+        assertTrue(otra in ids())
+        servicio.soltarLlaveSiEs(otra)
+        estados[otra] = cobrado("pay-1")
+        servicio.resolveOutcome(otra)
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(otra)
+        estados.remove(otra)
+        assertFalse("de uno que sí pasó nunca se dice que no", servicio.resolveOutcome(otra) is TerminalPaymentResult.Error)
+    }
+
+    /**
+     * Codex caja r6 #1: la cancelación se reenvía sola y nadie lee lo que contesta. Si ahí venía «SÍ pasó», la caja borraba la duda y perdía
+     * el cobro: sin red después, la venta se podía cobrar otra vez.
+     */
+    @Test
+    fun `D11 si la respuesta de cancelar dice que si paso, la venta queda cobrada aunque nadie la lea`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.last()
+        estados[id] = sinEvidencia
+        servicio.resolveOutcome(id)
+        assertEquals("nadie contestó: se pregunta antes de cobrarla otra vez", listOf(id), servicio.porConfirmarDe("venta-1").map { it.requestId })
+        estados[id] = cobrado("pay-tarde")
+        servicio.pedirCancelacion(id, "t1", "venue-1")
+        estados.remove(id) // y ya nadie vuelve a contestar
+        assertTrue("esa venta ya se cobró", servicio.ventaYaCobrada("venta-1"))
+        assertTrue(servicio.resolveOutcome(id) is TerminalPaymentResult.Success)
+    }
+
+    /** Codex caja r5 #2: con «Revisar» abierto, la consulta atrasada seguía enseñando «sin confirmar» de una tarjeta ya cancelada. */
+    @Test
+    fun `D11 Revisar dice que no se realizo si la cancelacion se confirmo mientras su consulta viajaba`() = runTest {
+        val venta = cuenta()
+        servicio.mandar(venta.llaveParaLaMaquina)
+        val id = postsEnviados.last()
+        alConsultar = { servicio.soltarLlaveSiEs(id) }
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.revisarCobroDeOtraVenta(id)
+        advanceUntilIdle()
+        assertEquals("El cobro anterior no se realizó", vm.previousChargeResolved.value)
+        assertFalse(id in ids())
+    }
+
+    /** Codex caja r4 #3: «Seleccionar terminal» se quedaba con el aviso del momento en que se abrió. */
+    @Test
+    fun `D11 el selector vuelve a leer sus avisos y dice de esta venta si la tarjeta es del mismo carrito`() = runTest {
+        val venta = cuenta()
+        servicio.mandar(venta.llaveParaLaMaquina)
+        val mia = postsEnviados.last()
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.releerAvisosDelSelector()
+        assertNull("fuera del selector no pinta nada", vm.avisoDeOtroCobro.value)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingTerminal)
+        assertTrue(vm.avisoDeOtroCobro.value!!.texto, "de esta venta sin confirmar" in vm.avisoDeOtroCobro.value!!.texto)
+
+        val antes = vm.revisionDeTarjetas.value
+        servicio.aplicarDesenlaceTardio(mia, com.avoqado.pos.payment.domain.CardChargeOutcome.Charged("pay-1"), aunSiFueDeclarado = true)
+        assertTrue("la pantalla se entera", vm.revisionDeTarjetas.value > antes)
+        vm.releerAvisosDelSelector()
+        assertEquals("El cobro de $15.00 de esta venta SÍ pasó. No la cobres otra vez.", vm.avisoDeOtroCobro.value?.texto)
+
+        servicio.reconocerCobro(mia)
+        servicio.mandar("otra-venta")
+        vm.releerAvisosDelSelector()
+        assertTrue(vm.avisoDeOtroCobro.value!!.texto, "en otra venta" in vm.avisoDeOtroCobro.value!!.texto)
+        servicio.soltarLlaveSiEs(postsEnviados.last())
+        vm.releerAvisosDelSelector()
+        assertNull("la cancelación ya consta", vm.avisoDeOtroCobro.value)
+    }
+
+    /** Codex caja r1 #5: la cajera lee el aviso de la segunda tarjeta y el efectivo salía con la primera. */
+    @Test
+    fun `D11 con dos tarjetas sin confirmar la que cuenta es la mas nueva`() = runTest {
+        servicio.mandar()
+        val primera = postsEnviados.last()
+        estados[primera] = sinEvidencia
+        servicio.resolveOutcome(primera)
+        Thread.sleep(5)
+        servicio.mandar()
+        val segunda = postsEnviados.last()
+        assertEquals(listOf(primera, segunda), servicio.porConfirmarDe("venta-1").map { it.requestId })
+    }
+
+    @Test
+    fun `D11 el aviso del selector dice de esta venta solo si es el mismo carrito`() {
+        assertEquals("Quedó un cobro de $36.00 de esta venta sin confirmar hace 1 min. Si la terminal dice que se aprobó, no la cobres otra vez.",
+            PaymentFlowViewModel.textoCobroSinConfirmar(3600, 0, 60_000, deEstaVenta = true))
+        assertEquals("Quedó un cobro de $36.00 sin confirmar hace 1 min en otra venta. Si es esta misma venta, no la cobres otra vez.",
+            PaymentFlowViewModel.textoCobroSinConfirmar(3600, 0, 60_000))
     }
 
     @Test

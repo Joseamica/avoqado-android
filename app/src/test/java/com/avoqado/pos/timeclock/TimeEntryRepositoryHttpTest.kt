@@ -82,7 +82,7 @@ class TimeEntryRepositoryHttpTest {
         assertTrue("identify funciona", repository.identifyStaff(pin).isSuccess)
         assertTrue("clock-in funciona", repository.clockIn(pin, "entrada").isSuccess)
         assertTrue("clock-out funciona", repository.clockOut(pin, "salida").isSuccess)
-        assertTrue("break/start funciona", repository.startBreak(pin, "MEAL").isSuccess)
+        assertTrue("break/start funciona", repository.startBreak(pin).isSuccess)
         assertTrue("break/end funciona", repository.endBreak(pin, "regreso").isSuccess)
 
         listOf("identify", "clock-in", "clock-out", "break/start", "break/end").forEach { action ->
@@ -95,7 +95,6 @@ class TimeEntryRepositoryHttpTest {
             val extras = when (action) {
                 "clock-in" -> mapOf("note" to "entrada")
                 "clock-out" -> mapOf("note" to "salida")
-                "break/start" -> mapOf("breakType" to "MEAL")
                 "break/end" -> mapOf("note" to "regreso")
                 else -> emptyMap()
             }
@@ -127,14 +126,14 @@ class TimeEntryRepositoryHttpTest {
         repository.identifyStaff(pin, huella)
         repository.clockIn(pin, "entrada", huella)
         repository.clockOut(pin, "salida", huella)
-        repository.startBreak(pin, "MEAL", huella)
+        repository.startBreak(pin, huella)
         repository.endBreak(pin, "regreso", huella)
         val par = """"paraStaffVenueId":"$personaDelDedo","huellaRevision":"$revisionDelDedo""""
         val con = listOf(
             """{"pin":"$pin",$par}""",
             """{"pin":"$pin",$par,"note":"entrada"}""",
             """{"pin":"$pin",$par,"note":"salida"}""",
-            """{"pin":"$pin",$par,"breakType":"MEAL"}""",
+            """{"pin":"$pin",$par}""",
             """{"pin":"$pin",$par,"note":"regreso"}""",
         )
         con.forEach { assertEquals(it, server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()) }
@@ -144,13 +143,13 @@ class TimeEntryRepositoryHttpTest {
         repository.identifyStaff(pin)
         repository.clockIn(pin, "entrada")
         repository.clockOut(pin, "salida")
-        repository.startBreak(pin, "MEAL")
+        repository.startBreak(pin)
         repository.endBreak(pin, "regreso")
         val sin = listOf(
             """{"pin":"$pin"}""",
             """{"pin":"$pin","note":"entrada"}""",
             """{"pin":"$pin","note":"salida"}""",
-            """{"pin":"$pin","breakType":"MEAL"}""",
+            """{"pin":"$pin"}""",
             """{"pin":"$pin","note":"regreso"}""",
         )
         sin.forEach { assertEquals(it, server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()) }
@@ -183,7 +182,7 @@ class TimeEntryRepositoryHttpTest {
             repository.identifyStaff("81726394", huella).exceptionOrNull(),
             repository.clockIn("81726394", null, huella).exceptionOrNull(),
             repository.clockOut("81726394", null, huella).exceptionOrNull(),
-            repository.startBreak("81726394", null, huella).exceptionOrNull(),
+            repository.startBreak("81726394", huella).exceptionOrNull(),
             repository.endBreak("81726394", null, huella).exceptionOrNull(),
         )
         fallas.forEach {

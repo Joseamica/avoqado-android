@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
+import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.cuentaNacida
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,9 +49,15 @@ class TableSyncCoordinator @Inject constructor(
      */
     private val releerPlano = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED).also { canal ->
         // Codex r2 #1: si mientras esperaba se cambió de sucursal, no se relee la anterior (cargaría su plano en la nueva).
-        scope.launch { for (venueId in canal) if (secureStorage.venueId == venueId) runCatching { repository.refresh(venueId) } }
+        scope.launch { for (venueId in canal) if (secureStorage.venueId == venueId) runCatching { releer(venueId) } }
     }
     private var started = false
+
+    /**
+     * El plano que se relee solo, cuando la cola sube al volver la red. En fondo (hz:7f6c365e:D3): la mesa la abrió el mesero, pero ya puede estar
+     * en pantalla la de cocina, y su 403 le abría el PIN de gerente «Para ver las mesas» sin haber tocado nada.
+     */
+    private suspend fun releer(venueId: String) = withContext(CargaDeFondo.enElContexto) { repository.refresh(venueId) }
 
     fun onSessionChanged() { tableSession.sincronizarContexto(secureStorage.userId, secureStorage.venueId) }
     fun onSessionInvalidated() { tableSession.clear() }
@@ -107,7 +115,7 @@ class TableSyncCoordinator @Inject constructor(
         }
 
         // Server reconciliation: el plano se rebasea a la verdad del server.
-        repository.refresh(venueId)
+        releer(venueId)
     }
 
     companion object {

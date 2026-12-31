@@ -3,6 +3,8 @@ package com.avoqado.pos.tables.data
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.CargaDeFondo
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.pos.data.model.ServiceCoursesResponse
 import kotlinx.coroutines.CancellationException
@@ -55,13 +57,15 @@ class ServiceCoursesRepository @Inject constructor(
         }
         if (!current()) return
         _courses.value = workflowCourses(venueId, _courses.value)
-        preparation?.refreshCapabilities(venueId)
+        // hz:7f6c365e:D3: nadie pide los tiempos: los relee la caja sola al volver la red (D72), con quien esté en la pantalla. A la
+        // cocinera su 403 le abría el PIN de gerente «Para ver las mesas». Sin permiso se queda la última lista guardada.
+        withContext(CargaDeFondo.enElContexto) { preparation?.refreshCapabilities(venueId) }
         if (!current()) return
         _courses.value = workflowCourses(venueId, _courses.value)
         try {
             val token = secureStorage.accessToken ?: error("Sin sesión")
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/service-courses")
-                .header("Authorization", "Bearer $token").build()
+                .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").build()
             val (code, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
             }

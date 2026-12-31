@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.pos.data.model.CouponCode
 import com.avoqado.pos.pos.data.model.CouponValidationResponse
 import com.avoqado.pos.pos.data.model.Discount
@@ -83,6 +85,7 @@ class DiscountsRepository @Inject constructor(
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/discounts")
                 .header("Authorization", "Bearer $token")
                 .apply { if (enFondo) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                .conSello(selloDeLaPasadaEnCurso())
                 .build()
 
             // El cuerpo se lee también fuera del hilo de pantalla (Codex r3 #3: con una red lenta trababa los toques).

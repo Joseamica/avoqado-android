@@ -802,7 +802,7 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         plano.compItem(plano.selectedTable()!!, "i1", "Cumpleaños")
         esperarHasta("mandar la cortesía") { pedidas == 1 }
         plano.selectTable(null)
-        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        coEvery { tablet.api.getTables(SUCURSAL, any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         puerta.complete { throw java.net.SocketTimeoutException("timeout") }
         esperarHasta("decirlo") { plano.actionMessage.value != null }
         assertEquals("Mesa 4: $NO_SE_PUDO_CONFIRMAR", plano.actionMessage.value)

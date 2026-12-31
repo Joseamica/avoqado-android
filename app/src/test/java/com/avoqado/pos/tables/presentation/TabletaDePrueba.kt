@@ -330,7 +330,7 @@ internal class TabletaDePrueba {
         coEvery { cajon.cajasQueEsperanSuApertura() } returns emptySet()
         coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { val cual = secondArg<String>(); lecturas.incrementAndGet(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { val cual = secondArg<String>(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
-        coEvery { api.getTables(SUCURSAL) } answers { planos.incrementAndGet(); enLinea { TablesResponse(data = plano) } }
+        coEvery { api.getTables(SUCURSAL, any()) } answers { planos.incrementAndGet(); enLinea { TablesResponse(data = plano) } }
         // Lo que el MESERO hace sin red no llega; con red, cada prueba dice qué contesta el SERVIDOR.
         coEvery { api.splitOrder(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al separar") } }
         coEvery { api.splitOrderBySeat(SUCURSAL, any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al dividir por puesto") } }
