@@ -15,7 +15,7 @@ import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** El turno abierto de una persona según lo último que supo esta caja. Se nombra por su id o, si su Entrada sigue en la fila, por la llave de ésta. */
+/** El turno abierto de una persona según lo último que supo esta caja. Se nombra por su id o por la llave de su Entrada, si se checó aquí. */
 @Serializable
 data class TurnoRecordado(
     /** ISO en UTC, como lo manda el SERVIDOR. */
@@ -71,15 +71,59 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
     internal var ahora: () -> Long = System::currentTimeMillis
     private val candado = Any()   // leer-cambiar-escribir, de uno en uno
 
+    // De qué pregunta sale lo que se sabe, en [orden]: el turno de cada quien, y de quién es cada PIN (o que ya no es de nadie). Bajo [candado].
+    private val preguntado = HashMap<Pair<String, String>, Long>()
+    private val delPin = HashMap<String, Long>()
+
+    // Las preguntas que nadie ha contestado, y lo que confirmaron las checadas mientras tanto: es lo que a sus respuestas les puede faltar.
+    private val enCamino = HashSet<Long>()   // los tres, bajo [enCamino]
+    private val confirmado = ArrayList<Confirmado>()
+    private var orden = 0L
+    private class Confirmado(val momento: Long, val quien: Pair<String, String>, val cambio: (TurnoRecordado?) -> TurnoRecordado?)
+
     /** La época del aparato ahora: se toma antes de preguntarle al SERVIDOR y se pasa a [recordar]. */
     fun epoca(): Long = almacen.epoca()
 
-    fun recordar(venueId: String, pin: String, persona: PersonaRecordada, epoca: Long) = seguro(Unit) {
+    /** El momento de una pregunta: se toma antes de hacerla, se pasa a [recordar] y al acabar se le dice a [contesto]. */
+    fun momento(): Long = synchronized(enCamino) { siguiente().also { enCamino += it } }
+
+    /** A la pregunta de [momento] ya le contestaron, o ya nadie la espera. */
+    fun contesto(momento: Long): Unit = synchronized(enCamino) {
+        enCamino -= momento
+        confirmado.removeAll { c -> enCamino.none { it < c.momento } }
+    }
+
+    /** El número de una pregunta de la que sólo importa si rechaza el PIN («Cambiar usuario»). Se toma antes de hacerla y se pasa a [olvidar]. */
+    fun siguiente(): Long = synchronized(enCamino) { ++orden }
+
+    /**
+     * Lo que contestó el SERVIDOR a lo que se le preguntó en [preguntadoEn], más lo que confirmaron sus checadas desde entonces: no se sabe si él
+     * ya las contaba, y contarlas dos veces no cambia nada (hz:5930cb52:D2). [yaTermino]: la llave de la Entrada que él dice que ya tiene salida.
+     * Si a una pregunta más nueva ya le contestaron, manda ésa. Devuelve el turno que vale.
+     */
+    fun recordar(
+        venueId: String, pin: String, persona: PersonaRecordada, epoca: Long, preguntadoEn: Long = siguiente(), yaTermino: String? = null,
+    ): TurnoRecordado? = seguro(persona.turno) {
         synchronized(candado) {
             val r = leer(venueId)
+            val quien = venueId to persona.staffId
+            val antes = r.personas.values.firstOrNull { it.staffId == persona.staffId }
+            if (antes != null && (preguntado[quien] ?: 0) > preguntadoEn) return@seguro antes.turno
+            val turno = synchronized(enCamino) { confirmado.filter { it.momento > preguntadoEn && it.quien == quien } }.fold(persona.turno) { t, c -> c.cambio(t) }
+                ?.takeUnless { yaTermino != null && it.llaveEntrada == yaTermino }
+            val llave = r.llaveDe(pin)
+            if ((delPin[llave] ?: 0) > preguntadoEn) return@seguro turno   // ese PIN ya es de otra persona, o de nadie
+            preguntado[quien] = preguntadoEn
+            delPin[llave] = preguntadoEn
             val otras = r.personas.filterValues { it.staffId != persona.staffId && vigente(it.vistoEn) }
-            escribir(epoca, venueId, r.copy(personas = otras + (r.llaveDe(pin) to persona)))
+            escribir(epoca, venueId, r.copy(personas = otras + (llave to persona.copy(turno = turno))))
+            turno
         }
+    }
+
+    /** Lo que recuerda de [staffId], sin su PIN; null si no la conoce. */
+    fun de(venueId: String, staffId: String): PersonaRecordada? = seguro(null) {
+        synchronized(candado) { leer(venueId).personas.values.firstOrNull { it.staffId == staffId } }
     }
 
     /** De quién es ese PIN para checar. */
@@ -110,14 +154,19 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
         }
     }
 
-    /** El SERVIDOR rechazó ese PIN. */
-    fun olvidar(venueId: String, pin: String) = seguro(Unit) {
+    /** El SERVIDOR rechazó ese PIN en la pregunta de [preguntadoEn]. Si alguien se identificó con él en una más nueva, ya es suyo. */
+    fun olvidar(venueId: String, pin: String, preguntadoEn: Long) = seguro(Unit) {
         synchronized(candado) {
             val epoca = almacen.epoca()
             val r = leer(venueId)
-            if (r.vacia()) return@seguro
             val llave = r.llaveDe(pin)
-            if (llave in r.personas || llave in r.accesos) escribir(epoca, venueId, r.copy(personas = r.personas - llave, accesos = r.accesos - llave))
+            val masNueva = delPin[llave] ?: 0
+            val suDuena = r.personas[llave]?.staffId?.takeIf { masNueva > preguntadoEn }
+            delPin[llave] = maxOf(masNueva, preguntadoEn)
+            val personas = if (suDuena == null) r.personas - llave else r.personas
+            val accesos = if (suDuena == null || r.accesos[llave]?.quien?.id != suDuena) r.accesos - llave else r.accesos
+            // Vacía también se escribe: con otra sal ese PIN tendría otra llave, y una respuesta anterior lo reviviría.
+            if (r.vacia() || personas != r.personas || accesos != r.accesos) escribir(epoca, venueId, r.copy(personas = personas, accesos = accesos))
         }
     }
 
@@ -153,9 +202,10 @@ class MemoriaDelChecador @Inject constructor(private val almacen: AlmacenDactila
 
     // MARK: - El turno
 
-    /** El SERVIDOR confirmó una checada de [staffId]: cambia su turno aquí, sin saber su PIN. */
+    /** El SERVIDOR confirmó una checada de [staffId]: cambia su turno aquí, sin saber su PIN, y lo que conteste una pregunta que ya iba en camino. */
     fun cambiarTurno(venueId: String, staffId: String, cambio: (TurnoRecordado?) -> TurnoRecordado?) = seguro(Unit) {
         synchronized(candado) {
+            synchronized(enCamino) { if (enCamino.isNotEmpty()) confirmado += Confirmado(siguiente(), venueId to staffId, cambio) }
             val epoca = almacen.epoca()
             val r = leer(venueId)
             val suya = r.personas.entries.firstOrNull { it.value.staffId == staffId } ?: return@seguro
