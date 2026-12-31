@@ -258,6 +258,7 @@ class PaymentSyncService @Inject constructor(
                 put("expectedBalanceBeforeCents", vio.saldoCents)
                 vio.version?.let { put("versionVista", it) }
             }
+            captura?.tarjetaPorConfirmar?.let { put("tarjetaPorConfirmar", it) } // D11: en `/pay` y en `/fast`
             // 🔴 EL CLIENTE de la venta rápida. Sólo en `/fast`: el cobro de una ORDEN
             // ya lleva su cliente desde que la orden se creó (`orderRequestJson`), y
             // `recordOrderPayment` ni siquiera lee este campo — mandarlo ahí sería

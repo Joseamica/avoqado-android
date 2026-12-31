@@ -55,6 +55,9 @@ fun UsarPuntosModal(
     LaunchedEffect(cliente?.id, enLinea) { cartViewModel.leerPuntosParaElAtajo() }
     // Se recalcula con lo de arriba (venta, cliente, lectura y red): la razón de este momento.
     val motivo = remember(cartState, cliente, lectura, enLinea) { cartViewModel.motivoSinUsarPuntos() }
+    // hz:15ec4b14:D11: como en «Pagar después»: la cuenta que se abre ya no pregunta por la tarjeta de esta venta.
+    val revision by cartViewModel.revisionDeTarjetas.collectAsState()
+    val tarjetaSinConfirmar = remember(cartState, revision) { cartViewModel.avisoDeTarjetaSinConfirmar() }
     val mandando = enCurso?.deUsarPuntos == true
     // Mientras se manda, la venta ya salió del carrito: se enseña la que va en camino, no el carrito vacío (Codex r2 #7).
     val nombre = if (mandando) enCurso?.cliente else cliente?.name
@@ -105,7 +108,8 @@ fun UsarPuntosModal(
             Text(
                 // Fase 2 (r5 #5): con un premio combo, se dice que se usa al cobrar y la cuenta sigue sin él.
                 text = error ?: (if (mandando) null else motivo) ?: (
-                    (if (cartState.premioEsCombo) com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR + ".\n" else "") +
+                    tarjetaSinConfirmar?.let { "$it\n" }.orEmpty() +
+                        (if (cartState.premioEsCombo) com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR + ".\n" else "") +
                         explicacionDelAtajo(nombre ?: "el cliente")
                     ),
                 style = MaterialTheme.typography.bodyMedium,
