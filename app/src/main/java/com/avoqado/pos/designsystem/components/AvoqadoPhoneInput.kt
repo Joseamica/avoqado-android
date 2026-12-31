@@ -85,6 +85,8 @@ fun AvoqadoPhoneInput(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     placeholder: String = "Número",
+    /** Sólo para el campo del número, no para la bandera (p. ej. [campoQueManda]). */
+    campo: Modifier = Modifier,
 ) {
     var showPicker by remember { mutableStateOf(false) }
     var escrito by remember { mutableStateOf(digits) }
@@ -173,7 +175,7 @@ fun AvoqadoPhoneInput(
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = campo.fillMaxWidth(),
                 )
             }
         }
