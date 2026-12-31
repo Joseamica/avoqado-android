@@ -451,6 +451,27 @@ class ExchangePaymentViewModelTest {
         coVerify(exactly = 1) { repo.create(any(), "venue") }
     }
 
+    /** hz:d412f812:D4: contada y con el cierre por subir, el SERVIDOR aún la ve abierta y le restaba lo devuelto al corte ya contado. */
+    @Test fun `P1 devolver la diferencia en efectivo tras contar la caja no se manda y dice por que`() {
+        coEvery { store.load("venue", "payment") } returns null
+        every { drawer.cajaDelAparato } returns { com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal") }
+        coEvery { drawer.sigueSinSubirElConteo("venue", "PRINCIPAL") } returns true
+        coEvery { drawer.sesionVigenteDelCobro("PRINCIPAL") } returns null
+        val vm = vmConPuerta(conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("PAYOUT", -250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertEquals(TextosCambio.CAJA_DEL_CAMBIO_CERRADA, vm.message.value)
+        assertNotNull("lo capturado sigue ahí", vm.draft.value)
+        // Con el turno siguiente ya abierto en pantalla, decir «ya no está abierta» confundiría.
+        coEvery { drawer.sesionVigenteDelCobro("PRINCIPAL") } returns "cmsrvcaja000000000000002"
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertEquals(TextosCambio.CIERRE_POR_SUBIR, vm.message.value)
+        coVerify(exactly = 0) { store.save(any()) }
+        coVerify(exactly = 0) { repo.create(any(), any()) }
+    }
+
     @Test fun `sin caja conocida el cambio no manda el campo`() {
         val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
         val settlement = ExchangeSettlementInput("COLLECT", "CASH", 250L, null, null, null, null)

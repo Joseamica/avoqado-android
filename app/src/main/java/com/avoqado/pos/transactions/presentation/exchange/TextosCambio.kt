@@ -49,6 +49,10 @@ object TextosCambio {
     const val RECIBO_NUEVO = "Ticket nuevo"
     const val MAS_OPCIONES = "Más opciones"
     const val SIN_CONEXION = "El cambio necesita conexión"
+    /** El mismo texto con que lo rechaza el SERVIDOR. */
+    const val CAJA_DEL_CAMBIO_CERRADA = "La caja del cambio ya no está abierta. Revisa la caja antes de continuar."
+    /** Ya hay otra caja abierta en este aparato, pero el SERVIDOR todavía no recibe el cierre de la anterior. */
+    const val CIERRE_POR_SUBIR = "El cierre de la caja anterior todavía no sube. Inténtalo otra vez en un momento."
     const val NOT_A_SALE = "Esta venta no se puede cambiar"
     const val ORDER_LOCK_SCOPE_TOO_LARGE = "Esta venta tiene demasiados movimientos para cambiarla desde el POS"
     const val ALREADY_RETURNED = "Ya se devolvió todo lo de este producto."

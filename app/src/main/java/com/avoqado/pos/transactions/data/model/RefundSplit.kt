@@ -172,6 +172,19 @@ fun conQueSeDevuelve(
 fun hayPartePorFuera(partes: List<RefundPreviewPart>, aSaldo: Boolean): Boolean =
     partes.any { !aSaldo && !it.refundToGiftCardBalance && !it.saleDeLaCaja }
 
+/**
+ * ¿Algo de esta devolución sale en billetes de la caja? Sólo entonces importa si esa caja ya se contó (hz:d412f812:D4). [quien] =
+ * `refundReturnedBy`: un tipo de pago del negocio que cuenta como efectivo también sale de ahí.
+ */
+fun saleDeLaCaja(partes: List<RefundPreviewPart>?, escogido: String?, original: String?, quien: String?, aTarjetaDeRegalo: Boolean): Boolean = when {
+    escogido == DEVOLVER_CON_SALDO -> false
+    // Cada parte dice lo suyo: abierta desde su cobro con tarjeta de regalo, la otra parte sí puede salir en billetes.
+    partes != null -> partes.any { !it.refundToGiftCardBalance && it.saleDeLaCaja }
+    aTarjetaDeRegalo -> false
+    escogido != null -> escogido == "CASH"
+    else -> original == "CASH" || quien == "CASH_DRAWER"
+}
+
 /** Qué pasa con el dinero de esa parte: cada cobro regresa por su medio y la cajera tiene que saber cuál entrega ella. */
 fun leyendaDeLaParte(parte: RefundPreviewPart, aSaldo: Boolean): String = when {
     parte.refundToGiftCardBalance -> "Regresa a su tarjeta de regalo."
