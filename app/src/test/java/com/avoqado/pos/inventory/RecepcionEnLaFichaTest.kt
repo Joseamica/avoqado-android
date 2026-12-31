@@ -180,7 +180,7 @@ class RecepcionEnLaFichaTest {
         // La captura sigue entera y nada viajó solo (Codex r17 a r21).
         assertEquals(otrasDos + tresDeAzucar, capturaDe(ordenDeDos.items, hoja))
         coVerify(exactly = 1) { repository.receivePurchaseOrder(any(), any(), any()) }
-        // ENCARGADO pone la Harina en 0: la siguiente «Confirmar recepcion» manda sólo el Azúcar.
+        // ENCARGADO pone la Harina en 0: la siguiente «Confirmar recepción» manda sólo el Azúcar.
         hoja["item-1"] = "0"
         assertEquals(listOf(tresDeAzucar), capturaDe(ordenDeDos.items, hoja))
     }

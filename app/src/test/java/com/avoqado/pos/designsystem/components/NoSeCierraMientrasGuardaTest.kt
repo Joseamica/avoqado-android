@@ -203,7 +203,7 @@ class NoSeCierraMientrasGuardaTest {
     @Test fun `la bandera de la transferencia se apaga cuando falla`() =
         bandera(Result.failure(java.net.ConnectException("sin red")))
 
-    // --- Recibir mercancia, con su ViewModel real ---
+    // --- Recibir mercancía, con su ViewModel real ---
 
     private val orden = PurchaseOrder(
         id = "po-1", venueId = "venue-a", supplierName = "Proveedor", status = "SENT",
@@ -221,7 +221,7 @@ class NoSeCierraMientrasGuardaTest {
 
     /** El toque va por su acción: en una hoja de Robolectric el dedo no siempre alcanza el botón mientras la hoja se acomoda. */
     private fun confirmarRecepcion(vm: InventoryViewModel) {
-        rule.onNodeWithText("Confirmar recepcion").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Confirmar recepción").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertTrue("la recepcion no salio", vm.recibiendo.value)
     }
@@ -229,7 +229,7 @@ class NoSeCierraMientrasGuardaTest {
     @Test fun `recibir mercancia no se cierra mientras envia y si falla se ve el motivo y ya se puede salir`() {
         val vm = recibir()
         confirmarRecepcion(vm)
-        noSeCierra("Recibir mercancia")
+        noSeCierra("Recibir mercancía")
 
         recepcion.complete(Result.failure(Exception("Esa orden ya no acepta entregas")))
         rule.waitForIdle()
@@ -238,7 +238,7 @@ class NoSeCierraMientrasGuardaTest {
         rule.onNodeWithText("Entendido").performClick()
         rule.waitForIdle()
         // Arrastrando: tras la ventana del motivo, el «ultimo dialogo» de Robolectric es ella y no la hoja.
-        seCierraComoSiempre { arrastrar("Recibir mercancia") }
+        seCierraComoSiempre { arrastrar("Recibir mercancía") }
     }
 
     @Test fun `recibir mercancia se cierra sola cuando entra`() {
