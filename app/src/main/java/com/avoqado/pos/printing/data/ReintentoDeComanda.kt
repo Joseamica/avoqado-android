@@ -1,6 +1,5 @@
 package com.avoqado.pos.printing.data
 
-import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.TicketPlan
@@ -129,8 +128,6 @@ data class TrabajoPendiente(
     val marcha: String? = null,
     /** hz:74e85c6b:D2: las [saltadas] le llegan solas a su pantalla. Cuando por fin salga la hoja de las demás, el aviso lo sigue diciendo. */
     val leLlegaSola: Boolean = false,
-    /** hz:15ec4b14:D25: la cuenta de mesa de la que es: su nota se vuelve a leer al reintentar. `null` = no lleva nota (o la guardó una versión anterior). */
-    val cuenta: CuentaDeLaNota? = null,
 ) {
     /** Cómo se reconoce una marcha: por sus renglones y su tiempo (el id de la cuenta cambia al sincronizar). Vacío si no lo es. */
     val llavesDeMarcha: Set<String>
@@ -190,8 +187,6 @@ class ReintentoDeComanda @Inject constructor(
     private val comandaPrinter: ComandaPrinter,
     /** «La libreta» (Task 16) — se reporta AL TERMINAR, nunca a media insistencia. */
     private val reporteDeComandas: ReporteDeComandas,
-    /** hz:15ec4b14:D25: quién sabe la nota de ahora. Hilt SIEMPRE lo inyecta; sin él (pruebas), la hoja sale con la que traía. */
-    private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) {
     private var esperar: suspend (Long) -> Unit = { delay(it) }
 
@@ -200,8 +195,7 @@ class ReintentoDeComanda @Inject constructor(
         comandaPrinter: ComandaPrinter,
         esperar: suspend (Long) -> Unit,
         reporteDeComandas: ReporteDeComandas,
-        cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
-    ) : this(comandaPrinter, reporteDeComandas, cuentas) {
+    ) : this(comandaPrinter, reporteDeComandas) {
         this.esperar = esperar
     }
 
@@ -300,11 +294,8 @@ class ReintentoDeComanda @Inject constructor(
          * era (r2 #7): también se pregunta, y ante la duda sale.
          */
         yaEnSuPantalla: (suspend (TicketPlan) -> Boolean?)? = null,
-        /** Ver [TrabajoPendiente.cuenta]. */
-        cuenta: CuentaDeLaNota? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
-        var pasoUnRato = false
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
             planes = planes,
             copiasPendientes = copias,
@@ -318,7 +309,6 @@ class ReintentoDeComanda @Inject constructor(
             orderId = orderId,
             encabezado = encabezado,
             marcha = marcha,
-            cuenta = cuenta,
         )
         val debidas = LinkedHashMap<TicketPlan, String>() // plan → su estación
         val copiasDebidas = mutableMapOf<String?, Int>()
@@ -335,10 +325,8 @@ class ReintentoDeComanda @Inject constructor(
         suspend fun imprimir(
             planes: List<TicketPlan>, copias: Map<String?, Int>, ocupadas: Set<String> = emptySet(), con: PrintConfig = config,
         ): ComandaPrinter.Result {
-            // hz:15ec4b14:D25: sólo cambia el PAPEL: lo que siga faltando se guarda como estaba, que es su identidad en la libreta.
-            val hoy = if (cuenta == null || venueId == null || !(pasoUnRato || cuenta.esVieja)) null else cuentas?.notaDeHoy(venueId, cuenta)
             suspend fun sacar(lote: List<TicketPlan>): ComandaPrinter.Result {
-                val r = comandaPrinter.printComandas(lote, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas, hoy)
+                val r = comandaPrinter.printComandas(lote, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas)
                 salieron += lote - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
                 return r
             }
@@ -385,7 +373,6 @@ class ReintentoDeComanda @Inject constructor(
             )
             avisarLoQueSalio()
             turno.esperar(ultimo.impresorasCaidas)
-            pasoUnRato = true
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
                 val detenidos = imprimir(ultimo.detenidos, copiasPendientesIniciales)
@@ -417,7 +404,6 @@ class ReintentoDeComanda @Inject constructor(
                 EstadoDeComanda.Insistiendo(intentos + 1, maxIntentos, ultimo.failedStations, orderNumber),
             )
             esperar((paso as PasoDeReintento.Esperar).esperaMs)
-            pasoUnRato = true
             // 🔴 SÓLO lo que tronó — nunca `plans` (el lote original). Ver el KDoc de la clase.
             val pendientes = ultimo.failedPlans
             // 🔴 Se arrastran las copias que FALTAN. Sin esto, una estación de 2 copias cuya
@@ -534,6 +520,5 @@ class ReintentoDeComanda @Inject constructor(
         suPantallaNoLaTiene = suPantallaNoLaTiene,
         leLlegaSola = leLlegaSola,
         yaEnSuPantalla = yaEnSuPantalla,
-        cuenta = trabajo.cuenta,
     )
 }

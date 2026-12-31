@@ -85,7 +85,6 @@ class PreparationServiceViewModelTest {
     }
     /** hz:15ec4b14:D25 (Codex, código r1): desde Más › «Servicio y entregas» y sin poder leer la cuenta, la hoja no sale como si no tuviera nota. */
     @Test fun `fuera de la mesa la hoja dice su nota, y si no se pudo leer lo dice`() = runTest {
-        val cuenta = com.avoqado.pos.core.domain.printing.CuentaDeLaNota("o1", hasta = 2)
         for ((leida, dice) in listOf(com.avoqado.pos.core.domain.printing.NotaDeHoy("sin gluten") to "sin gluten",
             com.avoqado.pos.core.domain.printing.NotaDeHoy(null) to null, null to com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR)) {
             val repository = mockk<KitchenPreparationRepository>(relaxed = true)
@@ -99,13 +98,12 @@ class PreparationServiceViewModelTest {
             val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
             val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository> {
                 coEvery { notaAhora("v", "o1") } returns leida
-                coEvery { cuentaDeLaNota("v", "o1") } returns cuenta
             }
             val model = PreparationServiceViewModel(repository, storage, outbox, cuentas = cuentas)
             try {
                 model.open("o1", "ORD-1"); runCurrent()
                 model.act(fila, PreparationAction.RELEASE, 1, null, null, { null }); runCurrent()
-                coVerify(exactly = 1) { repository.act("v", listOf(fila), PreparationAction.RELEASE, 1, null, null, any(), any(), LetreroDeCocina(null, dice, cuenta)) }
+                coVerify(exactly = 1) { repository.act("v", listOf(fila), PreparationAction.RELEASE, 1, null, null, any(), any(), LetreroDeCocina(null, dice)) }
             } finally { model.close() }
         }
     }

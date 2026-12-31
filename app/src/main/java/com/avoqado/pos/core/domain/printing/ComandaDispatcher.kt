@@ -151,8 +151,6 @@ class ComandaDispatcher @Inject constructor(
         val encabezado: List<String>? = null,
         /** hz:15ec4b14:D25: la nota de la cuenta ([LetreroDeCocina.nota]). Va en la hoja, en el papel de respaldo y en la pantalla. */
         val nota: String? = null,
-        /** De qué cuenta es esa nota: la hoja que sale tarde la vuelve a leer ([LetreroDeCocina.cuenta]). */
-        val cuenta: CuentaDeLaNota? = null,
     ) {
         /** Lo que de verdad lleva la hoja. `null` si no hay nada: sin nota, ni un byte cambia. */
         val lineasDelEncabezado: List<String>? get() = (encabezado.orEmpty() + lineasDeNota(nota)).ifEmpty { null }
@@ -259,7 +257,6 @@ class ComandaDispatcher @Inject constructor(
                     alFaltar = pedido.hoja?.let { it::falta },
                     encabezado = pedido.lineasDelEncabezado,
                     nota = pedido.nota,
-                    cuenta = pedido.cuenta,
                     seDebia = teniaImpresora,
                     yaGuardadas = enDisco,
                 )
@@ -322,7 +319,6 @@ class ComandaDispatcher @Inject constructor(
                     TrabajoPendiente(
                         planes = planes, copiasPendientes = copias, config = config, orderNumber = orderNumber, orderType = pedido.orderType,
                         serverName = null, comboNames = comboNamesDe(pedido.lines), venueId = venueId, orderId = orderId,
-                        cuenta = pedido.cuenta,
                     ),
                 )
             }
@@ -380,7 +376,7 @@ class ComandaDispatcher @Inject constructor(
                 entregasPorWifi(
                     venueId, PrintRoutingMapper.rutear(p.lines, config, p.omitirSinComanda).plans, config, orderNumber, p.orderType,
                     serverName = null, comboNames = comboNamesDe(p.lines), orderId = orderId, origen = origen,
-                    etiquetaPantalla = p.etiquetaPantalla, curso = p.curso, encabezado = p.lineasDelEncabezado, nota = p.nota, cuenta = p.cuenta,
+                    etiquetaPantalla = p.etiquetaPantalla, curso = p.curso, encabezado = p.lineasDelEncabezado, nota = p.nota,
                     productoDe = p.lines.associate { it.orderItemId to it.productId },
                 )
             }
@@ -488,8 +484,6 @@ class ComandaDispatcher @Inject constructor(
         yaGuardadas: Set<String> = emptySet(),
         /** hz:15ec4b14:D25: la nota de la cuenta, para la pantalla; en papel ya viene dentro de [encabezado] ([Pedido.lineasDelEncabezado]). */
         nota: String? = null,
-        /** Ver [Pedido.cuenta]. */
-        cuenta: CuentaDeLaNota? = null,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
@@ -516,7 +510,7 @@ class ComandaDispatcher @Inject constructor(
             return reintentoDeComanda.insistir(
                 plans = planes, config = config, orderNumber = orderNumber, orderType = orderType, serverName = serverName,
                 comboNames = comboNamesDe(lines), maxIntentos = maxIntentos, venueId = venueId, orderId = orderId,
-                copiasPendientesIniciales = copias, encabezado = encabezado, turno = turno, alFaltar = apuntar, cuenta = cuenta,
+                copiasPendientesIniciales = copias, encabezado = encabezado, turno = turno, alFaltar = apuntar,
                 alCambiarEstado = alCambiarEstado,
             )
         }
@@ -535,7 +529,7 @@ class ComandaDispatcher @Inject constructor(
         // GUARDA antes de conectar; el acuse por ESTACIÓN es lo que decide el papel de las «sólo pantalla».
         val entregas = if (servidorLaTiene != null && venueId != null && origenDelFolio != null) {
             entregasPorWifi(
-                venueId, plans, config, orderNumber, orderType, serverName, comboNames, orderId, origenDelFolio, etiquetaPantalla, curso, encabezado, nota, cuenta,
+                venueId, plans, config, orderNumber, orderType, serverName, comboNames, orderId, origenDelFolio, etiquetaPantalla, curso, encabezado, nota,
                 productoDe = lines.associate { it.orderItemId to it.productId },
             )
         } else {
@@ -589,7 +583,6 @@ class ComandaDispatcher @Inject constructor(
                 yaEnSuPantalla = { plan -> venueId != null && entregaPorWifi?.yaEnSuPantalla(venueId, orderNumber, plan) == true },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
-                cuenta = cuenta,
                 alFaltar = apuntar,
                 alSalir = { salieron ->
                     val deRespaldo = decidido.respaldo.filter { id -> salieron.any { it.stationId == id } }
@@ -701,7 +694,6 @@ class ComandaDispatcher @Inject constructor(
         curso: String? = null,
         encabezado: List<String>? = null,
         nota: String? = null,
-        cuenta: CuentaDeLaNota? = null,
         /** D40: `orderItemId` → `productId` de los renglones ruteados, para volver a juntar sin notas si no caben por WiFi. */
         productoDe: Map<String, String?> = emptyMap(),
     ): List<EntregaKds> {
@@ -723,7 +715,7 @@ class ComandaDispatcher @Inject constructor(
                         config = if (soloPantalla) KitchenDeliveryPolicy.conRespaldo(config, listOf(stationId)) else config,
                         orderNumber = orderNumber, orderType = orderType, serverName = serverName,
                         comboNames = comboNames, venueId = venueId, orderId = orderId,
-                        encabezado = encabezado, cuenta = cuenta,
+                        encabezado = encabezado,
                     )
                 } else {
                     null

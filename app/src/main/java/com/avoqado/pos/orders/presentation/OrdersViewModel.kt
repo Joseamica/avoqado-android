@@ -474,14 +474,11 @@ class OrdersViewModel @Inject constructor(
                 // hz:15ec4b14:D25: con la misma lectura, la nota de la cuenta. En una cancelada, ese texto es «Cancelada: …».
                 val sucursal = venueId
                 val alPedir = ultimaLectura?.takeIf { it.first == alDia }?.second
-                // El detalle pudo quedarse abierto mientras el MESERO la cambiaba, y la impresora puede tardar en volver: se lee ahora y, si la hoja
-                // espera, otra vez (Codex, código r1 y r2). La de una app de reparto se acaba de releer.
-                val cuenta = if (sucursal == null || alDia.status == "CANCELLED" || order.source in fuentesDePlataforma) null
-                    else cuentas?.cuentaDeLaNota(sucursal, order.id)
                 val nota = when {
                     alDia.status == "CANCELLED" -> null
                     sucursal == null || cuentas == null -> alDia.specialRequests
-                    cuenta == null -> cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, alPedir)
+                    order.source in fuentesDePlataforma -> cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, alPedir) // se acaba de releer
+                    // El detalle pudo quedarse abierto mientras el MESERO la cambiaba.
                     else -> cuentas.notaAhora(sucursal, order.id, alDia.specialRequests, alPedir)
                 }
                 val estado = comandaDispatcher.dispatch(
@@ -493,7 +490,6 @@ class OrdersViewModel @Inject constructor(
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
                     encabezado = com.avoqado.pos.core.domain.printing.lineasDeNota(nota).ifEmpty { null },
-                    cuenta = cuenta,
                 )
                 _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, mensajeDeEstado(estado))
             } catch (e: kotlinx.coroutines.CancellationException) {

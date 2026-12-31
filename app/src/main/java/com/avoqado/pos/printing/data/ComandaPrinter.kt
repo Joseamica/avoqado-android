@@ -1,11 +1,7 @@
 package com.avoqado.pos.printing.data
 
 import android.util.Log
-import com.avoqado.pos.core.domain.printing.NotaDeHoy
 import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
-import com.avoqado.pos.core.domain.printing.conLaNota
-import com.avoqado.pos.core.domain.printing.textoDeNotaCambiada
-import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.ComboPrintLines
 import com.avoqado.pos.printing.data.model.KitchenItem
@@ -112,10 +108,7 @@ class ComandaPrinter @Inject constructor(
         comboNames: Map<String, String> = emptyMap(),
         internalPrinter: SavedPrinter? = null,
         encabezado: List<String>? = null,
-        /** hz:15ec4b14:D25: la hoja sale tarde y ésta es la nota de ahora: va en lugar de la que traía. `null` = la que trae. */
-        notaDeHoy: NotaDeHoy? = null,
     ): ResolvedComanda {
-        val avisaLaNota = plan.lines.any { l -> l.orderItemIds.any { it.startsWith(RENGLON_DE_NOTA) } }
         val station = plan.stationId?.let { id -> config.stations.firstOrNull { it.id == id } }
         // Etapa 3 del KDS (3.4): una estación «sólo pantalla» que sale de RESPALDO no tiene impresora propia — usa la de
         // la estación default (spec §5); si tampoco hay, `printComandas` cae a la cocina local y luego a la caja.
@@ -140,18 +133,18 @@ class ComandaPrinter @Inject constructor(
                 plan.lines.map { line ->
                     val comboName = line.orderItemIds.firstNotNullOfOrNull { comboNames[it] }
                     val tag = comboName?.let { ComboPrintLines.Tag(key = it, name = it) }
-                    tag to (if (avisaLaNota && notaDeHoy != null) line.copy(productName = MARCA_SIN_CANTIDAD + textoDeNotaCambiada(notaDeHoy.texto)) else line).toKitchenItem()
+                    tag to line.toKitchenItem()
                 },
             ),
             serverName = serverName,
             stationName = when {
                 // hz:15ec4b14:D25: «CAMBIÓ LA NOTA» sale donde salió su respaldo, pero no dice «pantalla sin conexión»: puede ya estar prendida.
-                deRespaldo && !avisaLaNota ->
+                deRespaldo && plan.lines.none { l -> l.orderItemIds.any { it.startsWith(RENGLON_DE_NOTA) } } ->
                     KitchenDeliveryPolicy.encabezadoDeRespaldo(stationLabel)
                 tituloCocina -> null // se titula «COCINA», como la venta de mostrador sin tiempos
                 else -> stationLabel
             },
-            encabezado = if (avisaLaNota || notaDeHoy == null) encabezado else encabezado.conLaNota(notaDeHoy),
+            encabezado = encabezado,
         )
 
         return ResolvedComanda(
@@ -273,8 +266,6 @@ class ComandaPrinter @Inject constructor(
          * les manda nada: si una reviviera justo ahora, este tiempo saldría antes que aquél. Lo suyo vuelve en [Result.detenidos].
          */
         ocupadas: Set<String> = emptySet(),
-        /** Ver [resolve]. */
-        notaDeHoy: NotaDeHoy? = null,
     ): Result {
         // PEREZOSO a propósito: sólo se le pregunta al hardware por la integrada cuando la
         // config trae alguna impresora POS_INTERNAL — el resto de los venues no paga el bind.
@@ -318,7 +309,7 @@ class ComandaPrinter @Inject constructor(
             var stationLabel = UNROUTED_STATION_LABEL
             try {
                 val lineas = if (laQuitaron(plan)) encabezado.conAviso() else encabezado
-                val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, lineas, notaDeHoy)
+                val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, lineas)
                 stationLabel = resolved.stationLabel
                 val printer = if (esImpresoraDeLaCaja(plan.stationId)) suImpresora(plan) ?: deLaCaja.firstOrNull() else resolved.savedPrinter
                     ?: printerService.getDefaultPrinter(PrinterRole.KITCHEN)

@@ -1,8 +1,5 @@
 package com.avoqado.pos.printing.data
 
-import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
-import com.avoqado.pos.core.domain.printing.NotaDeHoy
-import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
 import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.printing.data.model.KitchenItem
@@ -15,7 +12,6 @@ import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
-import com.avoqado.pos.tables.data.TableServiceRepository
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.format.DateTimeFormatter
@@ -112,52 +108,6 @@ class EncabezadoDeComandaTest {
         val direccion = "Avenida de los Insurgentes Sur 1234, interior 5, colonia Del Valle"
         for (linea in listOf(direccion, MARCA_NEGRITA_ENCABEZADO + direccion))
             assertTrue(renglones(ticket.copy(encabezado = listOf(linea)), PaperWidth.MM58).any { direccion in it })
-    }
-
-    /** La hoja sale tarde: con la nota de ahora en lugar de la suya, y lo demás de su encabezado igual. */
-    @Test
-    fun `hz15ec4b14 D25 la hoja que sale tarde lleva la nota de ahora`() {
-        val printer = ComandaPrinter(mockk(relaxed = true))
-        fun sale(antes: String?, hoy: NotaDeHoy?) = printer.resolve(planCocina, config, "1", "Mesa 4", encabezado = listOf("Ana") + lineasDeNota(antes), notaDeHoy = hoy).ticket.encabezado
-        assertEquals(listOf("Ana") + lineasDeNota("sin gluten"), sale("sin nuez", NotaDeHoy("sin gluten")))
-        assertEquals(listOf("Ana") + lineasDeNota("sin gluten"), sale(null, NotaDeHoy("sin gluten")))
-        assertEquals("la quitaron", listOf("Ana"), sale("sin nuez", NotaDeHoy(null)))
-        assertEquals("no se sabe de otra", listOf("Ana") + lineasDeNota("sin nuez"), sale("sin nuez", null))
-
-        val aviso = planCocina.copy(lines = listOf(ConsolidatedLine(MARCA_SIN_CANTIDAD + "sin nuez", 1, emptyList(), null, listOf(RENGLON_DE_NOTA + "o1"))))
-        val con = printer.resolve(aviso, config, "1", "Mesa 4", notaDeHoy = NotaDeHoy("sin gluten")).ticket
-        assertEquals(listOf(MARCA_SIN_CANTIDAD + "sin gluten"), con.items.map { it.name })
-        assertNull("el aviso ya la dice en grande", con.encabezado)
-    }
-
-    /** El primer intento de una hoja recién hecha es de ahorita; la que esperó, por lo que sea, lee otra vez la nota. Lo que se guarda no cambia: es su identidad. */
-    @Test
-    fun `hz15ec4b14 D25 solo el papel que espero vuelve a leer la nota`() = runTest {
-        val notas = mutableListOf<NotaDeHoy?>()
-        val printer = mockk<ComandaPrinter> {
-            coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { notas += arg<NotaDeHoy?>(9); fallo() }
-        }
-        val cuenta = CuentaDeLaNota("o1", hasta = 7, leida = System.currentTimeMillis())
-        val hoy = NotaDeHoy("sin gluten")
-        val cuentas = mockk<TableServiceRepository> { coEvery { notaDeHoy("v1", match { it.id == "o1" }, any()) } returns hoy }
-        val sut = ReintentoDeComanda(printer, esperar = { }, reporteDeComandas = mockk(relaxed = true), cuentas = cuentas)
-        val quedo = sut.insistir(listOf(planCocina), config, "1", "Mesa 4", null, emptyMap(), maxIntentos = 2, venueId = "v1",
-            encabezado = lineasDeNota("sin nuez"), cuenta = cuenta) as EstadoDeComanda.NoSalio
-        assertEquals(listOf(null, hoy), notas)
-        assertEquals(lineasDeNota("sin nuez") to cuenta, quedo.trabajo!!.run { encabezado to this.cuenta })
-
-        // Codex r2: «Liberar» sale por aquí con su nota recién leída: no se pregunta dos veces antes del primer papel.
-        notas.clear()
-        sut.reintentar(quedo.trabajo!!)
-        assertNull(notas.first())
-        // La que esperó su turno, o quedó de antes: sí, desde el primer intento.
-        notas.clear()
-        sut.reintentar(quedo.trabajo!!.copy(cuenta = cuenta.copy(leida = cuenta.leida - 3_500)))
-        assertEquals(hoy, notas.first())
-        // Una hoja que no es de una cuenta de mesa no pregunta nada.
-        notas.clear()
-        sut.reintentar(quedo.trabajo!!.copy(cuenta = null))
-        assertTrue(notas.all { it == null })
     }
 
     private val planCocina = TicketPlan(stationId = "st_cocina", unrouted = false, lines = listOf(ConsolidatedLine("Taco", 2, emptyList(), null, listOf("oi_1"))))

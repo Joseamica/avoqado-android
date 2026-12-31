@@ -22,7 +22,6 @@ import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.pinAtado
 import com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA
-import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
 import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
@@ -2605,7 +2604,7 @@ class TableOrderViewModel @Inject constructor(
             // Comandas route catalog products only — custom amounts ride to the check but never to kitchen. One batch per course so
             // each ticket reads "Mesa 8 · Aperitivos" (el mismo armado que «Volver a imprimir»).
             val letrero = letreroDeCocina(session)
-            val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, ruteo, etiqueta = letrero.etiqueta.orEmpty(), nota = letrero.nota, cuenta = letrero.cuenta)
+            val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, ruteo, etiqueta = letrero.etiqueta.orEmpty(), nota = letrero.nota)
             if (pedidos.isEmpty()) return@haciaCocina
             comandaDispatcher.despacharEnFondo(
                 venueId = vId,
@@ -3008,18 +3007,13 @@ class TableOrderViewModel @Inject constructor(
         }
         leyendoParaCocina = leyendo
         val elegidos = withTimeoutOrNull(ESPERA_DEL_TIPO_MS) { leyendo.await() } ?: return LetreroDeCocina(
-            etiquetaConTipo(mesa, tipoEscrito(s, visto)), notaDe(s, leida, visto), cuentaDeLaNota(s, notasEnMemoria(s))) // el disco no contestó: lo último que se supo
-        return LetreroDeCocina(etiquetaConTipo(mesa, tipoDelPedido(elegidos.tipos, visto.hasta, visto.tipo)), notaDe(s, leida, visto, elegidos.notas),
-            cuentaDeLaNota(s, elegidos.notas))
+            etiquetaConTipo(mesa, tipoEscrito(s, visto)), notaDe(s, leida, visto)) // el disco no contestó: lo último que se supo
+        return LetreroDeCocina(etiquetaConTipo(mesa, tipoDelPedido(elegidos.tipos, visto.hasta, visto.tipo)), notaDe(s, leida, visto, elegidos.notas))
     }
-
-    private fun notasEnMemoria(s: TableSession.Active) = tiposElegidos?.takeIf { it.first in s.idsDeLaOrden }?.second?.notas.orEmpty()
-    private fun cuentaDeLaNota(s: TableSession.Active, notas: List<TipoElegido>) =
-        CuentaDeLaNota(s.orderId, notas.lastOrNull()?.seq ?: 0, leida = System.currentTimeMillis())
 
     /** hz:15ec4b14:D25: la nota de la cuenta: la última que se escribió aquí y su lectura todavía no trae; si no, la leída. `null` = sin nota. */
     private fun notaDe(s: TableSession.Active, leida: OrderDetail?, visto: TipoVisto,
-        notas: List<TipoElegido> = notasEnMemoria(s)): String? {
+        notas: List<TipoElegido> = tiposElegidos?.takeIf { it.first in s.idsDeLaOrden }?.second?.notas.orEmpty()): String? {
         val (nota, hasta) = com.avoqado.pos.tables.data.notaVista(visto, leida?.takeIf { it.id in s.idsDeLaOrden })
         return notaParaCocina(tipoDelPedido(notas, hasta, nota))
     }
@@ -4515,7 +4509,6 @@ class TableOrderViewModel @Inject constructor(
                     lines = courseItems,
                     orderType = "${letrero.etiqueta} · ¡MARCHAR $tiempo!",
                     nota = letrero.nota,
-                    cuenta = letrero.cuenta,
                     omitirSinComanda = true,
                     encabezado = listOf("${negrita}TIEMPO COMPLETO · $hora"),
                     hoja = comandasPendientesStore.hoja(titulo = "TIEMPO COMPLETO", marcha = tiempo, nota = letrero.nota),
@@ -4571,7 +4564,7 @@ class TableOrderViewModel @Inject constructor(
                 orderNumber = session.orderNumber,
                 pedidos = listOf(com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
                     lines = renglones, orderType = "${letrero.etiqueta} · $CAMBIO_LA_NOTA", configCongelada = config, omitirSinComanda = true,
-                    cuenta = letrero.cuenta, hoja = hoja)),
+                    hoja = hoja)),
                 orderId = session.orderId.takeUnless { session.isProvisional },
                 alCambiarEstado = { if (it is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio && !it.sinImpresoraDeCocina) decirQueNoSalio(it) },
             ).invokeOnCompletion { hoja.soltarTurno() }

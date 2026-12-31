@@ -5,19 +5,11 @@ import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 /**
  * hz:15ec4b14:D25 · Cómo le dice la cocina a una cuenta: [etiqueta] («Mesa 5 · Para llevar»; `null` = no se sabe, nunca se adivina) y la nota
  * que escribió el MESERO en «Nombre y notas» («alérgico a la nuez»). Van juntas: quien manda algo a cocina no puede olvidar una.
+ *
+ * La hoja dice la nota que se sabía al pedirla y nunca se reescribe, aunque salga tarde («ATRASADA · se pidió a las 8:14»): el cambio va en su
+ * propia hoja, [CAMBIO_LA_NOTA] (founder, 30-dic: docs/audit/2026-12-30-nota-de-la-cuenta-a-cocina/direccion.md).
  */
-data class LetreroDeCocina(val etiqueta: String?, val nota: String?, val cuenta: CuentaDeLaNota? = null)
-
-/**
- * De qué cuenta es la nota de una hoja, hasta qué fila de la cola de este aparato se leyó y a qué hora ([leida]). Viaja con la hoja, y ahí se decide
- * todo (Codex, código r2): si ya [esVieja] cuando le toca imprimirse, por lo que sea que haya esperado, se vuelve a leer en ese momento
- * ([com.avoqado.pos.tables.data.TableServiceRepository.notaDeHoy]) y la cocina nunca lee la de entonces.
- */
-@kotlinx.serialization.Serializable
-data class CuentaDeLaNota(val id: String, val hasta: Long, val leida: Long = 0) {
-    /** Tres segundos: una comanda recién hecha, que espera hasta 1.5 s a sus estaciones, no se pregunta dos veces. Con el reloj movido, se lee. */
-    val esVieja: Boolean get() = System.currentTimeMillis() - leida !in 0..3_000L
-}
+data class LetreroDeCocina(val etiqueta: String?, val nota: String?)
 
 /** Lo que dice la nota ahora; [texto] `null` = la cuenta no tiene. Sin poder saberlo no hay [NotaDeHoy]. */
 data class NotaDeHoy(val texto: String?)
@@ -30,10 +22,6 @@ const val INICIO_DE_LA_NOTA = MARCA_NEGRITA_ENCABEZADO + "NOTA: "
 
 /** Los renglones de la nota en la hoja de cocina. Vacío sin nota: la hoja sale idéntica a la de siempre. */
 fun lineasDeNota(nota: String?): List<String> = listOfNotNull(notaParaCocina(nota)?.let { INICIO_DE_LA_NOTA + it })
-
-/** El encabezado de una hoja que sale tarde: la nota que traía, por la de ahora. */
-fun List<String>?.conLaNota(hoy: NotaDeHoy): List<String>? =
-    (orEmpty().filterNot { it.startsWith(INICIO_DE_LA_NOTA) } + lineasDeNota(hoy.texto)).ifEmpty { null }
 
 /** En vez de la nota cuando no se pudo leer y este aparato nunca abrió la cuenta: la cocina no puede creer que no hay alergias. */
 const val NOTA_SIN_CONFIRMAR = "SIN CONFIRMAR. Pregunta al mesero si hay alergias"

@@ -45,12 +45,10 @@ private class DispatcherFalso {
     private val omitirSlot = slot<Boolean>()
     /** hz:15ec4b14:D25: lo que va arriba de los platillos (la nota de la cuenta), una vez por reimpresión. */
     val encabezados = mutableListOf<List<String>?>()
-    /** Y de qué cuenta es esa nota, para releerla si el papel espera. */
-    val cuentas = mutableListOf<com.avoqado.pos.core.domain.printing.CuentaDeLaNota?>()
 
     val mock: ComandaDispatcher = mockk {
         coEvery {
-            dispatch(any(), capture(lineasSlot), any(), capture(orderTypeSlot), any(), any(), any(), any(), any(), omitirSinComanda = capture(omitirSlot), encabezado = captureNullable(encabezados), cuenta = captureNullable(cuentas))
+            dispatch(any(), capture(lineasSlot), any(), capture(orderTypeSlot), any(), any(), any(), any(), any(), omitirSinComanda = capture(omitirSlot), encabezado = captureNullable(encabezados))
         } coAnswers { lanza?.let { throw it }; resultado }
     }
 
@@ -132,13 +130,11 @@ class OrdersReimprimirComandaTest {
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
     }
 
-    /** La nota que manda es la que resuelve la mesa con lo que se veía; «Cancelada: …» no es una nota. Si el papel espera, lleva de qué cuenta es. */
+    /** La nota que manda es la que resuelve la mesa con lo que se veía; «Cancelada: …» no es una nota. */
     @Test
     fun `hz15ec4b14 D25 la reimpresion lleva la nota de la cuenta`() = runTest {
-        val deLaMesa = com.avoqado.pos.core.domain.printing.CuentaDeLaNota("orden-1", hasta = 4)
         val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
             coEvery { tipoElegidoAqui(any(), any(), any()) } returns null
-            coEvery { cuentaDeLaNota("venue-1", "orden-1") } returns deLaMesa
         }
         fun reimprime(resuelta: String?, estado: String = "CONFIRMED", con: com.avoqado.pos.tables.data.TableServiceRepository? = cuentas): List<String>? {
             coEvery { cuentas.notaAhora("venue-1", "orden-1", "sin nuez", any()) } returns resuelta
@@ -148,11 +144,10 @@ class OrdersReimprimirComandaTest {
         }
         val lineas = com.avoqado.pos.core.domain.printing.lineasDeNota("sin gluten")
         assertEquals(lineas, reimprime("sin gluten"))
-        assertEquals("Codex r2: la impresora puede tardar en volver", deLaMesa, dispatcherFalso.cuentas.last())
         assertNull("la quitaron", reimprime(null))
         assertNull(reimprime("sin gluten", estado = "CANCELLED"))
         assertEquals(com.avoqado.pos.core.domain.printing.lineasDeNota("sin nuez"), reimprime(null, con = null))
-        assertEquals(listOf(deLaMesa, deLaMesa, null, null), dispatcherFalso.cuentas)
+        assertEquals(4, dispatcherFalso.encabezados.size)
     }
 
     /** hz:0dc01bdd:D1: el SERVIDOR abre las ventas con vales de área como TAKEOUT: tampoco lo eligió nadie. */

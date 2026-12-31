@@ -50,7 +50,7 @@ fun preparationReleasePaper(selected: List<PreparationLine>, quantity: Int, conf
         orderType = letrero?.etiqueta?.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty() +
             "${if (urgent) "URGENTE" else "LIBERAR"} · ${selected.map { it.serviceCourse?.label }.distinct().singleOrNull() ?: "Productos"}", serverName = null,
         comboNames = emptyMap(), venueId = venueId, orderId = selected.first().orderId,
-        encabezado = lineasDeNota(letrero?.nota).ifEmpty { null }, cuenta = letrero?.cuenta)
+        encabezado = lineasDeNota(letrero?.nota).ifEmpty { null })
 }
 
 fun preparationDeliveryJob(venueId: String, actor: String, deviceId: String, intentId: String,

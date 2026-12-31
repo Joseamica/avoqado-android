@@ -21,7 +21,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import java.net.UnknownHostException
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +30,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -266,16 +264,16 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
 
     /** Codex r2: la caja vio la alergia en Cuentas, su copia de la mesa es de antes y se fue el internet: la hoja lleva las dos lecturas. */
     @Test fun `Cuentas sin internet no imprime menos de lo que esta caja ya vio`() = runTest {
-        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota(null))
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("mesa de Ana"))
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } throws UnknownHostException("sin red")
         suspend fun sale(enPantalla: String?) = conRelojDeVerdad { tablet.repo.notaAhora(SUCURSAL, "o1", enPantalla, tablet.repo.alPedirLaCuenta(SUCURSAL)) }
-        assertEquals(nuez, sale(nuez))
-        assertNull(sale(null))
+        assertEquals("mesa de Ana · $nuez", sale(nuez))
+        assertEquals("mesa de Ana", sale("mesa de Ana"))
         tablet.conRed.value = false
-        escribe(pantalla, "mesa de Ana")
-        assertEquals("lo escrito aquí después no se pierde", "mesa de Ana · $nuez", sale(nuez))
+        escribe(pantalla, "cumpleaños")
+        assertEquals("lo que se escribe aquí después reemplaza a las dos, como en la cuenta", "cumpleaños", sale(nuez))
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } returns OrderDetailResponse(order = conNota("al cacahuate"))
-        assertEquals("con el SERVIDOR manda la suya, y encima lo que sigue por subir", "mesa de Ana", sale(nuez))
+        assertEquals("también encima de la del SERVIDOR, mientras no suba", "cumpleaños", sale(nuez))
     }
 
     @Test fun `en una cuenta cancelada lo que dice ese campo no es una nota`() = runTest {
@@ -284,49 +282,14 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         assertEquals(NotaDeHoy(null), tablet.repo.notaAhora(SUCURSAL, "o1"))
     }
 
-    // MARK: - La hoja que sale tarde (Codex, código r1)
-
-    @Test fun `la hoja que se armo antes sale con la nota que se escribio despues, sin internet`() = runTest {
-        val pantalla = mesa4EnPantalla(cuenta = conNota("mesa de Ana"))
-        val deAntes = ronda(pantalla).cuenta!!
-        assertEquals("o1", deAntes.id)
-        assertNull("nadie la ha cambiado: vale la que trae", tablet.repo.notaDeHoy(SUCURSAL, deAntes))
-        escribe(pantalla, nuez)
-        assertEquals(NotaDeHoy(nuez), tablet.repo.notaDeHoy(SUCURSAL, deAntes))
-        val yaConNuez = ronda(pantalla).cuenta!!
-        assertNull(tablet.repo.notaDeHoy(SUCURSAL, yaConNuez))
-        escribe(pantalla, "")
-        assertEquals("la quitaron", NotaDeHoy(null), tablet.repo.notaDeHoy(SUCURSAL, yaConNuez))
-    }
-
-    @Test fun `con internet manda la del SERVIDOR, tambien la que puso otra caja`() = runTest {
-        val pantalla = mesa4EnPantalla(sinRed = false)
-        val cuenta = letrero(pantalla).cuenta!!
+    /** Con internet manda la del SERVIDOR, también la que puso otra caja. */
+    @Test fun `servicio y entregas lee la que puso otra caja`() = runTest {
+        mesa4EnPantalla(sinRed = false)
         tablet.cuentas["o1"] = conNota("al cacahuate", version = 4)
-        assertEquals(NotaDeHoy("al cacahuate"), conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) })
         assertEquals(NotaDeHoy("al cacahuate"), conRelojDeVerdad { tablet.repo.notaAhora(SUCURSAL, "o1") })
     }
 
-    /** Con el SERVIDOR colgado cada hoja esperaría 1.5 s: la segunda ya no pregunta hasta que pasen 5 s. */
-    @Test fun `sin respuesta la siguiente hoja no vuelve a esperar`() = runTest {
-        val cuenta = letrero(mesa4EnPantalla(sinRed = false)).cuenta!!
-        val preguntas = AtomicInteger()
-        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { preguntas.incrementAndGet(); throw UnknownHostException("sin red") }
-        repeat(2) { assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) }) }
-        val cadaVez = preguntas.get()
-        assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta, ahora = System.currentTimeMillis() + 6_000) })
-        assertEquals("a los 5 s sí vuelve a preguntar", cadaVez * 2, preguntas.get())
-    }
-
-    /** Codex r2: que el SERVIDOR no conozca una cuenta no calla la pregunta por las demás. */
-    @Test fun `el no de una cuenta no impide preguntar por otra`() = runTest {
-        val cuenta = letrero(mesa4EnPantalla(sinRed = false)).cuenta!!
-        tablet.cuentas["o1"] = conNota(nuez, version = 4)
-        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, "o-otra") } throws
-            retrofit2.HttpException(retrofit2.Response.error<Any>(404, "".toResponseBody()))
-        assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta.copy(id = "o-otra")) })
-        assertEquals(NotaDeHoy(nuez), conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) })
-    }
+    // MARK: - Si el SERVIDOR no la acepta (Codex, código r1 y r2)
 
     /** Codex r2: entre que A la abrió y el SERVIDOR le dijo que no, otra caja puso la alergia: la rectificación dice la del SERVIDOR. */
     @Test fun `la rectificacion de una nota rechazada lleva la del SERVIDOR, no la que se veia aqui`() = runTest {
