@@ -143,6 +143,22 @@ class KdsTicketsLocalesStoreTest {
     }
 
     @Test
+    fun `hz15ec4b14 D25 la nota de la cuenta llega por el WiFi, se guarda y se pinta - una fila vieja no la trae`() = runTest {
+        val fila = slot<KdsTicketLocalEntity>()
+        coEvery { dao.unir(capture(fila), any()) } returns true
+        store.unir(comanda.copy(notaDeLaCuenta = "sin nuez"))
+        every { dao.deLaEstacion("v1", "st-barra") } returns flowOf(listOf(fila.captured))
+        val local = store.deLaEstacion("v1", "st-barra").first().single()
+        assertEquals("sin nuez", local.nota)
+        assertEquals("sin nuez", com.avoqado.pos.kds.domain.juntarPorFolio(emptyList(), listOf(local)).single().nota)
+        assertNull("la del platillo es otra", local.items.single().notes)
+
+        store.unir(comanda)
+        every { dao.deLaEstacion("v1", "st-barra") } returns flowOf(listOf(fila.captured))
+        assertNull(store.deLaEstacion("v1", "st-barra").first().single().nota)
+    }
+
+    @Test
     fun `deLaEstacion traduce la fila al dominio y purgar usa la vigencia de 12 h`() = runTest {
         every { dao.deLaEstacion("v1", "st-barra") } returns flowOf(
             listOf(KdsTicketLocalEntity("round:rk:st-barra", "v1", "st-barra", "77", "Mesa 8", """[{"id":"a","productName":"Café","quantity":2,"modifiers":[],"notes":null}]""", 5, null)),

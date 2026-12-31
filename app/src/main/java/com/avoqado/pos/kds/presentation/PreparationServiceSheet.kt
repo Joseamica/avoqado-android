@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
@@ -63,6 +65,7 @@ internal const val SONDEO_DE_LA_HOJA_MS = 10_000L
 class PreparationServiceViewModel @Inject constructor(
     private val repository: KitchenPreparationRepository, private val storage: SecureStorage, outbox: SyncOutbox,
     private val delivery: com.avoqado.pos.kds.data.PreparationDeliveryService? = null,
+    private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(PreparationServiceState())
     val state = _state.asStateFlow()
@@ -234,14 +237,14 @@ class PreparationServiceViewModel @Inject constructor(
         }
     }
     fun act(row: PreparationLine, action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?,
-        etiqueta: suspend () -> String? = { null }) {
+        letrero: suspend () -> LetreroDeCocina? = { null }) {
         val venueId = storage.venueId ?: return
         val selected = selection(row).filter { !action.priority || it.preparation.available(action) > 0 }
         val generation = epoch
         viewModelScope.launch {
             try {
                 // Salirse de la mesa mientras se lee su letrero no la corta (hz:0dc01bdd:D1).
-                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta()) }.associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, letrero = letrero() ?: sinSuMesa(venueId, selected)) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }
                 localRows = localRows.map { updated[it.stableKey] ?: it }
@@ -252,7 +255,16 @@ class PreparationServiceViewModel @Inject constructor(
             catch (e: Exception) { if (generation == epoch) _state.value = _state.value.copy(message = textoDeCocina(e, "No se pudo guardar la acción")) }
         }
     }
-    fun sendUrgent(keys: Set<String>, etiqueta: suspend () -> String? = { null }, onSuccess: () -> Unit) {
+    /** hz:15ec4b14:D25: desde Más › «Servicio y entregas» nadie sabe la mesa, pero la nota de la cuenta sí se puede leer. */
+    private suspend fun sinSuMesa(venueId: String, selected: List<PreparationLine>): LetreroDeCocina? =
+        selected.firstOrNull()?.orderId?.let { id ->
+            val repo = cuentas ?: return@let null
+            val nota = repo.notaAhora(venueId, id)
+            // Codex r1: con el internet lento o caído, y sin haberla abierto aquí, la hoja lo dice en vez de salir como si no tuviera.
+            LetreroDeCocina(etiqueta = null, nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto)
+        }
+
+    fun sendUrgent(keys: Set<String>, letrero: suspend () -> LetreroDeCocina? = { null }, onSuccess: () -> Unit) {
         val venueId = storage.venueId ?: return
         if (_state.value.sendingUrgent) return
         val generation = epoch
@@ -260,7 +272,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val selected = selectUrgentProducts(_state.value.items, keys)
-                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta()) }.associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, letrero = letrero() ?: sinSuMesa(venueId, selected)) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }; localRows = localRows.map { updated[it.stableKey] ?: it }
                 _state.value = _state.value.copy(items = _state.value.items.map { updated[it.stableKey] ?: it },
@@ -295,7 +307,7 @@ internal fun ComoLoPidieron(row: PreparationLine) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, etiqueta: suspend () -> String? = { null }, onDismiss: () -> Unit, urgentSelection: Boolean = false,
+fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, letrero: suspend () -> LetreroDeCocina? = { null }, onDismiss: () -> Unit, urgentSelection: Boolean = false,
     viewModel: PreparationServiceViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     var urgentKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -314,7 +326,7 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
                 title = if (urgentSelection) "Enviar urgente" else "Servicio y entregas",
                 onNav = onDismiss,
                 primaryActionText = if (urgentSelection) "Enviar · ${urgentKeys.size}" else null,
-                onPrimaryAction = if (urgentSelection) ({ viewModel.sendUrgent(urgentKeys, etiqueta) { urgentKeys = emptySet() } }) else null,
+                onPrimaryAction = if (urgentSelection) ({ viewModel.sendUrgent(urgentKeys, letrero) { urgentKeys = emptySet() } }) else null,
                 primaryActionEnabled = urgentKeys.isNotEmpty() && !state.sendingUrgent && viewModel.can(PreparationAction.URGENT),
                 showDivider = true,
             )
@@ -399,7 +411,7 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
                             else PreparationControls(row.productName, row.preparation,
                                 listOf(PreparationAction.RELEASE, PreparationAction.DELIVER, PreparationAction.CANCEL, PreparationAction.REOPEN, PreparationAction.CLEAR_URGENT),
                                 can = viewModel::can,
-                                onAction = { action, quantity, from, reason -> viewModel.act(row, action, quantity, from, reason, etiqueta) },
+                                onAction = { action, quantity, from, reason -> viewModel.act(row, action, quantity, from, reason, letrero) },
                                 limit = { action -> viewModel.limit(row, action) })
                         } }
                     }

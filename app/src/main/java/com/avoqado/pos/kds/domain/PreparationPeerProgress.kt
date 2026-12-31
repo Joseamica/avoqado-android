@@ -14,6 +14,7 @@ data class PreparationPeerItem(
 }
 
 @Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class PreparationPeerProgress(
     @SerialName("v") val version: Int = 1,
     val op: String = "preparation_progress",
@@ -23,6 +24,9 @@ data class PreparationPeerProgress(
     val action: PreparationAction, val quantity: Int,
     val from: PreparationState? = null, val reason: String? = null,
     val items: List<PreparationPeerItem>,
+    /** hz:15ec4b14:D25: la nota de la cuenta al liberar ([notaPorWifi]). La pantalla contesta si es la que enseña; sin nota no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val nota: String? = null,
 ) {
     fun validate() {
         require(version in 1..2 && (!action.priority || version == 2) && op == "preparation_progress" && phase in setOf("ACTION", "ACKED", "REJECTED"))
@@ -37,11 +41,18 @@ data class PreparationPeerProgress(
     }
 }
 
+/** La nota como se compara entre la caja y la pantalla. Recortada: una larguísima no puede impedir que se libere un producto. */
+fun notaPorWifi(nota: String?): String? = com.avoqado.pos.core.domain.printing.notaParaCocina(nota)?.take(500)
+
 @Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class PreparationPeerAck(
     @SerialName("v") val version: Int = 1, val status: String,
     val deliveryId: String, val phase: String, val message: String? = null,
     val displayStations: List<String> = emptyList(),
+    /** hz:15ec4b14:D25: esta pantalla enseña la MISMA nota que traía el avance. Sin nota, o en una versión anterior, no se dice. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val nota: Boolean = false,
 )
 
 object PreparationPeerProtocol {
@@ -53,6 +64,10 @@ object PreparationPeerProtocol {
     fun displayed(line: String?, command: PreparationPeerProgress): Boolean = acknowledged(line, command) &&
         runCatching { json.decodeFromString<PreparationPeerAck>(line!!).displayStations }.getOrDefault(emptyList())
             .contains(command.items.first().stationId)
+
+    /** [displayed], y además enseña la nota de la cuenta. */
+    fun ensenaLaNota(line: String?, command: PreparationPeerProgress): Boolean =
+        displayed(line, command) && runCatching { json.decodeFromString<PreparationPeerAck>(line!!).nota }.getOrDefault(false)
 }
 
 /** Apply only to a known line at the exact predecessor. A different action at the same revision is a conflict. */

@@ -100,6 +100,7 @@ class TransporteLan @Inject constructor(
     @Volatile private var receptor: (suspend (KdsComanda) -> Boolean)? = null
     @Volatile private var preparationReceiver: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean)? = null
     @Volatile private var preparationDisplay: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String>)? = null
+    @Volatile private var preparationNota: ((com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean)? = null
 
     /**
      * Task 8b (paridad iOS `RuteoLan.generacion`): sube SÓLO al desactivar el receptor, al cambiar de estación o al
@@ -216,10 +217,12 @@ class TransporteLan @Inject constructor(
     fun desactivarReceptor() = fijarReceptor(emptySet(), null)
 
     fun activarPreparacion(receiver: suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean,
-        display: suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String> = { emptySet() }, urgencyVersion: Int = 0) {
+        display: suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String> = { emptySet() }, urgencyVersion: Int = 0,
+        nota: (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean = { false }) {
         this.urgencyVersion = urgencyVersion
         preparationReceiver = receiver
         preparationDisplay = display
+        preparationNota = nota
         preparationConnected.value = true
         reanunciar()
     }
@@ -229,6 +232,7 @@ class TransporteLan @Inject constructor(
         preparationReceiver = null
         urgencyVersion = 0
         preparationDisplay = null
+        preparationNota = null
         preparationConnected.value = false
         reanunciar()
     }
@@ -527,7 +531,7 @@ class TransporteLan @Inject constructor(
             val prepVigente: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean)? =
                 if (prep == null) null else { command -> prep(command) && generacion == g && venueId == command.venueId }
             val respuesta = EnrutadorLan.responder(linea, venueId, _estacionesAnunciadas.value, hub, vigente, prepVigente, preparationDisplay, cuentas,
-                quien = venueId?.let { txt(it) })
+                quien = venueId?.let { txt(it) }, preparationNota = preparationNota)
             sock.getOutputStream().run { write((respuesta + "\n").toByteArray(Charsets.UTF_8)); flush() }
         }.onFailure { Log.w(TAG, "conexión fallida: ${it.message}") }
     }

@@ -6,6 +6,8 @@ import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.sync.tipoDelPedido
+import com.avoqado.pos.core.domain.printing.NotaDeHoy
+import com.avoqado.pos.core.domain.printing.notaParaCocina
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -186,11 +188,13 @@ class TableServiceRepository @Inject constructor(
      * [detrasDeSuSeparacion], que va antes.
      */
     private suspend fun detrasDeOtroIgual(venueId: String, orderId: String, tipo: String) {
-        val espera = try { syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == tipo &&
+        if (hayOtroIgual(venueId, orderId, tipo)) throw PorLaCola()
+    }
+
+    private suspend fun hayOtroIgual(venueId: String, orderId: String, tipo: String): Boolean =
+        try { syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == tipo &&
             it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
-        if (espera) throw PorLaCola()
-    }
 
     /** El id de una cuenta abierta sin red en este aparato, aunque su apertura se acabe de confirmar: el SERVIDOR no la conoce por él. */
     private fun esIdLocal(orderId: String): Boolean = esProvisional(orderId) || tableSession.current()?.localOrderId == orderId
@@ -1690,15 +1694,15 @@ class TableServiceRepository @Inject constructor(
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
      * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
      *
-     * hz:0dc01bdd:D1: con el tipo de pedido, se escribe en la cola ANTES de tocar la red ([alGuardarse]): de ahí lo leen la comanda y la pantalla,
-     * se salga el mesero de la mesa o se cierre la app.
+     * hz:0dc01bdd:D1 y hz:15ec4b14:D25: el tipo de pedido y la nota se escriben en la cola ANTES de tocar la red ([alGuardarse]): de ahí los leen
+     * la comanda y la pantalla, se salga el mesero de la mesa o se cierre la app.
      */
     suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {}): Result<DetallesGuardados> {
         val cambios = (cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request) as kotlinx.serialization.json.JsonObject)
             .filterValues { it !is kotlinx.serialization.json.JsonNull }
         suspend fun mandar() = DetallesGuardados(Aplicado.AHORA, apiService.updateOrderDetails(venueId, orderId, request).data?.removedDiscounts.orEmpty().map { it.name })
-        // Con el tipo, otro toque no espera al primero: los dos van a la cola en su orden y gana el último.
-        if (request.orderType != null) return elegirElTipo(venueId, orderId, cambios, alGuardarse, ::mandar)
+        // Con el tipo o la nota, otro toque no espera al primero: los dos van a la cola en su orden y gana el último.
+        if (request.orderType != null || request.notes != null) return elegirElTipo(venueId, orderId, cambios, alGuardarse, ::mandar)
         // hz:dcc82294:D6: el freno es por lo que cambia: con la red lenta, el nombre y en seguida los comensales salen los dos.
         return aunqueSalgaDeLaMesa(venueId, orderId, "UPDATE_DETAILS ${cambios.keys.sorted()}", siNo = "No se pudo actualizar la cuenta") { quien, eraLocal ->
             runCatching {
@@ -1720,7 +1724,9 @@ class TableServiceRepository @Inject constructor(
             when (val fin = RondaConLlave.enviar(
                 guardarRetenido = {
                     guardandoTipo.withLock {
-                        directo = !eraLocal && !tipoVaDetras(venueId, orderId)
+                        // Con algo más que el tipo, también detrás de un nombre por subir: se le adelantaría y el viejo le ganaría (Codex r1 de D25).
+                        directo = !eraLocal && !tipoVaDetras(venueId, orderId) &&
+                            (cambios.keys == setOf("orderType") || !hayOtroIgual(venueId, orderId, "UPDATE_DETAILS"))
                         syncOutbox.enqueue(venueId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject {
                             putOrderRef(orderId, eraLocal)
                             cambios.forEach { (k, v) -> put(k, v) }
@@ -1759,6 +1765,56 @@ class TableServiceRepository @Inject constructor(
         syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo))
             .let { com.avoqado.pos.core.data.sync.tipoDelPedido(it, alPedir?.leidaHasta(it) ?: 0, leido = null) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
+     * hz:15ec4b14:D25: la nota de una cuenta fuera de su mesa (Cuentas), con la misma regla: la escrita aquí que [leida], pedida en [alPedir],
+     * todavía no trae; si no hay, la leída. `null` = sin nota.
+     */
+    suspend fun notaDeLaCuenta(venueId: String, orderId: String, leida: String?, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? =
+        notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { alPedir?.leidaHasta(it) ?: 0 })
+
+    /**
+     * La nota de una cuenta que nadie tiene abierta (Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta guardada en
+     * este aparato. Encima, lo escrito aquí. `null` = no se sabe: este aparato nunca la abrió.
+     */
+    suspend fun notaAhora(venueId: String, orderId: String): NotaDeHoy? = notaDelServidor(venueId, orderId) ?: notaGuardada(venueId, orderId)
+
+    /**
+     * Lo mismo, con el detalle abierto en Cuentas ([enPantalla], pedido en [alPedir]). Sin el SERVIDOR no se sabe cuál de las dos lecturas de esta
+     * caja es la más nueva: van las dos, y la cocina no se queda sin una alergia que aquí ya se vio (Codex, código r2).
+     */
+    suspend fun notaAhora(venueId: String, orderId: String, enPantalla: String?, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? {
+        notaDelServidor(venueId, orderId)?.let { return it.texto }
+        return listOfNotNull(notaGuardada(venueId, orderId)?.texto, notaDeLaCuenta(venueId, orderId, enPantalla, alPedir))
+            .distinct().joinToString(" · ").ifEmpty { null }
+    }
+
+    private suspend fun notaGuardada(venueId: String, orderId: String): NotaDeHoy? {
+        val guardada = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return null }
+        val (leida, hasta) = guardada.laNotaVista
+        val nota = notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { hasta })
+        // Sin leer del SERVIDOR, sólo se sabe que no tiene si nació aquí: sus rondas están guardadas.
+        val seSabe = nota != null || guardada.cachedCheck != null || guardada.tipoVisto != null || guardada.rounds.isNotEmpty() || guardada.pending.isNotEmpty()
+        return if (seSabe) NotaDeHoy(nota) else null
+    }
+
+    /** La que tiene el SERVIDOR, con lo escrito aquí que todavía no le llega. `null` = no contestó a tiempo, o no pudo decir de esta cuenta. */
+    suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? {
+        val alPedir = alPedirLaCuenta(venueId)
+        val id = idAlEnviar(venueId, orderId)
+        val respuesta = try { kotlinx.coroutines.withTimeoutOrNull(1_500L) { apiService.getOrderDetailEnSegundoPlano(venueId, id) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+        val leida = respuesta?.order?.takeIf { it.id == id } ?: return null
+        return NotaDeHoy(if (leida.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, leida.specialRequests, alPedir))
+    }
+
+    private suspend fun notaEscritaAqui(venueId: String, orderId: String, leida: String?,
+        leidaHasta: (List<com.avoqado.pos.core.data.sync.TipoElegido>) -> Long): String? = try {
+        val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
+        syncOutbox.notasEscritas(venueId, setOfNotNull(orderId, nacioComo)).let { tipoDelPedido(it, leidaHasta(it), leida) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { leida }
 
     /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
     private val guardandoTipo = Mutex()

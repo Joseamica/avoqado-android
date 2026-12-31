@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import org.junit.Assert.*
 import org.junit.Test
@@ -195,10 +196,21 @@ class PreparationPeerProgressTest {
     @Test fun `la hoja de liberar y la de urgente dicen la mesa, y sin saberla quedan como antes`() {
         val config = com.avoqado.pos.printing.routing.PrintConfig()
         fun tipo(accion: PreparationAction, etiqueta: String?) = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), accion,
-            1, null, null, config, etiqueta = etiqueta).paper!!.orderType
+            1, null, null, config, letrero = LetreroDeCocina(etiqueta, nota = null)).paper!!.orderType
         assertEquals("Mesa M4 · LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, "Mesa M4"))
         assertEquals("Juan · URGENTE · Con el postre", tipo(PreparationAction.URGENT, "Juan"))
         for (sinSaberla in listOf(null, " ")) assertEquals("LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, sinSaberla))
+    }
+
+    @Test fun `hz15ec4b14 D25 la hoja de liberar y la de urgente llevan la nota de la cuenta, y sin nota quedan igual`() {
+        val config = com.avoqado.pos.printing.routing.PrintConfig()
+        fun encabezado(accion: PreparationAction, nota: String?) = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), accion,
+            1, null, null, config, letrero = LetreroDeCocina(null, nota)).paper!!.encabezado
+        for (accion in listOf(PreparationAction.RELEASE, PreparationAction.URGENT)) {
+            assertEquals(com.avoqado.pos.core.domain.printing.lineasDeNota("alérgico a la nuez"), encabezado(accion, " alérgico a\nla nuez "))
+            assertEquals(null, encabezado(accion, null))
+            assertEquals(null, encabezado(accion, "  "))
+        }
     }
 
     @Test fun `D17 la cocina que libera desde su pantalla no manda el papel LIBERAR, la caja si`() {

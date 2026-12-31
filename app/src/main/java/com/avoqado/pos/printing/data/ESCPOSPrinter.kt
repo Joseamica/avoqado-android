@@ -1,11 +1,13 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.core.domain.printing.INICIO_DE_LA_NOTA
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import com.avoqado.pos.pos.domain.separarNotaDelExtra
 import com.avoqado.pos.inventory.data.ConteoNoAplicado
 import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
+import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import com.avoqado.pos.printing.data.model.MonoRaster
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.ReceiptData
@@ -804,13 +806,12 @@ class ESCPOSPrinter(
         // Pedido en línea: a quién se le entrega y cuánto cobrar. Sin encabezado no se emite NI un byte.
         // El texto viene de fuera (la tienda web): sin bytes de control, nunca un comando a la impresora (PR #53).
         ticket.encabezado?.forEach { linea ->
-            if (linea.startsWith(MARCA_NEGRITA_ENCABEZADO)) {
-                setBold(true)
-                printLine(linea.removePrefix(MARCA_NEGRITA_ENCABEZADO).filterNot { it.isISOControl() })
-                setBold(false)
-            } else {
-                printLine(linea.filterNot { it.isISOControl() })
-            }
+            val negrita = linea.startsWith(MARCA_NEGRITA_ENCABEZADO)
+            if (negrita) setBold(true)
+            val texto = linea.removePrefix(MARCA_NEGRITA_ENCABEZADO).filterNot { it.isISOControl() }
+            // hz:15ec4b14:D25: la nota de la cuenta, si es larga, baja de renglón entre palabras. Lo demás (un pedido en línea) sale como siempre.
+            if (linea.startsWith(INICIO_DE_LA_NOTA)) ReceiptText.wrap(texto, paperWidth.charsPerLine).forEach { printLine(it) } else printLine(texto)
+            if (negrita) setBold(false)
         }
 
         printDoubleDivider()
@@ -818,6 +819,10 @@ class ESCPOSPrinter(
         // Items - Large and clear
         setDoubleHeight(true)
         for (item in ticket.items) {
+            if (item.name.startsWith(MARCA_SIN_CANTIDAD)) {
+                ReceiptText.wrap(item.name.filterNot { it.isISOControl() }, paperWidth.charsPerLine).forEach { printLine(it) }
+                continue
+            }
             // COMBOS (Fudo: "en la comanda se imprime el nombre del combo y, debajo,
             // cada producto asociado") — el encabezado sale SIN cantidad (la cocina no
             // prepara "un combo") y sus productos indentados CON la suya. Sin combos

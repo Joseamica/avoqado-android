@@ -83,18 +83,20 @@ object KitchenDeliveryPolicy {
         curso: String? = null,
         /** D40: el producto de cada renglón del carrito (`orderItemId` → `productId`), para volver a juntar con la regla del ruteo. */
         productoDe: Map<String, String?> = emptyMap(),
+        /** hz:15ec4b14:D25: la nota de la cuenta, ya en un renglón ([com.avoqado.pos.core.domain.printing.notaParaCocina]). */
+        nota: String? = null,
     ): KdsComanda {
         val sourceKey = folio(origen, plan.stationId)
         // D40 (Codex r1 #6, r2 #1, r3 #1): la nota de cada parte infla el mensaje y el receptor corta arriba de 64 KB sin acuse. Se
         // mide el mensaje REAL; si con notas no cabe, viaja SIN las notas de las partes y con los renglones que sólo se separaron por
         // ellas otra vez juntos, con la MISMA regla del ruteo: queda idéntico al de antes de D40 (el papel y la comanda que arma el
         // SERVIDOR sí las llevan). Si aun así no cabe, es el mismo mensaje que ya no cabía antes.
-        val conNotas = armarComanda(plan, venueId, deviceId, sourceKey, orderNumber, orderType, orderId, createdAtMillis, curso)
+        val conNotas = armarComanda(plan, venueId, deviceId, sourceKey, orderNumber, orderType, orderId, createdAtMillis, curso, nota)
         if (plan.lines.none { l -> l.modifiers.any { sinNota(it) != it } } ||
             com.avoqado.pos.core.data.lan.KdsLanProtocol.encode(conNotas).toByteArray(Charsets.UTF_8).size <= TOPE_DEL_MENSAJE_CON_NOTAS_BYTES
         ) return conNotas
         val sinNotas = plan.copy(lines = juntarSinNotas(plan.lines, productoDe))
-        return armarComanda(sinNotas, venueId, deviceId, sourceKey, orderNumber, orderType, orderId, createdAtMillis, curso)
+        return armarComanda(sinNotas, venueId, deviceId, sourceKey, orderNumber, orderType, orderId, createdAtMillis, curso, nota)
     }
 
     /**
@@ -121,7 +123,7 @@ object KitchenDeliveryPolicy {
 
     private fun armarComanda(
         plan: TicketPlan, venueId: String, deviceId: String, sourceKey: String, orderNumber: String, orderType: String,
-        orderId: String?, createdAtMillis: Long, curso: String?,
+        orderId: String?, createdAtMillis: Long, curso: String?, nota: String?,
     ): KdsComanda {
         return KdsComanda(
             venueId = venueId,
@@ -142,6 +144,7 @@ object KitchenDeliveryPolicy {
                         com.avoqado.pos.kds.domain.PreparationCounts.initial(l.quantity, l.serviceCourse.kind == "STANDARD") else null,
                 )
             },
+            notaDeLaCuenta = nota,
         )
     }
 

@@ -3,10 +3,12 @@ package com.avoqado.pos.printing.data
 import android.content.Context
 import android.util.Log
 import com.avoqado.pos.core.data.local.firmes
+import com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -329,26 +331,29 @@ class ComandasPendientesStore @Inject constructor(
      * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
      * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
      * Sin estaciones pasa igual con la impresora que el gerente ya sacó de las comandas: lo que le faltaba se queda (Codex r12 #1).
+     * hz:15ec4b14:D25: en «CAMBIÓ LA NOTA» sí se recorta, por estación: la cocina nunca puede leer la nota de antes después de la de ahora.
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
             if (reemplaza == null) {
                 val nuevas = renglonesPorEstacion(trabajo)
-                entradas = entradas.filterNot { e ->
+                entradas = entradas.mapNotNull { e ->
                     val suya = e.estado.trabajo
-                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
+                    if (suya?.marcha == null || suya.marcha != trabajo.marcha || e.venueId != trabajo.venueId) return@mapNotNull e
+                    val quedan = suya.planes.filterNot { nuevas.containsAll(renglonesPorEstacion(suya.copy(planes = listOf(it)))) }
+                    when {
+                        quedan.isEmpty() -> null
+                        suya.marcha != CAMBIO_LA_NOTA || quedan.size == suya.planes.size -> e
+                        // Ya no es de quien la estaba imprimiendo ([Hoja.esperarSuTurno]): la lleva el reloj.
+                        else -> suya.copy(planes = quedan).let { e.copy(estado = e.publicado(e.estado.copy(estaciones = estacionesDe(it), trabajo = it)), enCurso = false) }
+                    }
                 }
             }
             if (entradas.any { it.estado.trabajo == trabajo }) return
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
-            val estaciones = trabajo.planes.map { plan ->
-                // Sin estaciones se llama como en el aviso en vivo ([ComandaPrinter]): «Cocina», no «SIN ESTACIÓN».
-                if (esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && trabajo.config.sinEstacionesDeCocina())) COCINA_SIN_ESTACIONES
-                else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
-            }.distinct()
-            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            val aviso = EstadoDeComanda.NoSalio(estacionesDe(trabajo), causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
             entradas = if (previa != null) {
                 entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
             } else {
@@ -359,20 +364,40 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
+    private fun estacionesDe(trabajo: TrabajoPendiente): List<String> = trabajo.planes.map { plan ->
+        // Sin estaciones se llama como en el aviso en vivo ([ComandaPrinter]): «Cocina», no «SIN ESTACIÓN».
+        if (esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && trabajo.config.sinEstacionesDeCocina())) COCINA_SIN_ESTACIONES
+        else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+    }.distinct()
+
     /**
      * hz:ffa5d034:D2: UNA hoja que se lleva en disco desde antes de su primer intento. El despachador apunta en ella lo que falta
      * ([falta]) y la cierra ANTES de avisar ([cerrar]). Si la app o la pantalla se cierran en medio, queda pendiente y la manda el reloj.
      *
      * @param encabezado lo que dice la hoja si sale después: la cocina tiene que saber que no es un pedido nuevo.
      * @param marcha ver [TrabajoPendiente.marcha].
+     * @param enTurno ver [esperarSuTurno]. Vacío = no espera a nadie.
      */
-    inner class Hoja internal constructor(private val encabezado: List<String>, private val marcha: String?) {
+    inner class Hoja internal constructor(private val encabezado: List<String>, private val marcha: String?, private val enTurno: Set<String>) {
         private val apartado = java.util.concurrent.atomic.AtomicReference<TrabajoPendiente?>()
+        @Volatile private var turno: Any? = null
 
         fun falta(trabajo: TrabajoPendiente) {
             val hoja = trabajo.copy(encabezado = encabezado, marcha = marcha)
             apartar(hoja, reemplaza = apartado.getAndSet(hoja))
         }
+
+        /**
+         * hz:15ec4b14:D25: ya en disco, espera a que termine de imprimirse la anterior de esa cuenta (la del mesero o la del reloj). Quien la
+         * despacha la suelta con [soltarTurno]. @return `false`: mientras esperaba, otra ocupó su lugar en la libreta ([apartar]) y ésta ya no sale.
+         */
+        suspend fun esperarSuTurno(): Boolean {
+            if (enTurno.isEmpty()) return true
+            while (turno == null) { turno = tomarMarcha(enTurno); if (turno == null) delay(ESPERA_DEL_TURNO_MS) }
+            return apartado.get()?.let { hoja -> synchronized(cerrojo) { entradas.any { it.estado.trabajo == hoja } } } ?: true
+        }
+
+        fun soltarTurno() { turno?.let(::soltarMarcha) }
 
         /** Deja en la libreta sólo lo que de verdad falta. @return [estado], con el trabajo que quedó guardado. */
         fun cerrar(estado: EstadoDeComanda): EstadoDeComanda {
@@ -387,11 +412,11 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
-    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
+    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»); la [nota] de la cuenta, abajo. */
+    fun hoja(titulo: String? = null, marcha: String? = null, nota: String? = null, enTurno: Set<String> = emptySet()): Hoja {
         val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-        val encabezado = listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }
-        return Hoja(encabezado, marcha)
+        val encabezado = listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it } + com.avoqado.pos.core.domain.printing.lineasDeNota(nota)
+        return Hoja(encabezado, marcha, enTurno)
     }
 
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
@@ -617,6 +642,7 @@ class ComandasPendientesStore @Inject constructor(
         /** Codex r2 #4: reintentos del borrado de las entregas de «Ya la canté» si la base tropieza. */
         val REINTENTOS_DEL_CIERRE_MS = listOf(1_000L, 5_000L, 30_000L)
         const val TAG = "ComandasPendientes"
+        const val ESPERA_DEL_TURNO_MS = 200L
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
 

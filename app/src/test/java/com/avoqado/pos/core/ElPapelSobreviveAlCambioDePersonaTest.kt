@@ -36,7 +36,7 @@ class ElPapelSobreviveAlCambioDePersonaTest {
         "TablesViewModel.kt · printReceipt" to (1 to "la pre-cuenta se vuelve a pedir"),
         "TransactionsViewModel.kt · imprimirTicketDelCobro" to (1 to "el ticket se vuelve a pedir desde el cobro"),
         // Las que imprimen por un ayudante.
-        "TableOrderViewModel.kt · despacharEnFondo" to (2 to "corre en el ámbito del despachador"),
+        "TableOrderViewModel.kt · despacharEnFondo" to (3 to "corre en el ámbito del despachador"),
         "PaymentFlowViewModel.kt · despacharEnFondo" to (1 to "corre en el ámbito del despachador"),
         "AgregarProductosACuenta.kt · despacharEnFondo" to (1 to "corre en el ámbito del despachador"),
         "KDSViewModel.kt · imprimirPendientes" to (1 to "la comanda de reparto termina aunque se cierre la pantalla (`ImpresionDeComandasDeReparto`)"),

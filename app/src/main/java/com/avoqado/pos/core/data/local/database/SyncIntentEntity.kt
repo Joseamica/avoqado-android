@@ -62,8 +62,8 @@ data class AperturaConfirmadaFila(
 
 internal const val FILAS_DESDE_SQL = "SELECT id, type, status, seq, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND (seq > :desde OR status IN ('PENDING','HELD','REJECTED'))"
 
-/** hz:0dc01bdd:D1: los cambios de «tipo de pedido» hechos en este aparato, también los ya confirmados (se limpian a los 7 días). */
-internal const val CAMBIOS_DE_TIPO_SQL = "SELECT id, type, status, seq, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND type = 'UPDATE_DETAILS' AND status != 'REJECTED' AND payload_json LIKE '%\"orderType\"%' ORDER BY seq"
+/** hz:0dc01bdd:D1 y hz:15ec4b14:D25: los cambios de «tipo de pedido» y de nota hechos en este aparato, también los ya confirmados (se limpian a los 7 días). */
+internal const val CAMBIOS_DE_TIPO_SQL = "SELECT id, type, status, seq, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND type = 'UPDATE_DETAILS' AND status != 'REJECTED' AND (payload_json LIKE '%\"orderType\"%' OR payload_json LIKE '%\"notes\"%') ORDER BY seq"
 
 data class FilaConSecuencia(
     @ColumnInfo(name = "id") val id: String,
