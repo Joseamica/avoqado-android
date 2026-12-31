@@ -18,8 +18,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
-/** hz:2eb4740a:D14: con qué cliente y grupo se decidió lo que falta por enviar, y hasta qué fila de la cola se tomó en cuenta. */
-@Serializable data class GrupoDecidido(val clienteId: String? = null, val grupoId: String? = null, val hasta: Long = 0)
+/** hz:2eb4740a:D14: con el grupo de qué cliente se decidió lo que falta por enviar, y hasta qué fila de la cola se tomó en cuenta. */
+@Serializable data class GrupoDecidido(val grupoId: String? = null, val hasta: Long = 0)
 
 /** Scoped durable drafts. Prepared lines cannot also be restored as new, unsent products. */
 @Singleton

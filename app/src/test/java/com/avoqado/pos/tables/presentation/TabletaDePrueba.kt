@@ -376,6 +376,13 @@ internal class TabletaDePrueba {
         archivo.writeText(sinGrupos(json(archivo.readText())).toString())
     }
 
+    /** El aparato sin espacio: mientras corre [bloque], ningún borrador se puede escribir. */
+    fun sinEspacioParaBorradores(bloque: () -> Unit) {
+        val dir = File(carpeta, "table-round-drafts")
+        check(dir.setWritable(false))
+        try { bloque() } finally { dir.setWritable(true) }
+    }
+
     fun abrir(cuenta: TableSession.Active) { sesion.start(cuenta) }
 
     /** La sesión de «Mesa 4» con la cuenta «o1» del SERVIDOR. */

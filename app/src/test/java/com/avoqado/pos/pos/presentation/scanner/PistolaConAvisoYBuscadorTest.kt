@@ -282,7 +282,7 @@ class PistolaConAvisoYBuscadorTest {
             vista = androidx.compose.ui.platform.LocalView.current
             AvoqadoTheme {
                 CompositionLocalProvider(LocalLectorHid provides bus) {
-                    if (buscando) SearchOverlayView(viewModel = vm, onProductTap = { _, _ -> }, onDismiss = {}, llevas = llevas)
+                    if (buscando) SearchOverlayView(viewModel = vm, automaticoDe = { null }, grupoId = null, onProductTap = { _, _ -> }, onDismiss = {}, llevas = llevas)
                 }
             }
         }

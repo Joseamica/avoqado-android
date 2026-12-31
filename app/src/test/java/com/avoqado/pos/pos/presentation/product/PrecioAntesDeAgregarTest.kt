@@ -18,6 +18,7 @@ import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -124,5 +125,11 @@ class PrecioAntesDeAgregarTest {
             val texto = File(archivo).readText()
             lineas.forEach { assertTrue("$archivo: falta «$it»", it in texto) }
         }
+        // hz:2eb4740a:D14: la cuadrícula y el buscador de Mesas (tablet y teléfono) traen el catálogo de Cobrar, que no sabe de quién es la mesa.
+        val mesas = File("$app/tables/presentation/TableOrderScreen.kt").readText()
+        fun cuantos(despues: String) = Regex("""(ProductGridView|SearchOverlayView)\($despues""").findAll(mesas).count()
+        assertEquals("los llamados de Mesas", 4, cuantos(""))
+        assertEquals("deciden con el cliente de la mesa", 4,
+            cuantos("""\s+viewModel = catalogViewModel,\s+automaticoDe = viewModel::automaticoDe, grupoId = viewModel\.grupoDeLaCuenta,"""))
     }
 }

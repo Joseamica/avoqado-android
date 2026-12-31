@@ -63,6 +63,8 @@ fun HojaDeVariantes(
     disableOutOfStock: Boolean = false,
     /** La hoja es otra ventana: sin esto sus teclas no llegan al lector de la pistola (D6). */
     teclas: ((android.view.KeyEvent) -> Boolean)? = null,
+    /** hz:2eb4740a:D14: el grupo del cliente de la venta: si cambia con la hoja abierta, se decide otra vez. */
+    grupoId: String? = null,
 ) {
     var seleccion by remember(familia.groupId) { mutableStateOf(seleccionInicial(familia)) }
     // Una entrega por apertura (Codex P1-2): dos activaciones de «Agregar» pendientes antes de que Compose desmonte la hoja no suman dos
@@ -71,7 +73,7 @@ fun HojaDeVariantes(
     val elegida: Product? = varianteElegida(familia, seleccion)
     val puedeAgregar = elegida?.let { variantSelectable(it, struckProductIds, disableOutOfStock) } == true
     // También por precio: entre un % y un monto, la regla que gana depende de cuánto cuesta.
-    val automatico = remember(elegida?.id, elegida?.priceInCents) { elegida?.let(automaticoDe) }
+    val automatico = remember(elegida?.id, elegida?.priceInCents, grupoId) { elegida?.let(automaticoDe) }
     // Techo explícito, como PromotionSheet: dentro de una hoja la altura llega sin acotar.
     val alturaMaximaLista = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
     // El chip ELEGIDO va relleno con el contraste de `primary` (oscuro en tema claro, claro en el oscuro), como el negro de iOS: el
@@ -189,6 +191,9 @@ internal fun avisoDeExistencia(v: Product): String? = when {
 @Composable
 fun HojaDeLaFamiliaAbierta(
     viewModel: CartViewModel,
+    /** De quién es la venta lo dice la pantalla, no el catálogo (hz:2eb4740a:D14). */
+    automaticoDe: (Product) -> AutomaticoDelRenglon?,
+    grupoId: String?,
     abierta: String?,
     onCerrar: () -> Unit,
     onElegir: (Product, AutomaticoDelRenglon?) -> Unit,
@@ -210,7 +215,8 @@ fun HojaDeLaFamiliaAbierta(
         HojaDeVariantes(
             teclas = teclasDeLaHoja,
             familia = f,
-            automaticoDe = viewModel::automaticoDe,
+            automaticoDe = automaticoDe,
+            grupoId = grupoId,
             onElegir = { v, automatico ->
                 onCerrar()
                 viewModel.products.value.firstOrNull { it.id == v.id }?.let { onElegir(it, automatico) }

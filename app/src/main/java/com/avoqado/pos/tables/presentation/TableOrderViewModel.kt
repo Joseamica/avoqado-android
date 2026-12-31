@@ -919,7 +919,7 @@ class TableOrderViewModel @Inject constructor(
         try { persistDraft(lineas, grupo = grupo); _pending.value = lineas; true }
         catch (_: Exception) { showError("No se pudo guardar la cuenta en este aparato", "Libera espacio e intenta de nuevo."); false }
 
-    /** hz:2eb4740a:D14: (cuenta, con qué cliente y grupo se decidió lo que falta por enviar). Se guarda con esos renglones: reabrir no decide de nuevo. */
+    /** hz:2eb4740a:D14: (cuenta, con el grupo de qué cliente se decidió lo que falta por enviar). Se guarda con esos renglones: reabrir no decide de nuevo. */
     private var decididoPara by mutableStateOf<Pair<String, GrupoDecidido>?>(null)
     private val decidido: GrupoDecidido
         get() = decididoPara?.takeIf { it.first in tableSession.current()?.idsDeLaOrden.orEmpty() }?.second ?: GrupoDecidido()
@@ -3020,14 +3020,9 @@ class TableOrderViewModel @Inject constructor(
         val grupos = leerGrupos(vId, s, leida) ?: return
         if (!sigueVigente() || venueId != vId || tableSession.current()?.orderId != leida.id) return
         val porLlegar = tipoDelPedido(grupos, alPedir.leidaHasta(grupos), null)
-        val hasta = grupos.maxOfOrNull { it.seq } ?: 0L
-        seguirAlGrupo(when {
-            porLlegar != null -> GrupoDecidido(decidido.clienteId, porLlegar.ifEmpty { null }, hasta)
-            // Un SERVIDOR anterior no dice el grupo: vale el que ya se sabía de ESE cliente.
-            leida.customerGroup == com.avoqado.pos.loyalty.data.FichaDelEscaneo.SIN_LEER ->
-                GrupoDecidido(leida.customerId, decidido.grupoId.takeIf { leida.customerId == decidido.clienteId }, hasta)
-            else -> GrupoDecidido(leida.customerId, leida.grupoId, hasta)
-        })
+        // Un SERVIDOR anterior no dice el grupo: lo decidido se queda.
+        if (porLlegar == null && leida.customerGroup == com.avoqado.pos.loyalty.data.FichaDelEscaneo.SIN_LEER) return
+        seguirAlGrupo(GrupoDecidido(if (porLlegar != null) porLlegar.ifEmpty { null } else leida.grupoId, grupos.maxOfOrNull { it.seq } ?: 0L))
     }
 
     /** Lo que se eligió sin internet y la pantalla no alcanzó a ver: se salió de la mesa, o la app se cerró, antes de quedar en la cola. */
@@ -3119,6 +3114,7 @@ class TableOrderViewModel @Inject constructor(
         suspend fun avisar(rechazada: Boolean = false) = runCatching { avisarLaNotaACocina(vId, session, seVeTodo, rechazada) }.onFailure { android.util.Log.e("🍽️ TableOrder", "No se pudo avisar la nota a cocina: ${it.message}", it) }
         var avisada = false
         var otroGrupo = false
+        fun enEstaCuenta() = venueId == vId && session.orderId in tableSession.current()?.idsDeLaOrden.orEmpty()
         suspend fun guardar() = repository.updateOrderDetails(
             vId, session.orderId,
             com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
@@ -3131,13 +3127,14 @@ class TableOrderViewModel @Inject constructor(
             customerGroupId = customerGroupId,
         ).also {
             // hz:2eb4740a:D14: hasta aquí se decide lo que falta por enviar: ya lo aceptó el SERVIDOR, o quedó en la cola. Si lo rechazó, nada se movió.
-            if (customerGroupId != null && it.isSuccess) {
-                val hasta = leerGrupos(vId, session)?.maxOfOrNull { g -> g.seq }
-                if (venueId == vId && session.orderId in tableSession.current()?.idsDeLaOrden.orEmpty()) {
-                    val nuevo = GrupoDecidido(customerId?.ifEmpty { null }, customerGroupId.ifEmpty { null }, hasta ?: decidido.hasta)
-                    otroGrupo = nuevo.grupoId != grupoDeLaCuenta
-                    seguirAlGrupo(nuevo)
-                }
+            // Se decide ANTES de leer el disco: mientras se lee puede contestar el siguiente cambio de cliente, y ése es el que vale.
+            if (customerGroupId != null && it.isSuccess && enEstaCuenta()) {
+                val nuevo = decidido.copy(grupoId = customerGroupId.ifEmpty { null })
+                otroGrupo = nuevo.grupoId != grupoDeLaCuenta
+                seguirAlGrupo(nuevo)
+                val hasta = leerGrupos(vId, session)?.maxOfOrNull { g -> g.seq } ?: 0L
+                // Sin espacio no se decidió: su fila de la cola se queda sin tomar, para decidirlo al volver a abrir la mesa.
+                if (hasta > decidido.hasta && grupoDeLaCuenta == nuevo.grupoId && enEstaCuenta()) seguirAlGrupo(decidido.copy(hasta = hasta))
             }
             // El SERVIDOR ya contestó, lo haya aceptado o no: se vuelve a leer cuánto se debe, como con cualquier cambio.
             if (soloElTipo && it.getOrNull()?.aplicado != com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR && viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == session.orderId) {
@@ -3160,7 +3157,7 @@ class TableOrderViewModel @Inject constructor(
                     // un éxito todavía (Ola 8): aviso gris; su resultado llega con la cola.
                     if (tableSession.current()?.orderId == session.orderId) {
                         if (guardado.aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                            showSinRed(if (otroGrupo && renglonesDeLaCuenta().isNotEmpty()) com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_SIN_RED
+                            showSinRed(if (otroGrupo && renglonesDeLaCuenta().isNotEmpty()) com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_AL_SINCRONIZAR
                                 else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                         } else {
                             showMessage(listOfNotNull(com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(guardado.descuentosQuitados),

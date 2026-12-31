@@ -698,6 +698,7 @@ fun TableOrderScreen(
                     if (showSearch && !showCombos) {
                         SearchOverlayView(
                             viewModel = catalogViewModel,
+                            automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                             onProductTap = { p, automatico -> handleProductTap(p, automatico); showSearch = false },
                             onDismiss = { showSearch = false },
                         )
@@ -719,6 +720,7 @@ fun TableOrderScreen(
                                     TableSearchBar(onSearchTap = { showSearch = true })
                                     ProductGridView(
                                         viewModel = catalogViewModel,
+                                        automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                                         onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                                         menuCategoryIds = menuCategoryIds,
                                         onVerTodo = verTodoDeLaCuadricula,
@@ -880,6 +882,7 @@ fun TableOrderScreen(
             // Al elegir un producto el campo se vacía (abría con el texto viejo). En tableta NO: ahí la cajera agrega varios de una búsqueda.
             SearchOverlayView(
                 viewModel = catalogViewModel,
+                automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                 onProductTap = { p, automatico -> handleProductTap(p, automatico); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
                 llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
@@ -900,6 +903,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         ProductGridView(
                             viewModel = catalogViewModel,
+                            automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                             onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                             menuCategoryIds = menuCategoryIds,
                             onVerTodo = verTodoDeLaCuadricula,

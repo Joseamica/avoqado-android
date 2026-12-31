@@ -246,7 +246,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                 )
             }
             familia?.let { f ->
-                HojaDeVariantes(familia = f, automaticoDe = viewModel::automaticoDe, onElegir = { p, automatico -> familiaDe = null; agregar(p, automatico) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
+                HojaDeVariantes(familia = f, automaticoDe = viewModel::automaticoDe, grupoId = estado.cuenta?.grupoId, onElegir = { p, automatico -> familiaDe = null; agregar(p, automatico) }, onCerrar = { familiaDe = null }, teclas = viewModel::procesarTecla)
             }
             lineaConNota?.let { linea ->
                 NotaDeLineaPendiente(isTablet = tableta, nota = linea.itemNote.orEmpty(),

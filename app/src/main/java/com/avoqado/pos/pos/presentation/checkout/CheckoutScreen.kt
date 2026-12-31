@@ -998,6 +998,7 @@ fun CheckoutScreen(
                     if (showSearch) {
                         SearchOverlayView(
                             viewModel = cartViewModel,
+                            automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                             focusRequester = cursorDeBuscar,
                             teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                             onProductTap = { product, automatico ->
@@ -1070,6 +1071,7 @@ fun CheckoutScreen(
                                 InputTab.PRODUCTS -> {
                                     ProductGridView(
                                         viewModel = cartViewModel,
+                                        automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                                         onProductTap = { product, automatico ->
                                             handleProductTap(
@@ -1269,6 +1271,7 @@ fun CheckoutScreen(
                 if (showSearch) {
                     SearchOverlayView(
                         viewModel = cartViewModel,
+                        automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                         focusRequester = cursorDeBuscar,
                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                         onProductTap = { product, automatico ->
@@ -1345,6 +1348,7 @@ fun CheckoutScreen(
                             InputTab.PRODUCTS -> {
                                 ProductGridView(
                                     viewModel = cartViewModel,
+                                    automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                                     teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                                     onProductTap = { product, automatico ->
                                         handleProductTap(

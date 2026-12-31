@@ -10,15 +10,17 @@ import com.avoqado.pos.tables.data.AddItemsRequest
 import com.avoqado.pos.tables.data.AddItemsResponse
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.OrderDetailResponse
 import com.avoqado.pos.tables.data.OrderDetailsRequest
 import com.avoqado.pos.tables.data.OrderDetailsResponse
 import com.avoqado.pos.tables.data.OrderDetailsResult
 import com.avoqado.pos.tables.data.RemovedDiscount
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
+import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
 import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_POR_LA_TERMINAL
 import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_POR_UN_PAGO
-import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_SIN_RED
+import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_AL_SINCRONIZAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.HoraFelizDePrueba.Companion.AGREGADO
 import io.mockk.coEvery
@@ -38,6 +40,7 @@ import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 🔴 DINERO. El descuento de un grupo de clientes en una mesa (hz:2eb4740a:D14): lo que falta por enviar lo decide la tablet cuando el
@@ -315,9 +318,104 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         assertFalse("sin quitados no viaja", "removedAutoDiscounts" in enCola.last())
     }
 
+    // MARK: - Carreras
+
+    /** Desde una tablet no hay dos en el aire: el segundo se niega, así que sus respuestas nunca llegan al revés. */
+    @Test fun `el segundo cambio de cliente no sale mientras el primero sigue en el aire`() = runTest {
+        val mesa = mesaDe(null)
+        mesa.addProduct(limonada)
+        val puerta = CompletableDeferred<Unit>()
+        val llegaron = mutableListOf<String?>()
+        contesta = { llegaron += it.customerId; puerta.await(); guarda(it); OrderDetailsResponse() }
+        toca(mesa, "lupita")
+        esperarHasta("mandar el primero") { llegaron.size == 1 }
+        toca(mesa, "beto")
+        esperarHasta("decirle que espere") { mesa.actionIsError.value }
+        assertEquals(CAMBIO_EN_CAMINO, mesa.actionMessage.value)
+        assertEquals("nada se movió todavía", null to listOf(8_000), mesa.grupoDeLaCuenta to mesa.precios())
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals("grupo-a" to listOf(7_000), mesa.grupoDeLaCuenta to mesa.precios())
+        elige(mesa, "beto")
+        assertEquals(listOf("lupita", "beto"), llegaron)
+        assertEquals("grupo-b" to listOf(8_000), mesa.grupoDeLaCuenta to mesa.precios())
+    }
+
+    /** El primero ya contestó y sigue leyendo la cola en un disco lento cuando contesta el segundo. */
+    @Test fun `el primer cambio, atorado en el disco, no le gana al segundo`() = runTest {
+        val mesa = mesaDe(null)
+        mesa.addProduct(limonada)
+        laCuentaNoSePuedeLeer() // sin otra lectura que lo corrija
+        val (leyendo, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { if (leyendo.complete(Unit)) puerta.await() }
+        toca(mesa, "beto")
+        esperarHasta("leer la cola") { leyendo.isCompleted }
+        toca(mesa, "lupita")
+        esperarHasta("contestar el segundo") { mesa.grupoDeLaCuenta == "grupo-a" }
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals("grupo-a" to listOf(7_000), mesa.grupoDeLaCuenta to mesa.precios())
+    }
+
+    /** La cuenta se leyó sin cliente y, mientras su lectura espera al disco, el MESERO elige a Lupita. */
+    @Test fun `una lectura de antes del cambio no lo deshace al terminar despues`() = runTest {
+        val mesa = mesaDe(null)
+        mesa.addProduct(limonada)
+        val puerta = CompletableDeferred<Unit>()
+        val atoradas = AtomicInteger()
+        var lento = false
+        tablet.disco.antesDeLeerLosTipos = { if (lento) { atoradas.incrementAndGet(); puerta.await() } }
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { lento = true; OrderDetailResponse(order = cuentaDe(null)) }
+        mesa.loadCheck()
+        esperarHasta("leer la cuenta y atorarse en el disco") { atoradas.get() >= 2 }
+        repeat(30) { testScheduler.runCurrent(); Thread.sleep(2) }
+        lento = false
+        laCuentaNoSePuedeLeer()
+        toca(mesa, "lupita")
+        esperarHasta("contestar") { mesa.grupoDeLaCuenta == "grupo-a" }
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals("grupo-a" to listOf(7_000), mesa.grupoDeLaCuenta to mesa.precios())
+    }
+
+    @Test fun `si al contestar ya se ve otra mesa, esa no se mueve, y la primera se decide al volver`() = runTest {
+        val mesa = mesaDe(null)
+        mesa.addProduct(limonada)
+        tablet.cuentas["o2"] = cuentaDe(null).copy(id = "o2", orderNumber = "1002")
+        val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        contesta = { llego.complete(Unit); puerta.await(); guarda(it); OrderDetailsResponse() }
+        toca(mesa, "lupita")
+        esperarHasta("mandar el cambio") { llego.isCompleted }
+
+        tablet.abrir(TableSession.Active("m5", "5", "Salón", "o2", "1002", 3, 24750, TableSession.Mode.ORDERING))
+        mesa.loadCheck()
+        esperarHasta("abrir la mesa 5") { mesa.pending.value.isEmpty() }
+        mesa.addProduct(cafe)
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals("la mesa 5", null to listOf(4_000), mesa.grupoDeLaCuenta to mesa.precios())
+
+        tablet.abrirMesa4()
+        lee(mesa)
+        assertEquals("la mesa 4", "grupo-a" to listOf(7_000), mesa.grupoDeLaCuenta to mesa.precios())
+    }
+
+    /** Sin espacio, el renglón y su grupo se quedan como estaban y se dice; el cambio sí quedó en la cola, y al reabrir se decide con él. */
+    @Test fun `si el disco no deja guardar, nada cambia y lo dice`() = runTest {
+        val mesa = mesaDe(null, sinRed = true)
+        mesa.addProduct(limonada)
+        val antes = mesa.pending.value
+        tablet.sinEspacioParaBorradores {
+            elige(mesa, "lupita")
+            assertEquals(null to antes, mesa.grupoDeLaCuenta to mesa.pending.value)
+            assertEquals("No se pudo guardar la cuenta en este aparato" to true, mesa.actionMessage.value to mesa.actionIsError.value)
+        }
+        assertEquals(listOf(7_000), reabrir().precios())
+    }
+
     // MARK: - Un SERVIDOR anterior no dice el grupo
 
-    @Test fun `un SERVIDOR que no manda el grupo no borra el del cliente que se eligio aqui, y si es otro cliente ya no vale`() = runTest {
+    @Test fun `si la cuenta no dice el grupo, lo decidido se queda`() = runTest {
         val mesa = mesa4EnPantalla(sinRed = false, cuenta = mesa4(TACOS))
         fun quedaSinDecirGrupo(cliente: String?) = tablet.cuentas.set("o1", tablet.cuentas.getValue("o1").let { it.copy(customerId = cliente, version = it.version!! + 1) })
         assertEquals("montaje", FichaDelEscaneo.SIN_LEER, mesa.check.value?.customerGroup)
@@ -326,10 +424,6 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         elige(mesa, "lupita")
         lee(mesa)
         assertEquals(listOf(7_000), mesa.precios())
-
-        quedaSinDecirGrupo("beto")
-        lee(mesa)
-        assertEquals(listOf(8_000), mesa.precios())
     }
 
     // MARK: - Sin internet
@@ -497,11 +591,12 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         elige(mesa, "zoe")
         assertEquals("sin grupo, el de hoy", SE_APLICARA_AL_SINCRONIZAR to SE_APLICARA_AL_SINCRONIZAR, mesa.dice())
         elige(mesa, "lupita")
-        assertEquals(LO_ENVIADO_IGUAL_SIN_RED to LO_ENVIADO_IGUAL_SIN_RED, mesa.dice())
+        assertEquals("Se aplicará al sincronizar: lo ya enviado se queda con su precio", mesa.actionMessage.value)
+        assertEquals(LO_ENVIADO_IGUAL_AL_SINCRONIZAR to LO_ENVIADO_IGUAL_AL_SINCRONIZAR, mesa.dice())
         elige(mesa, "ana")
         assertEquals("el mismo grupo", SE_APLICARA_AL_SINCRONIZAR to SE_APLICARA_AL_SINCRONIZAR, mesa.dice())
         elige(mesa, null)
-        assertEquals("quitarla también", LO_ENVIADO_IGUAL_SIN_RED to LO_ENVIADO_IGUAL_SIN_RED, mesa.dice())
+        assertEquals("quitarla también", LO_ENVIADO_IGUAL_AL_SINCRONIZAR to LO_ENVIADO_IGUAL_AL_SINCRONIZAR, mesa.dice())
     }
 
     @Test fun `sin internet y sin nada enviado, el aviso de hoy, y una ronda en la cola ya cuenta como enviada`() = runTest {
@@ -513,6 +608,6 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         mesa.sendRound()
         esperarHasta("mandar la ronda") { mesa.queued.value.size == 1 && quieta(mesa) }
         elige(mesa, null)
-        assertEquals(LO_ENVIADO_IGUAL_SIN_RED, mesa.actionMessage.value)
+        assertEquals(LO_ENVIADO_IGUAL_AL_SINCRONIZAR, mesa.actionMessage.value)
     }
 }
