@@ -6,6 +6,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -163,6 +164,7 @@ fun AvoqadoNavGraph(
     val mainNavigation by appState.mainNavigation.collectAsState()
     val isSwitchingContext by appState.venueSwitchState.isSwitching.collectAsState()
     val switchMessage by appState.venueSwitchState.message.collectAsState()
+    val pestanas = pestanasAbiertas(mainNavigation.contentKey.takeIf { isLoggedIn }, appState::loQueHabia)
     val isTablet = windowSizeClass.widthSizeClass >= WindowWidthSizeClass.Medium
     // D3: el papel del aparato en los vales. Vive aquí, arriba del NavHost: «Más» abre su hoja y guardar rehace la navegación.
     val papelDelAparato: PapelDelAparatoGateViewModel = hiltViewModel()
@@ -200,7 +202,7 @@ fun AvoqadoNavGraph(
                 // llave incluye venueId + modo, así que el NavHost y cada pantalla
                 // montan de cero y recargan datos del contexto NUEVO. Antes las
                 // pantallas ya montadas seguían con los datos del venue anterior.
-                key(mainNavigation.contentKey) {
+                ConSusPestanas(pestanas, mainNavigation.contentKey) {
                     val payLaterReviewCount by appState.payLaterReviewCount.collectAsState(initial = 0)
                     MainScaffold(
                         isTablet = isTablet,
@@ -1402,6 +1404,10 @@ private fun ExchangeDestination(navController: androidx.navigation.NavHostContro
     val exchangePayments: com.avoqado.pos.transactions.presentation.exchange.ExchangePaymentViewModel = hiltViewModel()
     val send by exchangePayments.state.collectAsState()
     val exchangeScope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.haciendoUnCambio.value = true
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.haciendoUnCambio.value = false }
+    }
     val transaction by transactions.exchangeTransaction.collectAsState()
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(transaction?.id) {
@@ -1449,6 +1455,10 @@ internal fun NavHostDelPos(
 ) {
     val ligero = com.avoqado.pos.designsystem.LocalModoLigero.current
     val sinTransiciones = remember { ligero }
+    val dueno = LocalDuenoDeLasPestanas.current ?: checkNotNull(LocalViewModelStoreOwner.current)
+    // Navigation nunca se borra de la Activity: cada pantalla vieja se quedaba en memoria con su carrito. Pasarlo a otro dueño lo suelta.
+    DisposableEffect(navController) { onDispose { navController.setLifecycleOwner(SinPantalla()) } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) {
     if (sinTransiciones) {
         NavHost(
             navController = navController,
@@ -1463,6 +1473,11 @@ internal fun NavHostDelPos(
     } else {
         NavHost(navController = navController, startDestination = startDestination, modifier = modifier, builder = builder)
     }
+    }
+}
+
+private class SinPantalla : androidx.lifecycle.LifecycleOwner {
+    override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
 }
 
 /**

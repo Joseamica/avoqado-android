@@ -48,6 +48,13 @@ class IdentificarTarjetaViewModelTest {
     @After fun end() { vm.cerrar(); System.clearProperty("avoqado.test.baseUrl"); server.shutdown() }
     private fun enqueue(body: String, status: Int = 200) { server.enqueue(MockResponse().setResponseCode(status).setBody(if (status in 200..299) "{\"success\":true,\"data\":$body}" else body)) }
     private fun request() = server.takeRequest(1, TimeUnit.SECONDS).also { assertNotNull("debe enviar una solicitud", it) }!!
+    /** hz:7f6c365e:D4 (auditoría r1 #2): la pantalla de quien se fue puede cerrarse un minuto después, con la hoja de quien entró abierta. */
+    @Test fun `cerrar la pantalla vieja no apaga el lector de quien entro`() {
+        vm.cerrar()
+        LectorParaTarjetas.abrir()
+        androidx.lifecycle.ViewModelStore().apply { put("vieja", vm) }.clear()
+        assertTrue(LectorParaTarjetas.abierta.value)
+    }
     @Test fun `escanear consulta pageToken exacto sin crear pago`() = runBlocking {
         enqueue("""{"usableBalance":300.5,"cards":[$card]}""")
         vm.porEscaneo("  HTTPS://PAY.AVOQADO.IO/tarjeta/Xk3pQ9vLabcdefghij12/\n")

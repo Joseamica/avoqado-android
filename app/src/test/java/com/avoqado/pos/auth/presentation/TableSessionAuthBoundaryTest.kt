@@ -5,6 +5,8 @@ import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.lan.RachaSinAcuse
 import com.avoqado.pos.core.data.lan.TransporteLan
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.EnCamino
+import com.avoqado.pos.navigation.PestanasAbiertas
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
@@ -106,6 +108,20 @@ class TableSessionAuthBoundaryTest {
             parked(); invalidated.emit(1L); runCurrent()
             // El flow puede emitirse ANTES de clearSession; no dependemos de que getter ya sea nil.
             assertFalse(restore().saldoSinRedConocido)
+        } finally { app.viewModelScope.cancel() }
+    }
+    /** hz:7f6c365e:D4: el registro del aparato sale en cuanto entra otra persona; contarlo dejaba viva un minuto más la pantalla de quien se fue. */
+    @Test fun `lo que manda la sesion nueva no cuenta como algo a medias de quien se fue y lo que ya iba en camino si`() = runTest {
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {})
+        try {
+            advanceUntilIdle()
+            app.refreshTabs()
+            EnCamino.contar { assertEquals(PestanasAbiertas.Habia.NADA, app.loQueHabia()) }
+
+            EnCamino.contar { app.refreshTabs() }
+            assertEquals(PestanasAbiertas.Habia.ALGO_EN_CAMINO, app.loQueHabia())
+            // La nota se usa una vez: si la pantalla se rehace por otra cosa (el modo, la terminal), se mira en ese momento.
+            assertEquals(PestanasAbiertas.Habia.NADA, app.loQueHabia())
         } finally { app.viewModelScope.cancel() }
     }
     @Test fun `al cerrarse la sesión del aparato se vacían lista y cajita y el secreto se queda`() = runTest {
@@ -267,7 +283,7 @@ class TableSessionAuthBoundaryTest {
                 every { cierreEsperaVentas } returns MutableStateFlow(0)
                 every { movimientosPorSubir } returns MutableStateFlow(0)
             },
-            venueSwitchState = mockk<VenueSwitchState>(relaxed = true),
+            venueSwitchState = VenueSwitchState(),
             connectivityMonitor = connectivityMonitor,
             printConfigRepository = printConfigRepository,
             sincronizadorDeHuellas = sincronizadorDeHuellas,

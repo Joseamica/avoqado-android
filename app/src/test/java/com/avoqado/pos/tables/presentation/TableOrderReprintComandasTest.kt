@@ -136,6 +136,7 @@ class TableOrderReprintComandasTest {
     private val printerService = mockk<PrinterService>(relaxed = true)
     private val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
     private val tableSession = TableSession()
+    private var sucursal: String? = "venue-1"
 
     /** Lo que espera el reintento de una comanda entre intentos; una prueba puede detenerlo aquí. */
     private var esperaDelReintento: suspend () -> Unit = {}
@@ -194,7 +195,7 @@ class TableOrderReprintComandasTest {
         }
 
         val secureStorage = mockk<SecureStorage>(relaxed = true)
-        every { secureStorage.venueId } returns "venue-1"
+        every { secureStorage.venueId } answers { sucursal }
 
         val syncOutbox = mockk<SyncOutbox>(relaxed = true)
         every { syncOutbox.acks } returns MutableSharedFlow()
@@ -244,6 +245,63 @@ class TableOrderReprintComandasTest {
             comandasPendientesStore = comandasPendientes,
             draftStore = borradores,
         ).also { subjects += it; it.loadCheck() }
+    }
+
+    // MARK: - hz:7f6c365e:D4: entra otra persona mientras la app lee para reimprimir
+
+    /** Toca «Volver a imprimir», [alLeer] pasa a media lectura de la cuenta (o de las impresoras) y la lectura termina después. */
+    private fun kotlinx.coroutines.test.TestScope.reimprimeY(enLasImpresoras: Boolean = false, alLeer: (androidx.lifecycle.ViewModelStore) -> Unit): Boolean? {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var reimprimiendo = false
+        var deFondo: Boolean? = null
+        val vm = buildVm(readOrder = {
+            if (reimprimiendo) { deFondo = com.avoqado.pos.core.data.network.CargaDeFondo.activa(); if (!enLasImpresoras) puerta.await() }
+            Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = listOf(linea("i1", "Taco"))))
+        })
+        if (enLasImpresoras) coEvery { printConfigRepository.refresh(any()) } coAnswers { puerta.await() }
+        val pantalla = androidx.lifecycle.ViewModelStore().apply { put("Mesas", vm) }
+        reimprimiendo = true
+        vm.reprintComandas()
+        assertTrue("todavía está leyendo", vm.isReprinting.value)
+        alLeer(pantalla)
+        puerta.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse("el botón no se queda girando", vm.isReprinting.value)
+        return deFondo
+    }
+
+    private fun salieron(veces: Int) = coVerify(exactly = veces) {
+        comandaPrinter.printComandas(any(), any(), "ORD-1", match { it.startsWith("Mesa 5") }, any(), any(), any(), any())
+    }
+
+    @Test
+    fun `si entra otra persona mientras lee la cuenta, la comanda sale igual`() = runTest {
+        val deFondo = reimprimeY { it.clear(); tableSession.clear() }
+        salieron(1)
+        assertEquals("un 403 le abriría el PIN a quien entró", true, deFondo)
+    }
+
+    @Test
+    fun `si entra otra persona y abre otra mesa mientras lee las impresoras, sale la de la mesa que se toco`() = runTest {
+        reimprimeY(enLasImpresoras = true) {
+            it.clear()
+            tableSession.start(TableSession.Active(tableId = "t9", tableNumber = "9", areaName = null, orderId = "o9", orderNumber = "ORD-9",
+                version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING))
+        }
+        salieron(1)
+    }
+
+    @Test
+    fun `si cierran la sesion mientras lee la cuenta, la comanda sale igual`() = runTest {
+        reimprimeY { it.clear(); tableSession.clear(); sucursal = null }
+        salieron(1)
+    }
+
+    @Test
+    fun `si cambian de sucursal mientras lee, no sale en las impresoras de la otra`() = runTest {
+        reimprimeY { it.clear(); tableSession.clear(); sucursal = "venue-2" }
+        salieron(0)
     }
 
     // MARK: - 🔴 El bug: nada impreso NUNCA es éxito
