@@ -328,6 +328,9 @@ private fun ByProductContent(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        item.modifiersSummaryEnCaja?.let {
+                            Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         LineaDelAutomatico(item)
                     }
                     Text(

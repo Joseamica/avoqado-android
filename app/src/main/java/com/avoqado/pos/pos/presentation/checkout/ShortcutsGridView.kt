@@ -1298,6 +1298,9 @@ internal fun VoidItemRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            item.modifiersSummaryEnCaja?.let {
+                Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             // En gris: el verde no se lee bien sobre estos fondos (4.46:1).
             LineaDelAutomatico(item, colorDelImporte = MaterialTheme.colorScheme.onSurfaceVariant)
         }

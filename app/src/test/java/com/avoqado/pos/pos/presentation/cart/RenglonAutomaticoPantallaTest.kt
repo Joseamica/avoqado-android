@@ -470,6 +470,33 @@ class RenglonAutomaticoPantallaTest {
         listOf("Corte x1", "Hora feliz (20 %)", "−$10.00", "$50.00", "Cera x1", "$30.00").forEach { leer(it).assertExists() }
     }
 
+    // MARK: - Dos iguales con extras distintos (hz:2eb4740a:D14)
+
+    private val dosCafes = listOf("Vainilla", "Caramelo").map { ultimo ->
+        CartItem(id = ultimo, type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 5_000,
+            selectedModifiers = listOf("Leche de avena", "Una carga extra de café", "Jarabe de $ultimo").map { SelectedModifier("g", "Extras", it, it, 0) })
+    }
+    private val susExtras = listOf("Vainilla", "Caramelo").map { "Leche de avena, Una carga extra de café, Jarabe de $it" }
+
+    @Test fun `en el carrito dos iguales se distinguen por su ultimo extra`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        venta = CartState(items = dosCafes)
+        carrito()
+        susExtras.forEach(::cabe)
+    }
+
+    @Test fun `al dividir por producto dos iguales se distinguen por su ultimo extra`() {
+        compose.setContent { AvoqadoTheme { SplitPaymentSheet(totalCents = 10_000, items = dosCafes, onDismiss = {}, onConfirm = {}) } }
+        compose.onNodeWithText("Por producto").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        susExtras.forEach { completo(it) }
+    }
+
+    @Test fun `al cancelar productos dos iguales se distinguen por su ultimo extra`() {
+        compose.setContent { AvoqadoTheme { Column { dosCafes.forEach { VoidItemRow(it, isSelected = false, onClick = {}) } } } }
+        susExtras.forEach(::cabe)
+    }
+
     // MARK: - Cancelar productos
 
     private fun filaDeCancelar(marcada: Boolean, oscuro: Boolean, fondo: (Color, Color) -> Unit = { _, _ -> }) = compose.setContent {
