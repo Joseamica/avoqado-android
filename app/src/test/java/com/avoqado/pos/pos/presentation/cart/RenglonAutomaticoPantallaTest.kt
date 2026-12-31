@@ -489,7 +489,8 @@ class RenglonAutomaticoPantallaTest {
         compose.setContent { AvoqadoTheme { SplitPaymentSheet(totalCents = 10_000, items = dosCafes, onDismiss = {}, onConfirm = {}) } }
         compose.onNodeWithText("Por producto").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
-        susExtras.forEach { completo(it) }
+        // La hoja es otra ventana: `completo` busca una sola.
+        susExtras.forEach { assertTrue("«$it» sale cortado", !leer(it).assertIsDisplayed().medida().multiParagraph.didExceedMaxLines) }
     }
 
     @Test fun `al cancelar productos dos iguales se distinguen por su ultimo extra`() {
