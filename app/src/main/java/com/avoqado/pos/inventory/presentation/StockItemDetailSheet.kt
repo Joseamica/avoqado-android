@@ -24,6 +24,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
+import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.pos.presentation.product.MiniaturaConIniciales
 
@@ -92,7 +93,7 @@ fun StockItemDetailSheet(
 
             DetailRow(label = "SKU", value = item.sku)
             DetailRow(label = "Código de barras (GTIN)", value = item.gtin)
-            DetailRow(label = "Unidad", value = item.unit)
+            DetailRow(label = "Unidad", value = item.unit?.let(::etiquetaDeUnidad))
             DetailRow(
                 label = "Seguimiento",
                 value = when (item.inventoryMethod) {
@@ -113,7 +114,7 @@ fun StockItemDetailSheet(
 private fun StockFigure(label: String, value: Double, unit: String?) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = formatStockQuantity(value) + (unit?.let { " $it" } ?: ""),
+            text = formatStockQuantity(value) + (unit?.let { " ${etiquetaDeUnidad(it)}" } ?: ""),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

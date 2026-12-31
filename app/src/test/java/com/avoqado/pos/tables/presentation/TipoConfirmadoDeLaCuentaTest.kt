@@ -254,7 +254,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         val planos = tablet.planos.get()
         pantalla.updateDetails(orderType = "TAKEOUT")
         esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
         pantalla.reprintComandas()
         val hojas = mutableListOf<String>()
         esperarHasta("imprimir") { runCatching { hojas.clear(); coVerify { tablet.impresora.printComandas(any(), any(), any(), capture(hojas), any(), any(), any(), any()) } }.isSuccess }
@@ -334,7 +334,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         tablet.conRed.value = false
         pantalla.addProductWithModifiers(com.avoqado.pos.pos.data.model.Product(id = "p-flan", name = "Flan", priceValue = 70.0), 1, emptyList(), null)
         mandarRonda(pantalla)
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
         pantalla.reprintComandas()
         esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
         laCuentaNoSePuedeLeer()
@@ -655,7 +655,9 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla(sinRed = false)
         val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } coAnswers {
-            llego.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4(total = 200.0, version = 4))
+            // La primera es la de la revisión; la de la reimpresión, también de fondo, contesta luego luego.
+            if (!llego.complete(Unit)) return@coAnswers OrderDetailResponse(order = tablet.cuentas["o1"])
+            puerta.await(); OrderDetailResponse(order = mesa4(total = 200.0, version = 4))
         }
         var reviso = false
         pantalla.viewModelScope.launch { pantalla.revisarCambiosDeOtroAparato(); reviso = true }
@@ -743,7 +745,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "PICKUP"))
         val (llego, puerta) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
         var veces = 0
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } coAnswers {
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } coAnswers {
             if (++veces == 1) { llego.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4().copy(orderType = "PICKUP")) }
             else OrderDetailResponse(order = mesa4().copy(orderType = "DELIVERY"))
         }

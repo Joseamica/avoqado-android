@@ -115,7 +115,7 @@ class RecepcionBotonesDeLaHojaTest {
     }
 
     private fun confirmar() {
-        rule.onNodeWithText("Confirmar recepcion").performClick()
+        rule.onNodeWithText("Confirmar recepción").performClick()
         rule.waitForIdle()
     }
 

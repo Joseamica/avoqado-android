@@ -37,6 +37,7 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -454,7 +456,9 @@ class OrdersViewModel @Inject constructor(
         // hz:a5bfc2b4:D1: el botón ya no está; esto cubre el toque que venía de antes de que llegara el detalle nuevo.
         if (order.retenidaHastaLlegada == true) return
 
-        viewModelScope.launch {
+        // Insiste ~1 min con la impresora apagada: si en eso entra otra persona y esta pantalla se cierra, la hoja sale igual, como la de un
+        // pedido en línea (hz:7f6c365e:D4).
+        viewModelScope.launch { withContext(NonCancellable) {
             _isReimprimiendoComanda.value = true
             // El «Comanda reimpresa» de la vez anterior no se queda mientras se manda otra; el «No salió» de OTRA cuenta sí (r3 #1).
             _mensajeDeReimpresion.update { it?.takeIf { aviso -> aviso.orderId != orderId } }
@@ -470,7 +474,7 @@ class OrdersViewModel @Inject constructor(
                 val lineas = lineasParaCocina(alDia)
                 if (lineas.isEmpty()) {
                     _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
-                    return@launch
+                    return@withContext
                 }
                 // hz:0dc01bdd:D1: el que se eligió en este aparato puede no venir en la cuenta que ve Cuentas, aunque ya haya subido.
                 val tipo = venueId?.let { cuentas?.tipoElegidoAqui(it, order.id, ultimaLectura?.takeIf { leida -> leida.first == alDia }?.second) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
@@ -508,7 +512,7 @@ class OrdersViewModel @Inject constructor(
             } finally {
                 _isReimprimiendoComanda.value = false
             }
-        }
+        } }
     }
 
     /** hz:0dc01bdd:D1: la fila de la venta abierta, como estaba al abrirla: sólo ella dice si es de vales, y otro filtro la quita de la lista. */

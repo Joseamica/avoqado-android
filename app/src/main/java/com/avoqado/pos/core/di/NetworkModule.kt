@@ -75,6 +75,7 @@ object NetworkModule {
             .addInterceptor(com.avoqado.pos.core.data.network.PuertaDeLaFoto(fotosDeMesas))
             // D12 (hz:e5ee98bc): la ruta del dinero y abrir mesa se rinden rápido y recuerdan que nadie contesta (sólo las marcadas).
             .addInterceptor(com.avoqado.pos.core.data.network.RendirseRapido(connectivityMonitor))
+            .addInterceptor(com.avoqado.pos.core.data.network.EnCamino.escrituras)
             .addInterceptor(authInterceptor)
             // Registro pasivo de dispositivos (estilo Square Device Management): manda
             // los headers X-Device-* para que el server registre este aparato en el

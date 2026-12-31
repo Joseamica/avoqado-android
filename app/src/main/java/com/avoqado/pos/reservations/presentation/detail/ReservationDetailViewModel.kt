@@ -37,6 +37,7 @@ import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -520,14 +522,14 @@ class ReservationDetailViewModel @Inject constructor(
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.
-            // Sólo si la reserva es de la sucursal abierta (Codex A4 #5) y con la ficha abierta: corre en la vida de la pantalla,
-            // como en `develop`, así que salir de ella (o cambiar de sucursal) la corta (Codex A5 #3).
+            // Sólo si la reserva es de la sucursal abierta (Codex A4 #5). Cerrar la ficha, o que entre otra persona, no la corta: no hay
+            // cómo repetirla (hz:7f6c365e:D4). Tampoco cerrar la sesión. Abrir otra sucursal sí: se vuelve a mirar antes de imprimir.
             val marcada = r.getOrNull()
             if (
                 action == ReservationAction.CHECK_IN && !cerrado && marcada != null &&
-                marcada.outcome != ReservationRepository.REPETIDA && marcada.venueId == secureStorage.venueId
+                marcada.outcome != ReservationRepository.REPETIDA && !abrieronOtraSucursal(marcada.venueId)
             ) {
-                viewModelScope.launch { printCheckInComandas(marcada) }
+                viewModelScope.launch { withContext(NonCancellable) { printCheckInComandas(marcada) } }
             }
         }
     }
@@ -604,6 +606,9 @@ class ReservationDetailViewModel @Inject constructor(
     fun consumeError() = _state.update { it.copy(error = null, errorSinRed = false) }
     fun consumeJustCompleted() = _state.update { it.copy(justCompletedAction = null) }
 
+    /** Sin ninguna abierta (cerraron la sesión) no hay otra: el papel sale en la suya. */
+    private fun abrieronOtraSucursal(venueId: String) = secureStorage.venueId.let { it != null && it != venueId }
+
     /**
      * PRINT_STATIONS — fire-and-forget side effect of a successful CHECK_IN, mirroring
      * [com.avoqado.pos.payment.presentation.PaymentFlowViewModel.autoPrintAfterPayment].
@@ -614,10 +619,10 @@ class ReservationDetailViewModel @Inject constructor(
      */
     private suspend fun printCheckInComandas(reservation: Reservation) {
         try {
-            val venueId = secureStorage.venueId ?: return
-            if (venueId != reservation.venueId) return
+            val venueId = reservation.venueId
+            if (abrieronOtraSucursal(venueId)) return
 
-            printConfigRepository.refresh(venueId)
+            if (secureStorage.venueId != null) printConfigRepository.refresh(venueId) // sin sesión, la guardada
             // Codex A5 #3: las estaciones de ESTA sucursal. Si a media espera abrieron otra, la memoria ya trae las de la otra;
             // `savedConfig` sólo devuelve la memoria si es de esta sucursal (si no, su copia guardada).
             val cfg = printConfigRepository.savedConfig(venueId)
@@ -625,7 +630,9 @@ class ReservationDetailViewModel @Inject constructor(
 
             // Warm the product cache so categoryId resolves below; safe no-op if already loaded,
             // and if it fails/stays empty the mapper falls back to the venue default station.
-            productsRepository.fetchProducts(venueId)
+            // De fondo: si en eso entró otra persona, un 403 no le abre el teclado del PIN.
+            productsRepository.fetchProducts(venueId, enSegundoPlano = true)
+            if (abrieronOtraSucursal(venueId)) return
 
             val services = reservation.services
             val items = if (!services.isNullOrEmpty()) {

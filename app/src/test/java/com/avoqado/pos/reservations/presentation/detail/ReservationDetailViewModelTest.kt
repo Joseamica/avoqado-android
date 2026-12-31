@@ -554,6 +554,67 @@ class ReservationDetailViewModelTest {
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
+    /** hz:7f6c365e:D4: registra la llegada y, mientras la app lee el catálogo para la comanda, entra otra persona ([alLeer]). */
+    private fun kotlinx.coroutines.test.TestScope.llegaY(alLeer: (SecureStorage) -> Unit = {}): ComandaPrinter {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego())
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val leyendo = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val productos = mockk<ProductsRepository>(relaxed = true)
+        // Sólo la lectura de fondo: la otra le abriría el PIN a quien entró.
+        coEvery { productos.fetchProducts("v", enSegundoPlano = true) } coAnswers { leyendo.complete(Unit); puerta.await() }
+        val sesion = defaultSecureStorage()
+        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+        val vm = buildVm(repo, secureStorage = sesion, printConfigRepository = defaultPrintConfigRepository(conEstacion), comandaPrinter = comandaPrinter,
+            productsRepository = productos)
+        val pantalla = androidx.lifecycle.ViewModelStore().apply { put("Reservas", vm) }
+        advanceUntilIdle()
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+        assertTrue("todavía está leyendo el catálogo, de fondo", leyendo.isCompleted)
+        pantalla.clear()
+        alLeer(sesion)
+        puerta.complete(Unit)
+        advanceUntilIdle()
+        return comandaPrinter
+    }
+
+    @Test
+    fun `si entra otra persona mientras lee el catalogo, la comanda de la llegada sale igual`() = runTest(dispatcher) {
+        val impresora = llegaY()
+        coVerify(exactly = 1) { impresora.printComandas(any(), conEstacion, any(), any(), any()) }
+    }
+
+    @Test
+    fun `si cierran la sesion mientras lee el catalogo, la comanda de la llegada sale igual`() = runTest(dispatcher) {
+        val impresora = llegaY { every { it.venueId } returns null }
+        coVerify(exactly = 1) { impresora.printComandas(any(), conEstacion, any(), any(), any()) }
+    }
+
+    @Test
+    fun `si cierran la sesion con la llegada en camino, su comanda sale con las impresoras guardadas`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego())
+        val impresora = mockk<ComandaPrinter>(relaxed = true)
+        val impresoras = defaultPrintConfigRepository(conEstacion)
+        val vm = buildVm(repo, secureStorage = defaultSecureStorage(venueId = null), printConfigRepository = impresoras, comandaPrinter = impresora)
+        advanceUntilIdle()
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { impresora.printComandas(any(), conEstacion, any(), any(), any()) }
+        coVerify(exactly = 0) { impresoras.refresh(any()) } // sin sesión no se le pregunta nada al SERVIDOR
+    }
+
+    @Test
+    fun `si cambian de sucursal mientras lee el catalogo, la comanda de la llegada no sale en la otra`() = runTest(dispatcher) {
+        val impresora = llegaY { every { it.venueId } returns "otra" }
+        coVerify(exactly = 0) { impresora.printComandas(any(), any(), any(), any(), any()) }
+    }
+
     @Test
     fun `Codex A5 3 - la comanda usa las estaciones de la sucursal de la reserva, aunque la memoria ya traiga las de otra`() =
         runTest(dispatcher) {
