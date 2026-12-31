@@ -180,6 +180,17 @@ class CuentaSinCobrarPantallaTest {
         rule.onNodeWithText("Está en una mesa: cóbrala en Mesas.").assertExists()
     }
 
+    // hz:15ec4b14:D22: la que llegó con su paquete no decía nada; en recepción no se sabía si faltaba cobrarla.
+    @Test
+    fun `la que su paquete ya pago lo dice`() {
+        estado.update { it.copy(reservation = enCurso.copy(unpaidOrder = null, paidWithPack = true)) }
+        pintar()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertExists()
+        estado.update { it.copy(reservation = enCurso.copy(unpaidOrder = null)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Pagada con paquete: no hay nada que cobrar.").assertDoesNotExist()
+    }
+
     @Test
     fun `se lee lo que manda el SERVIDOR, y uno viejo que no lo manda no truena`() {
         val json = Json { ignoreUnknownKeys = true }

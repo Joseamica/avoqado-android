@@ -596,6 +596,8 @@ data class OrderDetail(
     /** hz:nube0000:na59c6c6, aditivo: ¿el POS le puede agregar productos? Sólo la cuenta abierta que nació al llegar una cita, sin mesa. Lo decide
      *  el SERVIDOR; null = uno viejo: no se ofrece. */
     val aceptaProductos: Boolean? = null,
+    /** hz:15ec4b14:D22, aditivo: la cita que su paquete ya pagó, según el SERVIDOR: no se cobra ni se cierra. */
+    val pagadaConPaquete: Boolean? = null,
     /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
      *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
     val externalId: String? = null,
@@ -642,11 +644,12 @@ data class PreBillBalance(
  */
 fun OrderDetail.comoEvidencia(): com.avoqado.pos.orders.data.EvidenciaDelDetalle.Vigente =
     com.avoqado.pos.orders.data.EvidenciaDelDetalle.Vigente(
-        abierta = com.avoqado.pos.orders.data.model.estaAbierta(status, paymentStatus, null),
+        abierta = com.avoqado.pos.orders.data.model.estaAbierta(status, paymentStatus, null) && pagadaConPaquete != true,
         saldoCents = preBillBalance?.remainingBalanceCents?.takeIf { it >= 0 }, // negativo = raro ⇒ «sin saldo», como la lista
         pagosCompletados = payments.count { it.status == "COMPLETED" },
         cobrosConSaldo = cobrosConSaldo ?: 0,
         esCuentaDeTarjetas = esCuentaDeTarjetas,
+        total = total,
     )
 
 fun restanteCents(detalle: OrderDetail): Int? {

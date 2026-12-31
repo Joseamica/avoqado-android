@@ -343,8 +343,7 @@ fun QuarantineSheet(
                                 cancelacion.montoCents?.let { Text(formatMoney(it), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
                                 ReferenciaDeRevision("Folio ${cancelacion.id.take(8)}", formatTime(cancelacion.creadaEn), abierto, { abierto = !abierto })
                                 // D19 (4-nov): con la terminal ya suelta ya no «se cancela sola»; se dice y se deja declarar.
-                                if (!esAvisoDeCobro) Text(com.avoqado.pos.payment.domain.CancelacionDeCobro.cuerpoDeLaFila(cancelacion.sinRed, cancelacion.terminalLibre), style = MaterialTheme.typography.bodyMedium)
-                                cancelacion.motivo?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                com.avoqado.pos.payment.data.textosDeLaCancelacion(cancelacion).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 val consultando = cancelacion.id in cancelacionesEnCurso
                                 avisosDeCancelacion[cancelacion.id]?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 val declarandoEsta = cancelacion.id in cancelacionesDeclarando
@@ -352,7 +351,7 @@ fun QuarantineSheet(
                                     AccionDeRevision(text = if (declarandoEsta) "Confirmando…" else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_DECLARAR_NO_COBRADO,
                                         onClick = { cancelacionPorDeclarar = cancelacion }, enabled = !consultando && !declarandoEsta, isLoading = declarandoEsta, principal = true)
                                 }
-                                AccionDeRevision(text = if (consultando) "Consultando…" else com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_VOLVER_A_CONSULTAR, onClick = { cancelacionesViewModel.volverAConsultar(cancelacion.id) }, enabled = !consultando)
+                                AccionDeRevision(text = if (consultando) "Consultando…" else com.avoqado.pos.payment.data.botonDeLaCancelacion(cancelacion), onClick = { cancelacionesViewModel.volverAConsultar(cancelacion.id) }, enabled = !consultando)
                                 if (abierto) Text("Folio ${cancelacion.id}", style = MaterialTheme.typography.bodySmall)
                             }
                             HorizontalDivider()

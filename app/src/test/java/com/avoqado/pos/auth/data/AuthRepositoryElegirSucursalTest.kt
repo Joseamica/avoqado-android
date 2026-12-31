@@ -38,7 +38,7 @@ class AuthRepositoryElegirSucursalTest {
         every { generacion } returns 7L
         every { instalarSiSigue(7L, any()) } answers { secondArg<() -> Unit>().invoke(); 8L }
         every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
-        every { guardarSucursales(any()) } returns true
+        every { guardarSucursales(any(), any()) } returns true
         every { venderComoQuienEntra(any(), any(), any()) } returns true
     }
     private val repository = AuthRepository(
@@ -199,7 +199,7 @@ class AuthRepositoryElegirSucursalTest {
     fun `si no se pudo guardar en el aparato, tambien vuelve a iniciar sesion`() = runTest {
         val p = aMedias()
         contesta("llave-0", "norte", "llave-1")
-        every { secureStorage.guardarSucursales(any()) } returns false
+        every { secureStorage.guardarSucursales(any(), any()) } returns false
         assertEquals(
             LoginResult.Error(AuthRepository.NO_SE_GUARDO_LA_ENTRADA, volverAEntrar = true),
             repository.entrarALaSucursal(p, "norte"),

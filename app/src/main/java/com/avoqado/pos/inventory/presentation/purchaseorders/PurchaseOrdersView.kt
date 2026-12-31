@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun PurchaseOrdersView(viewModel: InventoryViewModel) {
+    val veCostos = viewModel.veCostos
     val purchaseOrders by viewModel.purchaseOrders.collectAsState()
     val cargaFallo by viewModel.purchaseOrdersLoadFailed.collectAsState()
     val scope = rememberCoroutineScope()
@@ -108,20 +109,22 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                 modifier = Modifier.weight(1f),
             )
 
-            // Add button
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
-                    .background(MaterialTheme.colorScheme.primary)
-                    .clickable { viewModel.abrirNuevaOrden() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = "Crear orden",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                )
+            // Add button: pedir es poner precios (hz:e255fb63:D1)
+            if (veCostos) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable { viewModel.abrirNuevaOrden() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "Crear orden",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
             }
         }
 
@@ -194,13 +197,15 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                     Text(
                         text = if (searchQuery.isNotEmpty()) {
                             "Intenta con otro término de búsqueda"
+                        } else if (!veCostos) {
+                            "Cuando se le pida mercancía a un proveedor, aquí la recibes"
                         } else {
                             "Crea tu primera orden de compra para gestionar pedidos a proveedores"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (searchQuery.isEmpty()) {
+                    if (searchQuery.isEmpty() && veCostos) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         PrimaryButton(
                             text = "Crear orden de compra",
@@ -217,6 +222,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                 items(filteredOrders, key = { it.id }) { order ->
                     PurchaseOrderRow(
                         order = order,
+                        veCostos = veCostos,
                         onClick = { viewModel.selectPurchaseOrder(order) },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -227,7 +233,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
 
     // Create sheet. El rescate del catálogo (hz:7dc9092c:D8) va en abrirNuevaOrden. Con la sección bajo el candado del plan
     // (vista previa), la captura guardada no se pinta encima (Codex D12 r2 #4).
-    if (showCreateSheet && viewModel.hasInventoryTracking) {
+    if (showCreateSheet && viewModel.hasInventoryTracking && veCostos) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
             onDismiss = { viewModel.cerrarNuevaOrden() },
@@ -241,6 +247,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
 @Composable
 private fun PurchaseOrderRow(
     order: PurchaseOrder,
+    veCostos: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
@@ -288,7 +295,7 @@ private fun PurchaseOrderRow(
                     text = listOfNotNull(
                         fechaCortaOc(order.createdAt),
                         Plurales.renglones(order.items.size),
-                        importeDeLaOrden(order)?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
+                        importeDeLaOrden(order)?.takeIf { veCostos }?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

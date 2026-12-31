@@ -344,7 +344,7 @@ fun OnlineOrdersScreen(
         AvoqadoAlertDialog(
             onDismissRequest = reconocer,
             title = { Text(TextosPedidosEnLinea.COBRO_ANTERIOR_TITULO) },
-            text = { Text(TextosPedidosEnLinea.cobroAnteriorResuelto(mensaje)) },
+            text = { Text(com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(mensaje)) },
             confirmButton = { Button(onClick = reconocer) { Text(TextosPedidosEnLinea.ENTENDIDO) } },
         )
     }

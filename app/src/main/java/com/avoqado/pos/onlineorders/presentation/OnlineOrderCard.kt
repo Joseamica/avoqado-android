@@ -90,8 +90,12 @@ internal fun textoDeDinero(pedido: OnlineOrder): String = marcaDelPedido(pedido)
     else -> TextosPedidosEnLinea.TARJETA_SE_COBRA_AL_ACEPTAR
 }
 
-private fun textoDeDineroEnLocal(pedido: OnlineOrder): String =
-    if (estaPagado(pedido)) TextosPedidosEnLinea.PAGADO else TextosPedidosEnLinea.cobrarAlRecoger(formatoPesos(pedido.remainingCents))
+private fun textoDeDineroEnLocal(pedido: OnlineOrder): String = when {
+    estaPagado(pedido) -> TextosPedidosEnLinea.PAGADO
+    // hz:15ec4b14:D12: rechazado, vencido o cancelado: ya no hay nada que cobrar al recoger.
+    pedido.status in CERRADOS_SIN_COMPLETAR && sinDinero(pedido) -> TextosPedidosEnLinea.NO_SE_COBRO
+    else -> TextosPedidosEnLinea.cobrarAlRecoger(formatoPesos(pedido.remainingCents))
+}
 
 /**
  * Una tarjeta de pedido. Acciones por sección (spec A3):

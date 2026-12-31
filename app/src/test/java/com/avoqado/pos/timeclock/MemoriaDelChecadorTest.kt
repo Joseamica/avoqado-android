@@ -2,6 +2,7 @@ package com.avoqado.pos.timeclock
 
 import com.avoqado.pos.auth.data.model.UserData
 import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.core.domain.MARCA_COSTOS_OCULTOS
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.dactilar.LlavesDactilares
 import com.avoqado.pos.timeclock.data.AccesoRecordado
@@ -60,7 +61,7 @@ class MemoriaDelChecadorTest {
         recordar("2468", persona("ana"))
         recordar("1357", persona("beto"))
 
-        memoria.olvidar(VENUE, "2468")
+        memoria.olvidar(VENUE, "2468", memoria.siguiente())
 
         assertNull(buscar(VENUE, "2468"))
         assertEquals("beto", buscar(VENUE, "1357")?.staffId)
@@ -84,6 +85,51 @@ class MemoriaDelChecadorTest {
 
         assertEquals(turno, buscar(VENUE, "2468")?.turno)
         assertNull(buscar(VENUE, "1357")?.turno)
+    }
+
+    /** hz:5930cb52:D2. Codex r4 #2: la confirmación llegó antes de que la caja la conociera. */
+    @Test fun `a lo que contesta el SERVIDOR se le encima lo que se confirmo mientras viajaba`() {
+        val turno = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
+        val pregunta = memoria.momento()
+        memoria.cambiarTurno(VENUE, "beto") { it }
+        memoria.cambiarTurno(VENUE, "ana") { null }
+
+        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca(), pregunta))
+        assertNull(buscar(VENUE, "2468")!!.turno)
+        assertEquals("Beto no salió", turno, memoria.recordar(VENUE, "1357", persona("beto", turno = turno), memoria.epoca(), pregunta))
+        assertEquals("Ya preguntó después de esa salida", turno, memoria.recordar(VENUE, "2468", persona("ana", turno = turno), memoria.epoca()))
+    }
+
+    @Test fun `su salida no se olvida mientras la pregunta siga en camino, aunque suban muchas mas (Codex r5 #1)`() {
+        val pregunta = memoria.momento()
+        memoria.cambiarTurno(VENUE, "ana") { null }
+        repeat(60) { memoria.cambiarTurno(VENUE, "otra-$it") { t -> t } }
+
+        val abierto = TurnoRecordado(clockInTime = "2026-12-25T15:02:00Z", timeEntryId = "te-1")
+        assertNull(memoria.recordar(VENUE, "2468", persona("ana", turno = abierto), memoria.epoca(), pregunta))
+    }
+
+    @Test fun `la respuesta atrasada de quien tenia ese PIN no se lo quita a quien lo tiene ahora (Codex r4 #3)`() {
+        val pregunta = memoria.momento()
+        recordar("2468", persona("beto"))
+
+        memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), pregunta)
+
+        assertEquals("beto", buscar(VENUE, "2468")?.staffId)
+        assertNull(memoria.de(VENUE, "ana"))
+    }
+
+    /** «Cambiar usuario» rechaza el PIN mientras el checador todavía espera una respuesta de cuando servía; aunque la caja no conozca a nadie. */
+    @Test fun `un PIN rechazado al cambiar de usuario no vuelve a servir porque llegue una respuesta anterior (Codex r6 #2)`() {
+        for (yaConoceA in listOf(null, "beto")) {
+            yaConoceA?.let { recordar("1357", persona(it)) }
+            val pregunta = memoria.momento()
+            memoria.olvidar(VENUE, "2468", memoria.siguiente())
+
+            memoria.recordar(VENUE, "2468", persona("ana"), memoria.epoca(), pregunta)
+
+            assertNull("Conoce a $yaConoceA", buscar(VENUE, "2468"))
+        }
     }
 
     @Test fun `cerrar la sesion del aparato la borra, y lo que venia en camino ya no escribe`() {
@@ -143,7 +189,7 @@ class MemoriaDelChecadorTest {
         recordar("2468", persona("ana"))
         assertEquals("ana", entra("2468"))
 
-        memoria.olvidar(VENUE, "2468")
+        memoria.olvidar(VENUE, "2468", memoria.siguiente())
 
         assertNull(entra("2468"))
         assertNull(buscar(VENUE, "2468"))
@@ -180,6 +226,19 @@ class MemoriaDelChecadorTest {
         memoria.confirmarAccesos(VENUE, preguntados, emptyMap())
 
         assertEquals("ana", entra("9753"))
+    }
+
+    @Test fun `lo que le quitan con la caja abierta tampoco vuelve al entrar sin internet`() {
+        recordarAcceso("2468", acceso("ana"))
+        recordarAcceso("1357", acceso("beto"))
+        val deBeto = memoria.acceso(VENUE, "1357")
+
+        memoria.ponerPermisosAlDia(VENUE, "ana", listOf("orders:read", MARCA_COSTOS_OCULTOS))
+        memoria.ponerPermisosAlDia(VENUE, "nadie", emptyList())
+
+        val ana = (memoria.acceso(VENUE, "2468") as Reconocido.Es).quien.quien.venues.single()
+        assertEquals(listOf("orders:read", MARCA_COSTOS_OCULTOS), ana.permisosPorGuardar)
+        assertEquals(deBeto, memoria.acceso(VENUE, "1357"))
     }
 
     // MARK: - PIN que nadie conoce

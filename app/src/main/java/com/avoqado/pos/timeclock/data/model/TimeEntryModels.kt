@@ -40,6 +40,8 @@ data class LastEntryPayload(
     val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
+    /** Ver [CurrentEntryPayload.llaveEntrada]. */
+    val llaveEntrada: String? = null,
 )
 
 @Serializable
@@ -62,6 +64,8 @@ data class CurrentEntryPayload(
     // diferencia de iOS, no podía decir desde qué hora lleva trabajando.
     val clockInTime: String? = null,
     val activeBreak: ActiveBreakPayload? = null,
+    /** La llave del toque que lo abrió, en este aparato o en otro (hz:5930cb52:D2). Un SERVIDOR viejo no la manda. */
+    val llaveEntrada: String? = null,
 )
 
 @Serializable
@@ -86,7 +90,7 @@ data class StaffData(
     val entryId: String? = null,
     /** Ver [StaffIdentifyResponse.firma]. Los de abajo los pone la caja, no el SERVIDOR (hz:45c542ef:D4). */
     @kotlinx.serialization.Transient val firma: String? = null,
-    /** El turno abierto empezó con una Entrada que sigue guardada en esta caja: su llave (y [entryId] es null). */
+    /** La llave de la Entrada que abrió su turno. Si sigue guardada en esta caja, [entryId] es null. */
     @kotlinx.serialization.Transient val llaveEntrada: String? = null,
     /** El descanso abierto ([TurnoRecordado.descanso][com.avoqado.pos.timeclock.data.TurnoRecordado.descanso]). */
     @kotlinx.serialization.Transient val descanso: String? = null,
@@ -128,6 +132,7 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,
         entryId = currentEntryPayload?.id,
+        llaveEntrada = currentEntryPayload?.llaveEntrada,
         descanso = currentEntryPayload?.activeBreak?.id,
         requireClockInPhoto = requireClockInPhoto,
         lastEntry = lastEntry,

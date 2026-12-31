@@ -49,16 +49,30 @@ class TimeEntryRepository @Inject constructor(
      *
      * hz:45c542ef:D4: si nadie contesta (o el SERVIDOR truena), la reconoce la memoria de esta caja ([StaffData.sinInternet]), con el turno
      * como lo dejó la última vez. Quien nunca se ha identificado aquí con internet no puede: sale [SinRespuesta] y lo dice.
+     *
+     * hz:5930cb52:D2: si tenía algo por subir, primero sube y luego se pregunta otra vez, con su fila detenida. Si no, lo que contesta el SERVIDOR
+     * y lo que sigue en la fila hablan de momentos distintos, y la hoja decía «Trabajando» a quien ya había salido. Si nadie contesta, o tarda más
+     * de 12 s, vale lo que ya sabe la caja: lo que contestó la primera vez, más lo que alcanzó a subir. Las dos preguntas son de la misma sucursal
+     * y de la misma sesión, aunque la hoja ya se haya cerrado y la caja esté en otra.
      */
     suspend fun identifyStaff(pin: String, huella: HuellaDelPin? = null): Result<StaffData> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
-
         if (!pinRegex.matches(normalizedPin)) {
             return Result.failure(Exception("Ingresa un PIN válido de 4 a 10 dígitos"))
         }
-
         val epoca = withContext(Dispatchers.IO) { memoria?.epoca() } ?: 0L
+        val conPendientes = cola?.conPendientes().orEmpty()
+        val r = preguntar(venueId, normalizedPin, huella, epoca)
+        val quien = r.getOrNull()?.takeIf { !it.sinInternet && it.firma != null && it.id in conPendientes } ?: return r
+        val despues = cola?.trasSubirLoDe(quien.id) { preguntar(venueId, normalizedPin, huella, epoca) }
+        if (despues != null && despues.exceptionOrNull() !is SinRespuesta && despues.getOrNull()?.sinInternet != true) return despues
+        // Por quién es y no por su PIN: ya se sabe. Si la caja no pudo guardarla, queda lo que contestó la primera vez.
+        return cola?.deUnaVez { withContext(Dispatchers.IO) { memoria?.de(venueId, quien.id) }?.let { Result.success(comoLaRecuerda(venueId, it)) } } ?: r
+    }
+
+    private suspend fun preguntar(venueId: String, normalizedPin: String, huella: HuellaDelPin?, epoca: Long): Result<StaffData> {
+        val preguntadoEn = memoria?.momento() ?: 0L
         return try {
             val body = json.encodeToString(StaffIdentifyRequest.serializer(), StaffIdentifyRequest(normalizedPin, huella?.paraStaffVenueId, huella?.huellaRevision))
                 .toRequestBody("application/json".toMediaType())
@@ -78,14 +92,14 @@ class TimeEntryRepository @Inject constructor(
                 val result = json.decodeFromString<StaffIdentifyResponse>(responseBody)
                 val staffData = result.toStaffDataOrNull()
                 if (staffData != null) {
-                    Result.success(recordarla(venueId, normalizedPin, staffData, result.firma, epoca))
+                    Result.success(recordarla(venueId, normalizedPin, staffData, result.firma, epoca, preguntadoEn))
                 } else {
                     Result.failure(Exception(result.message ?: "No se pudo identificar al usuario"))
                 }
             } else {
                 val rechazo = ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody), responseCode)
                 if (responseCode == 401 || rechazo.code == DedoAPin.HUELLA_PIN_VIEJO) {
-                    withContext(Dispatchers.IO) { memoria?.olvidar(venueId, normalizedPin) }
+                    withContext(Dispatchers.IO) { memoria?.olvidar(venueId, normalizedPin, preguntadoEn) }
                 }
                 if (responseCode >= 500) deLaMemoria(venueId, normalizedPin) ?: Result.failure(rechazo) else Result.failure(rechazo)
             }
@@ -95,24 +109,28 @@ class TimeEntryRepository @Inject constructor(
             // Sin respuesta, o contestó algo que no es Avoqado (el portal del WiFi).
             Log.w("⏰", "Identificar sin respuesta: ${e.javaClass.simpleName}")
             deLaMemoria(venueId, normalizedPin) ?: Result.failure(SinRespuesta(humanNetworkMessage(e)))
+        } finally {
+            memoria?.contesto(preguntadoEn)
         }
     }
 
     /** La caja se queda con lo que dijo el SERVIDOR, y la hoja ve además lo que esa persona checó aquí y él todavía no contesta. */
-    private suspend fun recordarla(venueId: String, pin: String, staff: StaffData, firma: String?, epoca: Long): StaffData {
+    private suspend fun recordarla(venueId: String, pin: String, staff: StaffData, firma: String?, epoca: Long, preguntadoEn: Long): StaffData {
         if (memoria == null || cola == null || firma == null) return staff
-        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, enDescanso = staff.onBreak, descanso = staff.descanso) else null
+        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, staff.llaveEntrada, enDescanso = staff.onBreak, descanso = staff.descanso) else null
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
-                memoria.recordar(
-                    venueId, pin,
-                    PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
-                    epoca,
-                )
-                val ahora = cola.turnoAhora(venueId, staff.id, turno)
-                cola.alIdentificarse(staff.id)
-                if (ahora == turno) conFirma else conFirma.conTurno(ahora)
+                cola.deUnaVez {
+                    val sabe = memoria.recordar(
+                        venueId, pin,
+                        PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
+                        epoca, preguntadoEn, yaTermino = staff.lastEntry?.llaveEntrada,
+                    )
+                    staff.lastEntry?.let { e -> e.llaveEntrada?.let { cola.yaAcabo(it, e.id.orEmpty()) } }
+                    val ahora = cola.turnoAhora(venueId, staff.id, sabe)
+                    if (ahora == turno) conFirma else conFirma.conTurno(ahora)
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -124,20 +142,26 @@ class TimeEntryRepository @Inject constructor(
 
     /** Quien tiene ese PIN según esta caja. null: esta caja no tiene memoria. */
     private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
-        val fila = cola ?: return null
-        if (memoria == null) return null
-        val persona = when (val r = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }) {
-            is Reconocido.Es -> r.quien
-            Reconocido.NoLoConoce -> return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
-            is Reconocido.Espera -> return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
+        if (cola == null || memoria == null) return null
+        return cola.deUnaVez {
+            when (val r = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }) {
+                is Reconocido.Es -> Result.success(comoLaRecuerda(venueId, r.quien))
+                Reconocido.NoLoConoce -> Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
+                is Reconocido.Espera -> Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS))
+            }
         }
-        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
-        return Result.success(
-            StaffData(
-                id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,
-                requireClockInPhoto = persona.pideFoto, firma = persona.firma, sinInternet = true,
-            ).conTurno(turno?.takeUnless { turnoAcabado(it.clockInTime, java.time.Instant.ofEpochMilli(reloj())) }),
-        )
+    }
+
+    /**
+     * Lo que sabe la caja de [persona], sin preguntarle a nadie: el turno que recuerda y lo que ella checó aquí y sigue por subir. Se llama dentro del
+     * mismo [ColaDeChecadas.deUnaVez] en que se leyó a [persona].
+     */
+    private suspend fun comoLaRecuerda(venueId: String, persona: PersonaRecordada): StaffData {
+        val turno = runCatching { cola!!.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
+        return StaffData(
+            id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,
+            requireClockInPhoto = persona.pideFoto, firma = persona.firma, sinInternet = true,
+        ).conTurno(turno?.takeUnless { turnoAcabado(it.clockInTime, java.time.Instant.ofEpochMilli(reloj())) })
     }
 
     /**

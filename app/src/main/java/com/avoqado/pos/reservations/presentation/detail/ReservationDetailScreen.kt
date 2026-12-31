@@ -257,6 +257,9 @@ fun ReservationDetailScreen(
                                 }
                             }
                         }
+                        if (r.paidWithPack) {
+                            Text(com.avoqado.pos.payment.presentation.PAGADA_CON_PAQUETE, style = MaterialTheme.typography.bodyMedium)
+                        }
                         if (state.porRevisar == null) PreguntaDelAnticipoPanel(
                             state, isOnline, ocupada = undoUi.busyId != null || vaACobrar(), formatter, hayDedo, porConfirmar, ::sinVentanas, cosa = viewModel.cosa,
                             conMesas = viewModel.conMesas,
@@ -315,7 +318,7 @@ fun ReservationDetailScreen(
                         }
                         InfoSection("Cliente") {
                             InfoRow("Teléfono", r.displayPhone)
-                            InfoRow("Email", r.customer?.email ?: r.guestEmail)
+                            InfoRow("Correo", r.customer?.email ?: r.guestEmail)
                             InfoRow("Canal", r.channel.displayLabel(viewModel.cosa))
                         }
                         if (!r.specialRequests.isNullOrBlank() || !r.internalNotes.isNullOrBlank()) {
