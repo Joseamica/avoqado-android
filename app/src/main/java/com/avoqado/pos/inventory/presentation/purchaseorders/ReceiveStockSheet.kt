@@ -185,7 +185,7 @@ internal fun ReceiveStockContenido(
             .verticalScroll(rememberScrollState()),
     ) {
         Text(
-            text = "Recibir mercancia",
+            text = "Recibir mercancía",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -251,7 +251,7 @@ internal fun ReceiveStockContenido(
 
         // Confirm button
         PrimaryButton(
-            text = if (isSaving) "Enviando..." else "Confirmar recepcion",
+            text = if (isSaving) "Enviando..." else "Confirmar recepción",
             onClick = {
                 if (!foto.canReceiveStock) {
                     viewModel.showError("La orden debe estar enviada antes de recibir mercancía")

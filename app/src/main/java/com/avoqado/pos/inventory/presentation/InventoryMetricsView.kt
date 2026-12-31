@@ -188,11 +188,11 @@ fun InventoryMetricsView(viewModel: InventoryViewModel) {
             }
         }
 
-        // MARK: - Valor por categoria section
+        // MARK: - Existencias por categoría
         item {
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Valor por categoría",
+                text = "Existencias por categoría",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,

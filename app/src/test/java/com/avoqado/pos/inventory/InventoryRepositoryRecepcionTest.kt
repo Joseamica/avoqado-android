@@ -31,7 +31,7 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 /**
- * hz:b269897f:D1, camino D (founder, 8-dic) — «Confirmar recepcion» lleva los «Ya recibidos» que vio quien capturó.
+ * hz:b269897f:D1, camino D (founder, 8-dic) — «Confirmar recepción» lleva los «Ya recibidos» que vio quien capturó.
  *
  * La tablet no guarda el envío ni lo repite: si la respuesta se pierde, relee la orden y vuelve a la lista con «No supimos si se
  * guardó». Volver a capturar no suma dos veces porque el SERVIDOR compara lo que vio quien capturó y contesta «La orden cambió».
