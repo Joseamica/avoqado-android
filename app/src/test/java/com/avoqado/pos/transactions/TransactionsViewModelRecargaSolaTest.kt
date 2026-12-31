@@ -184,6 +184,24 @@ class TransactionsViewModelRecargaSolaTest {
 
     private val automaticas get() = pedidas.count { it.enFondo }
 
+    @Test fun `el filtro Forma de pago dice cada forma en espanol`() = runTest(scheduler) {
+        val vm = conLaLista()
+        ventas.value = listOf("CASH", "CREDIT_CARD", "OTHER", "GIFT_CARD", "BANK_TRANSFER", "DIGITAL_WALLET", "OTHER")
+            .mapIndexed { i, forma -> Transaction(id = "$i", method = forma) }
+        runCurrent()
+        assertEquals(
+            listOf(
+                "BANK_TRANSFER" to "Transferencia",
+                "CASH" to "Efectivo",
+                "CREDIT_CARD" to "Tarjeta de crédito",
+                "DIGITAL_WALLET" to "Cartera digital",
+                "GIFT_CARD" to "Tarjeta de regalo",
+                "OTHER" to "Otro",
+            ),
+            vm.methodOptions(),
+        )
+    }
+
     // MARK: - Volver la red (H1–H3, N3)
 
     @Test fun `H1 - la cola tarda 60 s - al volver la red recarga y al subir el cobro otra vez, ya con el`() = runTest(scheduler) {
