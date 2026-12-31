@@ -225,5 +225,6 @@ class IdentificarTarjetaViewModel @Inject constructor(
     fun puedeCobrar(hayVenta: Boolean, destinoConectado: Boolean): Boolean =
         red.isConnected.value && red.isServerReachable.value && destinoConectado && hayVenta && contextoVigente() && mutableIdentificada.value?.tarjeta?.usable == true &&
             (mutableIdentificada.value?.prueba !is PruebaDeTarjeta.Telefono || (pruebaVence ?: 0) > ahora())
-    override fun onCleared() { cerrar() }
+    /** Sólo si la hoja sigue abierta: el lector es de toda la caja y puede estarlo usando quien entró (hz:7f6c365e:D4). */
+    override fun onCleared() { if (escucha != null) cerrar() }
 }

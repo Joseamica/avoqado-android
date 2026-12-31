@@ -1654,6 +1654,8 @@ fun CheckoutScreen(
         }
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.avoqado.pos.giftcards.domain.LectorParaTarjetas.cerrar() } }
+    // Como Inventario y Mesas: con la ventana del peso abierta, la báscula se suelta al quitarse la pantalla, no cuando se cierre después.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (capturaDePeso != null) scaleCaptureViewModel.stop() } }
 
     ventaDeTarjetas?.let { (venue, ajustes, apertura) ->
         androidx.compose.ui.window.Dialog(onDismissRequest = { aperturaDeTarjetas = null },
