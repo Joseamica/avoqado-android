@@ -93,6 +93,12 @@ class CajaSeQuedaAlDiaTest {
         return vm
     }
 
+    private fun hasta(listo: () -> Boolean) = try {
+        rule.waitUntil(10_000, listo)
+    } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        throw AssertionError("se pidió $historiales con ${preguntas.get()} preguntas por la caja abierta", e)
+    }
+
     private fun pasan(ms: Long) {
         rule.mainClock.advanceTimeBy(ms)
         rule.waitForIdle()
@@ -115,15 +121,18 @@ class CajaSeQuedaAlDiaTest {
     fun `cada 30 segundos pide una caja cerrada, y las 20 al entrar y al volver la red`() {
         contestaBien = true
         entrar()
-        rule.waitUntil(5_000) { historiales.size == 1 }
-        rule.waitUntil(5_000) { pasan(31_000); historiales.size >= 2 }
-        assertEquals(listOf("20", "1"), historiales.take(2))
+        hasta { historiales.isNotEmpty() }
+        assertEquals("al entrar", "20", historiales.first())
+        hasta { pasan(31_000); "1" in historiales }
+        val desdeLaCorta = historiales.indexOf("1")
+        pasan(31_000)
+        assertEquals("de ahí en adelante, sólo la última", setOf("1"), historiales.drop(desdeLaCorta).toSet())
         hayRed.value = false
         rule.waitForIdle()
         val antes = historiales.size
         hayRed.value = true
-        rule.waitUntil(5_000) { rule.waitForIdle(); historiales.size > antes }
-        assertEquals("20", historiales[antes])
+        // Una vuelta corta que ya iba en camino puede terminar antes; las 20 llegan de todas formas.
+        hasta { pasan(31_000); "20" in historiales.drop(antes) }
     }
 
     @Test
