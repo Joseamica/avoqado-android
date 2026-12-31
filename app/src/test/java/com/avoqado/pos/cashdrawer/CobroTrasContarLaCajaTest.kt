@@ -58,10 +58,10 @@ class CobroTrasContarLaCajaTest {
         assertFalse("la cola de otra sucursal", repo.seCobroTrasContar("otra-sucursal", null, "caja-barra"))
     }
 
-    /** El cajón ya se contó aunque el SERVIDOR haya dicho que no: con «Reintentar» se firma ese mismo conteo. */
-    @Test fun `el cierre rechazado tambien cuenta`() = runBlocking {
+    /** Un cierre rechazado no se reenvía («Ya lo vi»): esa caja se vuelve a contar con este dinero adentro. Visto en la CPAD: el aviso se queda ahí por días. */
+    @Test fun `P1 un cierre rechazado no aparta las ventas de despues`() = runBlocking {
         cerrada("cmsrvcaja000000000000001", rechazadaEn = haceMinutos(1))
-        assertTrue(repo.seCobroTrasContar(venue, null, "PRINCIPAL"))
+        assertFalse(repo.seCobroTrasContar(venue, null, "PRINCIPAL"))
     }
 
     @Test fun `confirmado el cierre, todo es como siempre`() = runBlocking {
