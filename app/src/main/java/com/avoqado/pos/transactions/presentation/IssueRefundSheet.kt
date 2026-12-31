@@ -130,6 +130,7 @@ import com.avoqado.pos.transactions.data.model.faltaPorElReparto
 import com.avoqado.pos.transactions.data.model.faltaPorLaTerminal
 import com.avoqado.pos.transactions.data.model.leyendaDeLaParte
 import com.avoqado.pos.transactions.data.model.hayPartePorFuera
+import com.avoqado.pos.transactions.data.model.saleDeLaCaja
 import com.avoqado.pos.transactions.data.model.loTransfiereElNegocio
 import com.avoqado.pos.transactions.data.model.bloqueoDeLaCadena
 import com.avoqado.pos.transactions.data.model.defectoParaEnvio
@@ -172,7 +173,11 @@ private const val REVISA_LA_TERMINAL = "Revisa en la terminal si el reembolso se
 class ConexionDeDevolucionViewModel @javax.inject.Inject constructor(
     red: com.avoqado.pos.core.util.ConnectivityMonitor,
     val almacen: com.avoqado.pos.core.data.local.SecureStorage,
+    private val cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository,
 ) : androidx.lifecycle.ViewModel() {
+    /** Sólo PREGUNTA por la caja; el egreso lo escribe el SERVIDOR ([com.avoqado.pos.cashdrawer.data.CashDrawerRepository.cajaDeLaDevolucion]). */
+    internal suspend fun cajaDeLaDevolucion(): String? = cajon.cajaDeLaDevolucion()
+
     val conectado = red.isConnected
     val servidor = red.isServerReachable
 
@@ -1267,7 +1272,7 @@ fun IssueRefundSheet(
                                 val motivo = antesDeReembolsar()
                                 if (motivo != null) { preparando = false; errorMsg = motivo; return@launch }
                                 val medio = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { aSaldoAFavor || opcionesDeDevolucion.isNotEmpty() })
-                                fun armar(llave: String?) = refundRepository.cuerpoDeReembolso(
+                                fun armar(llave: String?, caja: String? = null) = refundRepository.cuerpoDeReembolso(
                                     reason = chosenReason.code,
                                     amountCents = centavosDelImporte(parsedAmount).takeIf { tab == RefundTab.AMOUNT },
                                     items = itemsParaEnvio.takeIf { tab == RefundTab.ITEMS },
@@ -1283,13 +1288,17 @@ fun IssueRefundSheet(
                                     covers = cubiertas,
                                     // Con lo que la terminal ya reembolsó y aquí se ve, aunque la venta todavía se esté releyendo.
                                     devolucionesDelFolioVistas = transaction.devolucionesDelFolio?.let { vistas -> (vistas + tarjetas.mapNotNull { it.refundPaymentId }).distinct() },
+                                    cajaDelCobro = caja,
                                 )
                                 // hz:79185340:D3: con lo mismo elegido, la misma llave; si cambia cualquier cosa de lo que viaja, otra.
                                 val llave = llaveDelReembolso(llaveDelEnvio, armar(null)).also { llaveDelEnvio = it }.second
                                 BorradorDelReembolso.tocar(borrador)
+                                // hz:d412f812:D4: la caja NO entra a la firma de la llave (tampoco a la huella del SERVIDOR): si el cierre sube entre dos
+                                // toques, sigue siendo el mismo reembolso.
+                                val caja = if (saleDeLaCaja(partes, medio, medioOriginal, transaction.refundReturnedBy, aSaldo)) conexion.cajaDeLaDevolucion() else null
                                 val porFuera = avisoDeQuienEntrega
                                     ?: leyendaDeDevolucion(medioOriginal, devolverCon).takeIf { partes == null && loTransfiereElNegocio(medioOriginal, devolverCon) }
-                                val pedido = PendingRefund(sucursal, transaction.id, armar(llave), llave, orderId = transaction.orderId,
+                                val pedido = PendingRefund(sucursal, transaction.id, armar(llave, caja), llave, orderId = transaction.orderId,
                                     importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id),
                                     conQue = conQueSeDevuelve(partes, conPropina = propinaArticulosCents != null, devolverCon, medioOriginal,
                                         if (chain.isCredit) transaction.chainRefundLabel else transaction.tenderLabel, porFuera),

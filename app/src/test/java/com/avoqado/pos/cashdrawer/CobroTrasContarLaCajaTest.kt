@@ -1,10 +1,13 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +85,55 @@ class CobroTrasContarLaCajaTest {
         almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
         repo.reproducirPendientes()
         assertFalse("ya subió", repo.seCobroTrasContar(venue, null, "PRINCIPAL"))
+    }
+
+    // MARK: - hz:d412f812:D4: devolver en efectivo después de contar
+
+    @Test fun `P1 lo devuelto despues de contar viaja sin caja hasta que el cierre sube`() = runBlocking {
+        val id = "cmsrvcaja000000000000001"
+        dao.insertSession(sesionLocal(id, openedAt = haceMinutos(60), startingAmountCents = 10_000))
+        assertNull("con la caja abierta sale de ella, como siempre", repo.cajaDeLaDevolucion())
+
+        repo.closeSession(id, 10_000, null)
+        assertEquals("NINGUNA", repo.cajaDeLaDevolucion())
+
+        rutas = mapOf("/cash-drawer/close" to (200 to """{"success":true}"""))
+        almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
+        repo.reproducirPendientes()
+        assertNull("ya subió", repo.cajaDeLaDevolucion())
+    }
+
+    @Test fun `un cierre rechazado no aparta la devolucion`() = runBlocking {
+        cerrada("cmsrvcaja000000000000001", rechazadaEn = haceMinutos(1))
+        assertNull(repo.cajaDeLaDevolucion())
+    }
+
+    @Test fun `la devolucion mira la caja de ESTE aparato`() = runBlocking {
+        cerrada("cmsrvcajabarra0000000001", caja = "caja-barra")
+        assertNull("está en la principal", repo.cajaDeLaDevolucion())
+        repo.cajaDelAparato = { CajaDelAparato(id = "caja-barra", nombre = "Barra") }
+        assertEquals("NINGUNA", repo.cajaDeLaDevolucion())
+        repo.cajaDelAparato = { CajaDelAparato(nombre = "Ninguna", ninguna = true) }
+        assertNull("este aparato no lleva caja", repo.cajaDeLaDevolucion())
+    }
+
+    /** Con el turno siguiente ya abierto, el dinero sale de ése: primero se sube el cierre y entonces el SERVIDOR la pone sola donde va. */
+    @Test fun `P1 con el turno siguiente abierto primero intenta subir el cierre`() = runBlocking {
+        cerrada("cmsrvcaja000000000000001")
+        dao.insertSession(sesionLocal("cmsrvcaja000000000000002", openedAt = haceMinutos(1), startingAmountCents = 10_000))
+        assertEquals("no se pudo subir: no se frena", "NINGUNA", repo.cajaDeLaDevolucion())
+
+        rutas = mapOf("/cash-drawer/close" to (200 to """{"success":true}"""))
+        almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), almacen.laCola().map { it.copy(ultimoReintentoEn = null) })
+        assertNull("subió: sale de la caja de hoy", repo.cajaDeLaDevolucion())
+        assertTrue(almacen.laCola().none { it.kind == "CLOSE" })
+    }
+
+    @Test fun `si la subida de la cola truena la devolucion sigue diciendo que va sin caja`() = runBlocking {
+        cerrada("cmsrvcaja000000000000001")
+        dao.insertSession(sesionLocal("cmsrvcaja000000000000002", openedAt = haceMinutos(1), startingAmountCents = 10_000))
+        var primera = true
+        repo.relojMonotonico = { if (primera) { primera = false; error("disco") } else System.nanoTime() / 1_000_000 }
+        assertEquals("NINGUNA", repo.cajaDeLaDevolucion())
     }
 }

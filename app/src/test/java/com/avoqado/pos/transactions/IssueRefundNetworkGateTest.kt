@@ -28,7 +28,7 @@ private class InicioDeDevolucion {
     val conexion = ConexionDeDevolucionViewModel(mockk<ConnectivityMonitor> {
         every { isConnected } returns online
         every { isServerReachable } returns servidor
-    }, mockk<SecureStorage>(relaxed = true))
+    }, mockk<SecureStorage>(relaxed = true), mockk(relaxed = true))
     var vigente = true
     init {
         coEvery { terminal.requestRefundOnTerminal(any(), any(), any()) } returns Result.success(null)
@@ -155,6 +155,10 @@ class IssueRefundNetworkGateControlsTest {
         assertFalse("nada sale sin pasar por ahí", fuente.contains("enviarCuerpo("))
         assertTrue(Regex("""preparando = true\s+errorMsg = null\s+scope\.launch""").containsMatchIn(fuente))
         assertTrue(fuente.contains("submitting || enviandoATerminal"))
+        // hz:d412f812:D4: la caja viaja en el pedido y NO en la firma de la llave: si el cierre sube entre dos toques, sigue siendo el mismo reembolso.
+        assertTrue(reembolsar.contains("llaveDelReembolso(llaveDelEnvio, armar(null))"))
+        assertTrue(reembolsar.contains("PendingRefund(sucursal, transaction.id, armar(llave, caja), llave,"))
+        assertTrue(reembolsar.indexOf("conexion.cajaDeLaDevolucion()") in 1 until reembolsar.indexOf("enviar(pedido)"))
     }
 
     private fun fuente(): String {

@@ -2,6 +2,8 @@ package com.avoqado.pos.transactions
 
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.transactions.data.model.RefundPreviewPart
+import com.avoqado.pos.transactions.data.model.saleDeLaCaja
 import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import com.avoqado.pos.transactions.presentation.llaveDelReembolso
 import io.mockk.every
@@ -48,6 +50,33 @@ class LlaveDelReembolsoTest {
             repo.issueAssociatedRefund("payment", "RETURNED_GOODS", amountCents = 5000, refundMethod = "CASH", idempotencyKey = "llave-1-abcdef")
             assertTrue(server.takeRequest().body.readUtf8().contains(""""idempotencyKey":"llave-1-abcdef""""))
         } finally { server.shutdown() }
+    }
+
+    // MARK: - hz:d412f812:D4
+
+    @Test fun `la caja viaja solo cuando se dice`() {
+        val repo = RefundRepository(mockk(relaxed = true), OkHttpClient())
+        assertTrue(!repo.cuerpoDeReembolso("RETURNED_GOODS", amountCents = 5000).contains("cajaDelCobro"))
+        assertTrue(repo.cuerpoDeReembolso("RETURNED_GOODS", amountCents = 5000, cajaDelCobro = "NINGUNA").contains(""""cajaDelCobro":"NINGUNA""""))
+    }
+
+    @Test fun `solo lo que sale en billetes de la caja pregunta por ella`() {
+        fun sale(escogido: String?, original: String?, quien: String? = null, partes: List<RefundPreviewPart>? = null, regalo: Boolean = false) =
+            saleDeLaCaja(partes, escogido, original, quien, regalo)
+        val efectivo = RefundPreviewPart(paymentId = "a", method = "CASH", saleCents = 1, tipCents = 0)
+        val tarjeta = RefundPreviewPart(paymentId = "b", method = "CREDIT_CARD", saleCents = 1, tipCents = 0)
+        assertTrue("como se pagó", sale(null, "CASH"))
+        assertTrue("una tarjeta devuelta en efectivo", sale("CASH", "CREDIT_CARD"))
+        assertTrue("un vale que cuenta como efectivo", sale(null, "OTHER", quien = "CASH_DRAWER"))
+        assertTrue("repartida: basta una parte", sale(null, "CREDIT_CARD", partes = listOf(tarjeta, efectivo)))
+        assertTrue("transferencia", !sale("BANK_TRANSFER", "CASH"))
+        assertTrue("saldo a favor", !sale("STORE_CREDIT", "CASH", partes = listOf(efectivo)))
+        assertTrue("a su tarjeta de regalo", !sale(null, "CASH", regalo = true))
+        val regalo = RefundPreviewPart(paymentId = "c", method = "GIFT_CARD", saleCents = 1, tipCents = 0, refundToGiftCardBalance = true)
+        assertTrue("P1 repartida y abierta desde su cobro con tarjeta de regalo", sale(null, "GIFT_CARD", partes = listOf(regalo, efectivo), regalo = true))
+        assertTrue("sólo la tarjeta de regalo", !sale(null, "GIFT_CARD", partes = listOf(regalo), regalo = true))
+        assertTrue("tarjeta", !sale(null, "CREDIT_CARD"))
+        assertTrue("repartida sin efectivo", !sale(null, "CASH", partes = listOf(tarjeta)))
     }
 
     @Test fun `la llave sobrevive a girar la tableta 10 minutos despues del ultimo envio aunque la hoja lleve mas abierta`() {
