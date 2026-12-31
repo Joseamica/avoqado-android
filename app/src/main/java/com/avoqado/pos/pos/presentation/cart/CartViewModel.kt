@@ -1384,6 +1384,7 @@ class CartViewModel @Inject constructor(
     private val _staffOptions = MutableStateFlow<List<StaffMember>>(emptyList())
     val staffOptions: StateFlow<List<StaffMember>> = _staffOptions.asStateFlow()
 
+    private var turnoDelEquipo = 0
     private val _isStaffLoading = MutableStateFlow(false)
     val isStaffLoading: StateFlow<Boolean> = _isStaffLoading.asStateFlow()
 
@@ -2242,19 +2243,27 @@ class CartViewModel @Inject constructor(
 
     /** Quien vende en una venta nueva: el elegido en esta sucursal o, si no hay, quien entró. */
     private fun vendedorDeLaSesion(): Pair<String, String> {
+        val (id, nombre) = quienEntro()
+        return (secureStorage.selectedStaffIdForCurrentVenue ?: id) to (secureStorage.selectedStaffNameForCurrentVenue ?: nombre)
+    }
+
+    private fun quienEntro(): Pair<String, String> {
         val loggedInStaffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName)
             .joinToString(" ")
             .trim()
             .ifEmpty { secureStorage.userEmail ?: "Staff" }
-        return (secureStorage.selectedStaffIdForCurrentVenue ?: secureStorage.userId.orEmpty()) to
-            (secureStorage.selectedStaffNameForCurrentVenue ?: loggedInStaffName)
+        return secureStorage.userId.orEmpty() to loggedInStaffName
     }
 
     fun fetchStaff() {
-        viewModelScope.launch(sesionDeEstaPantalla() ?: return) {
+        val sesion = sesionDeEstaPantalla() ?: return
+        val turno = ++turnoDelEquipo
+        viewModelScope.launch(sesion) {
             _isStaffLoading.value = true
             _staffError.value = null
-            staffRepository.getActiveStaff().fold(
+            val respuesta = staffRepository.getActiveStaff()
+            if (turno != turnoDelEquipo) return@launch // ya se pidió otra: una lista vieja no le quita la venta a quien se eligió con la nueva
+            respuesta.fold(
                 onSuccess = { todos ->
                     // Vendedor = roles con la perilla "aparece como vendedor"
                     // prendida (default todos; el venue apaga p.ej. "Investor"
@@ -2266,12 +2275,12 @@ class CartViewModel @Inject constructor(
                     // abono y un nombre nuevo frenaba el saldo de regalo—; se aplica al cerrarlo. El disco sí se limpia ya, para
                     // que la venta siguiente no herede al vendedor dado de baja.
                     if (cobroAbierto) {
-                        vendedoresPorAplicar = staff
+                        vendedoresPorAplicar = todos
                         val guardado = _cartState.value.selectedStaffId
                         if (guardado.isNotBlank() && staff.none { it.id == guardado }) secureStorage.clearSelectedStaffForCurrentVenue()
                         return@fold
                     }
-                    aplicarVendedores(staff)
+                    aplicarVendedores(todos)
                 },
                 onFailure = { error ->
                     _staffError.value = error.message ?: "No se pudo cargar el personal"
@@ -2281,21 +2290,26 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Lo que la recarga de vendedores hace con la venta en pantalla: nunca la vacía, sólo cambia a quien vende. */
-    private fun aplicarVendedores(staff: List<StaffMember>) {
-        val selectedId = _cartState.value.selectedStaffId
-        val selected = staff.firstOrNull { it.id == selectedId }
-        if (selected != null && selected.fullName != _cartState.value.selectedStaffName) {
-            selectStaff(selected.id, selected.fullName)
-        } else if (selectedId.isNotBlank() && selected == null) {
-            secureStorage.clearSelectedStaffForCurrentVenue()
-            // 🔴 DINERO: quien vende ya no sale en la lista (lo dieron de baja, el dueño apagó «Aparece como vendedor» para su puesto, o
-            // la copia guardada no lo trae). La venta sigue con sus productos, su cliente, su folio y su saldo, a nombre de quien
-            // entró. Vaciarla hacía capturar todo otra vez (hz:7f6c365e:D5) y, con un abono, cobrar la compra completa en un folio
-            // nuevo: $40 en A + $100 en B por una compra de $100 (hz:248b195b:D7, CartSplitContinuidadTest).
-            val (id, nombre) = vendedorDeLaSesion()
-            _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
+    /**
+     * Lo que la recarga del equipo hace con la venta en pantalla. 🔴 DINERO: nunca la vacía; sigue con sus productos, su cliente, su
+     * folio y su saldo. Vaciarla hacía capturar todo otra vez (hz:7f6c365e:D5) y, con un abono, cobrar la compra completa en un folio
+     * nuevo: $40 en A + $100 en B por una compra de $100 (hz:248b195b:D7, CartSplitContinuidadTest).
+     */
+    private fun aplicarVendedores(equipo: List<StaffMember>) {
+        val venta = _cartState.value
+        if (venta.selectedStaffId.isBlank()) return
+        val vende = equipo.firstOrNull { it.id == venta.selectedStaffId }
+        if (vende != null && vende.showAsSeller != false) {
+            if (vende.fullName != venta.selectedStaffName) selectStaff(vende.id, vende.fullName)
+            return
         }
+        secureStorage.clearSelectedStaffForCurrentVenue() // la venta siguiente ya no nace a su nombre
+        // El dueño apagó «Aparece como vendedor» para su puesto, pero sigue en el equipo: lo ya acordado se respeta y el cambio vale para
+        // la venta siguiente (founder, 28-dic: docs/agentes/catalogo-de-mecanismos.md, «Regla general»).
+        if (vende != null && !venta.isEmpty) return
+        // Dado de baja: el SERVIDOR rechaza una venta nueva a su nombre (founder, 21-nov, D13). Sigue a nombre de quien entró.
+        val (id, nombre) = quienEntro()
+        _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
     }
 
     private var vendedoresPorAplicar: List<StaffMember>? = null
