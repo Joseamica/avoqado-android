@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.NO_SABEMOS_SI_SE_GUARDO
+import com.avoqado.pos.articles.data.SIN_SABER
+import com.avoqado.pos.articles.data.model.AdminCoupon
+import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
@@ -25,10 +29,12 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.customers.domain.sinAcentos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -401,12 +407,9 @@ class ArticlesViewModel @Inject constructor(
                     price = price, cost = cost, active = isActive, trackInventory = trackInventory,
                     inventoryMethod = inventoryMethod, unit = unit, durationMinutes = durationMinutes,
                 ).comoLaEnsenaLaFicha() - ocultos
-                val alAbrir = abiertaCon?.comoLaEnsenaLaFicha().orEmpty()
                 // ponytail: cualquier fallo cuenta como duda, también un rechazo claro del SERVIDOR; volver a mandar lo que se ve no daña.
-                val llaves = enPantalla.keys.filterTo(mutableSetOf()) { it in enDuda || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
-                // El método sin su interruptor (o al revés) armaría una mezcla que nadie eligió.
-                if (llaves.any { it in INVENTARIO }) llaves += INVENTARIO
-                val datos = enPantalla.filter { (llave, valor) -> llave in llaves && (valor != JsonNull || llave in SE_PUEDEN_BORRAR) }
+                val datos = soloLoQueCambio(abiertaCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla, enDuda, INVENTARIO)
+                    .filter { (llave, valor) -> valor != JsonNull || llave in SE_PUEDEN_BORRAR }
                 if (datos.isEmpty()) { onResult(true); return@launch }
                 // El precio que se vio era por pieza o por kilo: si ya es lo otro, el SERVIDOR lo rechaza en vez de cambiarle el sentido.
                 val formaDeVenta = abiertaCon?.soldByWeight?.takeIf { datos.keys.any { it in SEGUN_LA_FORMA_DE_VENTA } }
@@ -435,6 +438,54 @@ class ArticlesViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Guarda una hoja y le contesta si entró. Sin nada que mandar ([datos] vacío) cierra. Lo que sale queda en [enDuda] mientras la hoja siga
+     * abierta: pudo quedar guardado aunque se perdiera la respuesta. Si no entró se relee la lista, ya con el aviso a la vista: «vuelve a
+     * abrirlo» o «búscalo en la lista» no sirven con la vieja.
+     */
+    private fun guardar(
+        datos: Map<String, JsonElement>,
+        onResult: (Boolean) -> Unit,
+        releer: suspend () -> Result<Unit>,
+        enDuda: MutableSet<String> = mutableSetOf(),
+        enviar: suspend (String) -> Boolean,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            try {
+                repository.clearError()
+                enDuda += datos.keys
+                val entro = datos.isEmpty() || enviar(JsonObject(datos).toString())
+                if (!entro) releerTrasUnFallo(releer)
+                onResult(entro)
+            } finally {
+                _isSaving.value = false
+            }
+        }
+    }
+
+    /**
+     * Tras un fallo la lista se relee aparte. Si no se sabe si entró, el aviso la espera un poco: manda a revisar la lista o a volver a abrir la
+     * ficha, y ahí tiene que estar ya lo guardado (hz:212e7ce1:D2, Codex r3 #2).
+     */
+    private suspend fun releerTrasUnFallo(releer: suspend () -> Result<Unit>) {
+        val motivo = repository.errorMessage.value
+        val lectura = viewModelScope.launch { insistirEnLeer(releer) }
+        if (motivo !in SIN_SABER) return
+        withTimeoutOrNull(5_000) { lectura.join() }
+        motivo?.let(repository::setError)
+    }
+
+    /** El corte que tiró el guardado suele seguir un rato: se insiste, o la lista se queda vieja y lo que sí se creó no sale en ella. */
+    private suspend fun insistirEnLeer(releer: suspend () -> Result<Unit>) {
+        // Los primeros caben en lo que espera el aviso ([releerTrasUnFallo]): un corte de un segundo no deja la ficha vieja (Codex r4 #4).
+        // ponytail: unos 25 s en total; si el corte dura más, la lista se jala a mano.
+        for (segundos in longArrayOf(0, 1, 2, 4, 8, 10)) {
+            delay(segundos * 1_000)
+            if (releer().isSuccess) return
+        }
+    }
+
     // MARK: - Categories CRUD
 
     fun createCategory(
@@ -444,22 +495,12 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CREAR_CATEGORIA, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    if (description != null) put("description", description)
-                    if (color != null) put("color", color)
-                }.toString()
-                repository.clearError()
-                val success = repository.createCategory(payload)
-                Log.d(TAG, if (success) "✅ Category created" else "❌ Category creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
+        val datos = buildJsonObject {
+            put("name", name)
+            if (description != null) put("description", description)
+            if (color != null) put("color", color)
         }
+        guardar(datos, onResult, repository::fetchCategories, enviar = repository::createCategory)
     }
 
     fun updateCategory(
@@ -467,27 +508,16 @@ class ArticlesViewModel @Inject constructor(
         name: String,
         description: String? = null,
         color: String? = null,
-        /** hz:00e03653:D13: la categoría con la que se abrió la hoja; vaciar un dato que traía lo borra (como en [updateProduct]). */
+        /** hz:212e7ce1:D2: la categoría con la que se abrió la hoja; sólo viaja lo distinto. Vaciar un dato que traía lo borra (hz:00e03653:D13). */
         abiertaCon: ArticleCategory? = null,
+        /** Lo que ya mandó esta hoja (como en [updateProduct]). */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_CATEGORIA, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
-                    if (color != null) put("color", color) else if (!abiertaCon?.color.isNullOrBlank()) put("color", JsonNull)
-                }.toString()
-                repository.clearError()
-                val success = repository.updateCategory(categoryId, payload)
-                Log.d(TAG, if (success) "✅ Category $categoryId updated" else "❌ Category update failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
-        }
+        val enPantalla = ArticleCategory(categoryId, name = name, color = color, description = description)
+        val datos = soloLoQueCambio(abiertaCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla.comoLaEnsenaLaFicha(), enDuda)
+        guardar(datos, onResult, repository::fetchCategories, enDuda) { repository.updateCategory(categoryId, it) }
     }
 
     fun deleteCategory(categoryId: String) {
@@ -511,32 +541,22 @@ class ArticlesViewModel @Inject constructor(
         if (sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
         motivoDeOpcionInvalida(modifiers)?.let { repository.setError(it); onResult(false); return }
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    put("required", required)
-                    put("allowMultiple", allowMultiple)
-                    if (minSelections != null) put("minSelections", minSelections)
-                    if (maxSelections != null) put("maxSelections", maxSelections)
-                    putJsonArray("modifiers") {
-                        modifiers.forEach { m ->
-                            add(buildJsonObject {
-                                put("name", m.name)
-                                put("price", m.price)
-                            })
-                        }
-                    }
-                }.toString()
-                repository.clearError()
-                val success = repository.createModifierGroup(payload)
-                Log.d(TAG, if (success) "✅ Modifier group created" else "❌ Modifier group creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
+        val datos = buildJsonObject {
+            put("name", name)
+            put("required", required)
+            put("allowMultiple", allowMultiple)
+            if (minSelections != null) put("minSelections", minSelections)
+            if (maxSelections != null) put("maxSelections", maxSelections)
+            putJsonArray("modifiers") {
+                modifiers.forEach { m ->
+                    add(buildJsonObject {
+                        put("name", m.name)
+                        put("price", m.price)
+                    })
+                }
             }
         }
+        guardar(datos, onResult, repository::fetchModifierGroups, enviar = repository::createModifierGroup)
     }
 
     fun updateModifierGroup(
@@ -551,8 +571,10 @@ class ArticlesViewModel @Inject constructor(
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
         /** hz:5fad4f26:D10: las opciones que el SERVIDOR no dejó quitar; la hoja las vuelve a enseñar. */
         onSiguenActivas: (ids: List<String>) -> Unit = {},
-        /** hz:00e03653:D13: el grupo con el que se abrió la hoja; vaciar el «Mín» que traía lo quita. */
+        /** hz:212e7ce1:D2: el grupo con el que se abrió la hoja; sólo viaja lo distinto. */
         abiertoCon: ModifierGroup? = null,
+        /** Lo que ya mandó esta hoja, también lo que entró antes de que fallara otro paso; de una opción, «id.dato». */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -565,37 +587,43 @@ class ArticlesViewModel @Inject constructor(
         if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
+            var guardado = false
             val respaldo = "No se pudo guardar el grupo de modificadores. Intenta de nuevo."
             try {
                 repository.clearError()
                 // hz:5fad4f26:D10: si quitar opciones deja el grupo sin vender lo decide el SERVIDOR al archivar (`minimoDelGrupo.ts`, que
                 // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
-                // PATCH group metadata
-                val groupPayload = buildJsonObject {
-                    put("name", name)
-                    put("required", required)
-                    put("allowMultiple", allowMultiple)
-                    // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13). El servidor no acepta `null` ahí: es 0, o 1 si es
-                    // obligatorio. Sin selección múltiple el campo ni se ve y el servidor lo ajusta solo.
-                    if (minSelections != null) {
-                        put("minSelections", minSelections)
-                    } else if (allowMultiple && (abiertoCon?.minSelections ?: 0) > 0) {
-                        put("minSelections", if (required) 1 else 0)
-                    }
-                    // Con selección múltiple, vacío = sin máximo: va `null` explícito porque, sin el campo, el servidor deja
-                    // el máximo que tenía. Sin selección múltiple el campo ni se ve: ahí `null` no es «lo vació alguien».
-                    if (allowMultiple) put("maxSelections", maxSelections)
-                }.toString()
+                // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13): el SERVIDOR no acepta `null` ahí, es 0, o 1 si es obligatorio.
+                // Vaciar el «Máx» = sin máximo, `null`.
+                val viajan = soloLoQueCambio(
+                    abiertoCon?.comoLaEnsenaLaFicha().orEmpty(),
+                    ModifierGroup(
+                        groupId, name = name, required = required, allowMultiple = allowMultiple, minSelections = minSelections, maxSelections = maxSelections,
+                    ).comoLaEnsenaLaFicha(),
+                    enDuda,
+                    if (allowMultiple) REGLA_DEL_GRUPO else REGLA_DE_UNA_SOLA,
+                )
+                // Con una sola opción no se ven. El máximo no limita nada: no viaja. El mínimo lo ajusta el SERVIDOR al apagar «Permitir múltiples»;
+                // viaja con «Requerido» o si esta hoja ya mandó otro, que se quedaría escondido (hz:212e7ce1:D2, Codex r1 #8, r2 #1 y #2).
+                val datos = when {
+                    allowMultiple -> viajan
+                    "required" in viajan || "minSelections" in enDuda -> viajan - "maxSelections"
+                    else -> viajan - "maxSelections" - "minSelections"
+                }
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
                 // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
                 // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
-                val guardado = guardarOpciones(groupId, currentModifiers, onModificadorCreado) &&
-                    repository.updateModifierGroup(groupId, groupPayload) &&
-                    archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
+                guardado = guardarOpciones(groupId, originalModifiers, currentModifiers, enDuda, onModificadorCreado) && (
+                    datos.isEmpty() || run {
+                        enDuda += datos.keys
+                        repository.updateModifierGroup(groupId, JsonObject(datos).toString())
+                    }
+                ) && archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
                 if (!guardado && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError(respaldo)
                 }
                 Log.d(TAG, if (guardado) "✅ Modifier group $groupId fully updated" else "❌ Modifier group $groupId not fully updated")
+                if (!guardado) releerTrasUnFallo(repository::fetchModifierGroups)
                 onResult(guardado)
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Modifier group update failed: ${e.message}")
@@ -610,7 +638,8 @@ class ArticlesViewModel @Inject constructor(
     }
 
     /**
-     * Aplica la hoja a los modificadores del grupo, paso por paso, y devuelve false en el primero que se rechace.
+     * Aplica la hoja a los modificadores del grupo, paso por paso, y devuelve false en el primero que se rechace. De una opción que ya
+     * existía viaja sólo su nombre o su precio, y sólo si cambió (hz:212e7ce1:D2).
      *
      * Cada alta le avisa a la hoja el id que recibió, con su índice en [currentModifiers], antes del siguiente paso: en un
      * reintento esa fila ya trae `id` y va por PATCH.
@@ -623,21 +652,24 @@ class ArticlesViewModel @Inject constructor(
      */
     private suspend fun guardarOpciones(
         groupId: String,
+        originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
+        enDuda: MutableSet<String>,
         onModificadorCreado: (indice: Int, id: String) -> Unit,
     ): Boolean {
         for ((indice, modifier) in currentModifiers.withIndex()) {
             if (modifier.isDeleted) continue
 
-            val payload = buildJsonObject {
-                put("name", modifier.name)
-                put("price", modifier.price)
-            }.toString()
+            val enPantalla = ArticleModifier(modifier.id.orEmpty(), name = modifier.name, price = modifier.price).comoLaEnsenaLaFicha() - "active"
             if (modifier.id != null) {
-                if (!repository.updateModifier(groupId, modifier.id, payload)) return false
+                val alAbrir = originalModifiers.firstOrNull { it.id == modifier.id }?.comoLaEnsenaLaFicha().orEmpty()
+                val datos = soloLoQueCambio(alAbrir, enPantalla, enPantalla.keys.filterTo(mutableSetOf()) { "${modifier.id}.$it" in enDuda })
+                if (datos.isEmpty()) continue
+                enDuda += datos.keys.map { "${modifier.id}.$it" }
+                if (!repository.updateModifier(groupId, modifier.id, JsonObject(datos).toString())) return false
             } else {
                 // Si el POST llegó y se perdió la respuesta, el reintento puede duplicar: esta ruta no tiene llave de idempotencia.
-                val idCreado = repository.addModifierToGroup(groupId, payload) ?: return false
+                val idCreado = repository.addModifierToGroup(groupId, JsonObject(enPantalla).toString()) ?: return false
                 onModificadorCreado(indice, idCreado)
             }
         }
@@ -653,9 +685,11 @@ class ArticlesViewModel @Inject constructor(
     ): Boolean {
         val listaViva = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val archivables = (listaViva ?: originalModifiers).filter { it.active != false }.map { it.id }.toSet()
+        // Lo que creó esta hoja puede no estar en la lista: el alta entró y la relectura no (hz:212e7ce1:D2, Codex r1 #1).
+        val conocidos = (listaViva.orEmpty() + originalModifiers).map { it.id }.toSet()
         val seQuedan = currentModifiers.filterNot { it.isDeleted }.mapNotNull { it.id }.toSet()
         val quitados = (originalModifiers.map { it.id } + currentModifiers.filter { it.isDeleted }.mapNotNull { it.id }).distinct()
-        val aArchivar = quitados.filter { it !in seQuedan && it in archivables }
+        val aArchivar = quitados.filter { it !in seQuedan && (it in archivables || it !in conocidos) }
         // El mínimo lo revisa el SERVIDOR en cada archivado, bajo el candado del grupo (también si otro aparato apagó opciones).
         val archivar = buildJsonObject { put("active", false) }.toString()
         for (id in aArchivar) {
@@ -682,15 +716,22 @@ class ArticlesViewModel @Inject constructor(
         onSiguenActivas: (List<String>) -> Unit,
     ): Boolean {
         val motivo = repository.errorMessage.value.orEmpty()
-        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar. hz:5fad4f26:D10 (Codex r3 #6):
-        // sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no confirma nada.
+        // hz:5fad4f26:D10 (Codex r3 #6): sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no
+        // confirma nada.
         val releido = repository.fetchModifierGroups().isSuccess
-        val vivas = repository.modifierGroups.value.takeIf { releido }?.firstOrNull { it.id == groupId }?.modifiers
+        // La relectura pudo tardar más que el aviso de abajo, que al irse limpia el motivo (hz:212e7ce1:D2, Codex r1 #5).
+        if (motivo.isNotBlank()) repository.setError(motivo)
+        // Sin releer no se sabe cuáles siguen: alguna pudo archivarse ya, aquí o en un intento anterior (Codex r1 #4). Para la hoja siguen
+        // quitadas: «Guardar» otra vez las archiva, y repetirlo no daña.
+        if (!releido) return false
+        val vivas = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
         if (siguen.isEmpty()) {
             repository.clearError()
             return true
         }
+        // Se cortó a media petición: igual, «Guardar» otra vez las archiva, como dice el aviso.
+        if (motivo == NO_SABEMOS_SI_SE_GUARDO) return false
         onSiguenActivas(siguen)
         // Sin motivo del SERVIDOR (p. ej. se cortó la red) queda el texto propio de la hoja.
         if (motivo.isBlank()) return false
@@ -728,39 +769,30 @@ class ArticlesViewModel @Inject constructor(
          * nuevo que lo que esta hoja abrió (el panel lo pasó de 30 g a 0.03 kg, o ligó un insumo).
          */
         tocaInventario: Boolean = true,
+        /** hz:212e7ce1:D2: el extra con el que se abrió la hoja; del nombre, el precio y «Activo» sólo viaja lo distinto. */
+        abiertoCon: ArticleModifier? = null,
+        /** Lo que ya mandó esta hoja (como en [updateProduct]). */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    put("price", price)
-                    put("active", active)
-                    if (!tocaInventario) return@buildJsonObject
-                    if (rawMaterialId != null) {
-                        put("rawMaterialId", rawMaterialId)
-                        if (inventoryMode != null) put("inventoryMode", inventoryMode)
-                        if (quantityPerUnit != null) put("quantityPerUnit", quantityPerUnit)
-                        if (enLaUnidadDelInsumo) put("unit", JsonNull) else if (unit != null) put("unit", unit)
-                    } else {
-                        put("rawMaterialId", JsonNull)
-                        put("inventoryMode", JsonNull)
-                        put("quantityPerUnit", JsonNull)
-                        put("unit", JsonNull)
-                    }
-                }.toString()
-                val success = repository.updateModifier(groupId, modifierId, payload)
-                Log.d(TAG, if (success) "✅ Modifier $modifierId updated" else "❌ Modifier update failed")
-                onResult(success)
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ Modifier update failed: ${e.message}")
-                onResult(false)
-            } finally {
-                _isSaving.value = false
+        val enPantalla = ArticleModifier(modifierId, name = name, price = price, active = active)
+        val inventario = buildJsonObject {
+            if (!tocaInventario) return@buildJsonObject
+            if (rawMaterialId != null) {
+                put("rawMaterialId", rawMaterialId)
+                if (inventoryMode != null) put("inventoryMode", inventoryMode)
+                if (quantityPerUnit != null) put("quantityPerUnit", quantityPerUnit)
+                if (enLaUnidadDelInsumo) put("unit", JsonNull) else if (unit != null) put("unit", unit)
+            } else {
+                put("rawMaterialId", JsonNull)
+                put("inventoryMode", JsonNull)
+                put("quantityPerUnit", JsonNull)
+                put("unit", JsonNull)
             }
         }
+        val datos = soloLoQueCambio(abiertoCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla.comoLaEnsenaLaFicha(), enDuda) + inventario
+        guardar(datos, onResult, repository::fetchModifierGroups, enDuda) { repository.updateModifier(groupId, modifierId, it) }
     }
 
     // MARK: - Raw Material Search
@@ -817,41 +849,8 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CREAR_DESCUENTO, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val typeString = when (type) {
-                    DiscountType.FIXED -> "FIXED_AMOUNT"
-                    DiscountType.COMP -> "COMP"
-                    DiscountType.PERCENTAGE -> "PERCENTAGE"
-                }
-                val resolvedValue = if (type == DiscountType.COMP) 100.0 else value
-                val payload = buildJsonObject {
-                    put("name", name)
-                    put("type", typeString)
-                    put("value", resolvedValue)
-                    put("scope", scope.name)
-                    put("active", active)
-                    put("requiresApproval", requiresApproval)
-                    if (scope == DiscountScope.ITEM) {
-                        putJsonArray("targetItemIds") {
-                            targetItemIds.forEach { add(it) }
-                        }
-                    }
-                    if (scope == DiscountScope.CATEGORY) {
-                        putJsonArray("targetCategoryIds") {
-                            targetCategoryIds.forEach { add(it) }
-                        }
-                    }
-                }.toString()
-                repository.clearError()
-                val success = repository.createDiscount(payload)
-                Log.d(TAG, if (success) "✅ Discount created" else "❌ Discount creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
-        }
+        val datos = fichaDelDescuento(name, type, value, active, requiresApproval) + alcanceDelDescuento(scope, targetItemIds, targetCategoryIds)
+        guardar(datos, onResult, repository::fetchDiscounts, enviar = repository::createDiscount)
     }
 
     fun updateDiscount(
@@ -862,51 +861,27 @@ class ArticlesViewModel @Inject constructor(
         scope: DiscountScope,
         active: Boolean,
         requiresApproval: Boolean,
-        targetItemIds: List<String> = emptyList(),
-        targetCategoryIds: List<String> = emptyList(),
+        /** `null`: no se ven, y el SERVIDOR conserva los que tenga (hz:212e7ce1:D2). */
+        targetItemIds: List<String>? = emptyList(),
+        targetCategoryIds: List<String>? = emptyList(),
         /**
          * hz:5fad4f26:D7 (Codex r1): `false` si la persona no tocó el alcance ni su selección. Entonces no se mandan `scope` ni
          * los ids: el servidor escribe lo que llega, y reenviar lo que había al abrir deshacía un cambio que el dueño hizo en
          * el panel mientras tanto.
          */
         enviarAlcance: Boolean = true,
+        /** hz:212e7ce1:D2: el descuento con el que se abrió la hoja; de lo demás también viaja sólo lo distinto. */
+        abiertoCon: AdminDiscount? = null,
+        /** Lo que ya mandó esta hoja (como en [updateProduct]). */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val typeString = when (type) {
-                    DiscountType.FIXED -> "FIXED_AMOUNT"
-                    DiscountType.COMP -> "COMP"
-                    DiscountType.PERCENTAGE -> "PERCENTAGE"
-                }
-                val resolvedValue = if (type == DiscountType.COMP) 100.0 else value
-                val payload = buildJsonObject {
-                    put("name", name)
-                    put("type", typeString)
-                    put("value", resolvedValue)
-                    if (enviarAlcance) put("scope", scope.name)
-                    put("active", active)
-                    put("requiresApproval", requiresApproval)
-                    if (enviarAlcance && scope == DiscountScope.ITEM) {
-                        putJsonArray("targetItemIds") {
-                            targetItemIds.forEach { add(it) }
-                        }
-                    }
-                    if (enviarAlcance && scope == DiscountScope.CATEGORY) {
-                        putJsonArray("targetCategoryIds") {
-                            targetCategoryIds.forEach { add(it) }
-                        }
-                    }
-                }.toString()
-                repository.clearError()
-                val success = repository.updateDiscount(discountId, payload)
-                Log.d(TAG, if (success) "✅ Discount $discountId updated" else "❌ Discount update failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
+        val alAbrir = abiertoCon?.let { fichaDelDescuento(it.name, it.discountType, it.value, it.active ?: true, it.requiresApproval ?: false) }.orEmpty()
+        val enPantalla = fichaDelDescuento(name, type, value, active, requiresApproval)
+        val alcance = if (enviarAlcance) alcanceDelDescuento(scope, targetItemIds, targetCategoryIds) else emptyMap()
+        guardar(soloLoQueCambio(alAbrir, enPantalla, enDuda, TIPO_Y_NUMERO) + alcance, onResult, repository::fetchDiscounts, enDuda) {
+            repository.updateDiscount(discountId, it)
         }
     }
 
@@ -928,55 +903,33 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CREAR_CUPON, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("code", code.uppercase())
-                    put("discountId", discountId)
-                    if (maxUses != null) put("maxUses", maxUses)
-                    if (maxUsesPerCustomer != null) put("maxUsesPerCustomer", maxUsesPerCustomer)
-                    put("active", active)
-                }.toString()
-                repository.clearError()
-                val success = repository.createCoupon(payload)
-                Log.d(TAG, if (success) "✅ Coupon created" else "❌ Coupon creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
+        val datos = buildJsonObject {
+            put("code", code.uppercase())
+            put("discountId", discountId)
+            if (maxUses != null) put("maxUses", maxUses)
+            if (maxUsesPerCustomer != null) put("maxUsesPerCustomer", maxUsesPerCustomer)
+            put("active", active)
         }
+        guardar(datos, onResult, repository::fetchCoupons, enviar = repository::createCoupon)
     }
 
+    /** El descuento de un cupón no se cambia: el SERVIDOR no lo escribe, así que ni se pide. */
     fun updateCoupon(
         couponId: String,
         code: String,
-        discountId: String,
         maxUses: Int? = null,
         maxUsesPerCustomer: Int? = null,
         active: Boolean,
+        /** hz:212e7ce1:D2: el cupón con el que se abrió la hoja; sólo viaja lo distinto. Vaciar un límite que traía lo quita (`null`). */
+        abiertoCon: AdminCoupon? = null,
+        /** Lo que ya mandó esta hoja (como en [updateProduct]). */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_CUPON, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("code", code.uppercase())
-                    put("discountId", discountId)
-                    // Vacío = sin límite: va `null` explícito porque, sin el campo, el servidor deja el límite que tenía.
-                    put("maxUses", maxUses)
-                    put("maxUsesPerCustomer", maxUsesPerCustomer)
-                    put("active", active)
-                }.toString()
-                repository.clearError()
-                val success = repository.updateCoupon(couponId, payload)
-                Log.d(TAG, if (success) "✅ Coupon $couponId updated" else "❌ Coupon update failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
-        }
+        val enPantalla = AdminCoupon(couponId, code = code, maxUses = maxUses, maxUsesPerCustomer = maxUsesPerCustomer, active = active)
+        val datos = soloLoQueCambio(abiertoCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla.comoLaEnsenaLaFicha(), enDuda)
+        guardar(datos, onResult, repository::fetchCoupons, enDuda) { repository.updateCoupon(couponId, it) }
     }
 
     fun deleteCoupon(couponId: String) {
@@ -999,26 +952,16 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CREAR_PAQUETE, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    if (description != null) put("description", description)
-                    put("price", price)
-                    if (validityDays != null) put("validityDays", validityDays)
-                    if (maxPerCustomer != null) put("maxPerCustomer", maxPerCustomer)
-                    put("active", active)
-                    put("items", renglonesDelPaquete(items))
-                }.toString()
-                repository.clearError()
-                val success = repository.createCreditPack(payload)
-                Log.d(TAG, if (success) "✅ Credit pack created" else "❌ Credit pack creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
+        val datos = buildJsonObject {
+            put("name", name)
+            if (description != null) put("description", description)
+            put("price", price)
+            if (validityDays != null) put("validityDays", validityDays)
+            if (maxPerCustomer != null) put("maxPerCustomer", maxPerCustomer)
+            put("active", active)
+            put("items", renglonesDelPaquete(items))
         }
+        guardar(datos, onResult, repository::fetchCreditPacks, enviar = repository::createCreditPack)
     }
 
     fun updateCreditPack(
@@ -1031,33 +974,22 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         /** Null = la persona no tocó los renglones: no se mandan y el SERVIDOR conserva los suyos ([renglonesSiCambiaron]). */
         items: List<CreditPackItemInput>?,
-        /** hz:00e03653:D13: el paquete con el que se abrió la hoja; vaciar la descripción que traía la borra. */
+        /**
+         * hz:212e7ce1:D2: el paquete con el que se abrió la hoja; sólo viaja lo distinto. Vaciar la descripción, los días o el límite que traía
+         * los quita (`null`). Lo ya vendido conserva su fecha.
+         */
         abiertoCon: CreditPack? = null,
+        /** Lo que ya mandó esta hoja (como en [updateProduct]). */
+        enDuda: MutableSet<String> = mutableSetOf(),
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_PAQUETE, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val payload = buildJsonObject {
-                    put("name", name)
-                    if (description != null) put("description", description) else if (!abiertoCon?.description.isNullOrBlank()) put("description", JsonNull)
-                    put("price", price)
-                    // Vacío = sin vigencia: va `null` explícito; sin el campo, el servidor deja la que tenía. Lo ya vendido conserva su fecha.
-                    put("validityDays", validityDays)
-                    // Vacío = sin límite: va `null` explícito porque, sin el campo, el servidor deja el límite que tenía.
-                    put("maxPerCustomer", maxPerCustomer)
-                    put("active", active)
-                    if (items != null) put("items", renglonesDelPaquete(items))
-                }.toString()
-                repository.clearError()
-                val success = repository.updateCreditPack(packId, payload)
-                Log.d(TAG, if (success) "✅ Credit pack $packId updated" else "❌ Credit pack update failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
-            }
-        }
+        val enPantalla = CreditPack(
+            packId, name = name, description = description, price = price, validityDays = validityDays, maxPerCustomer = maxPerCustomer, active = active,
+        )
+        val datos = soloLoQueCambio(abiertoCon?.comoLaEnsenaLaFicha().orEmpty(), enPantalla.comoLaEnsenaLaFicha(), enDuda)
+        val renglones = items?.let { mapOf("items" to renglonesDelPaquete(it)) }.orEmpty()
+        guardar(datos + renglones, onResult, repository::fetchCreditPacks, enDuda) { repository.updateCreditPack(packId, it) }
     }
 
     fun deleteCreditPack(packId: String) {
@@ -1075,25 +1007,15 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES, onResult)) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                repository.clearError()
-                val payload = buildJsonObject {
-                    put("name", name)
-                    putJsonArray("values") {
-                        values.forEach { v ->
-                            add(buildJsonObject { put("name", v) })
-                        }
-                    }
-                }.toString()
-                val success = repository.createProductOption(payload)
-                Log.d(TAG, if (success) "✅ Product option created" else "❌ Product option creation failed")
-                onResult(success)
-            } finally {
-                _isSaving.value = false
+        val datos = buildJsonObject {
+            put("name", name)
+            putJsonArray("values") {
+                values.forEach { v ->
+                    add(buildJsonObject { put("name", v) })
+                }
             }
         }
+        guardar(datos, onResult, repository::fetchProductOptions, enviar = repository::createProductOption)
     }
 
     fun deleteProductOption(optionId: String) {
@@ -1179,7 +1101,17 @@ internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: In
 /** El tope del SERVIDOR para el nombre de una opción y de un grupo (`menu.schema.ts`). */
 private const val NOMBRE_DE_OPCION_MAX = 255
 
-private val INVENTARIO = setOf("trackInventory", "inventoryMethod")
+/** El método sin su interruptor (o al revés) armaría una mezcla que nadie eligió. */
+private val INVENTARIO = mapOf("trackInventory" to setOf("inventoryMethod"), "inventoryMethod" to setOf("trackInventory"))
+
+/** Al apagar «Permitir múltiples» el SERVIDOR ajusta el mínimo solo: cambiarlo manda también los dos números que se ven. */
+private val REGLA_DEL_GRUPO = mapOf("allowMultiple" to setOf("minSelections", "maxSelections"))
+
+/** Con una sola opción el mínimo no se ve: lo dice «Requerido», 1 o 0. Un 1 escondido seguiría exigiendo lo que ya es opcional. */
+private val REGLA_DE_UNA_SOLA = mapOf("required" to setOf("minSelections"))
+
+/** 15 no dice si es % o pesos: si otra persona cambió el tipo, el número solo quedaría con otro sentido (igual que el panel, hz:ca356e9f:D1). */
+private val TIPO_Y_NUMERO = mapOf("type" to setOf("value"), "value" to setOf("type"))
 
 /** Vaciarlos en la ficha los borra (`null` explícito). El SKU y la categoría no: la base los pide siempre. */
 private val SE_PUEDEN_BORRAR = setOf("description", "gtin", "cost", "durationMinutes")
@@ -1205,6 +1137,82 @@ private fun ArticleProduct.comoLaEnsenaLaFicha(): Map<String, JsonElement> {
         "unit" to JsonPrimitive(unit?.ifBlank { null } ?: MeasurementUnit.UNIT.name.takeIf { rastrea && metodo == InventoryMethod.QUANTITY }),
         "durationMinutes" to JsonPrimitive(durationMinutes),
     )
+}
+
+private fun ArticleCategory.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
+    "name" to JsonPrimitive(name.trim()),
+    "description" to JsonPrimitive(description?.trim()?.ifBlank { null }),
+    "color" to JsonPrimitive(color?.ifBlank { null }),
+)
+
+private fun ModifierGroup.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
+    "name" to JsonPrimitive(name.trim()),
+    "required" to JsonPrimitive(required),
+    "allowMultiple" to JsonPrimitive(allowMultiple),
+    "minSelections" to JsonPrimitive(minSelections ?: if (required) 1 else 0),
+    "maxSelections" to JsonPrimitive(maxSelections),
+)
+
+private fun ArticleModifier.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
+    "name" to JsonPrimitive(name.trim()),
+    "price" to JsonPrimitive(price ?: 0.0),
+    "active" to JsonPrimitive(active ?: true),
+)
+
+private fun AdminCoupon.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
+    "code" to JsonPrimitive(code.trim().uppercase()),
+    "maxUses" to JsonPrimitive(maxUses),
+    "maxUsesPerCustomer" to JsonPrimitive(maxUsesPerCustomer),
+    "active" to JsonPrimitive(active ?: true),
+)
+
+private fun CreditPack.comoLaEnsenaLaFicha(): Map<String, JsonElement> = mapOf(
+    "name" to JsonPrimitive(name.trim()),
+    "description" to JsonPrimitive(description?.trim()?.ifBlank { null }),
+    "price" to JsonPrimitive(price),
+    "validityDays" to JsonPrimitive(validityDays),
+    "maxPerCustomer" to JsonPrimitive(maxPerCustomer),
+    "active" to JsonPrimitive(active ?: true),
+)
+
+/** Una cortesía siempre lleva 100, aunque se haya guardado con otro número. */
+private fun fichaDelDescuento(
+    name: String,
+    type: DiscountType,
+    value: Double,
+    active: Boolean,
+    requiresApproval: Boolean,
+): Map<String, JsonElement> = mapOf(
+    "name" to JsonPrimitive(name.trim()),
+    "type" to JsonPrimitive(if (type == DiscountType.FIXED) "FIXED_AMOUNT" else type.name),
+    "value" to JsonPrimitive(if (type == DiscountType.COMP) 100.0 else value),
+    "active" to JsonPrimitive(active),
+    "requiresApproval" to JsonPrimitive(requiresApproval),
+)
+
+/** El alcance con su selección: juntos, salvo que la selección no se vea (`null`). */
+private fun alcanceDelDescuento(scope: DiscountScope, itemIds: List<String>?, categoryIds: List<String>?): Map<String, JsonElement> = buildJsonObject {
+    put("scope", scope.name)
+    if (scope == DiscountScope.ITEM && itemIds != null) putJsonArray("targetItemIds") { itemIds.forEach { add(it) } }
+    if (scope == DiscountScope.CATEGORY && categoryIds != null) putJsonArray("targetCategoryIds") { categoryIds.forEach { add(it) } }
+}
+
+/**
+ * Lo que viaja al guardar una ficha: lo que se ve distinto de como se abrió, más lo que ya mandó esta misma ficha ([enDuda]). Mandarla entera
+ * regresaba lo que otra persona acababa de cambiar en el panel (hz:e8fc64b1:D7, hz:212e7ce1:D2). En lo que sí cambian las dos, gana la última
+ * que guarda (founder, 5-nov: `avoqado-web-dashboard/src/pages/Promotions/paraGuardar.ts`).
+ *
+ * @param arrastra los datos que viajan con cada uno porque solos no dicen lo mismo. PURA.
+ */
+internal fun soloLoQueCambio(
+    alAbrir: Map<String, JsonElement>,
+    enPantalla: Map<String, JsonElement>,
+    enDuda: Set<String>,
+    arrastra: Map<String, Set<String>> = emptyMap(),
+): Map<String, JsonElement> {
+    val cambiaron = enPantalla.keys.filter { it in enDuda || enPantalla[it] != (alAbrir[it] ?: JsonNull) }
+    val viajan = cambiaron + cambiaron.flatMap { arrastra[it].orEmpty() }
+    return enPantalla.filterKeys { it in viajan }
 }
 
 private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6

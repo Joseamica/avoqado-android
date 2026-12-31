@@ -168,7 +168,7 @@ class LoDeCadaQuienSubeConSuSesionTest : CajaConVariasSesiones() {
         val mesas = mockk<SyncOutbox> { coEvery { sinEnviarCount(any()) } returns 0; coEvery { enCaminoCount(any()) } returns 0 }
         val merma = mockk<WasteSyncCoordinator> { coEvery { faltaSubirDe(any()) } returns false }
         val memoria = MemoriaDelChecador(AlmacenEnMemoria()).apply { recordarAcceso("v1", "2468", persona("beto"), "sv-beto:1", "credencial-beto", epoca()) }
-        suspend fun relevo() = paraElRelevo(sinNada, mesas, almacen, null, merma, memoria, paquetes)
+        suspend fun relevo() = paraElRelevo(sinNada, mesas, almacen, null, merma, memoria, paquetes, null)
         assertEquals("No dejó nada", ParaElRelevo(), relevo())
 
         val linea = LineaDePaquete("linea-1", "pack-1", "10 clases", 50_000, "firma-1")

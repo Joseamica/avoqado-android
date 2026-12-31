@@ -331,6 +331,24 @@ class CartPromotionTest {
     }
 
     @Test
+    fun `P1 el combo guarda la hora en que entro y el carrito guardado la conserva (hz afea9bc6 D8)`() {
+        val vm = createViewModel()
+        val antes = java.time.Instant.now()
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        val hora = vm.cartState.value.items.map { it.promotionAddedAt }.distinct().single()
+        assertFalse(java.time.Instant.parse(hora!!).isBefore(antes))
+        assertFalse(java.time.Instant.parse(hora).isAfter(java.time.Instant.now()))
+
+        val guardados = mutableListOf<SavedCart>()
+        every { savedCartsRepository.saveCart(any()) } answers { guardados += firstArg<SavedCart>(); true }
+        assertTrue(vm.saveCurrentCart("Mesa 5"))
+        val json = kotlinx.serialization.json.Json
+        vm.restoreSavedCart(json.decodeFromString(SavedCart.serializer(), json.encodeToString(SavedCart.serializer(), guardados.single())))
+
+        assertEquals(listOf(hora), vm.cartState.value.items.map { it.promotionAddedAt }.distinct())
+    }
+
+    @Test
     fun `quitar una promocion no toca a las demas`() {
         val vm = createViewModel()
         vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)

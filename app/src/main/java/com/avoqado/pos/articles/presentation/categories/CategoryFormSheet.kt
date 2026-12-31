@@ -1,8 +1,6 @@
 package com.avoqado.pos.articles.presentation.categories
 
 import androidx.compose.foundation.background
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
@@ -56,22 +55,13 @@ fun CategoryFormSheet(
 
     var name by remember { mutableStateOf(category?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var description by remember { mutableStateOf(category?.description ?: "") }
     var selectedColor by remember { mutableStateOf(category?.color) }
 
     val isEditing = category != null
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar categoría" else "Nueva categoría",
@@ -89,6 +79,7 @@ fun CategoryFormSheet(
                     description = description.ifBlank { null },
                     color = selectedColor,
                     abiertaCon = category,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {

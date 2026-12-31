@@ -76,7 +76,7 @@ class ArticlesViewModelTest {
         val alcance = com.avoqado.pos.articles.data.model.DiscountScope.ORDER
 
         viewModel.createCoupon(code = "A1", discountId = "d", active = true)
-        viewModel.updateCoupon(couponId = "c", code = "A1", discountId = "d", active = true)
+        viewModel.updateCoupon(couponId = "c", code = "A1", active = true)
         viewModel.createDiscount("D", tipo, 10.0, alcance, active = true, requiresApproval = false)
         viewModel.updateDiscount("d", "D", tipo, 10.0, alcance, active = true, requiresApproval = false)
         advanceUntilIdle()
@@ -461,7 +461,10 @@ class ArticlesViewModelTest {
     private suspend fun kotlinx.coroutines.test.TestScope.limitesAlEditar(maxUses: Int?, maxUsesPerCustomer: Int?) =
         slot<String>().let { payload ->
             coEvery { repository.updateCoupon("coup-1", capture(payload)) } returns true
-            createViewModel().updateCoupon("coup-1", "VERANO", "desc-1", maxUses, maxUsesPerCustomer, active = true)
+            createViewModel().updateCoupon(
+                "coup-1", "VERANO", maxUses, maxUsesPerCustomer, active = true,
+                abiertoCon = com.avoqado.pos.articles.data.model.AdminCoupon("coup-1", code = "VERANO", maxUses = 100, maxUsesPerCustomer = 1),
+            )
             advanceUntilIdle()
             Json.parseToJsonElement(payload.captured).jsonObject
         }
@@ -562,6 +565,29 @@ class ArticlesViewModelTest {
         viewModel.manualRefresh() // gesto vía el gate (2)
 
         coVerify(atLeast = 2) { repository.fetchModifierGroups() }
+    }
+
+    /** hz:212e7ce1:D2: «Búscalo en la lista antes de crearlo otra vez» no sirve si la lista se queda como estaba antes del corte. */
+    @Test
+    fun `si la creacion quedo en duda, la lista se relee hasta que la conexion regresa`() = runTest {
+        coEvery { repository.createCategory(any()) } returns false
+        coEvery { repository.fetchCategories() } returnsMany
+            listOf(Result.failure(Exception("sin red")), Result.failure(Exception("sin red")), Result.success(Unit))
+
+        createViewModel().createCategory(name = "Bebidas")
+        advanceUntilIdle()
+
+        coVerify(exactly = 3) { repository.fetchCategories() }
+    }
+
+    @Test
+    fun `lo que si se guardo no relee nada de mas`() = runTest {
+        coEvery { repository.createCategory(any()) } returns true
+
+        createViewModel().createCategory(name = "Bebidas")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.fetchCategories() }
     }
 
     // MARK: - Plan gating (PROMOTIONS, Pro)

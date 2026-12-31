@@ -78,6 +78,7 @@ class ArticlesLimitesAlEditarTest {
             maxPerCustomer = maxPerCustomer,
             active = true,
             items = emptyList(),
+            abiertoCon = CreditPack("pack-1", name = "10 clases", price = 500.0, validityDays = 60, maxPerCustomer = 1),
         )
         advanceUntilIdle()
         return Json.parseToJsonElement(payload.captured).jsonObject
@@ -202,6 +203,7 @@ class ArticlesLimitesAlEditarTest {
             maxSelections = maxSelections,
             originalModifiers = emptyList(),
             currentModifiers = emptyList(),
+            abiertoCon = ModifierGroup("group-1", allowMultiple = allowMultiple, minSelections = 0, maxSelections = 2),
         )
         advanceUntilIdle()
         return Json.parseToJsonElement(payload.captured).jsonObject
@@ -225,7 +227,7 @@ class ArticlesLimitesAlEditarTest {
     }
 
     @Test
-    fun `editar un grupo con el minimo vacio no manda el minimo - el servidor no acepta null ahi`() = runTest {
+    fun `editar un grupo con el minimo vacio, que ya estaba en 0, no lo manda`() = runTest {
         val json = grupoAlEditar(allowMultiple = true, minSelections = null, maxSelections = null)
 
         assertFalse("minSelections" in json)
@@ -253,7 +255,7 @@ class ArticlesLimitesAlEditarTest {
     private fun TestScope.categoriaAlEditar(abiertaCon: ArticleCategory?, description: String?, color: String?): JsonObject {
         val payload = slot<String>()
         coEvery { repository.updateCategory("c1", capture(payload)) } returns true
-        createViewModel().updateCategory(categoryId = "c1", name = "Bebidas", description = description, color = color, abiertaCon = abiertaCon)
+        createViewModel().updateCategory(categoryId = "c1", name = "Bebidas frías", description = description, color = color, abiertaCon = abiertaCon)
         advanceUntilIdle()
         return Json.parseToJsonElement(payload.captured).jsonObject
     }
