@@ -275,6 +275,22 @@ class PapelDeAperturaTest {
         assertNull(p.aviso.value)
     }
 
+    /** Codex código r2 #1: el papel de $500 sigue sin salir, y sacar el de la caja que se ve no lo da por bueno. */
+    @Test
+    fun `sacar el de la caja que se ve no quita el aviso de otra apertura, y sacar el suyo si`() {
+        impresoraFalla = true
+        val p = pieza()
+        p.abre(caja(), si)
+        impresoraFalla = false
+        abierta = caja("de-otra-tableta", cents = 80_000)
+        p.toca()
+        assertEquals("local-1", p.aviso.value?.caja?.id)
+        alias["local-1"] = "srv-9"
+        abierta = caja("srv-9") // la misma, ya con el id del servidor
+        p.toca()
+        assertNull(p.aviso.value)
+    }
+
     /** Codex plan r3 #1: el papel anterior falla cuando ya se abrió otra caja con el interruptor apagado. */
     @Test
     fun `la falla de un papel anterior no deja su aviso sobre la caja nueva`() {

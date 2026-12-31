@@ -140,8 +140,9 @@ class PapelDeApertura internal constructor(
         }
     }
 
+    /** Si salió, sólo se quita SU aviso: sacar el de la caja que se ve no borra el de otra apertura que sigue sin papel. */
     private fun avisar(caja: CashDrawerSessionEntity, falla: Falla?) {
-        _aviso.value = falla?.let { Aviso(caja, it) }
+        if (falla != null) _aviso.value = Aviso(caja, falla) else if (_aviso.value?.caja?.id?.let { esDe(it, caja) } == true) entendido()
     }
 
     private suspend fun enSuTurno(ocupado: Boolean, trabajo: suspend () -> Unit) = candado.withLock {
@@ -184,12 +185,16 @@ class PapelDeApertura internal constructor(
         }
     }
 
-    /** La nota de ESA apertura, aunque el servidor ya le haya cambiado el id. Adoptar la caja de otro aparato nunca deja alias. */
+    /** La nota de ESA apertura. Adoptar la caja de otro aparato nunca deja alias. */
     private suspend fun notaDe(caja: CashDrawerSessionEntity): Nota? = runCatching {
         disco.data.first()[llaveDeLaNota(caja.venueId)]
             ?.let { json.decodeFromString(Nota.serializer(), it) }
-            ?.takeIf { it.sessionId == caja.id || repository.idDeCajaParaElServidor(it.sessionId, caja.venueId) == caja.id }
+            ?.takeIf { esDe(it.sessionId, caja) }
     }.getOrNull()
+
+    /** ¿[sessionId] es [caja], aunque el servidor ya le haya cambiado el id? */
+    private fun esDe(sessionId: String, caja: CashDrawerSessionEntity) =
+        sessionId == caja.id || repository.idDeCajaParaElServidor(sessionId, caja.venueId) == caja.id
 
     private fun llaveDelInterruptor(venueId: String) = booleanPreferencesKey("imprimir:$venueId")
     private fun llaveDeLaNota(venueId: String) = stringPreferencesKey("nota:$venueId")

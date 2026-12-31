@@ -22,7 +22,8 @@ class RetiroTicketBuilderTest {
         c: ComprobanteDeRetiro = base,
         reimpresion: Boolean = false,
         ancho: PaperWidth = PaperWidth.MM80,
-    ) = String(RetiroTicketBuilder.build(c, reimpresion, ancho), Charsets.ISO_8859_1)
+        margen: Int = 0,
+    ) = String(RetiroTicketBuilder.build(c, reimpresion, ancho, leftMarginChars = margen), Charsets.ISO_8859_1)
 
     @Test
     fun `trae todo en orden`() {
@@ -39,6 +40,14 @@ class RetiroTicketBuilderTest {
             desde = i + s.length
         }
         assertFalse(t.contains("REIMPRESIÓN"))
+    }
+
+    /** hz:f6af617a:D1: en 80 mm con margen 5 caben 43 columnas; de 48, la impresora partía el concepto y el importe. */
+    @Test
+    fun `con margen se arma de las columnas que quedan`() {
+        val t = papel(base.copy(concepto = "Q".repeat(60)), margen = 5)
+        assertTrue(t.contains("Q".repeat(43) + "\n" + "Q".repeat(17) + "\n"))
+        assertTrue(Regex("Importe: {26}\\$5,000\\.00").containsMatchIn(t))
     }
 
     @Test
