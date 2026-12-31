@@ -1011,7 +1011,7 @@ class GuardaDeLaVentaTest {
 
         tocarCobrar("a")
         val error = vm.state.value as PaymentFlowState.Error
-        assertEquals(com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR, error.message)
+        assertEquals(com.avoqado.pos.payment.presentation.VALES_SIN_CONFIRMAR, error.message)
         assertTrue("sólo «Volver al carrito»", error.soloVolverAlCarrito)
 
         servidor.sinRed = false // el escaneo nunca llegó: la cuenta es la de la pantalla, y nadie lo repite solo (Codex r4 #5)
@@ -1196,6 +1196,36 @@ class GuardaDeLaVentaTest {
 
         tocarCobrar("a")
         ofrece(10_000)
+    }
+
+    /**
+     * hz:4683c57c:D1. Volvió a «Cobrar» tras unos minutos en otra pantalla y el latido no ha pasado: el SERVIDOR rechazaba armar la cuenta con la
+     * transferencia ya recibida, aunque todavía la revivía. Se pregunta antes de ofrecer cómo pagar; si el latido ya pasó, no se pregunta nada.
+     */
+    @Test
+    fun `P1 D1 la cuenta de vales pasada de tiempo se pregunta antes de ofrecer como pagar`() = runTest {
+        val servidor = ServidorDeVales("a").apply { sinRed = true }
+        sesionDeVales.update(VENUE, sesionConVale("s", "a").copy(expiresAt = "2020-01-01T00:00:00Z"))
+        tocarCobrar("a")
+        assertEquals(com.avoqado.pos.payment.presentation.VALES_SIN_CONFIRMAR, (vm.state.value as PaymentFlowState.Error).message)
+
+        servidor.sinRed = false
+        tocarCobrar("a")
+        ofrece(10_000)
+        val antes = servidor.peticiones
+        tocarCobrar("a")
+        ofrece(10_000)
+        assertEquals("ya quedó comprobada", antes, servidor.peticiones)
+    }
+
+    /** El reloj de la tablet va adelantado: la cuenta recién revivida le sigue pareciendo vencida. Se pregunta una vez, no para siempre. */
+    @Test
+    fun `P1 D1 con el reloj de la tablet adelantado se pregunta una vez y se cobra`() = runTest {
+        val servidor = ServidorDeVales("a").apply { vence = "2020-01-01T00:00:00Z" }
+        sesionDeVales.update(VENUE, sesionConVale("s", "a").copy(expiresAt = "2020-01-01T00:00:00Z"))
+        tocarCobrar("a")
+        ofrece(10_000)
+        assertEquals(1, servidor.peticiones)
     }
 
     /** Codex r5 #1: vació el carrito con un escaneo en camino y empezó otra venta; el error del viejo llega al final. */

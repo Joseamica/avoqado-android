@@ -310,8 +310,10 @@ class QuitarDelValeTest {
         vm.quitarMarcados(setOf(vm.renglon("Jamón").itemId, vm.renglon("Bolillo").itemId))
         advanceUntilIdle()
 
-        assertTrue(vm.avisoDeVales.value!!.startsWith("El cobro de estos vales quedó abierto demasiado tiempo y venció."))
-        assertFalse(vm.avisoDeVales.value!!.contains("Siguen"))
+        // hz:4683c57c:D1: con el aviso que se queda, que dice cuántos vales y por cuánto.
+        assertEquals("Esta venta estuvo abierta demasiado tiempo y salió de la cuenta 1 vale por $289.00. Vuelve a escanearlo antes de cobrar.",
+            vm.cartState.value.valesVencidos)
+        assertNull(vm.avisoDeVales.value)
         assertTrue(vm.cartState.value.isEmpty)
     }
 
