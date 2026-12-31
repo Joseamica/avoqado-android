@@ -465,7 +465,7 @@ class CashDrawerCloseCajaTest {
             .addInterceptor { chain ->
                 // 127.0.0.1 literal: `destino.host` puede volver a ser «localhost», que tiene dos direcciones.
                 val url = chain.request().url.newBuilder().scheme(destino.scheme).host("127.0.0.1").port(destino.port).build()
-                chain.proceed(chain.request().newBuilder().url(url).build())
+                chain.proceed(chain.request().newBuilder().url(url).build()).conEco(chain.request())
             }
             .build()
     }

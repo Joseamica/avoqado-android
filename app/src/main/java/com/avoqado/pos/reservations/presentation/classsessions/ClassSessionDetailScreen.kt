@@ -748,7 +748,7 @@ private fun AddAttendeeSheet(
             ) {
                 OutlinedTextField(guestName, { guestName = it }, label = { Text("Nombre*") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(guestPhone, { guestPhone = it }, label = { Text("Teléfono") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(guestEmail, { guestEmail = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(guestEmail, { guestEmail = it }, label = { Text("Correo electrónico") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 if (puedeCobrar) {
                     PrimaryButton(
                         text = "Inscribir y cobrar",

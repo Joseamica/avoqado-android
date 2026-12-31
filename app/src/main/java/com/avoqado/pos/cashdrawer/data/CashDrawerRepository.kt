@@ -54,6 +54,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.leerCancelable
+import com.avoqado.pos.transactions.data.soloDeAvoqado
 import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -1198,7 +1199,7 @@ internal data class AvisoDeAdopcion(
 class CashDrawerRepository @Inject constructor(
     private val dao: CashDrawerDao,
     private val secureStorage: SecureStorage,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val pendingCashSales: PendingCashSales,
     /**
      * 🔴 La conectividad ENTRA, no se adivina (ronda 2, N-P2-1) — pero sólo como PRE-CHEQUEO de
@@ -1215,6 +1216,13 @@ class CashDrawerRepository @Inject constructor(
     /** Varias cajas (hz:de3ca3e4:D1): la caja del aparato (ajustes y sondeo). null en pruebas = siempre la principal. */
     private val cajaDelAparatoStore: CajaDelAparatoStore? = null,
 ) {
+    /**
+     * 🔴 hz:29f1cd57:D2 (Codex r6 y r7): a la caja sólo le contesta AVOQADO. Lo de un filtro de red o la página de un WiFi es «sin respuesta» en TODA
+     * petición de aquí. Creerle daba por rechazado (403), por cerrado (404) o por registrado (200) lo que el SERVIDOR nunca vio. Si el cliente no se
+     * deja copiar (pruebas), se usa tal cual.
+     */
+    private val client: OkHttpClient = runCatching { client.soloDeAvoqado() }.getOrDefault(client)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
     /**
@@ -2928,7 +2936,9 @@ class CashDrawerRepository @Inject constructor(
      * (la entrada se queda y la sube el replay con su llave). Si el cliente no se deja copiar (pruebas), se usa tal cual.
      */
     private val clienteDeLaEntrada: OkHttpClient by lazy {
-        runCatching { client.newBuilder().retryOnConnectionFailure(false).build() }.getOrDefault(client)
+        // `this@…`: a secas, aquí `client` sería el del constructor, que le cree a cualquiera ([soloDeAvoqado]).
+        val cliente = this@CashDrawerRepository.client
+        runCatching { cliente.newBuilder().retryOnConnectionFailure(false).build() }.getOrDefault(cliente)
     }
 
     /**
@@ -4009,7 +4019,6 @@ class CashDrawerRepository @Inject constructor(
         guardarPendientes(lista, sucursal)
     }
 
-    /** Un cuerpo JSON de objeto: lo contestó el SERVIDOR, no un proxy ni un portal cautivo. */
     /**
      * hz:fa9f0001:D2 (dirección A; Codex r3 #2): sólo el «no» de `checkPermission` por `payments:create` (el permiso de la ruta) borra la
      * entrada al momento. Un 400/409/422 o un JSON de un intermediario no se distinguen con certeza: se quedan en la cola, como antes, y
@@ -4553,13 +4562,9 @@ class CashDrawerRepository @Inject constructor(
         val lista = todas.filter { it.rechazadaEn == null }
         if (lista.isEmpty()) { cierreRetenidoEnLaUltimaCorrida = null; paseSolicitado.clear(); return ResultadoDelReplay() }
         var confirmados = 0
-        // 🔴 Un movimiento RECHAZADO en una corrida ANTERIOR bloquea el cierre de SU caja: el
-        // servidor nunca lo va a tener, así que cerrar encima firmaría un faltante falso para
-        // siempre. Se siembra con `todas` —no con `lista`— porque las rechazadas se filtraron para
-        // no reintentarlas, y filtrarlas las sacaba también del bucle: en la SEGUNDA pasada el
-        // cierre ya no encontraba quién lo bloqueara y se mandaba sin nadie mirando (Codex, 4ª).
-        val cajasBloqueadas = todas.filter { it.rechazadaEn != null && it.kind != "CLOSE" }
-            .map { it.sessionId }.toMutableSet()
+        // 🔴 Un movimiento RECHAZADO no detiene nada (30-dic, delegado por el founder: hz:29f1cd57:D2, `docs/decisiones-de-producto/precedentes.md`): el
+        // «no» ya es la respuesta, su renglón dejó de contar y el aviso se queda hasta que lo cierren. Esperar a «Ya lo vi» no cambiaba el
+        // corte y dejaba abierta la caja anterior: el turno siguiente se ligaba a ella. Lo que NO tiene respuesta sí detiene la corrida.
         // 🔴 UNA APERTURA SIN CONFIRMAR ES BARRERA DE ENTRADA: mientras el servidor no conozca la
         // caja, NADA de esa caja se manda — ni un retiro (contestaría 404 y volvería a la cola) ni
         // mucho menos el cierre, que firmaría el arqueo de una caja que allá no existe. Incluye las
@@ -4640,10 +4645,29 @@ class CashDrawerRepository @Inject constructor(
                             Log.w(TAG, "🔗 La caja adoptada (${adoptada.id}) no es la de esta apertura: lo de ${original.sessionId} no viaja con su id")
                         }
                         adoptadas[original.sessionId] = adoptada
+                        // hz:29f1cd57:D2 (Codex r1 #2): el disco no guardó que lo suyo ya es de la otra caja. Sin su apertura viajaría para
+                        // siempre con una caja que el SERVIDOR no conoce (404): la apertura se queda y se reintenta, como con su llave.
+                        if (!resultado.esLaPropia && pendientes().any { it.sessionId == original.sessionId && it.kind != "OPEN" && it.rechazadaEn == null }) {
+                            Log.e(TAG, "❌ Lo de ${original.sessionId} no quedó con la caja ${adoptada.id} en el disco: su apertura sigue en la cola")
+                            break
+                        }
                         // La entrada se localiza por su `localId`, que el renombre no toca (M1).
                         quitar(op)
                         confirmados++
                         if (resultado.pedirLaFoto) cajasQuePidenFoto += op.cajaId ?: CAJA_PRINCIPAL
+                        // 🔴 hz:29f1cd57:D2: ligada a la caja de OTRO aparato, el disco acaba de pasarle a ésa lo que se hizo con ella ya
+                        // abierta ([colaTrasAdoptarLaCaja]), y `lista` lo sigue viendo de la mía: se lo saltaba y el cierre de la otra, que
+                        // va después, salía antes que el retiro (faltante falso en su corte). Se vuelve a empezar con lo que dice el disco.
+                        if (!resultado.esLaPropia) {
+                            val quedan = pendientes().filter { it.rechazadaEn == null }
+                            if (quedan.any { mismaOperacion(it, op) }) {
+                                Log.e(TAG, "❌ La apertura de ${original.sessionId} no salió del disco: la corrida se detiene aquí")
+                                break
+                            }
+                            // Codex r1 #4: lo que esta corrida ya supo de un cierre anterior (sus ventas subieron) no se pierde al empezar otra vez.
+                            cierreRetenido?.let { _cierreEsperaVentas.value = it }
+                            if (quedan.isNotEmpty()) return ResultadoDelReplay(adoptadas + reproducirPendientesYaConElCandado(null).adoptadas)
+                        }
                     }
                     // 🔴 Una apertura RECHAZADA detiene lo posterior EN EL TIEMPO, no sólo lo
                     // suyo: el negocio se quedó sin la caja que el cajero abrió y mandar lo que
@@ -4694,7 +4718,6 @@ class CashDrawerRepository @Inject constructor(
                 Log.w(TAG, "⏸️ ${original.kind} de ${original.sessionId} en espera: su apertura aún no llega al server")
                 continue
             }
-            if (op.kind == "CLOSE" && original.sessionId in cajasBloqueadas) { Log.w(TAG, "⏸️ Cierre de ${op.sessionId} en espera: hay movimientos sin confirmar"); continue }
             // 🔴 BARRERA 2 (efectivo sin red en el turno correcto, 21-oct-2026): el cierre de esta caja espera a que suban SUS
             // cobros, con tope de [PASES_DEL_CIERRE] pases con el servidor contestando. Ver [elCierreEspera]. Mientras espera, la corrida se
             // DETIENE (C1): la apertura de la caja siguiente no puede adelantársele.
@@ -4740,13 +4763,15 @@ class CashDrawerRepository @Inject constructor(
                 // y mandarlo adelantaría, por ejemplo, la apertura de la caja siguiente al cierre
                 // de ésta. Es exactamente C1.
                 DestinoDeLaOperacion.REINTENTAR -> {
-                    if (op.kind != "CLOSE") cajasBloqueadas += original.sessionId
                     Log.w(TAG, "⏸️ ${op.kind} de ${op.sessionId} sin confirmar: la corrida se detiene aquí")
                     break
                 }
-                // Un rechazo de un movimiento se MARCA y se salta: es visible, bloquea el cierre de
-                // SU caja, y no tiene por qué congelar las cajas siguientes.
-                DestinoDeLaOperacion.RECHAZADA -> if (op.kind != "CLOSE") cajasBloqueadas += original.sessionId
+                // Un rechazo se MARCA y se salta: queda a la vista y no detiene ni su cierre ni el turno siguiente. Sólo si el disco no
+                // guardó la marca se detiene la corrida: nadie vería el aviso y el corte saldría con un faltante sin explicación.
+                DestinoDeLaOperacion.RECHAZADA -> if (op.kind != "CLOSE" && pendientes().any { mismaOperacion(it, op) && it.rechazadaEn == null }) {
+                    Log.e(TAG, "❌ El rechazo de ${op.kind} ${op.localId} no se guardó en el disco: la corrida se detiene aquí")
+                    break
+                }
             }
         }
         if (confirmados > 0) Log.d(TAG, "✅ $confirmados movimiento(s) del cajón confirmados por el server")
@@ -4769,7 +4794,7 @@ class CashDrawerRepository @Inject constructor(
         // 🔴 UN `kind` DESCONOCIDO NUNCA SE MANDA COMO RETIRO (hallazgo M3). El `else` de abajo
         // caía en `pay-out`: una versión futura que introdujera un tipo nuevo y luego se degradara
         // publicaría esa operación —el fondo de una apertura, por ejemplo— como dinero SALIENDO
-        // del cajón. Se salta, se registra y se MUESTRA: bloquea el cierre en vez de mentir.
+        // del cajón. Se salta, se registra y se MUESTRA.
         if (op.kind != "PAY_IN" && op.kind != "PAY_OUT") {
             Log.e(TAG, "🛑 Movimiento de un tipo que esta versión no conoce: «${op.kind}». No se manda.")
             marcarRechazada(op, "Esta versión de la app no reconoce el movimiento «${op.kind}». Actualízala.")

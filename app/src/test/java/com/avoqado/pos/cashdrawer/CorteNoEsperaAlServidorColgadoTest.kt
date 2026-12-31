@@ -128,7 +128,7 @@ class CorteNoEsperaAlServidorColgadoTest {
             .writeTimeout(30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val url = chain.request().url.newBuilder().scheme(destino.scheme).host(destino.host).port(destino.port).build()
-                chain.proceed(chain.request().newBuilder().url(url).build())
+                chain.proceed(chain.request().newBuilder().url(url).build()).conEco(chain.request())
             }
             .build()
     }

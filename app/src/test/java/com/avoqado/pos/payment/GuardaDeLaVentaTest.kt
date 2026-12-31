@@ -356,6 +356,7 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
         vm.startPaymentFlow(otroImporte(5_000)) // B
         val deB = vm.state.value
+        every { secureStorage.userId } returns "user-2" // y ya entró otra persona
         creada.complete(ordenCreada("orden-A", folio = "17"))
         advanceUntilIdle()
 
@@ -365,6 +366,7 @@ class GuardaDeLaVentaTest {
         assertTrue(intencion.captured.borrarOrden)
         assertEquals("con SU importe", 10_000, intencion.captured.montoCents)
         assertEquals("y SU número", "17", intencion.captured.orderNumber)
+        assertEquals("y con la sesión de quien mandó ese cobro (hz:7f6c365e:D1)", "user-1", intencion.captured.operadorId)
         verify { cancelacionDeCobro.procesarAhora(intencion.captured.id) }
         assertEquals("B no se toca", deB, vm.state.value)
         coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) }

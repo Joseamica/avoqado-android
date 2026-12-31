@@ -38,19 +38,17 @@ object MainTabsPolicy {
         val showTables = posMode == PosMode.RESTAURANT
 
         val ordered = buildList {
-            if (posMode == PosMode.RESERVATIONS) {
-                if (showCalendar) add(MainTab.CALENDAR)
-                if (showTables) add(MainTab.TABLES)
-            } else {
-                if (showTables) add(MainTab.TABLES)
-                if (showCalendar) add(MainTab.CALENDAR)
-            }
+            // En Mostrador manda Cobrar: el Calendario sale solo en todas las cajas de la sucursal, y la de la entrada no puede empezar a
+            // abrir en la agenda por eso (hz:d3f49dab:D1).
+            if (posMode == PosMode.RETAIL) add(MainTab.CHECKOUT)
+            if (showTables) add(MainTab.TABLES)
+            if (showCalendar) add(MainTab.CALENDAR)
             // Diferencia REAL con iOS, y es de plataforma: allí el tab bar nativo
             // sólo admite 5 y el sexto se pliega en un "More" del sistema en
             // inglés, así que iOS cede Alertas —y Ventas cuando Calendario y
             // Mesas encabezan a la vez— al menú "Más". Aquí caben las siete, así
             // que no se esconde nada. Lo que el usuario ALCANZA es lo mismo.
-            add(MainTab.CHECKOUT)
+            if (posMode != PosMode.RETAIL) add(MainTab.CHECKOUT)
             add(MainTab.INVENTORY)
             add(MainTab.TRANSACTIONS)
             add(MainTab.NOTIFICATIONS)

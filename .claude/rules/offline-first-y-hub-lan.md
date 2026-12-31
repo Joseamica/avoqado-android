@@ -429,9 +429,21 @@ la de quien entró sin red se abre al volver, en `TokenRefreshAuthenticator.abri
 
 **El reloj checador SÍ funciona sin red** (hz:45c542ef:D4) para quien ya se identificó una vez en ese aparato. No va por el
 outbox de intents: tiene su cola, `timeclock/data/ColaDeChecadas` (Room, `checadas_pendientes`), que guarda ANTES de tocar la red y
-sube a `POST /mobile/venues/:venueId/time-clock/registrar` con su llave, su hora y la firma de quien checó (nunca su PIN). Una checada
+sube a `POST /mobile/venues/:venueId/time-clock/registrar-juntas` con su llave, su hora y la firma de quien checó (nunca su PIN). Una checada
 no depende de la venta ni de la sesión: por eso no frena ni espera a las demás colas. Lo que el SERVIDOR rechaza va a
 «Operaciones por revisar».
+🔴 Los cuatro toques van por ahí, también «Iniciar descanso» (hz:47a60776:D7). La caja no arma descansos: manda cada inicio y cada regreso
+con su hora y `sinEsperar`, y el SERVIDOR los rehace en el orden en que pasaron. No juntes, emparejes ni hagas esperar uno por otro aquí.
+🔴 Un solo camino de subida: al tocar, al poner el PIN y sola, la caja manda JUNTAS y en orden las pendientes de una persona (`subirLoDe`). Cómo quedó
+ella no lo deduce la caja: lo copia de `ahora` (en cada respuesta) y de `identify`; de dos respuestas vale la de `leidoEn` mayor. En la misma escritura
+guarda `hasta`, el orden del último toque de aquí que él ya cuenta: la hoja es ese turno más los toques posteriores, en el orden en que se tocaron. Nunca
+por hora ni con listas de llaves (se intentaron las dos). La excepción es `salidas`, en esa misma escritura: las que él no ha aceptado, que cuentan siempre. Lo
+cuida `ChecadorAlAzarTest`.
+🔴 El reloj de la caja no se compara con el del SERVIDOR (Codex r7 y r8; tampoco sirvió el monotónico: WINDOWS, un reinicio o una respuesta lenta lo rompen).
+Lo dice él: `details.hora` es a qué hora se tocó lo que rechaza, y `vigenteHasta` cuándo dará el turno abierto por olvidado (`null`: nunca).
+De ese corte se guarda lo que FALTA, contado con dos horas suyas (`vigenteHasta − leidoEn`). Y una respuesta al PIN que todavía no cuenta todo lo de
+aquí se anota igual: otra leída antes puede llegar después (Codex r9). El SERVIDOR contesta todo eso junto o no contesta (r10): no le inventes a la caja
+qué hacer con una respuesta a medias; si le falta algo, es que no contestó y se repite con la misma llave.
 
 ---
 
