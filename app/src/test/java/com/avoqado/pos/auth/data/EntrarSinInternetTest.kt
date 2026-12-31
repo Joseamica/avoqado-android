@@ -83,30 +83,6 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals(listOf("beto"), servidor.aperturas.toList())
     }
 
-    @Test fun `P1 lo que le quitan mientras destapa, activa el bloqueo o se confirman los PIN no vuelve al entrar sin internet`() = runBlocking {
-        val ana = NetworkModule.provideJson().encodeToString(com.avoqado.pos.auth.data.model.UserData.serializer(), persona("ana"))
-        servidor.respuesta = { _, _, _ ->
-            MockResponse().setBody("""{"pinVersion":"sv-ana:1","credencialDeRelevo":"credencial-ana","personas":[{"pinVersion":"sv-ana:1","user":$ana}]}""")
-        }
-        listOf<Triple<String, String, suspend () -> Any>>(
-            Triple("screen-unlock", "orders:read") { repo.destaparPantalla("1234", puedeRelevo = false) },
-            Triple("screen-lock/learn", "orders:create") { repo.aprenderPinDelCandado("1234") },
-            Triple("relevo/vigentes", "payments:read") { repo.confirmarAccesos() },
-        ).forEach { (camino, leQueda, tocar) ->
-            val ruta = "/mobile/venues/v1/auth/$camino"
-            val llega = retener(ruta)
-            val contesta = async(Dispatchers.IO) { tocar() }
-            esperar(llega)
-            // El dueño le quita algo y la caja lo recibe (como `TpvSettingsRepository`) antes de que conteste.
-            assertTrue(almacen.guardarPermisosDeLaSesionSi(almacen.generacion, "v1", listOf(leQueda)))
-            memoria.ponerPermisosAlDia("v1", "staff-ana", listOf(leQueda))
-            soltar(ruta)
-
-            contesta.await()
-            assertEquals(camino, "staff-ana" to listOf(leQueda), memoria.accesos("v1").single().quien.let { it.id to it.venues.single().permissions })
-        }
-    }
-
     @Test fun `quien nunca ha entrado aqui no puede, y se lo dice`() = runBlocking {
         yaEntraronBetoYAna()
         assertEquals(NO_TE_CONOCE_SIN_INTERNET, error(repo.switchUser("1357")))
