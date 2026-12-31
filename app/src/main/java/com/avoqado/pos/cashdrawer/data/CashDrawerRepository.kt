@@ -1274,7 +1274,11 @@ class CashDrawerRepository @Inject constructor(
         val cola = pendientesDe(sucursal)
         val cierre = cola.indexOfLast { it.kind == "CLOSE" && filaDeLaCaja(it.sessionId)?.cajaId == caja }
         if (cierre < 0) return emptySet()
-        return cola.take(cierre).filter { it.kind == "OPEN" && it.rechazadaEn == null && it.sessionId != cola[cierre].sessionId }.map { it.sessionId }.toSet()
+        // Codex r1 #1: la que `/current` ya confirmó (sólo así nace un alias con [AliasDeCaja.servidor]) está abierta de verdad, aunque su OPEN siga en la cola.
+        val confirmadas = aliasDeCajas(sucursal).mapNotNull { it.servidor }
+        return cola.take(cierre)
+            .filter { it.kind == "OPEN" && it.rechazadaEn == null && it.sessionId != cola[cierre].sessionId && it.sessionId !in confirmadas }
+            .map { it.sessionId }.toSet()
     }
 
     /** El mismo orden que [CashDrawerDao.getOpenSession]. */

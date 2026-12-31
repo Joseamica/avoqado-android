@@ -100,6 +100,26 @@ class CajaYaContadaTest {
         assertEquals(enElServidor, repo.getOpenSession()?.id)
     }
 
+    /** Codex r1 #1: lo mismo, pero se pierde la respuesta de la apertura y es `/current` quien dice que ya está abierta. La apertura sigue en la cola. */
+    @Test fun `P1 si el servidor la confirma por current se vuelve a ver aunque su apertura siga en la cola`() = runBlocking {
+        lasDosAbiertas()
+        repo.closeSession(b, 30_000, null)
+        val enElServidor = "cmsrvcajamia0000000000001"
+        rutas = mapOf(
+            sinContestar,
+            "/cash-drawer/current" to (200 to sesionJson(
+                enElServidor, eventoJson("srv-open", "OPEN", "500.00", localId = "ev-open", createdAt = abrioA),
+                localId = "ev-open", openedAt = abrioA, startingAmount = 500.0,
+            )),
+        )
+
+        repo.syncFromApi()
+
+        assertEquals("nada salió de la cola", listOf("OPEN", "CLOSE"), almacen.laCola().map { it.kind })
+        assertEquals(enElServidor, repo.getOpenSession()?.id)
+        assertEquals(enElServidor, repo.sesionVigenteDelCobro(null))
+    }
+
     /** Lo de siempre: una apertura sin subir es la caja abierta mientras nadie cuente, aunque delante haya un cierre del turno anterior. */
     @Test fun `una apertura sin subir se sigue viendo si nadie conto despues`() = runBlocking {
         dao.insertSession(sesionLocal(a, openedAt = abrioA, startingAmountCents = 50_000))
