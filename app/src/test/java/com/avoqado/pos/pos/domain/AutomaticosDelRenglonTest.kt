@@ -98,6 +98,22 @@ class AutomaticosDelRenglonTest {
         assertEquals(veintePorCiento, pon.para(conExtra.copy(unitPrice = 8_000)))
     }
 
+    /** hz:2eb4740a:D14 · `priceInCents` se topa en $21,474,836.47: con el precio recortado ganaba el monto, que rebaja menos. */
+    @Test
+    fun `arriba de 21 millones gana la que mas rebaja al precio completo`() {
+        fun gana(precio: Double, vararg reglas: ReglaAutomatica) =
+            HoraFelizDePrueba(reglas = reglas.toList()).pon.para(Product(id = "oro", name = "Oro", priceValue = precio, soldByWeight = true))?.id
+        fun monto(cents: Int) = ReglaAutomatica(id = "a-monto", name = "Monto", montoCents = cents, scope = "ITEM", firma = "m")
+        fun porCiento(cuanto: Double) = ReglaAutomatica(id = "b-por-ciento", name = "Por ciento", value = cuanto, scope = "ITEM", firma = "p")
+
+        assertEquals("$300,000 contra $250,000", "b-por-ciento", gana(30_000_000.0, porCiento(1.0), monto(25_000_000)))
+
+        // En el tope los dos lo dejan en $0 y desempata el id; con un centavo más, el monto ya no alcanza.
+        val todo = arrayOf(porCiento(100.0), monto(Int.MAX_VALUE))
+        assertEquals("$21,474,836.47", "a-monto", gana(21_474_836.47, *todo))
+        assertEquals("$21,474,836.48", "b-por-ciento", gana(21_474_836.48, *todo))
+    }
+
     @Test
     fun `una pieza a la que se le quito no toma el descuento del renglon`() {
         val puesto = renglon("a", horaFeliz)

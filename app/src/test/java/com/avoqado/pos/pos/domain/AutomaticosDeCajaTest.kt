@@ -46,7 +46,7 @@ class AutomaticosDeCajaTest {
     )
 
     private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Int = 5_000) =
-        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents, ahora, zona)?.id
+        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents.toLong(), ahora, zona)?.id
 
     @Test
     fun `la ventana de dias y horas contesta igual que el SERVIDOR`() {
