@@ -182,6 +182,26 @@ class FastCashClienteTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
     }
 
+    /** Auditoría r1 #1: sólo lleva la marca el tipo del negocio que entra al cajón; una app de reparto viaja como siempre. */
+    private fun kotlinx.coroutines.test.TestScope.tipoDelNegocioTrasContar(entraAlCajon: Boolean, caja: String?) {
+        val tipo = com.avoqado.pos.payment.domain.TenderTypeOption("tipo", 1, "Tipo", false, "OTHER", true, "MORE", 1, entraAlCajon)
+        coEvery { cashDrawerRepository.seCobroTrasContar(any(), any(), any(), any()) } returns true
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(tipo))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordFastCashPayment(amount = 10_000, staffId = any(), tip = any(), splitType = any(), idempotencyKey = any(),
+                manualMethod = null, tenderType = tipo, customerId = any(), capturedVenueId = any(), cajaDelCobro = caja)
+        }
+    }
+
+    @Test
+    fun `P1 tras contar la caja, un tipo que no entra al cajon viaja como siempre`() = runTest { tipoDelNegocioTrasContar(entraAlCajon = false, caja = null) }
+
+    @Test
+    fun `P1 tras contar la caja, un vale que entra al cajon sale sin caja`() = runTest { tipoDelNegocioTrasContar(entraAlCajon = true, caja = "NINGUNA") }
+
     @Test
     fun `una venta anonima sigue viajando sin cliente`() = runTest {
         viewModel.startPaymentFlow(otroImporte())

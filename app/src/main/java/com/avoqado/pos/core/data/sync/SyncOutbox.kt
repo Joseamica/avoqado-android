@@ -923,7 +923,7 @@ class SyncOutbox @Inject constructor(
         return if (traducida == null) JsonObject(payload - campo) else JsonObject(payload + (campo to JsonPrimitive(traducida)))
     }
 
-    /** hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). Lo de disco no cambia. */
+    /** hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). Lo de disco no cambia. Un tipo del catálogo también, como en `PaymentSyncService`. */
     private suspend fun conLaCajaQueViaja(row: SyncIntentEntity, payload: JsonObject): JsonObject {
         fun texto(campo: String) = (payload[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (row.type != SyncIntentTypes.PAY_CASH || (texto("method") ?: "CASH") != "CASH") return payload
