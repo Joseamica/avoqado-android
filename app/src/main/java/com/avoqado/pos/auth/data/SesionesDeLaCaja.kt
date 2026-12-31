@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
+import com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator
 import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.payment.data.PaymentSyncService
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ class SesionesDeLaCaja @Inject constructor(
     private val merma: WasteSyncCoordinator,
     private val paquetes: PendingGrantQueue,
     private val pagarDespues: PayLaterQueue,
+    private val cancelaciones: CancelacionDeCobroCoordinator,
     private val conexion: ConnectivityMonitor,
 ) {
     private var trabajo: Job? = null
@@ -71,7 +73,8 @@ class SesionesDeLaCaja @Inject constructor(
         val venueId = secureStorage.venueId ?: return
         secureStorage.sesionesGuardadas.map { it.staffId }.forEach { de ->
             val falta = cobros.faltaSubirDe(de) || mesas.faltaSubirDe(venueId, de) || cajon.faltaSubirDe(venueId, de) ||
-                merma.faltaSubirDe(de) || paquetes.faltaSubirDe(de) || pagarDespues.faltaSubirDe(de)
+                merma.faltaSubirDe(de) || paquetes.faltaSubirDe(de) || pagarDespues.faltaSubirDe(de) ||
+                cancelaciones.faltaSubirDe(de)
             if (!falta) authRepository.avisarCierreAlServidor(secureStorage.soltarGuardada(de))
         }
     }

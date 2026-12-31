@@ -28,17 +28,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 🔴 UN MOVIMIENTO RECHAZADO TIENE QUE SEGUIR BLOQUEANDO EL CIERRE EN LA SIGUIENTE PASADA.
+ * 🔴 UN MOVIMIENTO SIN RESPUESTA DETIENE EL CIERRE; UNO RECHAZADO, NO (30-dic, delegado por el founder: hz:29f1cd57:D2).
  *
- * El cierre es una BARRERA: si un retiro de esa caja no llegó al servidor, mandar el cierre encima
- * hace que el servidor firme un faltante falso — le faltan $50 que sí salieron del cajón.
- *
- * Un movimiento REINTENTABLE bloquea de forma natural: sigue en la cola y el bucle lo ve. Uno
- * RECHAZADO no, y ahí estuvo el defecto: para no reintentarlo se filtraba de la lista ANTES del
- * bucle, así que también dejaba de sembrar la barrera. En la MISMA corrida funcionaba (el rechazo
- * acababa de ocurrir); en la SEGUNDA —tras reabrir la app o volver a entrar a Caja— el cierre ya
- * no encontraba quién lo detuviera y se mandaba solo. El daño llega tarde y sin nadie mirando,
- * que es la peor forma. (Lo encontraron a la vez esta sesión y la 4ª auditoría de Codex.)
+ * El cierre es una BARRERA: mientras un retiro de esa caja no tenga respuesta, mandarlo encima hace que el servidor firme un faltante falso.
+ * Un RECHAZO ya es la respuesta: el servidor no lo va a tener nunca y su renglón dejó de contar aquí (hz:da5edf63:D1). Antes el cierre
+ * esperaba a que alguien tocara «Ya lo vi», que sólo cierra el aviso: el corte salía igual y, mientras, el turno siguiente se ligaba a la
+ * caja que seguía abierta. El aviso se queda hasta que lo cierren.
  *
  * Estas pruebas simulan la SEGUNDA pasada: la cola ya trae el rechazo guardado de antes.
  */
@@ -71,27 +66,14 @@ class CashDrawerBarreraDelCierreTest {
         )
 
     @Test
-    fun `el cierre NO se manda si esa caja tiene un retiro rechazado de una corrida anterior`() = runTest {
+    fun `el cierre sale aunque su caja tenga un retiro rechazado, y el retiro no se vuelve a mandar`() = runTest {
         val llamadas = mutableListOf<LlamadaCapturada>()
         val repo = repoCon(colaCon(retiroRechazado("srv-1", 5000, "loc-a"), cierre("srv-1", 25000)), llamadas)
 
         repo.reproducirPendientes()
 
-        assertFalse(
-            "el cierre se mandó pese al retiro rechazado — el server firmaría un faltante falso de \$50: $llamadas",
-            llamadas.any { it.path.endsWith("/close") },
-        )
-    }
-
-    /** Un rechazo de OTRA caja no puede detener el cierre de ésta. */
-    @Test
-    fun `un rechazo de otra caja no bloquea este cierre`() = runTest {
-        val llamadas = mutableListOf<LlamadaCapturada>()
-        val repo = repoCon(colaCon(retiroRechazado("srv-OTRA", 5000, "loc-b"), cierre("srv-1", 25000)), llamadas)
-
-        repo.reproducirPendientes()
-
-        assertTrue("el cierre de srv-1 debía intentarse: $llamadas", llamadas.any { it.path.endsWith("/close") })
+        assertEquals(listOf("close"), llamadas.map { it.path.substringAfterLast('/') }.filter { it == "close" || it.startsWith("pay-") })
+        assertEquals("el aviso se queda", 1, repo.operacionesRechazadas().size)
     }
 
     /** Y el aviso tiene que seguir ahí para que alguien pueda resolverlo. */
@@ -401,17 +383,31 @@ class CashDrawerBarreraDelCierreTest {
     }
 
     /**
-     * 🔴 Sólo cuenta un cierre que la barrera 2 retuvo DE VERDAD. Uno que espera por otra razón (aquí, un retiro rechazado de su
-     * caja) no ha empezado a esperar a sus ventas: si acumulara pases, al resolverse saldría de inmediato, antes que ellas.
+     * 🔴 Sólo cuenta un cierre que la barrera 2 retuvo DE VERDAD. Uno que espera por otra razón (aquí, un retiro sin respuesta de
+     * su caja) no ha empezado a esperar a sus ventas: si acumulara pases, al resolverse saldría de inmediato, antes que ellas.
      */
     @Test
     fun `P1 un cierre detenido por otra razon no queda como retenido por sus ventas`() = runTest {
-        val almacen = AlmacenDeLaCaja(colaCon(retiroRechazado("srv-1", 5000, "loc-a"), cierre("srv-1", 25000)))
+        val sinRespuesta = """{"kind":"PAY_OUT","sessionId":"srv-1","amountCents":5000,"localId":"loc-a","at":1}"""
+        val almacen = AlmacenDeLaCaja(colaCon(sinRespuesta, cierre("srv-1", 25000)))
         val repo = repoDeLaCaja(almacen, mutableListOf(), colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "srv-1"))))
 
         repo.reproducirPendientes()
 
         assertNull(repo.cierreQueEspera())
+    }
+
+    /** Un retiro rechazado no detiene el cierre, pero tampoco lo adelanta: sigue esperando a que suban sus ventas. */
+    @Test
+    fun `P1 con un retiro rechazado el cierre sigue esperando a sus ventas`() = runTest {
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val almacen = AlmacenDeLaCaja(colaCon(retiroRechazado("srv-1", 5000, "loc-a"), cierre("srv-1", 25000)))
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "srv-1"))))
+
+        repo.reproducirPendientes()
+
+        assertFalse("el cierre se adelantó a su venta: $llamadas", seMandoElCierre(llamadas))
+        assertEquals("srv-1", repo.cierreQueEspera()?.sessionId)
     }
 
     @Test

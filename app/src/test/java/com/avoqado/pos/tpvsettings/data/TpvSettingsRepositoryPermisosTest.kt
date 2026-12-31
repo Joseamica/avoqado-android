@@ -2,6 +2,7 @@ package com.avoqado.pos.tpvsettings.data
 
 import com.avoqado.pos.core.data.local.PreferencesDataStore
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.MARCA_COSTOS_OCULTOS
 import com.avoqado.pos.customerdisplay.CanonicalDeviceIdProvider
 import com.avoqado.pos.customerdisplay.DisplayModeAuthorityGate
 import com.avoqado.pos.customerdisplay.DisplayModeJournalState
@@ -36,6 +37,37 @@ class TpvSettingsRepositoryPermisosTest {
         fixture.repository().refreshSettingsForVenue("venue-a")
         assertEquals(listOf("cash-drawer:pay-out", "orders:read"), fixture.permisos)
         assertTrue(fixture.vigente)
+    }
+
+    /** hz:e255fb63:D1: la marca «no ve costos» entra en la MISMA escritura que la lista, y se va en cuanto el SERVIDOR dice que ya los ve. */
+    @Test fun `quien no ve costos lo guarda con sus permisos y al recuperarlos se quita`() = runTest {
+        val fixture = Fixture()
+        fixture.body = """{"data":{"permisosDeLaSesion":["orders:read"],"costosOcultos":true}}"""
+        val repository = fixture.repository()
+        repository.refreshSettingsForVenue("venue-a")
+        assertEquals(listOf("orders:read", MARCA_COSTOS_OCULTOS), fixture.permisos)
+        assertEquals(1, fixture.escrituras)
+
+        for (cuerpo in listOf(""","costosOcultos":false""", "")) {
+            fixture.permisos = listOf("orders:read", MARCA_COSTOS_OCULTOS)
+            fixture.body = """{"data":{"permisosDeLaSesion":["orders:read"]$cuerpo}}"""
+            repository.refreshSettingsForVenue("venue-a")
+            assertEquals(listOf("orders:read"), fixture.permisos)
+        }
+    }
+
+    @Test fun `lo que cambia tambien vale al entrar sin internet, y lo de otra sesion no`() = runTest {
+        val fixture = Fixture()
+        fixture.body = """{"data":{"permisosDeLaSesion":["orders:read"],"costosOcultos":true}}"""
+        val repository = fixture.repository()
+        repeat(2) { repository.refreshSettingsForVenue("venue-a") }   // la misma lista no vuelve a tocar el disco
+        verify(exactly = 1) { fixture.memoria.ponerPermisosAlDia("venue-a", "ana", listOf("orders:read", MARCA_COSTOS_OCULTOS)) }
+
+        val otra = Fixture()
+        otra.body = fixture.body
+        otra.beforeResponse = { otra.generacion++ }
+        otra.repository().refreshSettingsForVenue("venue-a")
+        verify(exactly = 0) { otra.memoria.ponerPermisosAlDia(any(), any(), any()) }
     }
 
     @Test fun `una lista vacia tambien es vigente`() = runTest {
@@ -120,6 +152,8 @@ class TpvSettingsRepositoryPermisosTest {
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
             every { s.generacion } answers { generacion }
+            every { s.userId } returns "ana"
+            every { s.venuePermissions } answers { permisos }
             every { s.guardarPermisosDeLaSesionSi(any(), any(), any()) } answers {
                 // Misma regla que SecureStorage: sólo si sigue la sesión y la sucursal que mandaron la petición.
                 val ok = firstArg<Long>() == generacion && secondArg<String>() == venue
@@ -127,6 +161,8 @@ class TpvSettingsRepositoryPermisosTest {
                 ok
             }
         }
+
+        val memoria = mockk<com.avoqado.pos.timeclock.data.MemoriaDelChecador>(relaxed = true)
 
         fun repository(): TpvSettingsRepository {
             val preferences = mockk<PreferencesDataStore>(relaxed = true) {
@@ -162,6 +198,7 @@ class TpvSettingsRepositoryPermisosTest {
                 },
                 deviceIdProvider = CanonicalDeviceIdProvider { "device-test" },
                 displayModeAuthorityGate = DisplayModeAuthorityGate(),
+                memoria = memoria,
             )
         }
     }

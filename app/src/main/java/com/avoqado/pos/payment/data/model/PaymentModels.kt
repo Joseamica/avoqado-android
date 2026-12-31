@@ -33,7 +33,7 @@ enum class PaymentErrorSource {
 
     /**
      * D1 (hz:34b8fc6d:D1): la cajera canceló el cobro en vuelo y la terminal aceptó el cancel. La venta se conserva: gris, «No
-     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Cancelar venta» (la borra).
+     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Volver al carrito» (borra la orden y deja los productos).
      */
     CANCELADO,
 }
