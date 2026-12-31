@@ -1296,7 +1296,7 @@ class CashDrawerRepository @Inject constructor(
         gaveta.isNullOrBlank() && caja != CAJA_NINGUNA && pendientesDe(sucursal).any {
             it.kind == "CLOSE" && it.at <= cobradoEn && (filaDeLaCaja(it.sessionId)?.cajaId?.takeIf(String::isNotBlank) ?: CAJA_PRINCIPAL) == caja
         }
-    } catch (e: CancellationException) {
+    } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) {
         false
