@@ -460,6 +460,26 @@ class AuthRepository @Inject constructor(
         withContext(Dispatchers.IO) { recordar() || recordar() }
     }
 
+    /**
+     * De quien está en la pantalla, la copia de su PIN lleva los permisos de su sesión: sin internet no vuelve con lo que ya le quitaron. Se
+     * llama DESPUÉS de guardar esa copia con algo leído o pedido antes; lo que cambie más tarde lo pone `TpvSettingsRepository`. No va al
+     * entrar con PIN: ahí lo que dice el SERVIDOR es más nuevo que la sesión que sale (Codex ANDROID r2 y r3).
+     */
+    private suspend fun igualarCopiaConLaPantalla(venueId: String) {
+        val memoria = memoria ?: return
+        withContext(Dispatchers.IO) {
+            do {
+                val sello = secureStorage.generacion
+                val quien = secureStorage.userId ?: return@withContext
+                val permisos = secureStorage.venuePermissions
+                if (secureStorage.venueId != venueId || !secureStorage.listaDePermisosVigente || secureStorage.generacion != sello) return@withContext
+                memoria.ponerPermisosAlDia(venueId, quien, permisos)
+                // Si cambiaron entre leerlos y guardarlos, otra vuelta.
+            } while (secureStorage.venuePermissions != permisos)
+        }
+    }
+
+
     /** La del aparato ANTES de preguntar: si mientras tanto se cierra su sesión, lo que llegue ya no se recuerda. */
     private suspend fun epocaDeLaMemoria(): Long = memoria?.let { withContext(Dispatchers.IO) { it.epoca() } } ?: 0L
 
@@ -505,6 +525,7 @@ class AuthRepository @Inject constructor(
                 return
             }
             withContext(Dispatchers.IO) { memoria.confirmarAccesos(venueId, grupo, vigentes.associate { it.pinVersion to it.user }) }
+            igualarCopiaConLaPantalla(venueId)
         }
     }
 
@@ -672,10 +693,7 @@ class AuthRepository @Inject constructor(
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
                         .also {
                             recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca)
-                            // Si mientras contestaba le cambiaron los permisos, se recuerda con los de ahora: sin internet volvería con lo que ya le
-                            // quitaron. Se mira DESPUÉS de guardar: lo que cambie más tarde lo pone al día `ponerPermisosAlDia` (Codex ANDROID r2).
-                            quienEsta()?.takeIf { it.id == titular?.id && it != titular }
-                                ?.let { recordarAcceso(venueId, pin, it, r.pinVersion, r.credencialDeRelevo, epoca) }
+                            igualarCopiaConLaPantalla(venueId)
                         }
                     "SWITCHED" -> {
                         recordarAcceso(venueId, pin, r.user, r.pinVersion, r.credencialDeRelevo, epoca)
@@ -710,6 +728,7 @@ class AuthRepository @Inject constructor(
             val titular = memoria?.let { quienEsta() }
             val r = apiService.screenLockLearn(venueId, com.avoqado.pos.auth.data.model.AprenderPinRequest(pin))
             recordarAcceso(venueId, pin, titular, r.pinVersion, r.credencialDeRelevo, epoca)
+            igualarCopiaConLaPantalla(venueId)
             com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
         } catch (e: retrofit2.HttpException) {
             Log.w("🔒", "screen-lock/learn HTTP ${e.code()}")

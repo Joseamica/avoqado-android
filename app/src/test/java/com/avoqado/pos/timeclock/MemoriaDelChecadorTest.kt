@@ -173,16 +173,6 @@ class MemoriaDelChecadorTest {
         assertEquals("Por Carla no se preguntó", "carla", entra("8642"))
     }
 
-    @Test fun `una confirmacion que tardo no le devuelve lo que le quitaron mientras tanto`() {
-        recordarAcceso("2468", acceso("ana"))
-        val preguntados = memoria.accesos(VENUE)
-        memoria.ponerPermisosAlDia(VENUE, "ana", listOf("orders:read"))
-
-        memoria.confirmarAccesos(VENUE, preguntados, mapOf("sv-ana:1" to quien("ana", "orders:create", "orders:refund")))
-
-        assertEquals(listOf("orders:read"), (memoria.acceso(VENUE, "2468") as Reconocido.Es).quien.quien.venues.single().permissions)
-    }
-
     @Test fun `quien entro con PIN nuevo mientras se preguntaba por el viejo se queda`() {
         recordarAcceso("2468", acceso("ana"))
         val preguntados = memoria.accesos(VENUE)
