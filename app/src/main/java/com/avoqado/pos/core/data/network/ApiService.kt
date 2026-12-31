@@ -407,7 +407,11 @@ interface ApiService {
     // MARK: - Table Service (TABLE_SERVICE, PRO)
 
     @GET("mobile/venues/{venueId}/tables")
-    suspend fun getTables(@Path("venueId") venueId: String): com.avoqado.pos.tables.data.TablesResponse
+    suspend fun getTables(
+        @Path("venueId") venueId: String,
+        // Como en [getMenus]: "1" = de fondo.
+        @retrofit2.http.Header(ForbiddenInterceptor.BACKGROUND_HEADER) enFondo: String? = null,
+    ): com.avoqado.pos.tables.data.TablesResponse
 
     /** Plano en el POS (spec 2026-10-09 §3.2): la pregunta barata de cada 10 s. 404 = servidor viejo. */
     @GET("mobile/venues/{venueId}/tables/version")

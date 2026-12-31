@@ -965,6 +965,7 @@ class PaymentFlowViewModel @Inject constructor(
                 cashRoundingMode = modoDeRedondeo,
                 cambioEnsenadoCents = cambioEnsenadoCents,
                 loQueVio = loQueVio,
+                tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion, llave),
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -994,6 +995,19 @@ class PaymentFlowViewModel @Inject constructor(
         apartadoDelIntento = llave
         return apartado
     }
+
+    /**
+     * hz:15ec4b14:D11: esta venta se cobra de otra forma con una tarjeta suya que nadie sabe si pasó. Viaja con el cobro para que, si las dos
+     * pasaron, el SERVIDOR les avise al dueño y a los gerentes. null = lo de siempre.
+     */
+    private fun tarjetaPorConfirmarDe(generacion: Int, llave: String): String? {
+        // Primero la que se guardó con este cobro: si justo ésa se supo que pasó antes de mandarlo, con otra (o sin ninguna) nadie avisaba.
+        tarjetaDeLaLlave?.takeIf { it.first == llave }?.let { return it.second }
+        return cartState?.takeIf { generacion == paymentGeneration }
+            ?.let { terminalPaymentService.porConfirmarDe(it.llaveParaLaMaquina).lastOrNull()?.requestId }
+            ?.also { tarjetaDeLaLlave = llave to it }
+    }
+    private var tarjetaDeLaLlave: Pair<String, String>? = null
 
     /** Lo que [reservarEfectivo] dejó en disco para este intento. */
     private enum class Apartado {
@@ -2476,6 +2490,8 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este flujo, para que el carrito suelte su venta ([PaymentCompletion.cobrosConTarjeta]). */
     private val cobrosConTarjetaAplicados = mutableListOf<String>()
+    /** hz:15ec4b14:D11: la tarjeta de «Revisa la terminal» en pantalla: «Reintentar» pregunta por ella antes de ofrecer otra terminal. */
+    private var dichoSinConfirmar: String? = null
 
     private var undeterminedRequestId: String?
         get() = savedStateHandle[KEY_UNDETERMINED_REQUEST]
@@ -2686,11 +2702,16 @@ class PaymentFlowViewModel @Inject constructor(
     /** D10: «Salir» de la revisión de un cobro de OTRA venta regresa a ésta. Con uno de ésta no: su tarjeta sigue en duda y se queda pendiente. */
     fun salirRegresaAEstaVenta(): Boolean = hayVentaPorTerminar() && revisaCobroDeOtraVenta()
 
-    private fun comoQuedo(requestId: String, siPaso: Boolean) = AvisoDeOtroCobro(
-        requestId,
-        if (siPaso) textoCobroQueSiPaso(terminalPaymentService.contextoDe(requestId)?.let(::totalDe)) else OTRO_COBRO_NO_SE_REALIZO,
-        yaCobrado = siPaso,
-    )
+    /** [sinConfirmar]: nadie contestó, así que no consta que no pasó (hz:15ec4b14:D11). Con su importe, si salió de este aparato. */
+    private fun comoQuedo(requestId: String, siPaso: Boolean, sinConfirmar: Boolean = false): AvisoDeOtroCobro {
+        val suyo = terminalPaymentService.contextoDe(requestId)
+        val texto = when {
+            siPaso -> textoCobroQueSiPaso(suyo?.let(::totalDe), esDeEsteCarrito(suyo))
+            sinConfirmar -> textoCobroSinConfirmar(suyo?.let(::totalDe), suyo?.desdeMillis, reloj(), esDeEsteCarrito(suyo))
+            else -> OTRO_COBRO_NO_SE_REALIZO
+        }
+        return AvisoDeOtroCobro(requestId, texto, yaCobrado = siPaso)
+    }
 
     /** A elegir terminal de ESTA venta. Lo que la revisión deje en vuelo (otra consulta, la declaración, el PIN) ya no gobierna esta pantalla. */
     private fun regresarAEstaVenta(aviso: AvisoDeOtroCobro?) {
@@ -2700,11 +2721,11 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** El mensaje de un cobro anterior resuelto; si SÍ pasó, trae su `requestId` para que «Entendido» lo quite (H2). */
-    private fun resolverCobroAnterior(mensaje: String, cobroQueSiPaso: String? = null) {
+    private fun resolverCobroAnterior(mensaje: String, cobroQueSiPaso: String? = null, sinConfirmar: Boolean = false) {
         // D10: si SÍ pasó y era de ESTA venta ya tiene su dinero: no se vuelve a ofrecer la terminal.
         val revisado = cobroEnRevision?.requestId?.takeIf { hayVentaPorTerminar() && (cobroQueSiPaso == null || revisaCobroDeOtraVenta()) }
         if (revisado != null) {
-            regresarAEstaVenta(comoQuedo(revisado, siPaso = cobroQueSiPaso != null))
+            regresarAEstaVenta(comoQuedo(revisado, siPaso = cobroQueSiPaso != null, sinConfirmar = sinConfirmar))
             return
         }
         entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3
@@ -5528,6 +5549,7 @@ class PaymentFlowViewModel @Inject constructor(
         cancelacionFallida = false
         // Una venta nueva arranca sin cobro propio: el pendiente de SU orden se lee vivo de la lista, al elegir tarjeta.
         undeterminedRequestId = null
+        dichoSinConfirmar = null
         entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3: con los datos del cobro anterior, antes de que el nuevo los reemplace
         borrarLaVentaConservada() // D1: con su orden y su importe, antes de que la venta nueva los reemplace
         cartState = cart
@@ -6656,10 +6678,7 @@ class PaymentFlowViewModel @Inject constructor(
         val turno = ++revisionDeOtrasVentas
         val otras = terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso())
         publicarAviso(otras)
-        // D10 (Codex r4 y r5): una consulta que este turno deja sin publicar pudo ya guardar que el revisado SÍ pasó: lo guardado manda sobre la duda.
-        // Sale del cobro mismo, no de `otras`: a los 10 min de hecho ya no viene en esa lista.
-        _avisoDeLoRevisado.value?.takeIf { !it.yaCobrado && terminalPaymentService.contextoDe(it.requestId)?.cobrado == true }
-            ?.let { _avisoDeLoRevisado.value = comoQuedo(it.requestId, siPaso = true) }
+        loGuardadoMandaSobreLoRevisado()
         val aConsultar = terminalPaymentService.loteDeRevision(otras.filterNot { it.cobrado })
         if (aConsultar.isEmpty()) return
         viewModelScope.launch {
@@ -6668,9 +6687,10 @@ class PaymentFlowViewModel @Inject constructor(
             if (turno != revisionDeOtrasVentas) return@launch
             // D10: el que se fue a revisar ya tiene desenlace: su línea lo dice en vez de desaparecer.
             _avisoDeLoRevisado.value?.takeIf { !it.yaCobrado }?.let { revisado ->
-                when (desenlaces[revisado.requestId]) {
+                when (val desenlace = desenlaces[revisado.requestId]) {
                     is TerminalPaymentResult.Success -> _avisoDeLoRevisado.value = comoQuedo(revisado.requestId, siPaso = true)
-                    is TerminalPaymentResult.Error -> _avisoDeLoRevisado.value = comoQuedo(revisado.requestId, siPaso = false)
+                    is TerminalPaymentResult.Error ->
+                        _avisoDeLoRevisado.value = comoQuedo(revisado.requestId, siPaso = false, sinConfirmar = desenlace.nadieContesto)
                     else -> Unit
                 }
             }
@@ -6681,6 +6701,25 @@ class PaymentFlowViewModel @Inject constructor(
                     .map { if (desenlaces[it.requestId] is TerminalPaymentResult.Success) it.copy(cobrado = true) else it },
             )
         }
+    }
+
+    /** Cuando esta caja sabe algo nuevo de una tarjeta, lo haya preguntado quien lo haya preguntado. */
+    val revisionDeTarjetas: StateFlow<Int> get() = terminalPaymentService.revisionDeTarjetas
+
+    /** hz:15ec4b14:D11: los avisos de «Seleccionar terminal» se vuelven a leer con cada [revisionDeTarjetas], sin red. */
+    fun releerAvisosDelSelector() {
+        if (_state.value !is PaymentFlowState.SelectingTerminal) return
+        publicarAviso(terminalPaymentService.pendientesDeOtrasVentas(ordenEnCurso()))
+        loGuardadoMandaSobreLoRevisado()
+    }
+
+    /**
+     * D10 (Codex r4 y r5): una consulta que nadie publica pudo ya guardar que el revisado SÍ pasó: lo guardado manda sobre la duda. Sale del cobro
+     * mismo, no de la lista de avisos: a los 10 min de hecho ya no viene en ella.
+     */
+    private fun loGuardadoMandaSobreLoRevisado() {
+        _avisoDeLoRevisado.value?.takeIf { !it.yaCobrado && terminalPaymentService.contextoDe(it.requestId)?.cobrado == true }
+            ?.let { _avisoDeLoRevisado.value = comoQuedo(it.requestId, siPaso = true) }
     }
 
     /**
@@ -6713,13 +6752,16 @@ class PaymentFlowViewModel @Inject constructor(
         val ahora = reloj()
         val vigentes = pendientes.filter { !it.cobrado || ahora - (it.desdeMillis ?: ahora) < VENTANA_AVISO_MS }
         val siPaso = vigentes.firstOrNull { it.cobrado }?.let {
-            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it)), yaCobrado = true)
+            AvisoDeOtroCobro(it.requestId, textoCobroQueSiPaso(totalDe(it), esDeEsteCarrito(it)), yaCobrado = true)
         }
         val duda = vigentes.firstOrNull { !it.cobrado }?.let {
-            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora), yaCobrado = false)
+            // hz:15ec4b14:D11: si es de este mismo carrito, no se le dice «otra venta».
+            AvisoDeOtroCobro(it.requestId, textoCobroSinConfirmar(totalDe(it), it.desdeMillis, ahora, esDeEsteCarrito(it)), yaCobrado = false)
         }
         return if (siPaso != null) siPaso to duda else duda to null
     }
+
+    private fun esDeEsteCarrito(cobro: ContextoDeCobro?): Boolean = cobro?.venta != null && cobro.venta == cartState?.llaveParaLaMaquina
 
     /** Importe + propina del cobro pendiente; `null` si su contexto no lo guardó (nunca un cero inventado). */
     private fun totalDe(ctx: ContextoDeCobro): Long? =
@@ -6746,7 +6788,10 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** «Revisar» en el aviso: la pantalla de siempre sobre ESE cobro de otra venta. Confirmarlo nunca paga ésta. */
     fun revisarCobroDeOtraVenta(requestId: String) {
-        if (puedeRevisarOtroCobro()) reconcileThenOffer(requestId, currentBaseAmount() + currentTipCents, encabezado = PREVIOUS_CHARGE_PREFIX)
+        if (puedeRevisarOtroCobro()) reconcileThenOffer(
+            requestId, currentBaseAmount() + currentTipCents,
+            encabezado = if (esDeEsteCarrito(terminalPaymentService.contextoDe(requestId))) SAME_SALE_CHARGE_PREFIX else PREVIOUS_CHARGE_PREFIX,
+        )
     }
 
     /**
@@ -7419,6 +7464,7 @@ class PaymentFlowViewModel @Inject constructor(
                     is TerminalPaymentResult.Error -> {
                         // Consta que no se cobró: reintentar vuelve a ser seguro.
                         undeterminedRequestId = null
+                        dichoSinConfirmar = terminalResult.requestId.takeIf { terminalResult.nadieContesto && aperturaMixta == null }
                         bloqueadorEnPantalla = terminalResult.bloqueador
                         // Fase 2 (B, v19): la limpieza canceló la venta con combo: sin DELETE, sólo «Volver al carrito».
                         if (terminalResult.cuentaCancelada && ventaConCombo) {
@@ -7448,6 +7494,7 @@ class PaymentFlowViewModel @Inject constructor(
                         _state.value = PaymentFlowState.Error(
                             message = terminalResult.message,
                             source = if (terminalResult.sinCobroNiRechazo) PaymentErrorSource.NO_SE_COBRO else PaymentErrorSource.TERMINAL,
+                            titulo = CardChargeDecision.NADIE_CONTESTO_TITULO.takeIf { terminalResult.nadieContesto },
                             // C1: «Terminal ocupada» con salida — «Revisar ese cobro» sólo si el servidor nombró un cobro
                             // real (con `"unknown"` no hay a quién preguntar).
                             revisarCobroId = terminalResult.bloqueador?.revisable,
@@ -7501,6 +7548,7 @@ class PaymentFlowViewModel @Inject constructor(
                         cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
                         cajaDelCobro = cajaQueViaja(venueCapturado, cajaCapturada, cajaDelAparato, manualCapturado, tenderCapturado),
                         rating = ratingCapturado,
+                        tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion, llaveCapturada),
                     )
                     payResult.fold(
                         onSuccess = { result ->
@@ -8457,6 +8505,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cashDrawerSessionId = cajaParaElServidor,
                             rating = ratingCapturado,
                             referralCode = pedidoCapturado?.referralCode,
+                            tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion, llaveCapturada),
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -8762,6 +8811,7 @@ class PaymentFlowViewModel @Inject constructor(
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
             cajaDelCobro = cajaQueViaja(venueCapturado, cajaCapturada, cajaDelAparato, manualCapturado, tenderCapturado),
             rating = ratingCapturado,
+            tarjetaPorConfirmar = tarjetaPorConfirmarDe(generacion, llaveCapturada),
         )
         // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
         // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
@@ -9116,7 +9166,8 @@ class PaymentFlowViewModel @Inject constructor(
         if (revisaCobroDeOtraVenta()) return
         // La consulta de una llave ya guardada sigue disponible aunque se haya cerrado la entrada a cobros nuevos.
         // Un desenlace sin cargo solamente ofrece terminales: el siguiente envío requiere otro toque.
-        val pendiente = undeterminedRequestId.takeIf { selectedMethod == PaymentMethod.CARD }
+        // hz:15ec4b14:D11: y la que nadie contestó, porque pudo subir mientras la cajera iba a ver la terminal.
+        val pendiente = (undeterminedRequestId ?: dichoSinConfirmar).takeIf { selectedMethod == PaymentMethod.CARD }
         if (pendiente != null) {
             if (!bloquearPorEstadoDelCobroMixto()) reconcileThenOffer(pendiente, currentBaseAmount() + currentTipCents)
             return
@@ -9415,7 +9466,10 @@ class PaymentFlowViewModel @Inject constructor(
                         releerTrasCambioDeOtraCaja(outcome.message,
                             if (outcome.cuentaCambio || outcome.cuentaNoCobrable) LecturaMixta.SALDO_CAMBIO else LecturaMixta.RECONEXION)
                     } else if (fromPreviousSale) {
-                        resolverCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_NO_PASO)
+                        resolverCobroAnterior(
+                            if (outcome.nadieContesto) CardChargeDecision.ANTERIOR_SIN_CONFIRMAR else CancelacionDeCobro.COBRO_ANTERIOR_NO_PASO,
+                            sinConfirmar = outcome.nadieContesto,
+                        )
                     } else if (releerPagoMixtoPorCambio(outcome)) {
                         return@launch
                     } else if (outcome.cuentaCambio && (apartadoDelCobro != null || esCobroDeVales())) {
@@ -9430,7 +9484,14 @@ class PaymentFlowViewModel @Inject constructor(
                     } else if (outcome.cuentaCambio) {
                         // hz:1df30f99:D1: se perdió la respuesta del rechazo: se dice igual que si hubiera llegado.
                         _state.value = PaymentFlowState.Error(outcome.message, PaymentErrorSource.TERMINAL, sinReintentar = true)
+                    } else if (outcome.nadieContesto && dichoSinConfirmar != requestId) {
+                        // hz:15ec4b14:D11: nadie comprobó que no pasó. Se dice ANTES de ofrecer otra terminal; «Reintentar» vuelve a preguntar y las ofrece.
+                        dichoSinConfirmar = requestId
+                        _state.value = PaymentFlowState.Error(
+                            outcome.message, PaymentErrorSource.NO_SE_COBRO, titulo = CardChargeDecision.NADIE_CONTESTO_TITULO,
+                        )
                     } else {
+                        dichoSinConfirmar = null
                         ofrecerTerminales(total)
                     }
                 }
@@ -9880,13 +9941,10 @@ class PaymentFlowViewModel @Inject constructor(
         // D10: la revisión contestó (o el primer toque ya regresó) justo antes de este toque: ya se está en la venta, no se cierra.
         if (_state.value is PaymentFlowState.SelectingTerminal) return
         if (salirRegresaAEstaVenta()) {
-            // No se supo cómo quedó, y se dice; con su importe si salió de este aparato. La pantalla no repite la línea que ya lo nombre.
-            val enDuda = cobroEnRevision?.requestId?.let { id ->
-                val suyo = terminalPaymentService.contextoDe(id)
-                if (suyo?.cobrado == true) comoQuedo(id, siPaso = true)
-                else AvisoDeOtroCobro(id, textoCobroSinConfirmar(suyo?.let(::totalDe), suyo?.desdeMillis, reloj()), yaCobrado = false)
-            }
-            regresarAEstaVenta(enDuda)
+            // No se supo cómo quedó, y se dice. La pantalla no repite la línea que ya lo nombre.
+            regresarAEstaVenta(cobroEnRevision?.requestId?.let {
+                comoQuedo(it, siPaso = terminalPaymentService.contextoDe(it)?.cobrado == true, sinConfirmar = true)
+            })
             return
         }
         // D1: nadie se queda para «Reintentar tarjeta»: si la terminal acepta el cancel, se borra como hoy.
@@ -12072,16 +12130,19 @@ class PaymentFlowViewModel @Inject constructor(
         /**
          * «Quedó un cobro de $X sin confirmar hace N min en otra venta. Si es esta misma venta, no la cobres otra vez.»
          * iOS usa el MISMO texto. Sin importe o sin antigüedad conocidos no se inventa ninguno: nunca «$0.00».
+         * [deEstaVenta] (hz:15ec4b14:D11): el carrito es el mismo; se dice qué revisar.
          */
-        fun textoCobroSinConfirmar(totalCentavos: Long?, desdeMillis: Long?, ahoraMillis: Long): String {
+        fun textoCobroSinConfirmar(totalCentavos: Long?, desdeMillis: Long?, ahoraMillis: Long, deEstaVenta: Boolean = false): String {
             val cobro = importe(totalCentavos)?.let { "un cobro de $it" } ?: "un cobro"
             val hace = desdeMillis?.let { " ${antiguedad(ahoraMillis - it)}" }.orEmpty()
+            if (deEstaVenta) return "Quedó $cobro de esta venta sin confirmar$hace. Si la terminal dice que se aprobó, no la cobres otra vez."
             return "Quedó $cobro sin confirmar$hace en otra venta. $SI_ES_ESTA_VENTA"
         }
 
         /** «El cobro de $X de otra venta SÍ pasó. Si es esta misma venta, no la cobres otra vez.» — mismo texto en iOS. */
-        fun textoCobroQueSiPaso(totalCentavos: Long?): String {
+        fun textoCobroQueSiPaso(totalCentavos: Long?, deEstaVenta: Boolean = false): String {
             val cobro = importe(totalCentavos)?.let { "El cobro de $it" } ?: "El cobro"
+            if (deEstaVenta) return "$cobro de esta venta SÍ pasó. No la cobres otra vez."
             return "$cobro de otra venta SÍ pasó. $SI_ES_ESTA_VENTA"
         }
 

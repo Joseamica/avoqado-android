@@ -58,6 +58,11 @@ data class CapturaDelCobro(
      * sale con la sesión de esa persona si la conserva en esta caja. No es evidencia del cobro: `evaluar` no lo compara. Null = captura vieja.
      */
     val operadorId: String? = null,
+    /**
+     * hz:15ec4b14:D11: la tarjeta de esta MISMA venta que nadie sabía si había pasado al recibir este cobro. Viaja en el reenvío; no es
+     * evidencia del cobro: `evaluar` no la compara. Null = no había, o captura vieja.
+     */
+    val tarjetaPorConfirmar: String? = null,
 )
 
 data class EvaluacionDelCobro(
@@ -125,6 +130,7 @@ object ConciliacionDelCobro {
             c.cambioEnsenadoCents?.let { put("cambioEnsenadoCents", it) }
             c.referralCode?.let { put("referralCode", it) }
             c.operadorId?.let { put("operadorId", it) }
+            c.tarjetaPorConfirmar?.let { put("tarjetaPorConfirmar", it) }
             c.loQueVio?.let { vio -> put("expectedBalanceBeforeCents", vio.saldoCents); vio.version?.let { put("versionVista", it) } }
         }.toString()
     }
@@ -161,6 +167,7 @@ object ConciliacionDelCobro {
             cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]),
             referralCode = text(o["referralCode"]),
             operadorId = text(o["operadorId"]),
+            tarjetaPorConfirmar = text(o["tarjetaPorConfirmar"]),
             loQueVio = integer(o["expectedBalanceBeforeCents"])?.let { LoQueVio(it, integer(o["versionVista"])) })
             .also { guardarCaptura(it) }
     }.getOrNull()

@@ -99,6 +99,7 @@ interface PendingPaymentDao {
                         primeraCapturaEn = original.primeraCapturaEn,
                         ventasYaEnLaCaja = original.ventasYaEnLaCaja,
                         loQueVio = original.loQueVio,
+                        tarjetaPorConfirmar = original.tarjetaPorConfirmar,
                         operadorId = original.operadorId, // hz:45c542ef:D4: la termina otra persona; manda quien la cobró primero
                         cashTenderedCents = incoming.cashTenderedCents ?: original.cashTenderedCents,
                         changeCents = incoming.changeCents ?: original.changeCents) == original) {

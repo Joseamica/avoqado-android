@@ -196,7 +196,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
 
     @Test fun `de «Pagar» a soltar la mesa, la original pagada sin internet deja a la que todavía debe`() = runTest {
         coEvery { tablet.api.clearTable(SUCURSAL, "m4") } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
-        coEvery { tablet.api.getTables(SUCURSAL) } answers {
+        coEvery { tablet.api.getTables(SUCURSAL, any()) } answers {
             tablet.enLinea { TablesResponse(data = tablet.plano, capabilities = TablesCapabilities(openTableNewVisit = true)) }
         }
         val pantalla = mesa4EnPantalla()

@@ -253,6 +253,8 @@ fun PaymentFlowScreen(
     val terminals by viewModel.onlineTerminals.collectAsState()
     val avisoDeOtroCobro by viewModel.avisoDeOtroCobro.collectAsState()
     val segundoAviso by viewModel.segundoAviso.collectAsState()
+    val revisionDeTarjetas by viewModel.revisionDeTarjetas.collectAsState()
+    LaunchedEffect(revisionDeTarjetas) { viewModel.releerAvisosDelSelector() }
     val avisoDeLoRevisado by viewModel.avisoDeLoRevisado.collectAsState()
     // C4: el servidor pidió el PIN de un gerente para declarar «no se cobró». El teclado sale sólo sobre la pantalla que
     // declaró (su `origen`).

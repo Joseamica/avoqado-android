@@ -48,6 +48,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -297,6 +298,9 @@ data class CierreDeLaCaja(val caja: CashDrawerSessionEntity, val laCerroOtroApar
  * resuelve la cola con su llave, y la cajera espera enfrente ([CashDrawerRepository.topeDelRetiroMs], hz:ae1ef5f1:D1).
  */
 internal const val TOPE_DE_LECTURA_DE_LA_CAJA_S = 15L
+
+/** hz:054be7fb:D1: con Caja a la vista, cada cuánto se baja el historial entero aunque nada parezca haber cambiado. */
+private const val CADA_CUANTO_EL_HISTORIAL_ENTERO_MS = 10 * 60_000L
 
 /** Una LECTURA de la caja con su tope ([TOPE_DE_LECTURA_DE_LA_CAJA_S]). Bloquea: llámala dentro de `Dispatchers.IO`. */
 internal fun OkHttpClient.leerConTope(request: Request): Response =
@@ -1790,8 +1794,10 @@ class CashDrawerRepository @Inject constructor(
      * @return `true` si el servidor contestó sobre la caja abierta (haya o no una); `false` sin
      *   red o con una respuesta ilegible — entonces lo que se ve es sólo lo que sabe este aparato,
      *   y el corte lo tiene que DECIR.
+     *
+     * [alDia]: la vuelta de cada 30 s con Caja a la vista. De las cajas cerradas sólo pregunta por la última ([ponerElHistorialAlDia]).
      */
-    suspend fun syncFromApi(): Boolean {
+    suspend fun syncFromApi(alDia: Boolean = false): Boolean {
         if (venueId.isEmpty()) return false
         // 🔴 Varias cajas (hz:de3ca3e4:D1): de un solo vuelo. Si ya hay una sincronización en curso, ésta espera a que termine y se
         // queda con su resultado, sin pedir otra vez `/current` ni `/history`: dos respuestas cruzadas de la misma caja no se aplican.
@@ -1801,14 +1807,15 @@ class CashDrawerRepository @Inject constructor(
             if (candadoDelSync.tryLock()) {
                 return try {
                     val clave = claveDelSync()
-                    sincronizarConElServidor(cajaActual(), enNinguna()).also { ultimoVuelo = clave to it }
+                    sincronizarConElServidor(cajaActual(), enNinguna(), alDia).also { ultimoVuelo = Vuelo(clave, it, completo = !alDia) }
                 } finally {
                     candadoDelSync.unlock()
                 }
             }
             candadoDelSync.withLock { }
             val vuelo = ultimoVuelo
-            if (vuelo != null && vuelo.first == claveDelSync()) return vuelo.second
+            // hz:054be7fb:D1: una vuelta de [alDia] no trajo el historial entero: a quien lo necesita no le sirve.
+            if (vuelo != null && vuelo.clave == claveDelSync() && (alDia || vuelo.completo)) return vuelo.contesto
         }
     }
 
@@ -1817,9 +1824,11 @@ class CashDrawerRepository @Inject constructor(
 
     private val candadoDelSync = Mutex()
 
-    /** La clave (sucursal|caja) y el resultado del último vuelo de [syncFromApi]. */
+    /** El último vuelo de [syncFromApi]: su [clave] (sucursal|caja), si el SERVIDOR contestó y si pidió el historial [completo]. */
+    private class Vuelo(val clave: String, val contesto: Boolean, val completo: Boolean)
+
     @Volatile
-    private var ultimoVuelo: Pair<String, Boolean>? = null
+    private var ultimoVuelo: Vuelo? = null
 
     /**
      * hz:ddb06eb6:D3: la última vez que el SERVIDOR contestó por la caja abierta: a qué hora SALIÓ la pregunta ([ahoraMs]) y de qué
@@ -1834,12 +1843,12 @@ class CashDrawerRepository @Inject constructor(
     private val _respuestaDeLaCaja = MutableStateFlow<RespuestaDeLaCaja?>(null)
     val respuestaDeLaCaja: StateFlow<RespuestaDeLaCaja?> = _respuestaDeLaCaja.asStateFlow()
 
-    private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
+    private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean, alDia: Boolean): Boolean {
         return try {
             reproducirCierresPendientes()
             // «Ninguna» no tiene caja abierta que preguntar (`/current` no la acepta): sólo el historial.
             if (sinCaja) {
-                syncHistory()
+                if (alDia) ponerElHistorialAlDia() else syncHistory()
                 return true
             }
             // D9: las candidatas se fijan ANTES de preguntar (Codex apps r15 #2: una caja abierta y confirmada mientras viajaba un
@@ -1855,7 +1864,7 @@ class CashDrawerRepository @Inject constructor(
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
             try {
-                syncHistory()
+                if (alDia) ponerElHistorialAlDia() else syncHistory()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2572,13 +2581,43 @@ class CashDrawerRepository @Inject constructor(
         null
     }
 
+    /** Cómo estaba el historial del SERVIDOR: cuántas cajas cerradas hay y cuál es la última. `null` si no dice cuántas. */
+    private data class HuellaDelHistorial(val total: Int?, val ultima: String?)
+
+    /** El último historial que se guardó ENTERO: de qué sucursal, cómo estaba y a qué hora ([relojMonotonico]). */
+    private class HistorialGuardado(val sucursal: String, val huella: HuellaDelHistorial, val a: Long)
+
+    @Volatile
+    private var historialGuardado: HistorialGuardado? = null
+
     private suspend fun syncHistory() {
+        val sucursal = venueId
+        historialGuardado = null
+        historialGuardado = leerHistorial(sucursal)?.takeIf { it.total != null }?.let { HistorialGuardado(sucursal, it, relojMonotonico()) }
+    }
+
+    /**
+     * hz:054be7fb:D1: con Caja a la vista se bajaban cada 30 s las últimas 20 cajas cerradas con todos sus movimientos. Aquí se pregunta
+     * sólo por la última; las 20 se piden si cambió cuántas hay o cuál es la última (se cerró una caja, en éste o en otro aparato), si
+     * las de antes no se guardaron enteras, y cada [CADA_CUANTO_EL_HISTORIAL_ENTERO_MS]: lo que llega tarde a una caja más vieja no
+     * cambia ninguna de las dos cosas.
+     */
+    private suspend fun ponerElHistorialAlDia() {
+        val sucursal = venueId
+        val antes = historialGuardado?.takeIf { it.sucursal == sucursal && relojMonotonico() - it.a < CADA_CUANTO_EL_HISTORIAL_ENTERO_MS }
+            ?: return syncHistory()
+        // Si no contestó, no se le pide detrás algo más pesado.
+        val ahora = leerHistorial(sucursal, soloLaUltima = true) ?: return
+        if (ahora != antes.huella) syncHistory()
+    }
+
+    /** Lee el historial y lo guarda. `null` si no contestó, no se entendió, algo no se pudo adoptar o la sucursal activa ya es otra. */
+    private suspend fun leerHistorial(sucursal: String, soloLaUltima: Boolean = false): HuellaDelHistorial? {
         // 🔴 hz:ddfcd1d0:D2: la sucursal se fija al PEDIR. El historial tarda en llegar, y si el usuario cambia de A a B mientras
         // tanto, una caja de A quedaba guardada como de B (el parser le ponía la sucursal activa al parsear). Impresa después
         // desde B, su corte mezclaba los importes de A con los vales sin cobrar de B.
-        val sucursal = venueId
         val request = Request.Builder()
-            .url("${baseUrlDe(sucursal)}/history")
+            .url("${baseUrlDe(sucursal)}/history" + if (soloLaUltima) "?pageSize=1" else "")
             .get()
             .build()
 
@@ -2591,16 +2630,20 @@ class CashDrawerRepository @Inject constructor(
             // La sucursal activa ya es otra: de esta respuesta no se guarda nada.
             if (venueId != sucursal) {
                 Log.w(TAG, "⏭️ El historial llegó cuando la sucursal activa ya era otra: no se guarda")
-                return
+                return null
             }
             try {
                 val root = json.decodeFromString<JsonObject>(body)
                 val sessionsArray = root["sessions"]?.jsonArray
                 val llegados = mutableMapOf<String, LlegoDespuesGuardado?>()
+                var entero = sessionsArray != null
                 sessionsArray?.forEach { sessionJson ->
                     val obj = sessionJson.jsonObject
                     // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
-                    if (traeLlavesNoDisponibles(obj)) return@forEach
+                    if (traeLlavesNoDisponibles(obj)) {
+                        entero = false
+                        return@forEach
+                    }
                     // Una caja que el servidor dice de OTRA sucursal que la pedida no entra a este historial.
                     if (!esDeLaSucursal(obj, sucursal)) return@forEach
                     // Varias cajas: si el SERVIDOR no dice la caja, la fila conserva la que ya tenía aquí.
@@ -2628,12 +2671,20 @@ class CashDrawerRepository @Inject constructor(
                     if (session.status == CashDrawerStatus.CLOSED.name) llegados[session.id] = llegoDespuesDe(obj)
                 }
                 // Codex v12 clientes r2 B4: el bloque vive mientras viva la fila de su caja (nada de recortes).
-                guardarLlegoDespues(sucursal, llegados, delHistorial = true)
+                // La última sola no dice nada de las demás: no las saca del historial.
+                guardarLlegoDespues(sucursal, llegados, delHistorial = !soloLaUltima)
                 Log.d(TAG, "✅ Synced ${sessionsArray?.size ?: 0} history sessions from API")
+                if (entero) {
+                    return HuellaDelHistorial(
+                        total = root["pagination"]?.jsonObject?.get("total")?.jsonPrimitive?.intOrNull,
+                        ultima = sessionsArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull,
+                    )
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Parse history error: ${e.message}")
             }
         }
+        return null
     }
 
     // MARK: - Open Session
