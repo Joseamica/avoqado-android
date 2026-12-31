@@ -464,7 +464,7 @@ class CartViewModelWeightTest {
         val apartado = checkoutConVales("linea-a" to "10.00")
         val vacio = apartado.copy(tickets = emptyList(), version = 3)
         every { areaTicketRepository.session.current() } returns apartado
-        coEvery { areaTicketRepository.heartbeat() } returns vacio
+        coEvery { areaTicketRepository.preguntarComoQuedo(any()) } returns vacio
         val vm = createViewModel(terminal).apply { traerValesDeLaSesion(); setSelectedCustomer("ana", "Ana") }
 
         val sinDuda = vm.cartState.value.llaveParaLaMaquina
@@ -499,7 +499,7 @@ class CartViewModelWeightTest {
         val vacio = sesionReal(checkoutConVales("linea-a" to "10.00")).current()!!.copy(tickets = emptyList())
         val respuesta = kotlinx.coroutines.CompletableDeferred<AreaTicketCheckout>()
         coEvery { areaTicketRepository.removeTicket("vale-linea-a") } coAnswers { respuesta.await() }
-        coEvery { areaTicketRepository.heartbeat() } returns vacio
+        coEvery { areaTicketRepository.preguntarComoQuedo(any()) } returns vacio
         val vm = createViewModel(terminal).apply { traerValesDeLaSesion(); setSelectedCustomer("ana", "Ana") }
         val anterior = vm.cartState.value.llaveParaLaMaquina.also(dudas::add)
 
