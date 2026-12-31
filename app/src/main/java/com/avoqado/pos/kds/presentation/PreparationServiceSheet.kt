@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -256,7 +257,12 @@ class PreparationServiceViewModel @Inject constructor(
     }
     /** hz:15ec4b14:D25: desde Más › «Servicio y entregas» nadie sabe la mesa, pero la nota de la cuenta sí se puede leer. */
     private suspend fun sinSuMesa(venueId: String, selected: List<PreparationLine>): LetreroDeCocina? =
-        selected.firstOrNull()?.orderId?.let { LetreroDeCocina(etiqueta = null, nota = cuentas?.notaAhora(venueId, it)) }
+        selected.firstOrNull()?.orderId?.let { id ->
+            val repo = cuentas ?: return@let null
+            val nota = repo.notaAhora(venueId, id)
+            // Codex r1: con el internet lento o caído, y sin haberla abierto aquí, la hoja lo dice en vez de salir como si no tuviera.
+            LetreroDeCocina(etiqueta = null, nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto, cuenta = repo.cuentaDeLaNota(venueId, id))
+        }
 
     fun sendUrgent(keys: Set<String>, letrero: suspend () -> LetreroDeCocina? = { null }, onSuccess: () -> Unit) {
         val venueId = storage.venueId ?: return

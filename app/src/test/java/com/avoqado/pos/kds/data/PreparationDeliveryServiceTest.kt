@@ -876,7 +876,7 @@ class PreparationDeliveryServiceTest {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("QUEUED", f.job().paperState)
             f.setVenue("v2"); f.service.stop(); f.service.start("v2"); f.service.pass("v2")
-            verify { f.transport!!.activarPreparacion(any(), any(), any()) }
+            verify { f.transport!!.activarPreparacion(any(), any(), any(), any()) }
             clearMocks(f.transport!!, answers = false) // desde aquí, el receptor instalado es el de v2
             // Llega tarde el ACK de la tarea de v1 y una pasada vieja de v1.
             acked(f); f.acks.emit(com.avoqado.pos.core.data.sync.SyncAck("a", "ACKED")); runCurrent()
@@ -986,7 +986,7 @@ class PreparationDeliveryServiceTest {
     @Test fun `D16 el receptor por WiFi toma como recibido el avance de este mismo aparato sin aviso`() = runTest {
         val f = fixture(backgroundScope)
         val receptor = slot<suspend (PreparationPeerProgress) -> Boolean>()
-        every { f.transport!!.activarPreparacion(capture(receptor), any(), any()) } just Runs
+        every { f.transport!!.activarPreparacion(capture(receptor), any(), any(), any()) } just Runs
         try {
             f.service.start("v1"); f.service.pass("v1")
             val propio = f.job().commands.first()
@@ -999,7 +999,7 @@ class PreparationDeliveryServiceTest {
     // la caja avisaba «Un avance de otro aparato no coincide» por cada avance de un producto que ni tiene cargado.
     private fun receptorDe(f: Fixture): CapturingSlot<suspend (PreparationPeerProgress) -> Boolean> {
         val receptor = slot<suspend (PreparationPeerProgress) -> Boolean>()
-        every { f.transport!!.activarPreparacion(capture(receptor), any(), any()) } just Runs
+        every { f.transport!!.activarPreparacion(capture(receptor), any(), any(), any()) } just Runs
         return receptor
     }
     @Test fun `D16 un avance por WiFi de un producto que este aparato no tiene cargado se toma como recibido sin aviso`() = runTest {
@@ -1015,10 +1015,27 @@ class PreparationDeliveryServiceTest {
             assertNull(f.service.notice.value)
         } finally { f.service.stop() }
     }
+    /** hz:15ec4b14:D25 (Codex, código r1): la que llegó sin su nota, o con la de antes, no calla el papel. */
+    @Test fun `la pantalla dice que ensena la nota solo si es la misma`() = runTest {
+        val f = fixture(backgroundScope); val laNota = slot<(PreparationPeerProgress) -> Boolean>()
+        every { f.transport!!.activarPreparacion(any(), any(), any(), capture(laNota)) } just Runs
+        f.libera(row, letrero = com.avoqado.pos.core.domain.printing.LetreroDeCocina("Mesa 4", " sin\nnuez "))
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            val avance = f.job().commands.single()
+            assertEquals("sin nuez", avance.nota)
+            for ((ensena, igual) in listOf("sin nuez" to true, "sin leche" to false, null to false)) {
+                f.service.setDisplayedKeys("v1", setOf(row.stableKey), mapOf(row.stableKey to ensena))
+                assertEquals(ensena, igual, laNota.captured(avance))
+            }
+            f.service.setDisplayedKeys("v2", setOf(row.stableKey), mapOf(row.stableKey to "sin nuez"))
+            assertFalse("es de otra sucursal", laNota.captured(avance))
+        } finally { f.service.stop() }
+    }
     // hz:74e85c6b:D2 (Codex código r1 #1): tener la tarjeta a la vista no es enseñar ESTE avance: pudo quedarse esperando al anterior.
     @Test fun `D2 la pantalla no contesta que lo ensena mientras el avance no este en el producto`() = runTest {
         val f = fixture(backgroundScope); val ensena = slot<suspend (PreparationPeerProgress) -> Set<String>>()
-        every { f.transport!!.activarPreparacion(any(), capture(ensena), any()) } just Runs
+        every { f.transport!!.activarPreparacion(any(), capture(ensena), any(), any()) } just Runs
         var aplicado = false
         f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.aplicado(any()) } coAnswers { aplicado } }
         try {

@@ -1,5 +1,8 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
+import com.avoqado.pos.core.domain.printing.NotaDeHoy
+import com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA
 import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.printing.data.model.KitchenItem
@@ -12,6 +15,7 @@ import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.data.TableServiceRepository
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.format.DateTimeFormatter
@@ -99,7 +103,56 @@ class EncabezadoDeComandaTest {
     fun `hz15ec4b14 D25 el aviso de la nota no dice 1x ni enseña su marca`() {
         val aviso = ticket.copy(notes = null, items = listOf(KitchenItem(MARCA_SIN_CANTIDAD + "alérgico a la nuez, al cacahuate y a los mariscos del día", 1)))
         val lineas = renglones(aviso)
-        assertTrue(lineas.toString(), lineas.any { it.startsWith("alérgico a la nuez") } && lineas.none { "1x" in it || '\u0002' in it })
+        assertTrue(lineas.toString(), lineas.any { "alérgico a la nuez" in it } && lineas.none { "1x" in it || MARCA_SIN_CANTIDAD + "al" in it })
+    }
+
+    /** Codex, código r1 #8: la dirección de un pedido en línea sale igual que antes; sólo la nota de la cuenta baja entre palabras. */
+    @Test
+    fun `hz15ec4b14 D25 un renglon largo que no es la nota sale tal cual`() {
+        val direccion = "Avenida de los Insurgentes Sur 1234, interior 5, colonia Del Valle"
+        for (linea in listOf(direccion, MARCA_NEGRITA_ENCABEZADO + direccion))
+            assertTrue(renglones(ticket.copy(encabezado = listOf(linea)), PaperWidth.MM58).any { direccion in it })
+    }
+
+    /** La hoja sale tarde: con la nota de ahora en lugar de la suya, y lo demás de su encabezado igual. */
+    @Test
+    fun `hz15ec4b14 D25 la hoja que sale tarde lleva la nota de ahora`() {
+        val printer = ComandaPrinter(mockk(relaxed = true))
+        fun sale(antes: String?, hoy: NotaDeHoy?) = printer.resolve(planCocina, config, "1", "Mesa 4", encabezado = listOf("Ana") + lineasDeNota(antes), notaDeHoy = hoy).ticket.encabezado
+        assertEquals(listOf("Ana") + lineasDeNota("sin gluten"), sale("sin nuez", NotaDeHoy("sin gluten")))
+        assertEquals(listOf("Ana") + lineasDeNota("sin gluten"), sale(null, NotaDeHoy("sin gluten")))
+        assertEquals("la quitaron", listOf("Ana"), sale("sin nuez", NotaDeHoy(null)))
+        assertEquals("no se sabe de otra", listOf("Ana") + lineasDeNota("sin nuez"), sale("sin nuez", null))
+
+        val aviso = planCocina.copy(lines = listOf(ConsolidatedLine(MARCA_SIN_CANTIDAD + "sin nuez", 1, emptyList(), null, listOf(RENGLON_DE_NOTA + "o1"))))
+        val con = printer.resolve(aviso, config, "1", "Mesa 4", notaDeHoy = NotaDeHoy("sin gluten")).ticket
+        assertEquals(listOf(MARCA_SIN_CANTIDAD + "sin gluten"), con.items.map { it.name })
+        assertNull("el aviso ya la dice en grande", con.encabezado)
+    }
+
+    /** El primer intento es de ahorita; el que espera, y «Volver a imprimir», leen otra vez la nota. Lo que se guarda no cambia: es su identidad. */
+    @Test
+    fun `hz15ec4b14 D25 solo el papel que espero vuelve a leer la nota`() = runTest {
+        val notas = mutableListOf<NotaDeHoy?>()
+        val printer = mockk<ComandaPrinter> {
+            coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { notas += arg<NotaDeHoy?>(9); fallo() }
+        }
+        val cuenta = CuentaDeLaNota("o1", hasta = 7)
+        val hoy = NotaDeHoy("sin gluten")
+        val cuentas = mockk<TableServiceRepository> { coEvery { notaDeHoy("v1", cuenta, any()) } returns hoy }
+        val sut = ReintentoDeComanda(printer, esperar = { }, reporteDeComandas = mockk(relaxed = true), cuentas = cuentas)
+        val quedo = sut.insistir(listOf(planCocina), config, "1", "Mesa 4", null, emptyMap(), maxIntentos = 2, venueId = "v1",
+            encabezado = lineasDeNota("sin nuez"), cuenta = cuenta) as EstadoDeComanda.NoSalio
+        assertEquals(listOf(null, hoy), notas)
+        assertEquals(lineasDeNota("sin nuez") to cuenta, quedo.trabajo!!.run { encabezado to this.cuenta })
+
+        notas.clear()
+        sut.reintentar(quedo.trabajo!!)
+        assertEquals(hoy, notas.first())
+        // Una hoja que no es de una cuenta de mesa no pregunta nada.
+        notas.clear()
+        sut.reintentar(quedo.trabajo!!.copy(cuenta = null))
+        assertTrue(notas.all { it == null })
     }
 
     private val planCocina = TicketPlan(stationId = "st_cocina", unrouted = false, lines = listOf(ConsolidatedLine("Taco", 2, emptyList(), null, listOf("oi_1"))))

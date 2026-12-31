@@ -135,6 +135,7 @@ class OrdersReimprimirComandaTest {
     fun `hz15ec4b14 D25 la reimpresion lleva la nota de la cuenta`() = runTest {
         val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
             coEvery { tipoElegidoAqui(any(), any(), any()) } returns null
+            coEvery { notaAhora(any(), any()) } returns null
         }
         fun reimprime(resuelta: String?, estado: String = "CONFIRMED", con: com.avoqado.pos.tables.data.TableServiceRepository? = cuentas): List<String>? {
             coEvery { cuentas.notaDeLaCuenta("venue-1", "orden-1", "sin nuez", any()) } returns resuelta
@@ -147,7 +148,12 @@ class OrdersReimprimirComandaTest {
         assertNull(reimprime(null))
         assertNull(reimprime("sin nuez", estado = "CANCELLED"))
         assertEquals(lineas, reimprime(null, con = null))
-        assertEquals(4, dispatcherFalso.encabezados.size)
+        // Codex r1: con el detalle abierto, el MESERO la cambió en la mesa.
+        coEvery { cuentas.notaAhora("venue-1", "orden-1") } returns com.avoqado.pos.core.domain.printing.NotaDeHoy("sin gluten")
+        assertEquals(com.avoqado.pos.core.domain.printing.lineasDeNota("sin gluten"), reimprime("sin nuez"))
+        coEvery { cuentas.notaAhora("venue-1", "orden-1") } returns com.avoqado.pos.core.domain.printing.NotaDeHoy(null)
+        assertNull("y si la quitó, no revive", reimprime("sin nuez"))
+        assertEquals(6, dispatcherFalso.encabezados.size)
     }
 
     /** hz:0dc01bdd:D1: el SERVIDOR abre las ventas con vales de área como TAKEOUT: tampoco lo eligió nadie. */

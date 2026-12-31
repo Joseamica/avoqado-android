@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.core.domain.printing.INICIO_DE_LA_NOTA
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import com.avoqado.pos.pos.domain.separarNotaDelExtra
 import com.avoqado.pos.inventory.data.ConteoNoAplicado
@@ -807,9 +808,9 @@ class ESCPOSPrinter(
         ticket.encabezado?.forEach { linea ->
             val negrita = linea.startsWith(MARCA_NEGRITA_ENCABEZADO)
             if (negrita) setBold(true)
-            // hz:15ec4b14:D25: una nota larga baja de renglón entre palabras, no a la mitad de una.
-            val texto = linea.filterNot { it.isISOControl() }
-            if (texto.length <= paperWidth.charsPerLine) printLine(texto) else ReceiptText.wrap(texto, paperWidth.charsPerLine).forEach { printLine(it) }
+            val texto = linea.removePrefix(MARCA_NEGRITA_ENCABEZADO).filterNot { it.isISOControl() }
+            // hz:15ec4b14:D25: la nota de la cuenta, si es larga, baja de renglón entre palabras. Lo demás (un pedido en línea) sale como siempre.
+            if (linea.startsWith(INICIO_DE_LA_NOTA)) ReceiptText.wrap(texto, paperWidth.charsPerLine).forEach { printLine(it) } else printLine(texto)
             if (negrita) setBold(false)
         }
 

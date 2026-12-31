@@ -9,6 +9,8 @@ import com.avoqado.pos.core.data.lan.RespuestaDePantalla
 import com.avoqado.pos.core.data.lan.TransporteLan
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.domain.printing.notaParaCocina
+import com.avoqado.pos.kds.data.ComandaTardia
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
 import com.avoqado.pos.kds.data.PreparationDeliveryService
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
@@ -47,6 +49,8 @@ class PantallasAlDia @Inject constructor(
     private val avances: PreparationDeliveryService,
     private val syncOutbox: SyncOutbox,
     private val secureStorage: SecureStorage,
+    /** hz:15ec4b14:D25: la nota de ahora. Hilt SIEMPRE lo inyecta; sin él (pruebas), la comanda llega con la que traía. */
+    private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) {
     /** Reloj monotónico de [TOPE_MS]; las pruebas lo adelantan. */
     internal var nanoTime: () -> Long = System::nanoTime
@@ -105,7 +109,7 @@ class PantallasAlDia @Inject constructor(
     private suspend fun ofrecer(entregaId: String, venueId: String, ahora: Long): RespuestaDePantalla? {
         val guardada = porEntregar(entregaId, venueId)?.let { KdsLanProtocol.decodeComanda(it.mensajeJson) } ?: return null // ilegible: la borra el papel
         if (!syncOutbox.sigueEnPie(venueId, guardada)) return null
-        val tardia = preparacion.paraPantalla(guardada) ?: return null
+        val tardia = preparacion.paraPantalla(guardada)?.conLaNotaDeHoy(entregaId, venueId) ?: return null
         // Armarla tarda: en ese rato pudieron descartar su ronda (se borran sus copias) o cambiar de sucursal.
         val fila = porEntregar(entregaId, venueId) ?: return null
         val partes = KdsLanProtocol.partesQueCaben(tardia.comanda.copy(haceMillis = (ahora - fila.creadaEnMillis).coerceAtLeast(0)))
@@ -121,6 +125,16 @@ class PantallasAlDia @Inject constructor(
             RespuestaDePantalla.RECHAZO in respuestas -> RespuestaDePantalla.RECHAZO
             else -> RespuestaDePantalla.SILENCIO
         }
+    }
+
+    /**
+     * hz:15ec4b14:D25 (Codex, código r1): la guardada trae la nota de cuando se mandó. La de una estación con impresora propia y un solo «Listo» no
+     * guarda su cuenta y llega con aquélla: su impresora ya sacó «CAMBIÓ LA NOTA».
+     */
+    private suspend fun ComandaTardia.conLaNotaDeHoy(entregaId: String, venueId: String): ComandaTardia {
+        val cuenta = porEntregar(entregaId, venueId)?.trabajo()?.cuenta ?: return this
+        val hoy = cuentas?.notaDeHoy(venueId, cuenta) ?: return this
+        return copy(comanda = comanda.copy(notaDeLaCuenta = notaParaCocina(hoy.texto)))
     }
 
     private suspend fun porEntregar(entregaId: String, venueId: String): EntregaKdsPendienteEntity? =

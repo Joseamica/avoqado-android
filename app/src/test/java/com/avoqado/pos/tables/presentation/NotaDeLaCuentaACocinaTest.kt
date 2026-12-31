@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.printing.LetreroDeCocina
+import com.avoqado.pos.core.domain.printing.NotaDeHoy
 import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
@@ -19,12 +20,15 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -49,6 +53,9 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
     }
     private fun avisos() = hojas().filter { CAMBIO_LA_NOTA in it.orderType }
     private fun ComandaDispatcher.Pedido.dice() = lines.map { it.productName.removePrefix(MARCA_SIN_CANTIDAD) }
+
+    /** El tope de 1.5 s al preguntarle al SERVIDOR: el reloj de `runTest` lo vence solo mientras se lee el disco. */
+    private suspend fun <T> conRelojDeVerdad(pregunta: suspend () -> T): T = withContext(Dispatchers.Default) { pregunta() }
 
     private fun quieta(pantalla: TableOrderViewModel) = !pantalla.isLoadingCheck.value && !pantalla.hayMutacionEnVuelo &&
         !tablet.repo.hayAlgoEnElAire(SUCURSAL, tablet.sesion.current()?.idsDeLaOrden.orEmpty())
@@ -81,9 +88,8 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         assertEquals(lineasDeNota(nuez), hoja.lineasDelEncabezado)
     }
 
-    @Test fun `sin nota la hoja es la de siempre`() = runTest {
-        for (nota in listOf(null, "  ")) assertNull(ronda(mesa4EnPantalla(cuenta = conNota(nota))).lineasDelEncabezado)
-    }
+    @Test fun `sin nota la hoja es la de siempre`() = runTest { assertNull(ronda(mesa4EnPantalla()).lineasDelEncabezado) }
+    @Test fun `con la nota en blanco tambien`() = runTest { assertNull(ronda(mesa4EnPantalla(cuenta = conNota("  "))).lineasDelEncabezado) }
 
     @Test fun `marchar lleva la nota debajo de su titulo`() = runTest {
         val pantalla = mesa4EnPantalla(cuenta = conNota(nuez))
@@ -111,8 +117,8 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         tablet.encender()
         tablet.abrirMesa4()
         val otra = tablet.pantalla().also { it.loadCheck() }
-        esperarHasta("abrir la cuenta guardada") { !otra.isLoadingCheck.value && otra.tipoDeLaCuenta() != null }
-        assertEquals(LetreroDeCocina("Mesa 4", nuez), letrero(otra))
+        esperarHasta("abrir la cuenta guardada") { !otra.isLoadingCheck.value && otra.check.value != null }
+        assertEquals("Mesa 4" to nuez, letrero(otra).run { etiqueta to nota })
         assertEquals("«Nombre y notas» enseña la que sigue por subir", nuez, otra.notaDeLaCuenta())
     }
 
@@ -142,6 +148,7 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         tablet.cuentas["o1"] = conNota("al cacahuate", version = 5)
         pantalla.loadCheck()
         esperarHasta("leer la cuenta") { pantalla.check.value?.version == 5 && !pantalla.isLoadingCheck.value }
+        esperarHasta("saber que la cambiaron en otra caja") { pantalla.notaDeLaCuenta() == "al cacahuate" }
         assertEquals("al cacahuate", letrero(pantalla).nota)
     }
 
@@ -236,26 +243,74 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla()
         val rara = "dice \"orderType\":\"TAKEOUT\""
         escribe(pantalla, rara)
-        assertEquals(LetreroDeCocina("Mesa 4", rara), letrero(pantalla))
+        assertEquals("Mesa 4" to rara, letrero(pantalla).run { etiqueta to nota })
     }
 
     // MARK: - Fuera de la mesa
 
     @Test fun `servicio y entregas y reimprimir desde Cuentas leen la misma nota`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("mesa de Ana"))
-        assertEquals("mesa de Ana", tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals(NotaDeHoy("mesa de Ana"), tablet.repo.notaAhora(SUCURSAL, "o1"))
         tablet.conRed.value = false
-        assertEquals("sin internet, la de la cuenta guardada", "mesa de Ana", tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals("sin internet, la de la cuenta guardada", NotaDeHoy("mesa de Ana"), tablet.repo.notaAhora(SUCURSAL, "o1"))
         escribe(pantalla, nuez)
-        assertEquals(nuez, tablet.repo.notaAhora(SUCURSAL, "o1"))
-        assertEquals(nuez, tablet.repo.notaDeLaCuenta(SUCURSAL, "o1", "mesa de Ana", alPedir = null))
+        assertEquals(NotaDeHoy(nuez), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        escribe(pantalla, "")
+        assertEquals("se sabe que ya no tiene", NotaDeHoy(null), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertNull("la borró aquí", tablet.repo.notaDeLaCuenta(SUCURSAL, "o1", "mesa de Ana", alPedir = null))
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } throws UnknownHostException("sin red")
-        assertNull("de una cuenta que nadie ha abierto no se inventa", tablet.repo.notaAhora(SUCURSAL, "o-otra"))
+        assertNull("de una cuenta que nadie ha abierto no se dice que no tiene", tablet.repo.notaAhora(SUCURSAL, "o-otra"))
     }
 
     @Test fun `en una cuenta cancelada lo que dice ese campo no es una nota`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("Cancelada: se fue").copy(status = "CANCELLED"))
         assertNull(letrero(pantalla).nota)
-        assertNull(tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals(NotaDeHoy(null), tablet.repo.notaAhora(SUCURSAL, "o1"))
+    }
+
+    // MARK: - La hoja que sale tarde (Codex, código r1)
+
+    @Test fun `la hoja que se armo antes sale con la nota que se escribio despues, sin internet`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = conNota("mesa de Ana"))
+        val deAntes = ronda(pantalla).cuenta!!
+        assertEquals("o1", deAntes.id)
+        assertNull("nadie la ha cambiado: vale la que trae", tablet.repo.notaDeHoy(SUCURSAL, deAntes))
+        escribe(pantalla, nuez)
+        assertEquals(NotaDeHoy(nuez), tablet.repo.notaDeHoy(SUCURSAL, deAntes))
+        val yaConNuez = ronda(pantalla).cuenta!!
+        assertNull(tablet.repo.notaDeHoy(SUCURSAL, yaConNuez))
+        escribe(pantalla, "")
+        assertEquals("la quitaron", NotaDeHoy(null), tablet.repo.notaDeHoy(SUCURSAL, yaConNuez))
+    }
+
+    @Test fun `con internet manda la del SERVIDOR, tambien la que puso otra caja`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val cuenta = letrero(pantalla).cuenta!!
+        tablet.cuentas["o1"] = conNota("al cacahuate", version = 4)
+        assertEquals(NotaDeHoy("al cacahuate"), conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) })
+        assertEquals(NotaDeHoy("al cacahuate"), conRelojDeVerdad { tablet.repo.notaAhora(SUCURSAL, "o1") })
+    }
+
+    /** Con el SERVIDOR colgado cada hoja esperaría 1.5 s: la segunda ya no pregunta hasta que pasen 5 s. */
+    @Test fun `sin respuesta la siguiente hoja no vuelve a esperar`() = runTest {
+        val cuenta = letrero(mesa4EnPantalla(sinRed = false)).cuenta!!
+        val preguntas = AtomicInteger()
+        coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { preguntas.incrementAndGet(); throw UnknownHostException("sin red") }
+        repeat(2) { assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta) }) }
+        val cadaVez = preguntas.get()
+        assertNull(conRelojDeVerdad { tablet.repo.notaDeHoy(SUCURSAL, cuenta, ahora = System.currentTimeMillis() + 6_000) })
+        assertEquals("a los 5 s sí vuelve a preguntar", cadaVez * 2, preguntas.get())
+    }
+
+    /** Codex r1: el MESERO la borra, la cocina lee «SE QUITÓ LA NOTA» y el SERVIDOR no lo acepta: la alergia sigue y hay que decirlo otra vez. */
+    @Test fun `si el SERVIDOR rechaza la nota ya avisada, la cocina recibe otra hoja con la que vale`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota(nuez))
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { puerta.await(); throw IllegalStateException("La cuenta ya se cerró") }
+        pantalla.updateDetails(notes = "")
+        esperarHasta("avisar que se quitó") { avisos().size == 1 }
+        puerta.complete(Unit)
+        esperarHasta("rechazar la nota") { quieta(pantalla) && tablet.disco.filas.isEmpty() && avisos().size == 2 }
+        assertEquals(listOf(listOf("SE QUITÓ LA NOTA"), listOf(nuez)), avisos().map { it.dice() })
     }
 }

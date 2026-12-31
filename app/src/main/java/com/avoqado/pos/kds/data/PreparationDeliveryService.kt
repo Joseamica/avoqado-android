@@ -68,9 +68,10 @@ class PreparationDeliveryService @Inject constructor(
     internal var nanoTime: () -> Long = System::nanoTime
     /** Para las pruebas: ¿la tarea está inscrita esperando el «sí»? */
     internal fun estaEnEspera(intentId: String) = enEspera.containsKey(intentId)
-    private data class Display(val venueId: String?, val keys: Set<String>)
+    private data class Display(val venueId: String?, val keys: Set<String>, val notas: Map<String, String?> = emptyMap())
     @Volatile private var display = Display(null, emptySet())
-    fun setDisplayedKeys(venueId: String?, keys: Set<String>) { display = Display(venueId, keys.toSet()) }
+    /** [notas]: la de su cuenta, de los productos que la llevan. */
+    fun setDisplayedKeys(venueId: String?, keys: Set<String>, notas: Map<String, String?> = emptyMap()) { display = Display(venueId, keys.toSet(), notas) }
     private val _changes = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val changes = _changes.asSharedFlow()
     private val _notice = MutableStateFlow<String?>(null)
@@ -204,7 +205,10 @@ class PreparationDeliveryService @Inject constructor(
                 val loEnsena = shown.venueId == command.venueId && command.items.all { it.stableKey in shown.keys } &&
                     try { persistence.aplicado(command) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                 if (loEnsena) command.items.mapNotNull { it.stationId }.toSet() else emptySet()
-            }, urgencyVersion = cap.urgencyVersion)
+            }, urgencyVersion = cap.urgencyVersion, nota = { command ->
+                val shown = display
+                shown.venueId == command.venueId && command.items.all { com.avoqado.pos.kds.domain.notaPorWifi(shown.notas[it.stableKey]) == command.nota }
+            })
             receiverVenue = v
             receiverUrgencyVersion = cap.urgencyVersion
         }
@@ -345,7 +349,7 @@ class PreparationDeliveryService @Inject constructor(
             // Codex r4 #1: el intent desapareció a media pasada («Marcar resuelta» sobre su rechazo): igual que la huérfana.
             if (latestOrigin == null && job.phase != "ACKED" && !job.manualPaper) { cancelWithoutIntent(row, job); return }
             val work = job.paper!!
-            // hz:15ec4b14:D25: con nota, una pantalla sin actualizar enseña el producto y no la alergia: la hoja, que sí la lleva, sale.
+            // hz:15ec4b14:D25: con nota, la pantalla que no la enseña (sin actualizar, o con la de antes) no basta: la hoja, que sí la lleva, sale.
             val vistas = if (work.encabezado == null) job.screenReceipts else job.screenReceipts intersect job.conNota
             val acknowledged = job.commands.groupBy { it.items.first().stationId }.filterValues { commands ->
                 commands.all { it.deliveryId in vistas }

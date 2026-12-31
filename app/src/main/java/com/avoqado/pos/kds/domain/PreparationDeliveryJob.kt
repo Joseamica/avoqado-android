@@ -50,7 +50,7 @@ fun preparationReleasePaper(selected: List<PreparationLine>, quantity: Int, conf
         orderType = letrero?.etiqueta?.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty() +
             "${if (urgent) "URGENTE" else "LIBERAR"} · ${selected.map { it.serviceCourse?.label }.distinct().singleOrNull() ?: "Productos"}", serverName = null,
         comboNames = emptyMap(), venueId = venueId, orderId = selected.first().orderId,
-        encabezado = lineasDeNota(letrero?.nota).ifEmpty { null })
+        encabezado = lineasDeNota(letrero?.nota).ifEmpty { null }, cuenta = letrero?.cuenta)
 }
 
 fun preparationDeliveryJob(venueId: String, actor: String, deviceId: String, intentId: String,
@@ -62,7 +62,8 @@ fun preparationDeliveryJob(venueId: String, actor: String, deviceId: String, int
     val commands = batches.mapIndexed { index, rows -> PreparationPeerProgress(version = if (action.priority) 2 else 1,
         venueId = venueId, deviceId = deviceId, staffId = actor, deliveryId = "$intentId:$index", intentId = intentId,
         action = action, quantity = quantity, from = from, reason = reason,
-        items = rows.map { PreparationPeerItem(it.sourceKey!!, it.externalId!!, it.stationId, it.quantity, it.preparationRevision, it.preparation) }
+        items = rows.map { PreparationPeerItem(it.sourceKey!!, it.externalId!!, it.stationId, it.quantity, it.preparationRevision, it.preparation) },
+        nota = notaPorWifi(letrero?.nota)
     ).also { it.validate() } }
     val held = selected.filter { it.preparation.HELD > 0 }
     return PreparationDeliveryJob(intentId = intentId, venueId = venueId, staffId = actor, deviceId = deviceId, commands = commands,

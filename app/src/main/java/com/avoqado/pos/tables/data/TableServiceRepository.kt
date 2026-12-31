@@ -5,6 +5,8 @@ import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.sync.tipoDelPedido
+import com.avoqado.pos.core.domain.printing.CuentaDeLaNota
+import com.avoqado.pos.core.domain.printing.NotaDeHoy
 import com.avoqado.pos.core.domain.printing.notaParaCocina
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -1772,23 +1774,52 @@ class TableServiceRepository @Inject constructor(
         notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { alPedir?.leidaHasta(it) ?: 0 })
 
     /**
-     * La nota de una cuenta que nadie tiene abierta (Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta guardada
-     * en este aparato. Encima, lo escrito aquí.
+     * La nota de una cuenta que nadie tiene abierta (Cuentas y Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta
+     * guardada en este aparato. Encima, lo escrito aquí. `null` = no se sabe: este aparato nunca la abrió.
      */
-    suspend fun notaAhora(venueId: String, orderId: String): String? {
-        val alPedir = alPedirLaCuenta(venueId)
-        val leida = kotlinx.coroutines.withTimeoutOrNull(1_500L) { cuentaEnSegundoPlano(venueId, orderId) }
-        if (leida != null) return if (leida.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, leida.specialRequests, alPedir)
-        val guardada = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).laNotaVista } }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-        return notaParaCocina(notaEscritaAqui(venueId, orderId, guardada?.first) { guardada?.second ?: Long.MAX_VALUE })
+    suspend fun notaAhora(venueId: String, orderId: String): NotaDeHoy? {
+        notaDelServidor(venueId, orderId)?.let { return it }
+        val guardada = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return null }
+        val (leida, hasta) = guardada.laNotaVista
+        val nota = notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { hasta })
+        // Sin leer del SERVIDOR, sólo se sabe que no tiene si nació aquí: sus rondas están guardadas.
+        val seSabe = nota != null || guardada.cachedCheck != null || guardada.tipoVisto != null || guardada.rounds.isNotEmpty() || guardada.pending.isNotEmpty()
+        return if (seSabe) NotaDeHoy(nota) else null
     }
 
-    private suspend fun notaEscritaAqui(venueId: String, orderId: String, leida: String?,
-        leidaHasta: (List<com.avoqado.pos.core.data.sync.TipoElegido>) -> Long): String? = try {
+    private suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? {
+        val alPedir = alPedirLaCuenta(venueId)
+        val leida = kotlinx.coroutines.withTimeoutOrNull(1_500L) { cuentaEnSegundoPlano(venueId, idAlEnviar(venueId, orderId)) } ?: return null
+        return NotaDeHoy(if (leida.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, leida.specialRequests, alPedir))
+    }
+
+    /** Sin respuesta, la hoja que sigue no espera otra vez (como `LoCancelado`). */
+    @Volatile private var sinPreguntarLaNotaHasta = 0L
+
+    /**
+     * hz:15ec4b14:D25 (Codex, código r1): la nota con la que sale una hoja que se armó hace rato: la del SERVIDOR o, si no contesta, la que se
+     * escribió en este aparato después de armarla. `null` = no se sabe de otra más nueva: vale la que trae.
+     */
+    suspend fun notaDeHoy(venueId: String, cuenta: CuentaDeLaNota, ahora: Long = System.currentTimeMillis()): NotaDeHoy? {
+        if (ahora >= sinPreguntarLaNotaHasta) {
+            notaDelServidor(venueId, cuenta.id)?.let { return it }
+            sinPreguntarLaNotaHasta = System.currentTimeMillis() + 5_000L
+        }
+        return notasDe(venueId, cuenta.id).lastOrNull { it.seq > cuenta.hasta }?.let { NotaDeHoy(notaParaCocina(it.tipo)) }
+    }
+
+    /** Lo que lleva una hoja de esta cuenta para volver a leer su nota ([notaDeHoy]). */
+    suspend fun cuentaDeLaNota(venueId: String, orderId: String): CuentaDeLaNota = CuentaDeLaNota(orderId, notasDe(venueId, orderId).lastOrNull()?.seq ?: 0)
+
+    private suspend fun notasDe(venueId: String, orderId: String): List<com.avoqado.pos.core.data.sync.TipoElegido> = try {
         val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
-        syncOutbox.notasEscritas(venueId, setOfNotNull(orderId, nacioComo)).let { tipoDelPedido(it, leidaHasta(it), leida) }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { leida }
+        syncOutbox.notasEscritas(venueId, setOfNotNull(orderId, nacioComo))
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+
+    private suspend fun notaEscritaAqui(venueId: String, orderId: String, leida: String?,
+        leidaHasta: (List<com.avoqado.pos.core.data.sync.TipoElegido>) -> Long): String? =
+        notasDe(venueId, orderId).let { tipoDelPedido(it, leidaHasta(it), leida) }
 
     /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
     private val guardandoTipo = Mutex()

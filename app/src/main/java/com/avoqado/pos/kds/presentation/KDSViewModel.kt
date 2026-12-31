@@ -554,7 +554,9 @@ class KDSViewModel @Inject constructor(
             val raw = todas.flatMap { order -> if (order.preparationVersion == 1)
                 order.items.mapNotNull { item -> preparationLine(order, item) } else emptyList() }
             // Lo que se le contesta a la caja («ya lo enseño»): hasta que lo guardado aquí está pintado, también lo que la cocina ya terminó.
-            fun seEnsenan() = preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet())
+            val notas = todas.filter { it.preparationVersion == 1 && it.nota != null }
+                .flatMap { order -> order.items.mapNotNull { item -> preparationLine(order, item)?.let { it.stableKey to order.nota } } }.toMap()
+            fun seEnsenan() = preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet(), notas)
             if (raw.isEmpty()) { seEnsenan(); return@launch }
             val projected = raw.chunked(100).flatMap { repository.merge(venueId, it, acceptBaseline = desdeServidor) }.associateBy { it.stableKey }
             val pending = repository.pendingKeys(venueId, projected.values.toList())

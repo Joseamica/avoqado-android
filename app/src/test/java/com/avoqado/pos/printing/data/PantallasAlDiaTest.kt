@@ -80,7 +80,8 @@ class PantallasAlDiaTest {
     private val preparacion = mockk<KitchenPreparationRepository> { coEvery { paraPantalla(any()) } answers { ComandaTardia(firstArg()) } }
     private val avances = mockk<PreparationDeliveryService>(relaxed = true)
     private val cola = mockk<SyncOutbox> { coEvery { sigueEnPie(any(), any()) } returns true }
-    private val alDia = PantallasAlDia(tabla, transporte, cliente, preparacion, avances, cola, sesion)
+    private val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository> { coEvery { notaDeHoy(any(), any(), any()) } returns null }
+    private val alDia = PantallasAlDia(tabla, transporte, cliente, preparacion, avances, cola, sesion, cuentas)
 
     /** Una copia que su pantalla no recibió. [soltada] = su despacho ya terminó. [debeHoja] = además no ha salido en papel. */
     private fun guarda(folio: String, haceMin: Long, estacion: String = "st_barra", soltada: Boolean = true, debeHoja: Boolean = false,
@@ -97,6 +98,23 @@ class PantallasAlDiaTest {
             creadaEnMillis = creada, soltadaEnMillis = creada.takeIf { soltada },
         )
     }
+    /** hz:15ec4b14:D25 (Codex, código r1): la pantalla que se prende tarde enseña la alergia de ahora, no la de cuando se mandó. */
+    @Test
+    fun `D25 la comanda que llega tarde trae la nota de ahora`() = runTest {
+        val cuenta = com.avoqado.pos.core.domain.printing.CuentaDeLaNota("orden", hasta = 3)
+        for ((hoy, dice) in listOf(null to "sin leche", com.avoqado.pos.core.domain.printing.NotaDeHoy("sin nuez") to "sin nuez", com.avoqado.pos.core.domain.printing.NotaDeHoy(null) to null)) {
+            guarda("a", haceMin = 2)
+            tabla.filas["a"] = tabla.filas.getValue("a").let { fila ->
+                fila.copy(mensajeJson = KdsLanProtocol.encode(KdsLanProtocol.decodeComanda(fila.mensajeJson)!!.copy(notaDeLaCuenta = "sin leche")),
+                    trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), Json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson!!).copy(cuenta = cuenta)))
+            }
+            coEvery { cuentas.notaDeHoy("venue-1", cuenta, any()) } returns hoy
+            pasa()
+            assertEquals(dice, mensajes.last().notaDeLaCuenta)
+        }
+        assertEquals(3, mensajes.size)
+    }
+
     private suspend fun pasa(arranque: Long = 0L, ahora: Long = AHORA) = alDia.pasada("venue-1", arranque, ahora)
 
     @Test

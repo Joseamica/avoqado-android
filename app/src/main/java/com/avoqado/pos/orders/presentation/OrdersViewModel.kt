@@ -476,7 +476,12 @@ class OrdersViewModel @Inject constructor(
                 val nota = when {
                     alDia.status == "CANCELLED" -> null
                     sucursal == null || cuentas == null -> alDia.specialRequests
-                    else -> cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, ultimaLectura?.takeIf { it.first == alDia }?.second)
+                    else -> {
+                        // Codex r1: el detalle pudo quedarse abierto mientras el MESERO la cambiaba. La de una app de reparto se acaba de releer.
+                        val ahora = if (order.source in fuentesDePlataforma) null else cuentas.notaAhora(sucursal, order.id)
+                        if (ahora != null) ahora.texto
+                        else cuentas.notaDeLaCuenta(sucursal, order.id, alDia.specialRequests, ultimaLectura?.takeIf { it.first == alDia }?.second)
+                    }
                 }
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
