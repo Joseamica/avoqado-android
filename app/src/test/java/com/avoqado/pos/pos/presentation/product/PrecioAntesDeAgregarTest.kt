@@ -114,9 +114,9 @@ class PrecioAntesDeAgregarTest {
                 "cartViewModel.addProduct(product, automatico)",
             ),
             "$app/tables/presentation/TableOrderScreen.kt" to listOf(
-                "val automatico = remember(product.id) { viewModel.automaticoDe(product) }",
+                "val automatico = remember(product.id, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(product) }",
                 "cortesiaReason = cortesiaReason, automatico = automatico,",
-                "val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }",
+                "val automatico = remember(pieza.captura.apertura, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(pieza.captura.product) }",
                 "viewModel.agregarPesada(apertura, kg, automatico)",
                 "viewModel.addProduct(product, automatico)",
             ),
