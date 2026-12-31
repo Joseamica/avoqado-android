@@ -75,6 +75,16 @@ class CancelacionEnPapelTest {
         assertEquals(listOf("cancelado:i1"), salieron.single().lines.map { it.orderItemId })
     }
 
+    @Test fun `primero espera a la comanda que esta saliendo y luego decide`() = runTest {
+        val papel = papel()
+        val item = platillo("i1")
+        // Mientras salía no se sabe; al terminar resulta que no salió: la comanda irá sin lo cancelado y la hoja sobra.
+        coEvery { pendientes.esperarLoQueSale("v", setOf("sync:r:i1")) } answers { every { pendientes.renglonesPorSalir("v") } returns setOf("sync:r:i1") }
+        papel.producto("v", cuenta(item), item, "Mesa 5")
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), nombres())
+    }
+
     @Test fun `solo pantalla o sin cocina - no sale hoja`() = runTest {
         val item = platillo("i1")
         papel(soloPantalla).producto("v", cuenta(item), item, "Mesa 5")

@@ -423,6 +423,22 @@ class ComandasPendientesStore @Inject constructor(
     @Volatile var saliendo: TrabajoPendiente? = null
 
     /**
+     * hz:0555ee15:D28: espera a que termine la comanda de estos [renglones] que se está imprimiendo o insistiendo. Sin esto, visto en la D3, la hoja «CANCELADO»
+     * salía ANTES que su comanda y la cocina la leía como un pedido nuevo. Si la comanda va a varias impresoras espera poco: una apagada no puede
+     * retrasar el aviso en la que ya imprimió. Con tope siempre: una hoja en desorden es mejor que ninguna.
+     */
+    suspend fun esperarLoQueSale(venueId: String, renglones: Set<String>) {
+        kotlinx.coroutines.withTimeoutOrNull(ESPERA_CON_OTRA_IMPRESORA_MS) { while (estaSaliendo(venueId, renglones)) delay(ESPERA_DEL_TURNO_MS) }
+        kotlinx.coroutines.withTimeoutOrNull(ESPERA_DE_LO_QUE_SALE_MS) { while (estaSaliendo(venueId, renglones, enUnaSola = true)) delay(ESPERA_DEL_TURNO_MS) }
+    }
+
+    private fun estaSaliendo(venueId: String, renglones: Set<String>, enUnaSola: Boolean = false): Boolean = synchronized(cerrojo) {
+        entradas.filter { it.venueId == venueId && (it.enCurso || (it.estado.trabajo != null && it.estado.trabajo == saliendo)) }
+            .map { it.estado.trabajo?.planes.orEmpty() }.filter { !enUnaSola || it.size == 1 }
+            .any { planes -> planes.any { plan -> plan.lines.any { l -> l.piezas.orEmpty().keys.any(renglones::contains) } } }
+    }
+
+    /**
      * hz:0555ee15:D28: los renglones cuya comanda la cocina todavía NO tiene en papel y nadie está imprimiendo: cuando salga, saldrá sin lo cancelado
      * ([LoCancelado]). No cuentan una hoja «¡MARCHAR!» ni la segunda copia de una comanda: ésas son de algo que la cocina ya leyó.
      * Tampoco una de varias impresoras de la caja ([enCadaImpresoraDeCocina]): otra pudo sacar los mismos productos. Ahí sobra una hoja, no falta un aviso.
@@ -662,6 +678,9 @@ class ComandasPendientesStore @Inject constructor(
         val REINTENTOS_DEL_CIERRE_MS = listOf(1_000L, 5_000L, 30_000L)
         const val TAG = "ComandasPendientes"
         const val ESPERA_DEL_TURNO_MS = 200L
+        /** Un poco más que lo que insiste una comanda antes de rendirse ([PoliticaDeReintento.INTENTOS_MAXIMOS], ~1 minuto). */
+        const val ESPERA_DE_LO_QUE_SALE_MS = 120_000L
+        const val ESPERA_CON_OTRA_IMPRESORA_MS = 15_000L
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
 

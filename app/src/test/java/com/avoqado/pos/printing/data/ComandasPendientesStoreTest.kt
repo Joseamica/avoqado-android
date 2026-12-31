@@ -15,6 +15,7 @@ import org.junit.Test
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /** Almacén en memoria — la costura que permite probar esto sin Robolectric. */
@@ -120,6 +121,37 @@ class ComandasPendientesStoreTest {
         assertEquals(emptySet<String>(), store.renglonesPorSalir("venue-1"))
         store.saliendo = null
         assertEquals(setOf("sync:r:0"), store.renglonesPorSalir("venue-1"))
+    }
+
+    /** hz:0555ee15:D28, visto en la D3: «CANCELADO» salía un segundo ANTES que la comanda de lo cancelado. */
+    @Test
+    fun `espera a que termine la comanda de ese producto, no la de otro, y nunca para siempre`() = kotlinx.coroutines.test.runTest {
+        val conLlave = fallo.copy(trabajo = fallo.trabajo!!.copy(planes = listOf(plan.copy(lines = plan.lines.map { it.copy(piezas = mapOf("sync:r:0" to 1)) }))))
+        val store = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(conLlave, System.currentTimeMillis()) }
+        store.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        assertEquals("guardada, nadie la está sacando", 0L, testScheduler.currentTime)
+
+        store.saliendo = store.vigentes().single().trabajo
+        store.esperarLoQueSale("venue-1", setOf("sync:otro:0"))
+        assertEquals("es de otro producto", 0L, testScheduler.currentTime)
+        val espera = launch { store.esperarLoQueSale("venue-1", setOf("sync:r:0")) }
+        kotlinx.coroutines.delay(5_000)
+        assertTrue("sigue saliendo", espera.isActive)
+        store.saliendo = null
+        kotlinx.coroutines.delay(1_000)
+        assertFalse(espera.isActive)
+
+        store.saliendo = store.vigentes().single().trabajo
+        val antes = testScheduler.currentTime
+        store.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        assertTrue("con tope", testScheduler.currentTime - antes in 120_000L..140_000L)
+
+        // Con otra impresora en la misma comanda, la suya pudo haber salido ya: espera poco.
+        val enDos = conLlave.copy(trabajo = conLlave.trabajo!!.let { t -> t.copy(planes = t.planes + t.planes.single().copy(stationId = "st_cocina")) })
+        val otro = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(enDos, System.currentTimeMillis()); it.saliendo = it.vigentes().single().trabajo }
+        val desde = testScheduler.currentTime
+        otro.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        assertTrue(testScheduler.currentTime - desde in 15_000L..16_000L)
     }
 
     @Test
