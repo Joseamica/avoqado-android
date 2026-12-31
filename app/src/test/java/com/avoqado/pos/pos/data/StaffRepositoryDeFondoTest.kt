@@ -3,10 +3,13 @@ package com.avoqado.pos.pos.data
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.PasadaConSello
+import com.avoqado.pos.core.data.network.sello
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -19,9 +22,11 @@ import org.junit.Test
  *  debe sacar el aviso de permisos (header de fondo) y cae a la copia guardada, igual que sin red. */
 class StaffRepositoryDeFondoTest {
     private val headers = mutableListOf<String?>()
+    private val sellos = mutableListOf<Long?>()
     private fun repo(code: Int, cache: String?): StaffRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             headers.add(chain.request().header(ForbiddenInterceptor.BACKGROUND_HEADER))
+            sellos.add(chain.request().sello)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
                 .body("""{"error":"Forbidden","message":"Permission 'teams:read' required"}""".toResponseBody("application/json".toMediaType()))
                 .build()
@@ -43,5 +48,13 @@ class StaffRepositoryDeFondoTest {
         val r = repo(403, """{"success":true,"data":[{"id":"staff-9","firstName":"Ana"}]}""")
         assertTrue(r.getActiveStaff().isFailure)
         assertEquals(listOf<String?>(null), headers)
+    }
+
+    /** hz:7f6c365e:D3: sale con la sesión de quien lo pidió; si entra otra persona en ese instante, su 403 no le abre el PIN a ella. */
+    @Test fun lleva_el_sello_de_quien_lo_pidio_y_sin_sello_no_cambia() = runTest {
+        val r = repo(200, null)
+        withContext(PasadaConSello(7)) { r.getActiveStaff() }
+        r.getActiveStaff()
+        assertEquals(listOf(7L, null), sellos)
     }
 }

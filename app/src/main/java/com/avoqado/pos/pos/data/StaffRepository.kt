@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -83,6 +85,7 @@ class StaffRepository @Inject constructor(
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/staff?active=true")
                 .get()
                 .apply { if (deFondo) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                .conSello(selloDeLaPasadaEnCurso())
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {

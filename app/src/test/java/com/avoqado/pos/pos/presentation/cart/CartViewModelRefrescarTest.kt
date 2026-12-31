@@ -5,6 +5,7 @@ import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.OrderRepository
@@ -128,6 +129,18 @@ class CartViewModelRefrescarTest {
 
         coVerify(exactly = 0) { discountsRepository.fetchDiscounts(any(), any()) }
         coVerify(exactly = 0) { staffRepository.getActiveStaff(any()) }
+    }
+
+    @Test
+    fun `P2 lo que pide Cobrar viaja con la sesion de quien lo abrio`() {
+        val sellos = mutableListOf<Long?>()
+        every { secureStorage.generacion } returns 7L
+        coEvery { discountsRepository.fetchDiscounts(any(), any()) } coAnswers { sellos += selloDeLaPasadaEnCurso() }
+        coEvery { staffRepository.getActiveStaff(any()) } coAnswers { sellos += selloDeLaPasadaEnCurso(); Result.success(emptyList()) }
+
+        carrito().refreshProducts()
+
+        org.junit.Assert.assertEquals("al abrir: descuentos y equipo; el botón de actualizar: descuentos", listOf<Long?>(7L, 7L, 7L), sellos)
     }
 
     @Test

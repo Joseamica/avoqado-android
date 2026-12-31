@@ -13,6 +13,7 @@ import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.moneyToCents
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.formatMoney
 
@@ -1157,7 +1158,11 @@ class CartViewModel @Inject constructor(
      * equipo») sin haber tocado nada (hz:7f6c365e:D3). Lo que le falte por pedir ya no se pide.
      */
     private val persona = secureStorage.userId
-    private fun yaEntroOtraPersona() = secureStorage.userId != persona
+
+    /** Con qué sesión pide esta pantalla, o `null` si ya entró otra persona. El sello se lee ANTES: si entra justo después, la petición no sale con la suya. */
+    private fun sesionDeEstaPantalla(): PasadaConSello? = PasadaConSello(secureStorage.generacion).takeIf { secureStorage.userId == persona }
+
+    private suspend fun pedirDescuentos() { withContext(sesionDeEstaPantalla() ?: return) { discountsRepository.fetchDiscounts() } }
 
     /**
      * Rumbo A (hz:ca384958:D3): toda escritura del carrito pasa por [sinUsarSinVencido]: «Usar sin …» aceptado se BORRA en cuanto la venta
@@ -2221,8 +2226,7 @@ class CartViewModel @Inject constructor(
     private fun loadData() {
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            if (yaEntroOtraPersona()) return@launch
-            discountsRepository.fetchDiscounts()
+            pedirDescuentos()
             fetchStaff()
         }
     }
@@ -2247,8 +2251,7 @@ class CartViewModel @Inject constructor(
     }
 
     fun fetchStaff() {
-        if (yaEntroOtraPersona()) return
-        viewModelScope.launch {
+        viewModelScope.launch(sesionDeEstaPantalla() ?: return) {
             _isStaffLoading.value = true
             _staffError.value = null
             staffRepository.getActiveStaff().fold(
@@ -2336,8 +2339,7 @@ class CartViewModel @Inject constructor(
         _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            if (yaEntroOtraPersona()) return@launch
-            discountsRepository.fetchDiscounts()
+            pedirDescuentos()
         }
     }
 
