@@ -1451,6 +1451,8 @@ internal fun NavHostDelPos(
     val ligero = com.avoqado.pos.designsystem.LocalModoLigero.current
     val sinTransiciones = remember { ligero }
     val dueno = LocalDuenoDeLasPestanas.current ?: checkNotNull(LocalViewModelStoreOwner.current)
+    // Navigation nunca se borra de la Activity: cada pantalla vieja se quedaba en memoria con su carrito. Pasarlo a otro dueño lo suelta.
+    DisposableEffect(navController) { onDispose { navController.setLifecycleOwner(SinPantalla()) } }
     CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) {
     if (sinTransiciones) {
         NavHost(
@@ -1467,6 +1469,10 @@ internal fun NavHostDelPos(
         NavHost(navController = navController, startDestination = startDestination, modifier = modifier, builder = builder)
     }
     }
+}
+
+private class SinPantalla : androidx.lifecycle.LifecycleOwner {
+    override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
 }
 
 /**

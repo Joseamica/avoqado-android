@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -22,6 +23,7 @@ import com.avoqado.pos.core.data.network.EnCamino
 import com.avoqado.pos.payment.domain.PaymentOverlayState
 import kotlinx.coroutines.isActive
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -145,6 +147,19 @@ class LaPantallaDeQuienSeFueSeCierraTest {
         rule.onNodeWithText("Cobrar").assertExists()
         assertSame(deAna, deCobrar)
         assertTrue(deAna.viva)
+    }
+
+    /** Medido en una tablet: el control de navegación de cada pantalla vieja se quedaba anotado en la Activity, con su carrito en memoria. */
+    @Test
+    fun `P1 cada cambio no deja otro control de navegacion anotado en la Activity`() {
+        montar()
+        val anotados = { rule.runOnIdle { (rule.activity.lifecycle as LifecycleRegistry).observerCount } }
+        entra("beto")
+        val conUnCambio = anotados()
+
+        repeat(3) { entra("persona $it") }
+
+        assertEquals(conUnCambio, anotados())
     }
 
     /** La comanda, el ticket o el borrador los termina la pantalla después de que contesta el SERVIDOR. */
