@@ -67,7 +67,7 @@ class CartValesConDescuentoTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns VENUE
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 
     private fun carrito() = CartViewModel(

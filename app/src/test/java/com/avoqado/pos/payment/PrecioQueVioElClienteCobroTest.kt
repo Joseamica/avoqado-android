@@ -771,7 +771,7 @@ class PrecioQueVioElClienteCobroTest {
         every { savedCartsRepository.saveCart(any()) } returns true
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         return CartViewModel(
             productsRepository = productsRepository,
             discountsRepository = discountsRepository,

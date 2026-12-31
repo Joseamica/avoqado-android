@@ -95,7 +95,7 @@ class PagarDespuesCarritoTest {
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.accessToken } returns "token"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 
     private fun createViewModel(copiasGuardadas: SavedCartsRepository = guardados, cola: PayLaterQueue = fila,

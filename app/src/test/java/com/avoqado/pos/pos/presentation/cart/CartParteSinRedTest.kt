@@ -69,7 +69,7 @@ class CartParteSinRedTest {
         every { secureStorage.venueId } returns "venue-1"
         // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
         every { secureStorage.venuePermissions } returns listOf("discounts:apply")
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         every { cashPaymentRepository.observarParte("cola-1") } returns parte
     }
 

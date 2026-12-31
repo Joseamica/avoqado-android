@@ -335,7 +335,7 @@ class TotalCambiadoEnElCarritoTest {
         activeCartState = mockk<ActiveCartState>(relaxed = true),
         orderRepository = mockk<OrderRepository>(relaxed = true),
         // Sin esto, la lista de vendedores del arranque truena en otra corrutina y la culpa cae en la prueba siguiente.
-        staffRepository = mockk<StaffRepository>(relaxed = true).also { io.mockk.coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
+        staffRepository = mockk<StaffRepository>(relaxed = true).also { io.mockk.coEvery { it.getActiveStaff() } returns Result.success(emptyList()) },
         classCheckoutSeed = classCheckoutSeed,
         validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),

@@ -111,7 +111,7 @@ class CombosEnElCarritoTest {
         every { secureStorage.accessToken } returns "token"
         every { secureStorage.selloYAccess() } returns (1L to "token")
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         contesta(completo)
     }
 

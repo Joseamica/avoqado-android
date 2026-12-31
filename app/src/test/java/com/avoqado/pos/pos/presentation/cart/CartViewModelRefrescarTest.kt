@@ -64,7 +64,7 @@ class CartViewModelRefrescarTest {
         every { secureStorage.giftCardRequestsJson } returns null
         every { monitor.isConnected } returns MutableStateFlow(true)
         every { monitor.isServerReachable } returns MutableStateFlow(true)
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 
     private fun carrito(): CartViewModel = CartViewModel(
@@ -92,11 +92,11 @@ class CartViewModelRefrescarTest {
     fun `P2 el boton de refrescar de Cobrar tambien vuelve a pedir los descuentos`() {
         val vm = carrito()
         // Al nacer pide una vez cada lista (loadData).
-        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), any()) }
+        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any()) }
 
         vm.refreshProducts()
 
-        coVerify(exactly = 2) { discountsRepository.fetchDiscounts(any(), any()) }
+        coVerify(exactly = 2) { discountsRepository.fetchDiscounts(any()) }
     }
 
     @Test
@@ -110,25 +110,37 @@ class CartViewModelRefrescarTest {
     }
 
     /**
-     * hz:7f6c365e:D3: con el servidor sin contestar, lo que «Cobrar» pide solo (productos, luego descuentos, luego equipo) termina cuando
-     * ya entró otra persona, y a la de cocina le salía «Se necesita autorización · Para ver al equipo». Lo que alguien toca sí lo pide.
+     * hz:7f6c365e:D3: con el servidor sin contestar, lo que «Cobrar» pide en fila (productos, descuentos, equipo) terminaba cuando ya había
+     * entrado otra persona, y a la de cocina le salía «Se necesita autorización · Para ver al equipo» sin haber tocado nada.
      */
     @Test
-    fun `P2 lo que Cobrar pide solo no abre el PIN de gerente, y lo que alguien toca si`() {
+    fun `P2 si entra otra persona, el Cobrar de quien se fue ya no pide nada con su sesion`() {
+        val servidor = kotlinx.coroutines.CompletableDeferred<Unit>()
         val cambioDeSucursal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        coEvery { productsRepository.fetchProducts(any(), any()) } coAnswers { servidor.await() }
         every { authRepository.venueSwitched } returns cambioDeSucursal
+        val deLaCajera = carrito()
+        deLaCajera.refreshProducts()
 
-        val vm = carrito()
-        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), enFondo = true) }
-        coVerify(exactly = 1) { staffRepository.getActiveStaff(deFondo = true) }
+        every { secureStorage.userId } returns "cocinera"
+        servidor.complete(Unit)
         cambioDeSucursal.tryEmit(Unit)
-        coVerify(exactly = 2) { staffRepository.getActiveStaff(deFondo = true) }
-        coVerify(exactly = 0) { staffRepository.getActiveStaff(deFondo = false) }
 
-        vm.fetchStaff()       // tocar «Vendiendo: …»
-        vm.refreshProducts()  // el ⟳
-        coVerify(exactly = 1) { staffRepository.getActiveStaff(deFondo = false) }
+        coVerify(exactly = 0) { discountsRepository.fetchDiscounts(any(), any()) }
+        coVerify(exactly = 0) { staffRepository.getActiveStaff(any()) }
+    }
+
+    @Test
+    fun `P2 con la misma persona, la fila de Cobrar llega hasta el equipo aunque el servidor tarde`() {
+        val servidor = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { productsRepository.fetchProducts(any(), any()) } coAnswers { servidor.await() }
+        carrito()
+        coVerify(exactly = 0) { staffRepository.getActiveStaff(any()) }
+
+        servidor.complete(Unit)
+
         coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any(), enFondo = false) }
+        coVerify(exactly = 1) { staffRepository.getActiveStaff(deFondo = false) }
     }
 
     /** hz:23ae0a89:D3: la sucursal se dice sólo a quien tiene varias, y cambia con la sucursal y con la persona. */

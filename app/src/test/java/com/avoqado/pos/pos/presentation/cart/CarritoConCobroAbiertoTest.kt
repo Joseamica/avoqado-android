@@ -87,7 +87,7 @@ class CarritoConCobroAbiertoTest {
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(
             listOf(StaffMember(id = "staff-99", firstName = "Jose", lastName = "Tester")),
         )
     }
@@ -214,7 +214,7 @@ class CarritoConCobroAbiertoTest {
     fun `P1 la recarga de vendedores espera al cierre del cobro y entonces no vacia la venta, solo le quita al vendedor`() {
         val vm = cafeConElCobroAbierto()
         val antes = vm.cartState.value
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(listOf(StaffMember(id = "otro", firstName = "Ana", lastName = "Q")))
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "otro", firstName = "Ana", lastName = "Q")))
 
         vm.fetchStaff()
 

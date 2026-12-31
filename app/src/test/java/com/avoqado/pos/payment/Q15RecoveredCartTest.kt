@@ -64,7 +64,7 @@ class Q15RecoveredCartTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns "venue-1"
-        coEvery { staffRepository.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 
     private fun createViewModel(cashPaymentRepository: CashPaymentRepository, monitor: ConnectivityMonitor? = null): CartViewModel = CartViewModel(

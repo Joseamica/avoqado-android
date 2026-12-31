@@ -138,7 +138,7 @@ class ComandaAlDividirPorProductoTest {
         val sesion = mockk<AuthRepository>(relaxed = true)
         every { sesion.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val personal = mockk<StaffRepository>(relaxed = true)
-        coEvery { personal.getActiveStaff(any()) } returns Result.success(emptyList())
+        coEvery { personal.getActiveStaff() } returns Result.success(emptyList())
         carrito = CartViewModel(
             productsRepository = productos,
             discountsRepository = descuentos,

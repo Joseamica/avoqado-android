@@ -1152,6 +1152,14 @@ class CartViewModel @Inject constructor(
 ) : ViewModel() {
 
     /**
+     * De quién es esta pantalla. Al entrar otra persona se pinta una nueva, pero ésta sigue viva por dentro: con el servidor sin contestar, lo
+     * que «Cobrar» pide en fila salía después, con la sesión de quien entró, y a la de cocina le abría el PIN de gerente («Para ver al
+     * equipo») sin haber tocado nada (hz:7f6c365e:D3). Lo que le falte por pedir ya no se pide.
+     */
+    private val persona = secureStorage.userId
+    private fun yaEntroOtraPersona() = secureStorage.userId != persona
+
+    /**
      * Rumbo A (hz:ca384958:D3): toda escritura del carrito pasa por [sinUsarSinVencido]: «Usar sin …» aceptado se BORRA en cuanto la venta
      * cambia y no revive si vuelve a como estaba. Antes, cada renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo]).
      */
@@ -2088,7 +2096,7 @@ class CartViewModel @Inject constructor(
                 Log.d("🛒", "Venue switched — clearing cart")
                 delCobro { finalizarVenta() }   // D9 (Codex r2 #9): el cambio de sucursal termina la venta aunque quedara la marca
                 refreshCustomerDisplay()        // D9 (Codex r3 #8): aunque la marca del cobro tape el espejo del carrito
-                fetchStaff(enFondo = true)
+                fetchStaff()
             }
         }
 
@@ -2210,15 +2218,12 @@ class CartViewModel @Inject constructor(
         loadData()
     }
 
-    /**
-     * Lo que «Cobrar» pide solo. En fondo (hz:7f6c365e:D3): con el servidor sin contestar, esta fila termina cuando ya entró otra persona, y
-     * su 403 le abría el PIN de gerente a la de cocina («Para ver al equipo») sin haber tocado nada.
-     */
     private fun loadData() {
         viewModelScope.launch {
             productsRepository.fetchProducts()
-            discountsRepository.fetchDiscounts(enFondo = true)
-            fetchStaff(enFondo = true)
+            if (yaEntroOtraPersona()) return@launch
+            discountsRepository.fetchDiscounts()
+            fetchStaff()
         }
     }
 
@@ -2241,12 +2246,12 @@ class CartViewModel @Inject constructor(
             (secureStorage.selectedStaffNameForCurrentVenue ?: loggedInStaffName)
     }
 
-    /** @param enFondo la pide la caja sola: sin permiso no pide el PIN de gerente y usa la copia guardada. La que toca la persona, sí lo pide. */
-    fun fetchStaff(enFondo: Boolean = false) {
+    fun fetchStaff() {
+        if (yaEntroOtraPersona()) return
         viewModelScope.launch {
             _isStaffLoading.value = true
             _staffError.value = null
-            staffRepository.getActiveStaff(deFondo = enFondo).fold(
+            staffRepository.getActiveStaff().fold(
                 onSuccess = { todos ->
                     // Vendedor = roles con la perilla "aparece como vendedor"
                     // prendida (default todos; el venue apaga p.ej. "Investor"
@@ -2331,6 +2336,7 @@ class CartViewModel @Inject constructor(
         _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
+            if (yaEntroOtraPersona()) return@launch
             discountsRepository.fetchDiscounts()
         }
     }
