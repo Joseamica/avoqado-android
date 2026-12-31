@@ -330,6 +330,22 @@ class CartPromotionTest {
         assertEquals(11400, vm.cartState.value.totalCents)
     }
 
+    /** hz:15ec4b14:D11 (Codex caja r2 #1): «Quitar combo» no pasa por el renglón suelto; el siguiente cliente heredaba la tarjeta. */
+    @Test
+    fun `D11 quitar el unico combo de una venta con la tarjeta en duda es otra venta, y sin duda es la misma`() {
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = createViewModel(terminal = terminal)
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        val venta = vm.cartState.value.llaveParaLaMaquina
+        vm.quitarPromocion(vm.cartState.value.items.first().promotionInstanceId!!)
+        assertEquals(venta, vm.cartState.value.llaveParaLaMaquina)
+        vm.aplicarPromocion(combo, eleccionEnsaladaConRefresco)
+        every { terminal.hayDudaDe(venta) } returns true
+        vm.quitarPromocion(vm.cartState.value.items.first().promotionInstanceId!!)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue(venta != vm.cartState.value.llaveParaLaMaquina)
+    }
+
     /** hz:15ec4b14:D12 (Codex r2 #4): quitar el último combo de una venta que sí se cobró es «Vaciar», como quitar el último producto. */
     @Test
     fun `quitar el combo de una venta ya cobrada empieza otra venta`() {
@@ -698,15 +714,16 @@ class CartPromotionTest {
     }
 
     @Test
-    fun `P1 si el vendedor guardado ya no existe, vaciar el carrito tambien suelta su aviso (A3 m1)`() {
+    fun `P1 si el vendedor guardado ya no existe, la venta y su aviso se quedan`() {
         val vm = createViewModel()
         vm.restoreSavedCart(guardadoConImpuesto())
         assertEquals(AVISO_CARRITO_SIN_IMPUESTO, vm.avisoDelCarrito.value)
-        // El otro reemplazo directo del carrito: el vendedor seleccionado ya no está en la lista (lo dieron de baja).
+        // hz:7f6c365e:D5: antes esto vaciaba el carrito. El vendedor elegido ya no está en la lista (lo dieron de baja).
+        val renglones = vm.cartState.value.items
         vm.selectStaff("staff-fantasma", "Ana")
         vm.fetchStaff()
-        assertTrue("montaje: fetchStaff vació el carrito", vm.cartState.value.isEmpty)
-        assertNull("el carrito vacío no conserva el aviso del carrito anterior", vm.avisoDelCarrito.value)
+        assertEquals(renglones, vm.cartState.value.items)
+        assertEquals("el aviso sigue siendo de este carrito", AVISO_CARRITO_SIN_IMPUESTO, vm.avisoDelCarrito.value)
     }
 
     @Test
