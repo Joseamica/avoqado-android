@@ -114,6 +114,12 @@ class ComandasPendientesStoreTest {
         // Sin estaciones y con dos impresoras: la otra pudo sacarla.
         val deLaCaja = trabajo("sync:r:0").let { f -> f.copy(trabajo = f.trabajo!!.copy(planes = f.trabajo!!.planes.map { it.copy(stationId = IMPRESORA_DE_LA_CAJA + "b") })) }
         assertEquals(emptySet<String>(), porSalir(deLaCaja))
+        // La que el reloj está sacando en este momento: ya preguntó qué se canceló.
+        val store = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(trabajo("sync:r:0"), System.currentTimeMillis()) }
+        store.saliendo = store.vigentes().single().trabajo
+        assertEquals(emptySet<String>(), store.renglonesPorSalir("venue-1"))
+        store.saliendo = null
+        assertEquals(setOf("sync:r:0"), store.renglonesPorSalir("venue-1"))
     }
 
     @Test
