@@ -39,14 +39,16 @@ class AutomaticosDeCajaTest {
         daysOfWeek: List<Int> = emptyList(),
         timeFrom: String? = null,
         timeUntil: String? = null,
+        grupo: String? = null,
     ) = ReglaAutomatica(
-        id = id, name = "Regla $id", value = value, montoCents = montoCents, priority = priority, scope = scope,
+        id = id, name = "Regla $id", value = value.takeIf { grupo == null }, porcentaje = value.takeIf { grupo != null }, customerGroupId = grupo,
+        requiere = listOfNotNull("GRUPO".takeIf { grupo != null }), montoCents = montoCents, priority = priority, scope = scope,
         productIds = productIds, categoryIds = categoryIds, validFrom = validFrom, validUntil = validUntil,
         daysOfWeek = daysOfWeek, timeFrom = timeFrom, timeUntil = timeUntil, firma = "firma-$id",
     )
 
-    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Int = 5_000) =
-        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents.toLong(), ahora, zona)?.id
+    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Int = 5_000, grupo: String? = null) =
+        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents.toLong(), ahora, zona, grupo)?.id
 
     @Test
     fun `la ventana de dias y horas contesta igual que el SERVIDOR`() {
@@ -171,5 +173,21 @@ class AutomaticosDeCajaTest {
         assertEquals("si", elegida(fueraDeHora, si, deOtroProducto))
         assertNull(elegida(fueraDeHora, deOtroProducto))
         assertNull(elegida())
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `la de un grupo solo entra con alguien de ese grupo, y compite como las demas`() {
+        val general = regla(id = "general", value = 10.0)
+        val delGrupo = regla(id = "grupo", value = 30.0, grupo = "a")
+        assertEquals("sin cliente", "general", elegida(general, delGrupo))
+        assertEquals("de otro grupo", "general", elegida(general, delGrupo, grupo = "b"))
+        assertEquals("de ese grupo", "grupo", elegida(general, delGrupo, grupo = "a"))
+        assertNull("sola y sin cliente", elegida(delGrupo))
+
+        val menor = regla(id = "grupo", value = 5.0, grupo = "a")
+        assertEquals("gana la que más rebaja", "general", elegida(general, menor, grupo = "a"))
+        assertEquals("salvo que tenga prioridad", "grupo", elegida(general, menor.copy(priority = 1), grupo = "a"))
+        assertEquals("un monto del grupo", "grupo", elegida(general, regla(id = "grupo", value = null, montoCents = 600, grupo = "a"), grupo = "a"))
     }
 }

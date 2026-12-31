@@ -1677,7 +1677,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Grid tap without modifiers. Dedupe is COURSE-aware: the same product on
      *  two courses must stay two lines (they fire at different moments). */
-    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)) {
         if (product.soldByWeight) return pedirPeso(product) // hz:a9657299:D1: nunca entra sin sus kilos
         invalidateBlockedNotice()
         if (cuentaCerrada()) return
@@ -1701,7 +1701,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Como en Cobrar: el que se pide al enseñar un precio es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
-    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)
 
     /** Detail-panel add (modifiers/notes/cortesía). Always its own line. */
     fun addProductWithModifiers(
@@ -1711,7 +1711,7 @@ class TableOrderViewModel @Inject constructor(
         note: String?,
         isCortesia: Boolean = false,
         cortesiaReason: String? = null,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */),
     ) {
         if (product.soldByWeight) return pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (cuentaCerrada()) return
@@ -1783,7 +1783,7 @@ class TableOrderViewModel @Inject constructor(
     fun agregarPesada(
         apertura: Long,
         weightKg: Double,
-        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product) },
+        automatico: AutomaticoDelRenglon? = porPesarAhora().firstOrNull()?.let { ponAutomaticos?.para(it.captura.product, null /* D14-T3 */) },
     ) {
         val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
         if (_isSending.value) {
@@ -1804,7 +1804,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
-    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product))
+    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product), ponAutomaticos?.para(product, null /* D14-T3 */))
 
     private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine, automatico: AutomaticoDelRenglon?) {
         // A 3 decimales y sólo lo que acepta el SERVIDOR (0.001–99.999 kg).
@@ -1816,7 +1816,7 @@ class TableOrderViewModel @Inject constructor(
             automatico = automatico))
     }
 
-    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) = PendingLine(
+    private fun renglonDe(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T3 */)) = PendingLine(
         item = CartItem(
             type = CartItemType.ProductItem(product.id),
             name = product.name,
@@ -4668,7 +4668,7 @@ class TableOrderViewModel @Inject constructor(
         }
         fun copiar(items: List<OrderDetailItem>) =
             com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct)
-                .map { PendingLine(it.copy(automatico = ponAutomaticos?.para(it)), course) } // el de ahora, no el de la ronda vieja
+                .map { PendingLine(it.copy(automatico = ponAutomaticos?.para(it, null /* D14-T3 */)), course) } // el de ahora, no el de la ronda vieja
         val (copies, porPesarOtraVez) = try { copiar(porPieza) to copiar(porKilo) }
         catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         val orderId = tableSession.current()?.orderId ?: return

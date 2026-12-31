@@ -27,8 +27,9 @@ sealed class CartItemType {
 data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza: Int?)
 
 /**
- * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y nada lo recalcula. La [firma] es la del
- * SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento. Es un [porcentaje] o un monto por pieza o por kilo ([montoCents]).
+ * El descuento automático que le tocó a un renglón al agregarlo (hz:3d4be3d8:D3): se decide esa vez y sólo se vuelve a decidir al elegir,
+ * cambiar o quitar al cliente (hz:2eb4740a:D14, `PonAutomaticos.alCambiarDeCliente`). La [firma] es la del SERVIDOR y [agregadoEn], su hora
+ * (ISO-8601) al agregar el producto. Es un [porcentaje] o un monto por pieza o por kilo ([montoCents]); con [grupoId], sólo de ese grupo.
  */
 @Serializable
 data class AutomaticoDelRenglon(
@@ -38,6 +39,7 @@ data class AutomaticoDelRenglon(
     val firma: String,
     val agregadoEn: String,
     val montoCents: Int? = null,
+    val grupoId: String? = null,
 ) {
     /** «20», «12.5»: sin decimales de sobra. */
     internal val porcentajeLeido: String get() = java.math.BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
@@ -56,6 +58,9 @@ fun AutomaticoDelRenglon.rebajaCents(baseCents: Int, piezas: Int, gramos: Int?):
     val sinTope = if (gramos != null) (monto.toLong() * gramos + 500) / 1000 else monto.toLong() * piezas
     return sinTope.coerceIn(0L, maxOf(baseCents, 0).toLong()).toInt()
 }
+
+/** Lo que ya no vuelve solo a este renglón: lo de antes más lo que hoy está quitado (hz:2eb4740a:D14). */
+val CartItem.quitadas: Set<String> get() = automaticosQuitados + listOfNotNull(automatico?.id?.takeIf { automaticoQuitado })
 
 /** La foto de un descuento del catálogo en este renglón ([CartItem.itemDiscountType]); null = ninguno. */
 internal fun CartItem.conDescuento(descuento: Discount?): CartItem = copy(
@@ -180,13 +185,25 @@ data class CartItem(
     val notaEnCocina: String? = null,
     /** hz:3d4be3d8:D3: lo puso la caja, no una persona: aparte de `itemDiscount*`, que piden motivo, permiso o PIN y se refrescan. */
     val automatico: AutomaticoDelRenglon? = null,
-    /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía. */
+    /** La cajera lo quitó en este renglón: no vuelve solo, aunque después ponga y quite una cortesía o cambie al cliente. */
     val automaticoQuitado: Boolean = false,
+    /** hz:2eb4740a:D14: la hora del SERVIDOR al agregarlo (ISO-8601), traiga o no descuento. null = lo guardó una versión anterior. */
+    val agregadoEn: String? = null,
+    /** Los que se le quitaron a mano y ya no trae, porque cambió el cliente. Con el de ahora, [quitadas]. */
+    val automaticosQuitados: Set<String> = emptySet(),
 ) {
     /** Nada puesto a mano (cortesía, precio, descuento), ni de un combo, ni de un vale: ésos mandan sobre el automático. */
     internal val admiteAutomatico: Boolean
         get() = !isCortesia && priceAdjustment == null && itemDiscountId == null && itemDiscountType == null &&
-            promotionInstanceId == null && !locked && areaTicketId == null && areaTicketLineId == null
+            !traeSuPrecio
+
+    /** De un combo o de un vale: su precio ya venía puesto y ninguna rebaja de la caja lo toca. */
+    internal val traeSuPrecio: Boolean
+        get() = promotionInstanceId != null || locked || areaTicketId != null || areaTicketLineId != null
+
+    /** Lo que rebajaría [cual] en este renglón, con sus extras y sus piezas. */
+    internal fun rebajaDe(cual: AutomaticoDelRenglon): Int =
+        cual.rebajaCents(lineBeforeDiscountCents, quantity, weightKg?.let { (it * 1000).roundToInt() })
 
     /** hz:3d4be3d8:D3: el automático que de verdad rebaja este renglón. Vuelve solo al deshacer lo puesto a mano, salvo que se quitara. */
     val automaticoVigente: AutomaticoDelRenglon?
@@ -265,7 +282,7 @@ data class CartItem(
      * Uno por renglón: sin nada puesto a mano, el automático vigente (hz:3d4be3d8:D3), con su propia cuenta ([rebajaCents]).
      */
     val itemDiscountCents: Int
-        get() = automaticoVigente?.rebajaCents(lineBeforeDiscountCents, quantity, weightKg?.let { (it * 1000).roundToInt() })
+        get() = automaticoVigente?.let { rebajaDe(it) }
             ?: if (isCortesia) 0 else descuentoDeLineaCents(itemDiscountType, itemDiscountValue, lineBeforeDiscountCents, itemDiscountMax)
 
     /**

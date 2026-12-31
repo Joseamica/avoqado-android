@@ -294,7 +294,7 @@ class PagarDespuesCarritoTest {
     @Test
     fun `P1 el descuento automatico viaja a la cuenta, en linea y desde la fila sin red, con el total que se vio`() = runTest {
         val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
-        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>(), any()) } returns auto })
         fun autoDe(cuerpo: String) = JSONObject(cuerpo).getJSONArray("items").getJSONObject(0).getJSONObject("autoDiscount")
             .let { it.getString("firma") to it.getString("addedAt") }
 
@@ -317,7 +317,7 @@ class PagarDespuesCarritoTest {
     fun `una firma que el SERVIDOR no reconoce regresa la venta al carrito con su texto`() = runTest {
         val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
         val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
-        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>(), any()) } returns auto })
         vm.addProduct(cafe)
         vm.setSelectedCustomer("cli-1", "Ana")
         responde(400, """{"code":"AUTO_DISCOUNT_INVALIDO","message":"$texto"}""")

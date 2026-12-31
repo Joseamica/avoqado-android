@@ -2545,9 +2545,9 @@ class CartViewModel @Inject constructor(
      * El descuento automático que le toca en este momento (hz:3d4be3d8:D3). Quien enseña un precio antes de agregar lo pide UNA vez y lo
      * entrega al agregar: lo que se leyó es lo que entra, aunque la hora empiece o termine en medio.
      */
-    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T2 */)
 
-    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T2 */)) {
         if (cobroLoImpide()) return
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el registro
         // del sistema puede estar desfasado y el producto sí existir en el
@@ -2604,7 +2604,7 @@ class CartViewModel @Inject constructor(
         /** f998c8: el descuento lo trae una sugerencia (upsell), no una persona: no pide motivo. */
         descuentoSugerido: Boolean = false,
         /** Lo puesto a mano manda sobre éste; si se quita, vuelve. */
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T2 */),
     ) {
         if (cobroLoImpide()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
@@ -2640,7 +2640,7 @@ class CartViewModel @Inject constructor(
      * lo calcula [CartItem.totalPrice] (round(weightKg × precio/kg)). El aviso de stock lo da el
      * panel de captura (no bloquea aquí — el backend es la autoridad al cobrar).
      */
-    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
+    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, null /* D14-T2 */)) {
         if (cobroLoImpide()) return
         if (weightKg <= 0) return
         val newItem = CartItem(

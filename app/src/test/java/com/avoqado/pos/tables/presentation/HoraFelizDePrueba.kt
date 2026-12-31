@@ -26,6 +26,7 @@ internal class HoraFelizDePrueba(
     reglas: List<ReglaAutomatica> = listOf(
         ReglaAutomatica(id = "regla-1", name = "Hora feliz", value = 20.0, scope = "ITEM", timeFrom = "18:00", timeUntil = "19:59", firma = "firma-hora"),
     ),
+    emiteVales: Boolean = false,
 ) {
     private var transcurrido = 0L
 
@@ -41,7 +42,7 @@ internal class HoraFelizDePrueba(
             every { venueTimezone } returns "America/Mexico_City"
         },
         mockk<AreaTicketRepository>(relaxed = true) { every { ajustesGuardados(any()) } returns null },
-        mockk<TpvSettingsRepository>(relaxed = true) { every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT) },
+        mockk<TpvSettingsRepository>(relaxed = true) { every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings(canIssueAreaTickets = emiteVales)) },
     ).apply {
         instante = { InstanteMonotonico("arranque-a", transcurrido) }
         reloj = { transcurrido }

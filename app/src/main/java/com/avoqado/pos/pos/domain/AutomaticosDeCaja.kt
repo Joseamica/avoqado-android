@@ -12,10 +12,15 @@ object AutomaticosDeCaja {
 
     /**
      * La única regla que entra en ese producto, o `null`: mayor `priority`, luego la que más le rebaja a UNA pieza (o un kilo) a
-     * [precioCents], el precio sin extras, y luego `id` menor.
+     * [precioCents], el precio sin extras, y luego `id` menor. La de un grupo de clientes sólo compite si el de la venta es de ese grupo
+     * ([grupoId]; `null` = sin cliente, o sin grupo).
      */
-    fun elegir(reglas: List<ReglaAutomatica>, productId: String, categoryId: String?, precioCents: Long, instante: Instant, zona: ZoneId): ReglaAutomatica? =
-        reglas.filter { cubre(it, productId, categoryId) && vigente(it, instante, zona) }.minWithOrNull(
+    fun elegir(
+        reglas: List<ReglaAutomatica>, productId: String, categoryId: String?, precioCents: Long, instante: Instant, zona: ZoneId, grupoId: String?,
+    ): ReglaAutomatica? =
+        reglas.filter {
+            (it.customerGroupId == null || it.customerGroupId == grupoId) && cubre(it, productId, categoryId) && vigente(it, instante, zona)
+        }.minWithOrNull(
             compareByDescending<ReglaAutomatica> { it.priority }.thenByDescending { it.fuerza(precioCents) }.thenBy { it.id },
         )
 
@@ -25,7 +30,7 @@ object AutomaticosDeCaja {
      */
     private fun ReglaAutomatica.fuerza(precioCents: Long): Long {
         val precio = maxOf(precioCents, 1L)
-        return value?.let { precio * Math.round(it * 100) } ?: (minOf((montoCents ?: 0).toLong(), precio) * 10_000L)
+        return porCiento?.let { precio * Math.round(it * 100) } ?: (minOf((montoCents ?: 0).toLong(), precio) * 10_000L)
     }
 
     /** Lista vacía = todos. Un alcance que esta versión no conoce no se pone solo: precio completo. */

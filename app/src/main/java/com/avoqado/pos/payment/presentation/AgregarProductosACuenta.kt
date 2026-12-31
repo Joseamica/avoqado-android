@@ -229,15 +229,15 @@ class AgregarProductosViewModel @Inject constructor(
     fun descartarAgregado() { _agregado.value = null }
 
     /** Un toque en la cuadrícula. Agotado avisa y no bloquea, como en Mesas. */
-    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto)) =
+    fun tocar(producto: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */)) =
         cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it.agregarOJuntar(renglon(producto, automatico = automatico)) }
 
     /** Como en Cobrar: el que se pide al abrir la ficha es el que entra, aunque la hora empiece o termine en medio (hz:3d4be3d8:D3). */
-    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto)
+    fun automaticoDe(producto: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */)
 
     fun agregarConOpciones(
         producto: Product, cantidad: Int, opciones: List<SelectedModifier>, nota: String?,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */),
     ) = cambiar(TextosDeAgregar.agotado(producto).takeIf { producto.isOutOfStock }) { it + renglon(producto, cantidad, opciones, nota, automatico) }
 
     fun cambiarCantidad(id: String, cantidad: Int) = cambiar { lineas ->
@@ -254,7 +254,7 @@ class AgregarProductosViewModel @Inject constructor(
 
     private fun renglon(
         producto: Product, cantidad: Int = 1, opciones: List<SelectedModifier> = emptyList(), nota: String? = null,
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(producto, null /* D14-T3 */),
     ) = CartItem(
         type = CartItemType.ProductItem(producto.id), name = producto.name, unitPrice = producto.priceInCents, quantity = cantidad,
         categoryId = categoriaDelCatalogo(producto), selectedModifiers = opciones, itemNote = nota, catalogAt = producto.catalogAt,
