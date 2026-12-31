@@ -72,7 +72,9 @@ internal fun tipoDelPedido(elegidos: List<TipoElegido>, leidaHasta: Long, leido:
  * se guarda en cuanto llega, sin esperar a saber esto (Codex r7 a r10: mezclarlos dejaba cobrar un saldo viejo).
  */
 @kotlinx.serialization.Serializable
-data class TipoVisto(val tipo: String?, val hasta: Long)
+data class TipoVisto(val tipo: String?, val hasta: Long,
+    /** hz:15ec4b14:D25: lo mismo con la nota. [notaHasta] null = lo guardó una versión que no la leía: vale la de la cuenta guardada. */
+    val nota: String? = null, val notaHasta: Long? = null)
 
 /** hz:0dc01bdd:D1: cómo iba la cola al PEDIR una cuenta. La respuesta trae lo ya confirmado; lo que seguía por subir, quizá no. */
 class AlPedirLaCuenta(private val seq: Long, private val porSubir: Set<Long>) {
@@ -1165,11 +1167,16 @@ class SyncOutbox @Inject constructor(
     }
 
     /** hz:0dc01bdd:D1: los tipos de pedido que se eligieron en este aparato para la cuenta, en orden. Uno rechazado no cuenta. */
-    suspend fun tiposElegidos(venueId: String, ids: Set<String>): List<TipoElegido> = withContext(Dispatchers.IO) {
-        val filas = dao.cambiosDeTipo(venueId)
+    suspend fun tiposElegidos(venueId: String, ids: Set<String>): List<TipoElegido> = escritoAqui(venueId, ids, "orderType")
+
+    /** hz:15ec4b14:D25: igual, las notas de la cuenta que se escribieron en este aparato («» = la borraron). */
+    suspend fun notasEscritas(venueId: String, ids: Set<String>): List<TipoElegido> = escritoAqui(venueId, ids, "notes")
+
+    private suspend fun escritoAqui(venueId: String, ids: Set<String>, campo: String): List<TipoElegido> = withContext(Dispatchers.IO) {
+        val filas = dao.cambiosDeTipo(venueId).filter { campoDelPayload(it.payloadJson, campo) != null }
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
         filas.filter { tocaLaOrden(it.payloadJson, expanded) }
-            .mapNotNull { fila -> tipoDelPayload(fila.payloadJson)?.let { TipoElegido(fila.seq, it, fila.status == SyncIntentEntity.STATUS_ACKED) } }
+            .mapNotNull { fila -> campoDelPayload(fila.payloadJson, campo)?.let { TipoElegido(fila.seq, it, fila.status == SyncIntentEntity.STATUS_ACKED) } }
     }
 
     /** Se llama justo antes de pedirle una cuenta al SERVIDOR. La secuencia primero: lo que se elija entre las dos lecturas es posterior. */
@@ -1178,8 +1185,8 @@ class SyncOutbox @Inject constructor(
         AlPedirLaCuenta(seq, dao.cambiosDeTipo(venueId).filter { it.status != SyncIntentEntity.STATUS_ACKED }.map { it.seq }.toSet())
     }
 
-    private fun tipoDelPayload(payloadJson: String): String? =
-        runCatching { json.parseToJsonElement(payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
+    private fun campoDelPayload(payloadJson: String, campo: String): String? =
+        runCatching { json.parseToJsonElement(payloadJson).jsonObject[campo] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
 
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su

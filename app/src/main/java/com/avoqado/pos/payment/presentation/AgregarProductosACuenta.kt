@@ -322,7 +322,8 @@ class AgregarProductosViewModel @Inject constructor(
             venueId = venue,
             orderNumber = cuenta.orderNumber.ifBlank { cuenta.id.takeLast(4) },
             pedidos = listOf(ComandaDispatcher.Pedido(
-                lines = enPapel, orderType = "Reservación", omitirSinComanda = true, hoja = libreta.hoja(),
+                lines = enPapel, orderType = "Reservación", omitirSinComanda = true, hoja = libreta.hoja(nota = cuenta.specialRequests),
+                nota = cuenta.specialRequests, // hz:15ec4b14:D25: lo que pidió la clienta al reservar
                 sinEstaciones = com.avoqado.pos.core.domain.printing.NoStationsFallback.CadaImpresoraDeCocina,
             )),
             orderId = cuenta.id,

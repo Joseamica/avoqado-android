@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -220,7 +221,7 @@ class AvisoSinLiberarTest {
         conMesa { vm ->
             assertTrue(vm.avisarSinLiberar())
             assertNotNull(vm.liberarYCobrar())
-            coVerify { cocina.act("sucursal", any(), PreparationAction.RELEASE, any(), any(), any(), any(), any(), "Mesa 5 · Para llevar") }
+            coVerify { cocina.act("sucursal", any(), PreparationAction.RELEASE, any(), any(), any(), any(), any(), LetreroDeCocina("Mesa 5 · Para llevar", null)) }
         }
     }
 
@@ -234,13 +235,13 @@ class AvisoSinLiberarTest {
         pantalla.cancelAndJoin()
         disco.complete(Unit)
         advanceUntilIdle()
-        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), LetreroDeCocina("Mesa 5", null)) }
     }
 
     @Test fun `Liberar y cobrar guarda todo lo retenido y luego sigue el cobro`() = conMesa { vm ->
         assertTrue(vm.avisarSinLiberar(paraDividir = true))
         assertEquals(true, vm.liberarYCobrar()?.paraDividir)
-        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), LetreroDeCocina("Mesa 5", null)) }
         assertNull(vm.aviso)
         assertFalse(vm.avisarSinLiberar())
         assertTrue(vm.preparePagar())
@@ -394,7 +395,7 @@ class AvisoSinLiberarTest {
             assertNotNull(vm.liberarYCobrar())
             // Por su llave, que es como el SERVIDOR lo encuentra; sin atarla a la ronda, que aquí ya no existe.
             coVerify(exactly = 1) { cocina.act("sucursal", match { it.single().let { p -> p.externalId == "sync:ronda:0" && p.draftRoundKey == null } },
-                PreparationAction.RELEASE, 1, any(), any(), any(), any(), "Mesa 5") }
+                PreparationAction.RELEASE, 1, any(), any(), any(), any(), LetreroDeCocina("Mesa 5", null)) }
             assertTrue(vm.preparePagar())
         }
     }
@@ -486,7 +487,7 @@ class AvisoSinLiberarTest {
         assertTrue(vm.avisarSinLiberar())
         assertEquals(true, vm.aviso?.puedeLiberar)
         assertNull("falta una: no cobra sin decirlo", vm.liberarYCobrar())
-        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), LetreroDeCocina("Mesa 5", null)) }
         assertEquals("La ronda se está confirmando.", vm.aviso?.error)
         guardado = guardado.map { if (it.id == "k2") flan.copy(id = "k2", orderItemId = null, productName = "Pay") else it }
         vm.loadCheck()
@@ -544,7 +545,7 @@ class AvisoSinLiberarTest {
         guardado = guardado + flan.copy(id = "k2", orderItemId = null, productName = "Pay")
         assertNotNull(vm.liberarYCobrar())
         coVerify(exactly = 1) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), LetreroDeCocina("Mesa 5", null)) }
         assertTrue("el cobro espera la respuesta de lo nuevo", vm.avisarSinLiberar())
         assertEquals(listOf("2× Pay · Postres"), vm.aviso?.productos)
     }

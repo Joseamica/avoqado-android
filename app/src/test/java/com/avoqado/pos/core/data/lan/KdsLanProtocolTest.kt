@@ -90,6 +90,31 @@ class KdsLanProtocolTest {
         assertEquals("Venue ajeno", KdsLanProtocol.decodeAck(rechazo)?.message)
     }
 
+    /** Codex r1 #5: una pantalla sin actualizar guarda la comanda, dice «ok» y no enseña la alergia. Su «ok» no basta: sale en papel. */
+    @Test
+    fun `hz15ec4b14 D25 con nota sólo cuenta el acuse de una pantalla que la enseña`() {
+        val folio = comanda.sourceKey
+        val conNota = comanda.copy(notaDeLaCuenta = "sin nuez")
+        val viejo = """{"v":1,"status":"ok","sourceKey":"$folio"}"""
+        assertFalse(KdsLanProtocol.esAcuse(viejo, folio, conNota = conNota.llevaNota))
+        assertTrue(KdsLanProtocol.esAcuse(viejo, folio, conNota = comanda.llevaNota))
+        assertTrue(KdsLanProtocol.esAcuse(KdsLanProtocol.encode(KdsLanProtocol.acuse(folio, conNota = true)), folio, conNota = true))
+        // Sin nota, los dos mensajes son los de siempre.
+        assertFalse(KdsLanProtocol.encode(comanda).contains("notaDeLaCuenta"))
+        assertFalse(KdsLanProtocol.encode(KdsLanProtocol.acuse(folio)).contains("\"nota\""))
+        assertEquals(conNota, KdsLanProtocol.decodeComanda(KdsLanProtocol.encode(conNota)))
+    }
+
+    /** Codex r2: la nota va una vez por mensaje. Repetida en cada platillo, una ronda grande dejaba de caber y ya no se mandaba. */
+    @Test
+    fun `hz15ec4b14 D25 una ronda grande con nota larga cabe, y partida la lleva en cada parte`() {
+        val nota = "alérgico a la nuez ".repeat(50)
+        val ronda = comanda.copy(items = List(100) { i -> comanda.items.single().copy(id = "oi_$i") }, notaDeLaCuenta = nota)
+        assertEquals(listOf(ronda), KdsLanProtocol.partesQueCaben(ronda))
+        val partes = KdsLanProtocol.partesQueCaben(tardia.copy(items = List(90) { i -> tardia.items.single().copy(id = "oi_$i", notes = "ñ".repeat(700)) }, notaDeLaCuenta = nota))
+        assertTrue(partes.size > 1 && partes.all { it.notaDeLaCuenta == nota })
+    }
+
     @Test
     fun `opDe lee solo el op, sin decodificar el resto`() {
         assertEquals("comanda", KdsLanProtocol.opDe(KdsLanProtocol.encode(comanda)))

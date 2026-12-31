@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -76,11 +77,35 @@ class PreparationServiceViewModelTest {
         val model = PreparationServiceViewModel(repository, storage, outbox)
         try {
             model.open("o1", "ORD-1"); runCurrent()
-            model.act(fila, PreparationAction.RELEASE, 1, null, null, { "Mesa M4" }); runCurrent()
-            model.sendUrgent(setOf(fila.urgencyProductKey), { "Mesa M4" }) {}; runCurrent()
+            model.act(fila, PreparationAction.RELEASE, 1, null, null, { LetreroDeCocina("Mesa M4", "sin gluten") }); runCurrent()
+            model.sendUrgent(setOf(fila.urgencyProductKey), { LetreroDeCocina("Mesa M4", "sin gluten") }) {}; runCurrent()
             for (accion in listOf(PreparationAction.RELEASE, PreparationAction.URGENT))
-                coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), "Mesa M4") }
+                coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), LetreroDeCocina("Mesa M4", "sin gluten")) }
         } finally { model.close() }
+    }
+    /** hz:15ec4b14:D25 (Codex, código r1): desde Más › «Servicio y entregas» y sin poder leer la cuenta, la hoja no sale como si no tuviera nota. */
+    @Test fun `fuera de la mesa la hoja dice su nota, y si no se pudo leer lo dice`() = runTest {
+        for ((leida, dice) in listOf(com.avoqado.pos.core.domain.printing.NotaDeHoy("sin gluten") to "sin gluten",
+            com.avoqado.pos.core.domain.printing.NotaDeHoy(null) to null, null to com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR)) {
+            val repository = mockk<KitchenPreparationRepository>(relaxed = true)
+            every { repository.notice } returns MutableStateFlow(null)
+            every { repository.negotiated("v") } returns true
+            val fila = PreparationLine("line", orderId = "o1", productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1))
+            coEvery { repository.localPage(any(), any(), any(), any(), any()) } returns null
+            coEvery { repository.savedPage(any(), any(), any(), any()) } returns null
+            coEvery { repository.page(any(), any(), any(), any()) } returns PreparationPage(1, listOf(fila), 1, false)
+            val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+            val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
+            val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository> {
+                coEvery { notaAhora("v", "o1") } returns leida
+            }
+            val model = PreparationServiceViewModel(repository, storage, outbox, cuentas = cuentas)
+            try {
+                model.open("o1", "ORD-1"); runCurrent()
+                model.act(fila, PreparationAction.RELEASE, 1, null, null, { null }); runCurrent()
+                coVerify(exactly = 1) { repository.act("v", listOf(fila), PreparationAction.RELEASE, 1, null, null, any(), any(), LetreroDeCocina(null, dice)) }
+            } finally { model.close() }
+        }
     }
     /** hz:0dc01bdd:D1: la hoja espera a que el disco diga el tipo de la cuenta; irse de la mesa en ese momento no la pierde. */
     @Test fun `salirse de la mesa mientras se lee su letrero no pierde lo que se libero`() = runTest {
@@ -95,14 +120,14 @@ class PreparationServiceViewModelTest {
             val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
             val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
             val model = PreparationServiceViewModel(repository, storage, outbox)
-            val disco = CompletableDeferred<String>()
+            val disco = CompletableDeferred<LetreroDeCocina>()
             model.open("o1", "ORD-1"); runCurrent()
             if (urgente) model.sendUrgent(setOf(fila.urgencyProductKey), { disco.await() }) {}
             else model.act(fila, PreparationAction.RELEASE, 1, null, null, { disco.await() })
             runCurrent()
             model.viewModelScope.cancel()
-            disco.complete("Mesa M4 · Para llevar"); runCurrent()
-            coVerify(exactly = 1) { repository.act("v", listOf(fila), any(), 1, null, null, any(), any(), "Mesa M4 · Para llevar") }
+            disco.complete(LetreroDeCocina("Mesa M4 · Para llevar", null)); runCurrent()
+            coVerify(exactly = 1) { repository.act("v", listOf(fila), any(), 1, null, null, any(), any(), LetreroDeCocina("Mesa M4 · Para llevar", null)) }
         }
     }
     @Test fun `D68 sin internet la hoja dice Sin conexion en espanol y nunca Connection reset`() = runTest {

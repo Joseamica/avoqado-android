@@ -167,6 +167,19 @@ fun KDSOrderCard(
                     .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xxs)
                     .testTag("kds-tarde-${order.id}"),
             )
+            // hz:15ec4b14:D25: arriba de los platillos y entera: es donde el MESERO escribe una alergia.
+            order.nota?.let { nota -> Text(
+                text = "Nota: $nota",
+                style = if (isLargeFont) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .padding(top = AvoqadoTheme.spacing.xs)
+                    .fillMaxWidth()
+                    .background(Warning.copy(alpha = .22f), MaterialTheme.shapes.small)
+                    .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xs)
+                    .testTag("kds-nota-${order.id}"),
+            ) }
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
 
             // Order type badge

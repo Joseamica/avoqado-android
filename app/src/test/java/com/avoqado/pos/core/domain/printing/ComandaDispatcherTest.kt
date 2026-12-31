@@ -3281,6 +3281,64 @@ class ComandaDispatcherTest {
         assertTrue(tabla.filas.isEmpty())
     }
 
+    // MARK: - hz:15ec4b14:D25: «CAMBIÓ LA NOTA» sale en orden
+
+    private val turnoDeLaNota = TrabajoPendiente.llavesDeMarcha(CAMBIO_LA_NOTA, listOf("nota:o1"))
+
+    private fun ComandasPendientesStore.despacharNota(dice: String): kotlinx.coroutines.Job {
+        val hoja = hoja(marcha = CAMBIO_LA_NOTA, enTurno = turnoDeLaNota)
+        return dispatcher.despacharEnFondo("venue-1", "ORD-1", listOf(ComandaDispatcher.Pedido(
+            lines = listOf(taco.copy(orderItemId = "nota:o1", productName = dice)), orderType = "Mesa 8 · $CAMBIO_LA_NOTA", hoja = hoja,
+        ))).also { it.invokeOnCompletion { hoja.soltarTurno() } }
+    }
+
+    /** Codex r2: la hoja vieja podía salir DESPUÉS de la nueva. La que se está imprimiendo termina, la de en medio ya no sale y la última es la vigente. */
+    @Test
+    fun `P1 la ultima nota que lee la cocina es la vigente`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val salieron = mutableListOf<String>()
+        val primera = CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            salieron += firstArg<List<TicketPlan>>().single().lines.single().productName
+            if (salieron.size == 1) primera.await()
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        }
+        val disco = DiscoDePrueba()
+        val store = ComandasPendientesStore(disco)
+
+        val hojas = listOf("sin nuez", "sin gluten", "sin leche").map { store.despacharNota(it) }
+        kotlinx.coroutines.delay(2_000)
+        assertEquals("esperan a la que se está imprimiendo", listOf("sin nuez"), salieron)
+        assertEquals("si la app muere aquí, sale la vigente", listOf("sin leche"), disco.alReabrir().map { it.planes.single().lines.single().productName })
+        primera.complete(Unit)
+        hojas.forEach { it.join() }
+
+        assertEquals(listOf("sin nuez", "sin leche"), salieron)
+        assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
+    }
+
+    /** El reloj ya está insistiendo con la hoja de antes: la de ahora espera a que la suelte. */
+    @Test
+    fun `P1 la nota espera al reloj que esta imprimiendo la anterior`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val planes = mutableListOf<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        val store = ComandasPendientesStore(DiscoDePrueba())
+        val reloj = store.tomarMarcha(turnoDeLaNota)!!
+
+        val hoja = store.despacharNota("sin leche")
+        kotlinx.coroutines.delay(2_000)
+        assertEquals(0, planes.size)
+        store.soltarMarcha(reloj)
+        hoja.join()
+
+        assertEquals(1, planes.size)
+        assertNotNull("al terminar suelta el turno", store.tomarMarcha(turnoDeLaNota))
+    }
+
     /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */
     @Test
     fun `P1 sin poder leer la config de su sucursal usa la que tenia al mandar, no la de otra`() = runTest {
