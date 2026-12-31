@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,7 +23,9 @@ import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.OrderDetailModifier
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -119,13 +122,46 @@ class MesaAutomaticoPantallaTest {
         pendientes = listOf(PendingLine(limonada.copy(name = "Crema a granel", unitPrice = 18_000, weightKg = 117.571,
             automatico = limonada.automatico!!.copy(nombre = "Descuento de temporada larguísimo", porcentaje = 0.0, montoCents = 1_050)), null))
         mesa()
-        listOf("Descuento de temporada larguísimo ($10.50/kg)", "−$1,234.50", "Quitar").forEach { texto ->
-            val nodo = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            assertTrue("«$texto» se sale", nodo.getUnclippedBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
-            val medida = mutableListOf<TextLayoutResult>().also { nodo.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { f -> f(it) } }.single()
-            assertTrue("«$texto» sale cortado: ${medida.lineCount} renglones en ${medida.size}", !medida.multiParagraph.didExceedMaxLines)
-            assertTrue("«$texto» sale partido: ${medida.size}", medida.size.width >= medida.multiParagraph.minIntrinsicWidth.toInt())
+        listOf("Descuento de temporada larguísimo ($10.50/kg)", "−$1,234.50", "Quitar").forEach(::entero)
+    }
+
+    /** Se lee completo en 360 dp: ni «…» ni una palabra partida. */
+    private fun entero(texto: String) {
+        val nodo = compose.onNodeWithText(texto, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        assertTrue("«$texto» se sale", nodo.getUnclippedBoundsInRoot().run { left >= 0.dp && right <= 360.dp })
+        val medida = mutableListOf<TextLayoutResult>().also { nodo.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { f -> f(it) } }.single()
+        assertTrue("«$texto» sale cortado: ${medida.lineCount} renglones en ${medida.size}", !medida.multiParagraph.didExceedMaxLines)
+        assertTrue("«$texto» sale partido: ${medida.size}", medida.size.width >= medida.multiParagraph.minIntrinsicWidth.toInt())
+    }
+
+    // MARK: - Elegir un renglón de la cuenta (hz:2eb4740a:D14)
+
+    /** Con «$10 menos» quedan con el mismo importe o la misma rebaja: sólo los distingue lo que llevan. */
+    private val dulces = listOf(
+        OrderDetailItem("i1", "dulce", "Dulce", 1, 8.0, 13.0, modifiers = listOf(OrderDetailModifier("m1", "Fresa con crema batida", 2.0),
+            OrderDetailModifier("m2", "Chispas de chocolate amargo", 2.0), OrderDetailModifier("m3", "Coco rallado", 1.0, notes = "aparte"))),
+        OrderDetailItem("i2", "dulce", "Dulce", 1, 8.0, 13.0, seat = 3, modifiers = listOf(OrderDetailModifier("m4", "Nuez", 15.0))),
+        OrderDetailItem("i3", "queso", "Queso", 1, 420.0, 357.0, weightQuantity = 0.85),
+    )
+    private val loQueLlevan = listOf("Fresa con crema batida, Chispas de chocolate amargo, Coco rallado (Nota: aparte)", "Nuez", "Asiento 3", "0.850 kg × $420.00/kg")
+
+    @Test fun `al quitar un descuento de la cuenta se lee de cual de los dos dulces es`() {
+        var quitado: String? = null
+        compose.setContent {
+            AvoqadoTheme {
+                OrderDiscountsDialog(
+                    available = emptyList(), configurados = 0, fueraDeHora = { null },
+                    applied = dulces.map { AppliedOrderDiscount("d-${it.id}", "Promo de la tarde", 10.0, itemId = it.id) }, renglones = dulces,
+                    seVeQuitar = true, enCurso = null, enLaCola = emptySet(), quitados = emptySet(), onApply = {}, onRemove = { quitado = it }, onDismiss = {},
+                )
+            }
         }
+        loQueLlevan.forEach(::entero)
+        val nuez = compose.onNodeWithText("Nuez", useUnmergedTree = true).performScrollTo().getUnclippedBoundsInRoot()
+        val quitar = compose.onAllNodesWithText("Quitar")[1]
+        assertTrue("va en su fila", quitar.getUnclippedBoundsInRoot().run { top < nuez.bottom && bottom > nuez.top })
+        quitar.performClick()
+        assertEquals("d-i2", quitado)
     }
 
     /** Ya en cocina, la rebaja sigue dicha bajo su producto. El precio del renglón es el de lista, como antes. */

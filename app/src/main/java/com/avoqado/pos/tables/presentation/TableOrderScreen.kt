@@ -2329,13 +2329,7 @@ private fun SentCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.productName ?: "Producto", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             ResumenDePeso(item.resumenDePeso)
-                            if (item.modifiers.isNotEmpty()) {
-                                Text(
-                                    text = juntarExtrasRepetidos(item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }).map(::enUnRenglon).joinToString(", "), // D40
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            ExtrasDelRenglon(item)
                             descuentos.filter { it.itemId == item.id }.forEach { LineaDeRebaja(it.name, it.amount.aCentavos()) }
                             item.notes?.takeIf { it.isNotBlank() }?.let {
                                 Text(
@@ -3718,7 +3712,7 @@ internal fun DescuentosDeLaCuenta(
 private data class DescuentoManualPendiente(val type: String, val value: Double, val name: String)
 
 @Composable
-private fun OrderDiscountsDialog(
+internal fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
     /** hz:2eb4740a:D2: cuántos hay, con los que ya terminaron y no salen en [available]. */
     configurados: Int,
@@ -3777,6 +3771,7 @@ private fun OrderDiscountsDialog(
                                 Text(d.name, style = MaterialTheme.typography.bodyMedium)
                                 renglones.firstOrNull { it.id == d.itemId }?.let {
                                     Text((if (it.quantity > 1) "${it.quantity}× " else "") + (it.productName ?: "Producto"), style = MaterialTheme.typography.bodySmall)
+                                    LoQueLoDistingue(it)
                                 }
                                 Text(
                                     "-" + centsDisplay(kotlin.math.round(d.amount * 100).toInt()),
@@ -4416,6 +4411,25 @@ private fun ResumenDePeso(resumen: String?) {
 
 private val OrderDetailItem.resumenDePeso: String?
     get() = weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, unitPrice) }
+
+/** Los extras del renglón, sin cortarlos nunca. */
+@Composable
+private fun ExtrasDelRenglon(item: OrderDetailItem) {
+    if (item.modifiers.isEmpty()) return
+    Text(
+        text = juntarExtrasRepetidos(item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }).map(::enUnRenglon).joinToString(", "), // D40
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Donde se elige un renglón: con «$10 menos», dos dulces quedan con el mismo importe y sólo esto dice cuál es cuál (hz:2eb4740a:D14). */
+@Composable
+private fun LoQueLoDistingue(item: OrderDetailItem) {
+    ResumenDePeso(item.resumenDePeso)
+    ExtrasDelRenglon(item)
+    item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
 
 /** hz:14c40593:D4: el ViewModel pasó a otra cuenta de la mesa. Se recoge una vez, también si pasó mientras la pantalla se volvía a armar. */
 @Composable
