@@ -103,6 +103,7 @@ class AnticipoEnLaCajaTest {
         return ReservationDetailViewModel(
             ReservationRepository(api, dao, red, toques), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), caja,
+            mockk(relaxed = true),
         ).also { if (conVentana) it.alAbrirSuVentana() }
     }
 

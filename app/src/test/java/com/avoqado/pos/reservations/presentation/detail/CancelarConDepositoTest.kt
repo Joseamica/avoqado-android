@@ -146,6 +146,7 @@ class CancelarConDepositoTest {
         repo, { todo }, mockk<SecureStorage>(relaxed = true) { every { venueType } answers { giro } }, mockk(relaxed = true), mockk(relaxed = true),
         mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1", "startsAt" to horaDeLaFicha)), red,
             mockk { every { currentMode } returns MutableStateFlow(PosMode.RETAIL) }, mockk(),
+        mockk(relaxed = true),
     )
 
     private fun pintarLaHoja(asentada: Boolean = true): ReservationDetailViewModel {
