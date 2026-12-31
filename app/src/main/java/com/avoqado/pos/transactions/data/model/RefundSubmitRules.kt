@@ -194,6 +194,14 @@ fun noSeAbreEnLaTerminal(seEligioAlgo: Boolean, importe: Double, tope: Double, e
     seEligioAlgo && (importe <= 0 || importe > tope + 0.001 && !entreVariosCobros)
 
 /**
+ * Las casillas de «Reabastecer existencias» sólo cuentan con «Reembolsar»; a la terminal sólo viaja el importe, y nadie lo decía
+ * (hz:89d0c1e8:D5). Con toda la venta devuelta allá, el SERVIDOR regresa solo lo que salió (`reponerLoQueFalta`); con una parte, nada.
+ */
+fun avisoDeExistenciasEnLaTerminal(hayOtrosCobros: Boolean?, importe: Double, tope: Double): String =
+    if (hayOtrosCobros == false && importe >= tope - 0.021) "Si lo abres en la terminal, al terminar todo regresa solo al inventario, lo marques o no."
+    else "Si lo abres en la terminal, lo que marques aquí no regresa solo: súmalo después en Inventario."
+
+/**
  * Qué falta, ya abierta en la terminal. [abrioCon] es con cuánto dijo la terminal que abrió. Una de una versión anterior no lo dice: ignora lo
  * elegido y abre con todo lo que queda, o ni siquiera encontró ese cobro (sólo busca en su última lista). Si nadie lo avisa se le devuelve de más.
  *

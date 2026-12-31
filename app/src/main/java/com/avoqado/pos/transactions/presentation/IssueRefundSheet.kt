@@ -91,6 +91,7 @@ import com.avoqado.pos.transactions.data.model.OpcionDeDevolucion
 import com.avoqado.pos.transactions.data.model.refundChainRules
 import com.avoqado.pos.transactions.data.model.refundMethodForSubmit
 import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
+import com.avoqado.pos.transactions.data.model.avisoDeExistenciasEnLaTerminal
 import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
 import com.avoqado.pos.transactions.data.model.avisoDeQuienDevuelve
 import com.avoqado.pos.transactions.data.model.avisoSiSalioDeOtro
@@ -926,6 +927,9 @@ fun IssueRefundSheet(
                                 enabled = !seQuedaLoElegido,
                                 // Qué regresó al inventario sí se puede marcar mientras la terminal termina.
                                 restockEnabled = !submitting,
+                                // Repartida entre varios cobros, lo que se marque sí viaja: lo registra esta caja al final.
+                                avisoDeExistencias = if (enTerminal && preguntaDeReparto == null)
+                                    avisoDeExistenciasEnLaTerminal(transaction.hasOtherPayments, amountToRefund, topeDeProductos) else null,
                                 onToggle = { id ->
                                     selectedItemIds = if (selectedItemIds.contains(id)) {
                                         restockItemIds = restockItemIds - id
@@ -1552,6 +1556,7 @@ private fun ItemsBody(
     maxRefundable: Double?,
     enabled: Boolean,
     restockEnabled: Boolean,
+    avisoDeExistencias: String?,
     onToggle: (String) -> Unit,
     onQtyChange: (String, Int) -> Unit,
     onToggleRestock: (String) -> Unit,
@@ -1735,7 +1740,7 @@ private fun ItemsBody(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Marca solo los productos que sí regresaron al inventario.",
+                    text = "Marca solo los productos que sí regresaron al inventario." + avisoDeExistencias?.let { " $it" }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

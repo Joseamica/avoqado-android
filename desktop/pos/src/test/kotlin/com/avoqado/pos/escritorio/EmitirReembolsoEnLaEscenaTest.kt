@@ -427,6 +427,26 @@ class EmitirReembolsoEnLaEscenaTest {
     // hz:801a9cf9:D3: el aviso sigue al medio escogido, aunque haya pastillas. Con «Saldo a favor» mentiría: el SERVIDOR lo abona solo.
     private val soloLoRegistra = "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó."
 
+    // hz:89d0c1e8:D5: las casillas no viajan a la terminal; se marcaban y el producto nunca regresaba, sin decirlo.
+    @Test fun `las casillas de reabastecer dicen que pasa si se abre en la terminal`() {
+        val marca = "Marca solo los productos que sí regresaron al inventario."
+        val conInventario = articulos(3).map { it.copy(trackInventory = true) }
+        pantalla(1007, 900, ventaEnTerminal.copy(hasOtherPayments = false, items = conInventario)) {
+            onNodeWithText("Artículo 1").performClick()
+            waitForIdle()
+            onNodeWithText("$marca Si lo abres en la terminal, lo que marques aquí no regresa solo: súmalo después en Inventario.").assertExists()
+            onNodeWithText("Artículo 2").performClick()
+            onNodeWithText("Artículo 3").performClick()
+            waitForIdle()
+            onNodeWithText("$marca Si lo abres en la terminal, al terminar todo regresa solo al inventario, lo marques o no.").assertExists()
+        }
+        pantalla(1007, 900, venta(3).copy(items = conInventario)) {
+            onNodeWithText("Artículo 1").performClick()
+            waitForIdle()
+            onNodeWithText(marca).assertExists()
+        }
+    }
+
     @Test fun `tarjeta de otra terminal avisa que solo se registra y al escoger saldo a favor deja de avisar`() =
         pantalla(1007, 601, ventaConCuatroMedios.copy(canChooseRefundMethod = false), saldoDisponible = true) {
             aLaVista(soloLoRegistra, "Reembolsar")

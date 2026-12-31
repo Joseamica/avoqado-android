@@ -550,4 +550,16 @@ class RefundSubmitRulesTest {
         assertTrue(texto(null, tiene = false), texto(null, tiene = false).endsWith("«Es el importe que se eligió en la caja.»"))
         assertFalse("con todo el cobro no hay importe que comparar", textoSinConfirmarEnLaTerminal(null, true).contains("confírmalo"))
     }
+
+    @Test
+    fun `D5 las existencias solo regresan solas si en la terminal se devuelve toda la venta`() {
+        val solas = "Si lo abres en la terminal, al terminar todo regresa solo al inventario, lo marques o no."
+        val aMano = "Si lo abres en la terminal, lo que marques aquí no regresa solo: súmalo después en Inventario."
+        assertEquals(aMano, avisoDeExistenciasEnLaTerminal(false, 100.0, 300.0))
+        assertEquals(solas, avisoDeExistenciasEnLaTerminal(false, 300.0, 300.0))
+        // La suma de los renglones puede quedar uno o dos centavos abajo: la terminal abre con todo lo que queda.
+        assertEquals(solas, avisoDeExistenciasEnLaTerminal(false, 299.98, 300.0))
+        // Con otro cobro en la cuenta, devolver éste completo no es devolver la venta.
+        assertEquals(aMano, avisoDeExistenciasEnLaTerminal(true, 300.0, 300.0))
+    }
 }
