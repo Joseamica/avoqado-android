@@ -71,6 +71,7 @@ import com.avoqado.pos.customers.domain.esTextoDeTelefono
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
+import com.avoqado.pos.designsystem.components.tabEntraAqui
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
@@ -604,6 +605,7 @@ fun PaymentFlowScreen(
     Box(
         modifier = androidx.compose.ui.Modifier
             .fillMaxSize()
+            .tabEntraAqui()
             .background(MaterialTheme.colorScheme.surface)
             // Los toques no pasan a la mesa de abajo. Antes era un `clickable` vacío: juntaba TODA la pantalla en un solo
             // «botón» para TalkBack (y las pruebas no veían sus partes). Este bloqueo no toca la accesibilidad.
@@ -984,6 +986,7 @@ fun PaymentFlowScreen(
                         )
                     }
                     val sincronizacion by viewModel.sincronizacionDelCobro.collectAsState()
+                    val pagoYaSincronizado by viewModel.pagoYaSincronizado.collectAsState()
                     val cierreDeLaMaquina by viewModel.cierreQueSeEnsena.collectAsState()
                     // Full-testing WARN 1: de un cobro de la máquina, el cambio sólo si la máquina lo respalda (nunca el de un cierre
                     // desmentido ni el que tecleó un gerente); sin él no hay línea de «Cambio».
@@ -1011,7 +1014,8 @@ fun PaymentFlowScreen(
                         sincronizacion = sincronizacion,
                         avisoDeLaMaquina = cierreDeLaMaquina?.deuda,
                         paymentId = currentState.paymentId,
-                        canSendReceipt = !currentState.paymentId.isNullOrBlank() || !currentState.receiptAccessKey.isNullOrBlank(),
+                        canSendReceipt = !currentState.paymentId.isNullOrBlank() || !currentState.receiptAccessKey.isNullOrBlank() ||
+                            !pagoYaSincronizado.isNullOrBlank(),
                         isSendingWhatsApp = whatsAppSending,
                         whatsAppResultMessage = whatsAppResult,
                         onSendWhatsApp = { phone -> viewModel.sendReceiptWhatsApp(phone) },

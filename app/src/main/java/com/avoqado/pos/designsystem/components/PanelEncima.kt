@@ -20,6 +20,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
@@ -87,10 +88,33 @@ fun Modifier.panelEncima(lugar: Int = 1): Modifier {
 /** El ancla de la [tiraEncima] mientras se ve. */
 private var tira by mutableStateOf<FocusRequester?>(null)
 
-/** Tab desde la pantalla de atrás sigue en la tira que se ve: de botón en botón caía en los que ella tapa. No consume la tecla. */
-internal fun tabSigueEnLaTira(e: KeyEvent): Boolean {
-    if (e.key == Key.Tab && e.type == KeyEventType.KeyDown) tira?.let { runCatching { it.requestFocus() } }
+/** Las anclas de los cobros abiertos ([tabEntraAqui]); manda el último: una cuenta puede abrirse encima de otra. */
+private val cobros = mutableStateListOf<FocusRequester>()
+
+/**
+ * Tab desde la pantalla de atrás sigue en lo que se ve: la tira, o el cobro si la tiene [tapada]. De botón en botón recorría los que no se ven.
+ * No consume la tecla. Mayús+Tab no salta al cobro: desde su ancla regresaría a lo tapado sin llegar nunca a sus últimos botones.
+ */
+internal fun tabSigueEnLoDeArriba(e: KeyEvent, tapada: Boolean): Boolean {
+    if (e.key == Key.Tab && e.type == KeyEventType.KeyDown) {
+        (cobros.lastOrNull().takeIf { tapada && !e.isShiftPressed } ?: tira)?.let { runCatching { it.requestFocus() } }
+    }
     return false
+}
+
+/**
+ * WINDOWS (hz:2d85d6fc:D6): el cobro no toma el teclado al abrir (trae sus propios campos y paneles), pero el primer Tab desde la venta tapada
+ * entra a él. Sin esto, tras elegir la propina con Enter, Tab recorría la venta de atrás sin marcar nada. Va en la caja de afuera del cobro.
+ */
+@Composable
+fun Modifier.tabEntraAqui(): Modifier {
+    if (!LocalEsEscritorio.current) return this
+    val ancla = remember { FocusRequester() }
+    DisposableEffect(ancla) {
+        cobros += ancla
+        onDispose { cobros -= ancla }
+    }
+    return focusRequester(ancla).focusable()
 }
 
 /**

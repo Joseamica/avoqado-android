@@ -762,6 +762,10 @@ class MaquinaDeEfectivo internal constructor(
     /** E1 (obs. 1): recién emparejada, la subida quita «no está emparejada» y sube lo que esperaba. */
     fun alEmparejar() = subida.alEmparejar()
 
+    /** El pago que registró el SERVIDOR con este folio, de la respuesta que guardó la fila; null si no ha subido o quedó sin venta. */
+    suspend fun pagoDelServidor(referenceCC: String): String? = dao.porReferencia(referenceCC)?.takeIf { it.subido }?.respuestaServidor
+        ?.let { runCatching { JSONObject(it).opt("paymentId") as? String }.getOrNull() }
+
     /** Lo que la pantalla de resultado dice de un cobro de la máquina: su fila, en vivo (Room avisa cuando cambia). */
     fun sincronizacion(referenceCC: String): Flow<SincronizacionDelCobro> = dao.observar(referenceCC).map { f ->
         when {
