@@ -99,6 +99,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     /** Qué contesta la terminal al abrirla, y si se hace esperar. */
     @Volatile private var alAbrir: Pair<Int, String> = 200 to "{}"
     @Volatile private var esperaAlAbrir: CountDownLatch? = null
+    @Volatile private var terminales = listOf("t1" to "Caja")
     @Volatile private var esperaAlReembolsar: CountDownLatch? = null
     /** La pregunta que ya descuenta lo que volvió de la terminal. */
     @Volatile private var esperaAlDescontar: CountDownLatch? = null
@@ -115,7 +116,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
                         if ("covers" in cuerpo) esperaAlDescontar?.await(20, TimeUnit.SECONDS)
                         vistaPrevia
                     }
-                    ruta.endsWith("/terminals/online") -> 200 to """{"success":true,"terminals":[{"terminalId":"t1","name":"Caja"}]}"""
+                    ruta.endsWith("/terminals/online") -> 200 to
+                        terminales.joinToString(",", """{"success":true,"terminals":[""", "]}") { (id, nombre) -> """{"terminalId":"$id","name":"$nombre"}""" }
                     ruta.endsWith("/refund-request") -> { aLaTerminal += cuerpo; esperaAlAbrir?.await(20, TimeUnit.SECONDS); alAbrir }
                     else -> { enviados += cuerpo; esperaAlReembolsar?.await(20, TimeUnit.SECONDS); if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
                 }
@@ -909,7 +911,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
 
     /** Codex r1 #5: girar la tableta, o perder la respuesta, dejaba a la CAJERA sin saber que allá pudo abrirse con el total. */
     @Test fun `P1 D7 sin respuesta, al girar y tras un no, sigue diciendo con que importe se puede confirmar`() = pantalla(alto = 900, operacion = conTarjeta) {
-        val cuidado = "Si ahí está abierto, confírmalo sólo si dice $50.00 y «Es el importe que se eligió en la caja»."
+        val cuidado = "Si ahí está abierto, confírmalo sólo si dice $50.00 y «Es el importe que se eligió en la caja. Incluye la propina.»"
         val suelta = CountDownLatch(1).also { esperaAlAbrir = it }
         alAbrir = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}"""
         escribir("50")
@@ -923,6 +925,14 @@ class ReembolsoRepartidoEnLaEscenaTest {
         onNodeWithText("Abrir en la terminal").performClick()
         esperar("La terminal está ocupada con un cobro.")
         assertTrue(hay(cuidado))
+        // Codex r2 #4: con dos terminales, cerrar la pregunta sin elegir borraba el cuidado.
+        terminales = listOf("t1" to "Caja", "t2" to "Barra")
+        onNodeWithText("Abrir en la terminal").performClick()
+        esperar("¿En cuál terminal?")
+        onAllNodesWithContentDescription("Cerrar").onLast().performClick()
+        hasta("se cierra la pregunta") { !hay("¿En cuál terminal?") }
+        assertTrue(hay(cuidado))
+        assertEquals(2, aLaTerminal.size)
     }
 
     /** Codex r1 #7: la tolerancia de 2 centavos del reparto de unidades se llevaba la propina que la CAJERA dejó. */

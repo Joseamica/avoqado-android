@@ -216,12 +216,19 @@ fun textoAbiertaEnLaTerminal(pedido: ImporteParaLaTerminal?, abrioCon: Int?, yaS
 }
 
 /**
- * La solicitud salió y nadie contestó: pudo abrirse, y una terminal de una versión anterior la abre con el total. «Es el importe que se eligió en la
- * caja» sólo lo escribe la que sí lo entendió (hz:15ec4b14:D7, Codex r1 #5).
+ * La solicitud salió y nadie contestó: pudo abrirse, y una terminal de una versión anterior la abre con el total. Lo que va entre comillas sólo lo
+ * escribe la que sí lo entendió, y con cada reparto de la propina dice otra cosa: puede seguir ahí una solicitud anterior por el mismo importe
+ * (hz:15ec4b14:D7, Codex r1 #5 y r2 #3). Las frases son las de `RefundConfirmationScreen` de la TPV.
  */
-fun textoSinConfirmarEnLaTerminal(pedido: ImporteParaLaTerminal?): String = TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA +
-    pedido?.let {
-        " Si ahí está abierto, confírmalo sólo si dice ${formatMoney(it.amountCents / 100.0)} y «Es el importe que se eligió en la caja»."
+fun textoSinConfirmarEnLaTerminal(pedido: ImporteParaLaTerminal?, tienePropina: Boolean): String =
+    TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA + pedido?.let {
+        val propina = when {
+            !tienePropina -> "."
+            it.tipRefundCents == null -> ". Incluye la propina."
+            it.tipRefundCents == 0 -> ". La propina no se reembolsa."
+            else -> ", con ${formatMoney(it.tipRefundCents / 100.0)} de propina."
+        }
+        " Si ahí está abierto, confírmalo sólo si dice ${formatMoney(it.amountCents / 100.0)} y «Es el importe que se eligió en la caja$propina»"
     }.orEmpty()
 
 /**

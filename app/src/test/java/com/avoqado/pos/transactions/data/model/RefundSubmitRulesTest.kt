@@ -538,11 +538,16 @@ class RefundSubmitRulesTest {
     /** Codex r1 #5: sin respuesta, una terminal vieja pudo abrir con el total y nadie lo decía. */
     @Test
     fun `P1 D7 sin respuesta se dice con que importe se puede confirmar alla`() {
+        fun texto(propina: Int?, tiene: Boolean = true) = textoSinConfirmarEnLaTerminal(ImporteParaLaTerminal(5000, propina), tiene)
         assertEquals(
             "No se pudo confirmar que el reembolso se abrió. Revisa la terminal antes de volver a enviarlo. Si ahí está abierto, confírmalo sólo si dice " +
-                "$50.00 y «Es el importe que se eligió en la caja».",
-            textoSinConfirmarEnLaTerminal(ImporteParaLaTerminal(5000, 0)),
+                "$50.00 y «Es el importe que se eligió en la caja. La propina no se reembolsa.»",
+            texto(0),
         )
-        assertFalse("con todo el cobro no hay importe que comparar", textoSinConfirmarEnLaTerminal(null).contains("confírmalo"))
+        // Codex r2 #3: el mismo importe con otro reparto seguía abierto allá, y con la frase corta se podía confirmar.
+        assertTrue(texto(null), texto(null).endsWith("«Es el importe que se eligió en la caja. Incluye la propina.»"))
+        assertTrue(texto(1000), texto(1000).endsWith("«Es el importe que se eligió en la caja, con $10.00 de propina.»"))
+        assertTrue(texto(null, tiene = false), texto(null, tiene = false).endsWith("«Es el importe que se eligió en la caja.»"))
+        assertFalse("con todo el cobro no hay importe que comparar", textoSinConfirmarEnLaTerminal(null, true).contains("confírmalo"))
     }
 }

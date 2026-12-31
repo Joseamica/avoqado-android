@@ -324,9 +324,7 @@ fun IssueRefundSheet(
     // D6: vive con el borrador, fuera de la pantalla. Girar la tableta o pasar de la vista de teléfono a la de tableta no regresa el botón
     // (y no la mandan dos veces). Se olvida al cerrar la hoja: una que cancelaron en la terminal se puede volver a abrir.
     var aperturas by remember(transaction.id) { elegido("aperturas") { emptyMap<String, AperturaDeTarjeta>() } }
-    var terminalMsg by rememberSaveable(transaction.id) {
-        mutableStateOf(aperturas.values.firstOrNull { it.estado == EnLaTerminal.PUDO_LLEGAR }?.aviso)
-    }
+    var terminalMsg by rememberSaveable(transaction.id) { mutableStateOf<String?>(null) }
     /** Lo que no ha vuelto de la terminal: mientras, ni se abre otra tarjeta ni se confirma lo demás. */
     fun porVolver() = aperturas.filterValues { it.estado != EnLaTerminal.VOLVIO }.keys
     // La que se abrió desde aquí para estos productos se da por contestada; la cajera puede cambiarla.
@@ -394,6 +392,9 @@ fun IssueRefundSheet(
     // 🔴 Esto NO registra un reembolso en Avoqado: la TPV lo registra ella sola
     // cuando el dinero se mueve. Registrarlo también aquí lo contaría dos veces.
     var enviandoATerminal by remember(transaction.id) { mutableStateOf(false) }
+    // Lo último que pasó o, si no hay nada que decir, la duda que sigue abierta: no se pierde al girar ni al cerrar «¿En cuál terminal?».
+    val avisoDeLaTerminal = terminalMsg
+        ?: aperturas.values.firstOrNull { it.estado == EnLaTerminal.PUDO_LLEGAR }?.aviso?.takeUnless { enviandoATerminal }
     val cerrar: () -> Unit = { if (envio == null) { BorradorDelReembolso.olvidar(borrador); onDismiss() } }
     var terminalesParaElegir by remember(transaction.id) {
         mutableStateOf<List<com.avoqado.pos.payment.data.OnlineTerminal>>(emptyList())
@@ -470,7 +471,8 @@ fun IssueRefundSheet(
             if (motivo != null) { enviandoATerminal = false; terminalMsg = conLaDuda(motivo, duda(pago)); return@launch }
             // Se anota ANTES de mandarla: si la tableta gira a media espera, nadie más se entera de que salió.
             val previa = aperturas[pago]
-            aperturas = aperturas + (pago to AperturaDeTarjeta(paraEstos, EnLaTerminal.PUDO_LLEGAR, textoSinConfirmarEnLaTerminal(importe)))
+            aperturas = aperturas + (pago to AperturaDeTarjeta(paraEstos, EnLaTerminal.PUDO_LLEGAR,
+                textoSinConfirmarEnLaTerminal(importe, tienePropina = transaction.tipAmount > 0)))
             fun noSalio() { aperturas = if (previa == null) aperturas - pago else aperturas + (pago to previa) }
             val resultado = conexion.iniciar(necesitaRed, ::vigente) { terminalPaymentService.requestRefundOnTerminal(
                 terminalId = terminalId,
@@ -900,7 +902,7 @@ fun IssueRefundSheet(
                                         botonDeTerminal(Modifier.fillMaxWidth())
                                     }
                                 }
-                                terminalMsg?.let { msg ->
+                                avisoDeLaTerminal?.let { msg ->
                                     Text(
                                         text = msg,
                                         style = MaterialTheme.typography.labelSmall,
@@ -978,7 +980,7 @@ fun IssueRefundSheet(
                         onAbrir = { tarjetaPorAbrir = it.paymentId; abrirEnTerminal() },
                         abriendo = tarjetaPorAbrir.takeIf { enviandoATerminal },
                         enabled = puedeEnviar(),
-                        mensaje = terminalMsg.takeIf { tarjetas.any { it.porAbrir } },
+                        mensaje = avisoDeLaTerminal.takeIf { tarjetas.any { it.porAbrir } },
                         modifier = Modifier.padding(top = spacing.md),
                     )
                 }
