@@ -1,8 +1,6 @@
 package com.avoqado.pos.articles.presentation.discounts
 
 import androidx.compose.foundation.layout.Arrangement
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +35,7 @@ import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.AvisoAlGuardar
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
@@ -65,6 +64,7 @@ fun DiscountFormSheet(
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
+    val enDuda = remember { mutableSetOf<String>() }
     var type by remember { mutableStateOf(discount?.discountType ?: DiscountType.PERCENTAGE) }
     var value by remember {
         mutableStateOf(
@@ -86,8 +86,10 @@ fun DiscountFormSheet(
     val isEditing = discount != null
 
     val formScopes = listOf(DiscountScope.ORDER, DiscountScope.ITEM, DiscountScope.CATEGORY)
+    val eraDeTodos = discount?.esDeTodosLosProductos == true
     val hasValidTargets = when (scope) {
-        DiscountScope.ITEM -> selectedTargetItemIds.isNotEmpty()
+        // Vacía sólo vale si así se guardó: quitarle el último a uno con productos no lo vuelve de todos.
+        DiscountScope.ITEM -> selectedTargetItemIds.isNotEmpty() || eraDeTodos
         DiscountScope.CATEGORY -> selectedTargetCategoryIds.isNotEmpty()
         else -> true
     }
@@ -106,17 +108,7 @@ fun DiscountFormSheet(
     }
     val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
 
-    if (saveError != null) {
-        AvoqadoDialog(
-            title = "No se pudo guardar",
-            description = saveError ?: "",
-            onDismiss = { saveError = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { saveError = null })
-            },
-            content = {},
-        )
-    }
+    AvisoAlGuardar(saveError) { saveError = null }
 
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar descuento" else "Nuevo descuento",
@@ -152,10 +144,15 @@ fun DiscountFormSheet(
                     scope = scope,
                     active = active,
                     requiresApproval = requiresApproval,
-                    targetItemIds = selectedTargetItemIds.toList(),
-                    targetCategoryIds = selectedTargetCategoryIds.toList(),
-                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían.
-                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds),
+                    // Sin el menú la selección no se ve y la hoja promete conservarla: viaja sólo el alcance (hz:212e7ce1:D2, Codex r2 #6 a r6).
+                    targetItemIds = selectedTargetItemIds.toList().takeIf { puedeLeerElMenu },
+                    targetCategoryIds = selectedTargetCategoryIds.toList().takeIf { puedeLeerElMenu },
+                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían, salvo que esta hoja ya haya mandado otros y el de
+                    // ahora se vea: uno que la hoja no ofrece (Modificador…) no lo eligió nadie aquí.
+                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds) ||
+                        ("scope" in enDuda && scope in formScopes),
+                    abiertoCon = discount,
+                    enDuda = enDuda,
                     onResult = handle,
                 )
             } else {
@@ -279,6 +276,17 @@ fun DiscountFormSheet(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (eraDeTodos) {
+                        Text(
+                            text = if (selectedTargetItemIds.isEmpty()) {
+                                "Es para todos los productos. Elige alguno sólo si quieres limitarlo."
+                            } else {
+                                "Al guardar, dejará de ser para todos: sólo aplicará a lo que elegiste."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (products.isEmpty()) {
                         Text(
                             text = avisoDeSelectorVacio(

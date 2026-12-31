@@ -253,6 +253,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertTrue(repo.switchUser("2468", conservar = true) is SwitchUserResult.Success)
         var enLinea = false
         var falta = true
+        var faltaUnaCuenta = false
         val sesiones = SesionesDeLaCaja(
             almacen, repo,
             cobros = mockk { coEvery { faltaSubirDe(any()) } returns false },
@@ -260,6 +261,7 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
             cajon = mockk { every { faltaSubirDe("v1", any()) } returns false },
             merma = mockk { coEvery { faltaSubirDe(any()) } returns false },
             paquetes = mockk { every { faltaSubirDe(any()) } returns false },
+            pagarDespues = mockk { every { faltaSubirDe("staff-ana") } answers { faltaUnaCuenta } },
             conexion = mockk<ConnectivityMonitor> { every { isOnline() } answers { enLinea } },
         )
         enLinea = true
@@ -267,6 +269,11 @@ class EntrarSinInternetTest : CajaConVariasSesiones() {
         assertEquals("Todavía le falta una ronda", listOf("staff-ana"), almacen.sesionesGuardadas.map { it.staffId })
 
         falta = false
+        faltaUnaCuenta = true
+        sesiones.soltarLasQueYaSubieron()
+        assertEquals("Y una cuenta de «Pagar después» (hz:5e806e4b:D10)", 1, almacen.sesionesGuardadas.size)
+
+        faltaUnaCuenta = false
         enLinea = false
         sesiones.soltarLasQueYaSubieron()
         assertEquals(1, almacen.sesionesGuardadas.size)

@@ -26,9 +26,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +56,7 @@ import com.avoqado.pos.tpvsettings.data.PanelMode
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 // ──────────────────────────────────────────────────────────────────────────
 // La caída automática — lógica PURA, espejada en iOS (Task 5)
@@ -221,7 +224,7 @@ fun horaLegible(hhmm: String?): String? {
 }
 
 /**
- * Cuánto falta para que abra, en minutos.
+ * Cuánto falta para que abra, en minutos de reloj (sin segundos: de 5:59:00 a 5:59:59 falta 1 para las 6:00).
  *
  * 🔴 `ahora` entra por parámetro y sale de la hora DEL NEGOCIO
  * (`VenueTimeZone`), nunca del reloj del aparato: una tablet con la zona
@@ -232,7 +235,7 @@ fun minutosFaltantes(hhmm: String?, ahora: LocalTime): Int? {
     val hora = partes.getOrNull(0)?.trim()?.toIntOrNull() ?: return null
     val minuto = partes.getOrNull(1)?.trim()?.toIntOrNull() ?: return null
     if (hora !in 0..23 || minuto !in 0..59) return null
-    val faltan = ChronoUnit.MINUTES.between(ahora, LocalTime.of(hora, minuto)).toInt()
+    val faltan = ChronoUnit.MINUTES.between(ahora.truncatedTo(ChronoUnit.MINUTES), LocalTime.of(hora, minuto)).toInt()
     // Negativo = abre pasada la medianoche (el server sólo manda lo que abre
     // dentro de 4h, así que una hora "pasada" es de mañana).
     return if (faltan < 0) faltan + MINUTOS_POR_DIA else faltan
@@ -240,17 +243,25 @@ fun minutosFaltantes(hhmm: String?, ahora: LocalTime): Int? {
 
 private const val MINUTOS_POR_DIA = 24 * 60
 
+/** Las 4 h que adelanta el SERVIDOR más 1 h de margen por si el reloj de la caja va atrasado. */
+private const val MAXIMO_QUE_PUEDE_FALTAR = 5 * 60
+
+/** Ya llegó su hora y la lista sigue siendo la de antes. Una hora que «faltaría» casi un día es la que acaba de pasar (hz:afea9bc6:D13). */
+fun yaEmpezo(startsAt: String?, ahora: LocalTime): Boolean =
+    minutosFaltantes(startsAt, ahora)?.let { it == 0 || it > MAXIMO_QUE_PUEDE_FALTAR } ?: false
+
 /**
  * Lo que dice la tarjeta apagada: "Empieza a las 6:00 pm · Faltan 40 minutos".
+ *
+ * Si ya empezó, lo dice: la prende el SERVIDOR al contestar la lista, así que sin internet se queda apagada hasta que vuelva.
  *
  * Sin `startsAt` legible devuelve `null` y la tarjeta simplemente no escribe
  * hora — jamás una hora inventada.
  */
 fun etiquetaProxima(startsAt: String?, ahora: LocalTime): String? {
     val hora = horaLegible(startsAt) ?: return null
-    val faltan = minutosFaltantes(startsAt, ahora)
-    val cuenta = faltan?.takeIf { it > 0 }?.let { " · ${faltanTexto(it)}" }.orEmpty()
-    return "Empieza a las $hora$cuenta"
+    val faltan = minutosFaltantes(startsAt, ahora) ?: return null
+    return if (yaEmpezo(startsAt, ahora)) "Empezó a las $hora · Se activa al actualizar" else "Empieza a las $hora · ${faltanTexto(faltan)}"
 }
 
 private fun faltanTexto(minutos: Int): String = when {
@@ -296,9 +307,21 @@ fun PromotionsPanel(
     modifier: Modifier = Modifier,
     planRequerido: String = "Pro",
     tierRequerido: PlanTier? = null,
-    ahora: LocalTime = VenueTimeZone.now().toLocalTime(),
+    reloj: () -> LocalTime = { VenueTimeZone.now().toLocalTime() },
+    onYaEmpezo: () -> Unit = {},
 ) {
     var busqueda by remember { mutableStateOf("") }
+    // hz:afea9bc6:D13: la cuenta avanza sola y, al llegar la hora de una, se pide la lista (y otra vez cada minuto mientras siga apagada).
+    var ahora by remember { mutableStateOf(reloj()) }
+    val alEmpezar by rememberUpdatedState(onYaEmpezo)
+    LaunchedEffect(proximas) {
+        while (proximas.isNotEmpty()) {
+            ahora = reloj()
+            if (proximas.any { yaEmpezo(it.startsAt, ahora) }) alEmpezar()
+            // Al segundo 2 del minuto que sigue: con el reloj de la caja unas décimas adelantado, el SERVIDOR contestaría «todavía no».
+            delay((62 - ahora.second) * 1000L)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -642,7 +665,7 @@ private fun PreviewPanelConPromociones() {
         planPermitido = true,
         puedeAplicar = true,
         onPromotionTap = {},
-        ahora = LocalTime.of(17, 20),
+        reloj = { LocalTime.of(17, 20) },
     )
 }
 

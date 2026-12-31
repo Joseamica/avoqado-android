@@ -123,4 +123,10 @@ class PromotionsPanelViewModel @Inject constructor(
         viewModelScope.launch { repository.refresh(venueId) }
         if (usesServiceCourses) viewModelScope.launch { serviceCoursesRepository.refresh(venueId) }
     }
+
+    /** Llegó la hora de una promoción: sólo la lista de promociones y de fondo, sin «Cargando…» ni avisos (hz:afea9bc6:D13). */
+    fun refrescarDeFondo() {
+        val venueId = secureStorage.venueId ?: return
+        viewModelScope.launch { repository.refresh(venueId, enFondo = true) }
+    }
 }

@@ -1090,6 +1090,7 @@ class TableOrderViewModel @Inject constructor(
         if (chosen.any { times[it.grupo.id] == null }) return false
         val importes = com.avoqado.pos.pos.presentation.promotions.importesDePromocion(promotion, chosen)
         val instance = java.util.UUID.randomUUID().toString()
+        val agregadoEn = java.time.Instant.now().toString()
         val lines = chosen.mapIndexed { index, selection ->
             val snapshot = times.getValue(selection.grupo.id)
             val product = productsRepository.products.value.firstOrNull { it.id == selection.opcion.productId }
@@ -1101,7 +1102,7 @@ class TableOrderViewModel @Inject constructor(
                 categoryId = product?.let { categoriaDelCatalogo(it) }, imageUrl = product?.imageUrl,
                 selectedModifiers = if (selection.grupo.id in piezasConExtras) extras[selection.grupo.id].orEmpty() else emptyList(), comboConExtras = selection.grupo.id in piezasConExtras,
                 promotionInstanceId = instance, promotionId = promotion.id, promotionName = promotion.name,
-                promotionGroupId = selection.grupo.id, promotionOptionId = selection.opcion.id, serviceCourse = snapshot,
+                promotionGroupId = selection.grupo.id, promotionOptionId = selection.opcion.id, promotionAddedAt = agregadoEn, serviceCourse = snapshot,
             ), course = snapshot.legacyCourse)
         }
         pendingLines = _pending.value + lines

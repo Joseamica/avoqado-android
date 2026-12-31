@@ -253,6 +253,11 @@ data class AdminDiscount(
             else -> DiscountScope.ORDER
         }
 
+    /** hz:2eb4740a:D14: «por producto» sin ninguno elegido = TODOS, como lo crea el DASHBOARD y lo lee el SERVIDOR. */
+    val esDeTodosLosProductos: Boolean get() = discountScope == DiscountScope.ITEM && targetItemIds.isNullOrEmpty()
+
+    val alcanceEnTexto: String get() = if (esDeTodosLosProductos) "Todos los productos" else discountScope.label
+
     val formattedValue: String
         get() = when (discountType) {
             // hz:9520ac8a:D4 · B (Codex B r4 #5): con sus decimales (12.5 %, no 13 %); un entero se ve igual que antes.
