@@ -2076,7 +2076,7 @@ class CartViewModel @Inject constructor(
                 if (habiaApartado && apartado == null) {
                     val vencio = areaTicketRepository.session.terminoVencida
                     _cartState.update { state ->
-                        val aviso = if (vencio) avisoDeValesVencidos(state.items) else null
+                        val aviso = if (vencio) avisoDeValesVencidos(state.items)?.let { conLoDeLaTarjeta(it) } else null
                         state.conRenglones(state.items.filter { it.areaTicketId == null }) // el anterior que nadie leyó también se queda
                             .copy(valesVencidos = listOfNotNull(state.valesVencidos, aviso).joinToString("\n\n").ifEmpty { null })
                     }
@@ -2966,16 +2966,18 @@ class CartViewModel @Inject constructor(
      */
     private fun soltarVentaYaCobrada() {
         if (cobroAbierto || hayVentaAMedias() || !_cartState.value.isEmpty) return
-        val pagadaEn = yaCobradoConTarjeta()
-        if (pagadaEn == null && !tieneCobroEnDuda()) return
-        // Que sus vales vencieron se sigue leyendo aunque la venta termine, con lo de la tarjeta primero: ese aviso pide escanearlos y cobrar,
-        // y la venta que sigue ya no pregunta por ella (auditoría caja r7 #1). Pagada, no hay nada que volver a cobrar.
-        val vencidos = _cartState.value.valesVencidos?.let { vales ->
-            pagadaEn?.let(::textoVentaYaCobrada) ?: listOfNotNull(avisoDeTarjetaSinConfirmar(), vales).joinToString("\n\n")
-        }
+        if (yaCobradoConTarjeta() == null && !tieneCobroEnDuda()) return
+        val vencidos = _cartState.value.valesVencidos?.let { conLoDeLaTarjeta(it) } // se sigue leyendo aunque la venta termine
         vaciar()
         if (vencidos != null) _cartState.update { it.copy(valesVencidos = vencidos) }
     }
+
+    /**
+     * El aviso de los vales vencidos pide escanearlos y cobrar, y la venta que sigue ya no pregunta por la tarjeta de ésta: se dice aquí,
+     * primero (auditoría caja r7 #1 y r8 #1). Ya cobrada, no hay nada que volver a cobrar.
+     */
+    private fun conLoDeLaTarjeta(vales: String): String = yaCobradoConTarjeta()?.let(::textoVentaYaCobrada)
+        ?: listOfNotNull(avisoDeTarjetaSinConfirmar()?.takeIf { it !in vales }, vales).joinToString("\n\n")
 
     /**
      * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
