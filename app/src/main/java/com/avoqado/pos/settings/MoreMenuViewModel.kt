@@ -248,6 +248,10 @@ class MoreMenuViewModel @Inject constructor(
     val canAccessReports: Boolean
         get() = roleManager.canAccessReports
 
+    /** «Informes» abre «Ventas de hoy» a quien no puede ver los de otros días (hz:e255fb63:D1). */
+    val puedeVerVentasDeHoy: Boolean
+        get() = roleManager.puedeVerVentasDeHoy
+
     val canManageCashDrawer: Boolean
         get() = roleManager.canManageCashDrawer
 
