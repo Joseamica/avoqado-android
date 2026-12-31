@@ -1361,7 +1361,7 @@ fun CheckoutScreen(
                     if (!cartState.isEmpty) {
                         IPhoneCartBar(
                             itemCount = cartState.itemCount,
-                            total = cartState.subtotalDisplay,
+                            total = cartState.totalDisplay, // lo mismo que «Cobrar» adentro (hz:2eb4740a:D14)
                             onClick = { showIPhoneCart = true },
                         )
                     }
