@@ -1545,7 +1545,7 @@ fun TableOrderScreen(
         val paymentFlowViewModel: com.avoqado.pos.payment.presentation.PaymentFlowViewModel = hiltViewModel()
         AvoqadoDialog(
             title = "Cobro anterior",
-            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
+            description = com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(message),
             onDismiss = {
                 previousChargeNotice = null
                 paymentFlowViewModel.reconocerCobroAnteriorResuelto()

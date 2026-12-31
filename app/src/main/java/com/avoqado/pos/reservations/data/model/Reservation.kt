@@ -64,6 +64,8 @@ data class Reservation(
     val orderError: String? = null,
     /** hz:97e5caff:D1: su cuenta, si sigue sin cobrar. Null si no debe nada o en un SERVIDOR viejo (no se sabe): entonces no se dice nada. */
     val unpaidOrder: CuentaSinCobrar? = null,
+    /** hz:15ec4b14:D22: llegó y su paquete la pagó completa. Sólo en la ficha; false en un SERVIDOR anterior. */
+    val paidWithPack: Boolean = false,
     /** hz:0e9fdf20:D1: cuándo pidió el PERSONAL un anticipo. Con fecha es «anticipo»; null (o un SERVIDOR viejo) es el depósito en línea. */
     val depositRequestedAt: String? = null,
     /** Cuándo dijo el personal que la caja ya lo tomó en cuenta. Con «Le cobramos todo» trae además [refundStatus]. */

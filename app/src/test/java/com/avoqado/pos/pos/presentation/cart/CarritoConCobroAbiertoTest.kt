@@ -814,4 +814,27 @@ class CarritoConCobroAbiertoTest {
         assertTrue(vm.avisoDeYaCobrado()!!.contains("ya se cobró con tarjeta"))
         assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Idle, pantallaDelCliente.content.value)
     }
+
+    /** hz:15ec4b14:D12: tras «Esta venta ya se cobró», quitar los productos uno por uno no bastaba: la venta siguiente se volvía a frenar. */
+    @Test
+    fun `quitar uno por uno lo de una venta ya cobrada empieza otra venta, y sin tarjeta es la misma`() {
+        val cobradas = mutableSetOf<String>()
+        val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { terminal.ventaYaCobrada(any()) } answers { firstArg<String>() in cobradas }
+        every { terminal.ventaCobradaEn(any()) } answers { 1_000L.takeIf { firstArg<String>() in cobradas } }
+        val vm = carrito(terminal = terminal).apply { addProduct(cafe); addProduct(pan) }
+        fun venta() = vm.cartState.value.llaveParaLaMaquina
+        val sinTarjeta = venta()
+        while (!vm.cartState.value.isEmpty) vm.quitarPorElCajero(vm.renglon())
+        assertEquals("sin tarjeta de por medio sigue siendo la misma (en duda es otra: hz:15ec4b14:D11, CarritoGuardadoDurableTest)", sinTarjeta, venta())
+
+        vm.addProduct(cafe); vm.addProduct(pan)
+        cobradas += venta()
+        vm.quitarPorElCajero(vm.renglon())
+        assertEquals("queda un producto: sigue siendo la venta cobrada", 1_000L, vm.yaCobradoConTarjeta())
+        vm.quitarPorElCajero(vm.renglon())
+
+        vm.addProduct(cafe)
+        assertEquals("la venta siguiente se puede cobrar", null, vm.avisoDeYaCobrado())
+    }
 }

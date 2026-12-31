@@ -205,9 +205,24 @@ class SecureStorage @Inject constructor(
         get() = deLaSesion(KEY_VENUE_MODE)
         set(value) { prefs.edit().putString(KEY_VENUE_MODE, value).apply() }
 
-    var reservationsEnabled: Boolean
-        get() = prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)
-        set(value) { prefs.edit().putBoolean(KEY_RESERVATIONS_ENABLED, value).apply() }
+    /**
+     * «Calendario» en esta caja, POR SUCURSAL (hz:d3f49dab:D1): lo decide el negocio y llega con sus ajustes; aquí se guarda lo último
+     * que se supo, para arrancar sin red. No se borra al cerrar sesión. Mientras la sucursal no diga nada vale lo que esta caja ya tenía
+     * activado antes, cuando el interruptor era del aparato ([KEY_RESERVATIONS_ENABLED] a secas).
+     */
+    val reservationsEnabled: Boolean
+        get() = venueId?.let { prefs.getBoolean("$KEY_RESERVATIONS_ENABLED.$it", prefs.getBoolean(KEY_RESERVATIONS_ENABLED, false)) } ?: false
+
+    /** Con la sucursal que lo dijo, no la activa: en medio pudo cambiar (Codex código r1 #5). `false` = no se pudo escribir en el disco. */
+    fun guardarCalendario(venueId: String, sale: Boolean): Boolean {
+        val llave = "$KEY_RESERVATIONS_ENABLED.$venueId"
+        // Sin cambio no se escribe: esto corre al volver a la app, en el hilo de la pantalla (Codex código r3 #2). Lo que no cupo en el
+        // disco sí se repite: en la memoria ya se ve puesto.
+        if (!calendarioSinDisco && prefs.contains(llave) && prefs.getBoolean(llave, !sale) == sale) return true
+        return prefs.edit().putBoolean(llave, sale).commit().also { calendarioSinDisco = !it }
+    }
+
+    @Volatile private var calendarioSinDisco = false
 
     /**
      * Vales por área (AREA_TICKETS) — opt-in POR VENUE, apagado por defecto.
@@ -1022,8 +1037,14 @@ class SecureStorage @Inject constructor(
         }
 
     /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
-    fun guardarSucursales(value: List<StoredVenue>): Boolean =
-        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
+    fun guardarSucursales(value: List<StoredVenue>, conPin: Boolean): Boolean =
+        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).putBoolean(KEY_ENTRO_CON_PIN, conPin).commit()
+
+    /**
+     * hz:15ec4b14:D12: quien está entró con su PIN, que sólo abre esta sucursal. No se sabe si trabaja en otras (el SERVIDOR no lo dice, a
+     * propósito): por eso «Más» lo explica al tocar «Sucursal», en vez de apagarla sin razón o de adivinar.
+     */
+    val entroConPin: Boolean get() = prefs.getBoolean(KEY_ENTRO_CON_PIN, false)
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -1206,6 +1227,11 @@ class SecureStorage @Inject constructor(
     fun sesionDe(sello: Long): SesionGuardada? =
         if (sello == generacion) deLaPantalla() else sesionesGuardadas.firstOrNull { selloGuardado(it.staffId) == sello }
 
+    /** ¿La sesión que [staffId] tiene en esta caja, en la pantalla o guardada, sirve para algo de la sucursal [en]? */
+    @Synchronized
+    fun sirveLaDe(staffId: String, en: String?): Boolean =
+        (deLaPantalla()?.takeIf { it.staffId == staffId } ?: sesionesGuardadas.firstOrNull { it.staffId == staffId })?.sirveEn(en) == true
+
     /**
      * Con qué sello sale lo que hizo [staffId]: el de su sesión, esté en la pantalla o guardada. Si no tiene ninguna en esta caja (o la fila
      * no dice de quién es), [siNo]: el de quien corre la pasada, como siempre. [en]: de qué sucursal es lo que sale; con una guardada de
@@ -1257,7 +1283,7 @@ class SecureStorage @Inject constructor(
         val guardada = escribirOTodoIgual { editor ->
             editor.conQuienEntra(
                 quien.id, quien.email, quien.firstName, quien.lastName, venue.id, venue.name, venue.slug, venue.timezone, venue.role,
-                venue.permissions, venue.permisosVigentes,
+                venue.permisosPorGuardar, venue.permisosVigentes,
             )
             if (sid != null && verificador?.staffId == quien.id && verificador.venueId == venue.id) editor.conElVerificador(verificador.copy(sid = sid))
             editor.putString(KEY_ACCESS_TOKEN, suya.access).putString(KEY_REFRESH_TOKEN, suya.refresh)
@@ -1840,6 +1866,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_TERMINAL_ID = "terminalId"
         private const val KEY_USER_PIN = "userPin"
         private const val KEY_VENUES_LIST = "venuesList"
+        private const val KEY_ENTRO_CON_PIN = "entroConPin"
         private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"

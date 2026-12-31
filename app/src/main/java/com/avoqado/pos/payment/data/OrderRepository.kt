@@ -1423,6 +1423,7 @@ class OrderRepository @Inject constructor(
                 // Esta cancelación presenta su propio error con contexto (la hoja de pendientes):
                 // un 403 aquí no puede sacar el modal global encima de la pantalla del cajero.
                 .header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+                .conQuienLaHizo()
                 .delete(cuerpo)
                 .build()
 

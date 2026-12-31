@@ -3,6 +3,8 @@ package com.avoqado.pos.payment.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
@@ -795,7 +797,9 @@ class TerminalPaymentService @Inject constructor(
         } catch (e: Exception) {
             Log.e("💳", "Error fetching terminals: ${e.message}")
             // B7b-5: sin red NO es un error: el flujo lo dice como estado normal y ofrece «Reintentar».
-            TerminalListResult.Error("Error de conexión", sinRed = com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e))
+            // hz:15ec4b14:D12: toda IOException de aquí es de antes de la respuesta (el cuerpo cortado se atrapa arriba): también el corte
+            // sin contestar («unexpected end of stream»), que [ServerErrorText.isOffline] no reconoce. Una respuesta mal formada no es la red.
+            TerminalListResult.Error("Error de conexión", sinRed = e is java.io.IOException && e !is java.net.ProtocolException)
         }
     }
 
@@ -1179,6 +1183,7 @@ class TerminalPaymentService @Inject constructor(
                 .apply {
                     if (enSegundoPlano) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                 }
+                .conSello(selloDeLaPasadaEnCurso())   // hz:7f6c365e:D1: dentro de una cancelación, el de quien canceló; fuera, como siempre
                 .get()
                 .build()
 
@@ -1411,6 +1416,7 @@ class TerminalPaymentService @Inject constructor(
                 .url("$baseUrl/mobile/venues/$venueId/terminal-payment/cancel")
                 .header("Authorization", "Bearer $token")
                 .header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+                .conSello(selloDeLaPasadaEnCurso())
                 .post(cancelBody)
                 .build()
 

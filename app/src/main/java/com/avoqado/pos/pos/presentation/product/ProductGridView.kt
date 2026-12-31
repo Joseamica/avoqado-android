@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.avoqado.pos.designsystem.components.CircleBackButton
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Star
@@ -52,8 +51,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.articles.data.model.ArticleSection
+import com.avoqado.pos.articles.presentation.textosDeCatalogoSinCargar
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.customers.presentation.CustomerCreditsViewModel
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
+import com.avoqado.pos.designsystem.components.CircleBackButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.AutomaticoDelRenglon
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
@@ -106,7 +111,7 @@ fun ProductGridView(
     var cierresAlAbrir by remember { mutableIntStateOf(0) }   // D6: los cierres que ya había al tocarla
 
     // Prepaid credit packs (membresías), shown as tiles when onPackTap is set.
-    val creditsVM: com.avoqado.pos.customers.presentation.CustomerCreditsViewModel =
+    val creditsVM: CustomerCreditsViewModel =
         androidx.hilt.navigation.compose.hiltViewModel()
     val packs by creditsVM.packs.collectAsState()
     // D15: el ⟳ también vuelve a pedir los paquetes (uno apagado en el panel ya no se queda en la cuadrícula).
@@ -114,9 +119,19 @@ fun ProductGridView(
     androidx.compose.runtime.LaunchedEffect(onPackTap != null, recargasDelCatalogo) {
         if (onPackTap != null) creditsVM.loadPacks()
     }
+    // hz:15ec4b14:D8: si la app se abrió sin internet, los paquetes no se leyeron; se piden otra vez al volver la red.
+    val listaDePaquetes by creditsVM.lista.collectAsState()
+    val enLinea by viewModel.conexionDelAtajo.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(enLinea) {
+        if (onPackTap != null && enLinea && creditsVM.lista.value == CustomerCreditsViewModel.Lista.FALLO) creditsVM.loadPacks()
+    }
+    val faltanPaquetes = onPackTap != null && packs.isEmpty()
 
     CuadriculaDeProductos(
-        allProductsUnfiltered = allProductsUnfiltered, categoriesUnfiltered = categoriesUnfiltered, isLoading = isLoading,
+        allProductsUnfiltered = allProductsUnfiltered, categoriesUnfiltered = categoriesUnfiltered,
+        isLoading = isLoading || faltanPaquetes && listaDePaquetes == CustomerCreditsViewModel.Lista.CARGANDO,
+        sinCargar = if (faltanPaquetes && listaDePaquetes == CustomerCreditsViewModel.Lista.FALLO) (if (enLinea) FalloDeLectura.SERVIDOR else FalloDeLectura.SIN_RED) else null,
+        onReintentar = viewModel::refreshProducts,
         familias = familias, packs = if (onPackTap != null) packs else emptyList(), onPackTap = onPackTap,
         menuCategoryIds = menuCategoryIds, onVerTodo = onVerTodo, tileSize = tileSize,
         onProductTap = tapOrInfo, onFamiliaTap = { cierresAlAbrir = viewModel.cierresDeHojas.value; abierta = it.groupId },
@@ -140,6 +155,9 @@ internal fun CuadriculaDeProductos(
     tileSize: TileSize,
     onProductTap: (Product) -> Unit,
     onFamiliaTap: (Familia) -> Unit,
+    /** Los paquetes no se pudieron leer: sin nada más que enseñar se dice eso, no «No hay productos». */
+    sinCargar: FalloDeLectura? = null,
+    onReintentar: () -> Unit = {},
 ) {
     val tapOrInfo = onProductTap
     val allProducts = remember(allProductsUnfiltered, menuCategoryIds) {
@@ -196,10 +214,11 @@ internal fun CuadriculaDeProductos(
                 val uncategorized = remember(allProducts) { allProducts.filter { it.categoryId == null && it.category == null } }
                 val sueltos = remember(uncategorized, familias) { agruparCatalogo(uncategorized, familias) }
 
-                if (categories.isEmpty() && uncategorized.isEmpty()) {
+                if (categories.isEmpty() && uncategorized.isEmpty() && packs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
+                            if (sinCargar != null) AvisoDeLecturaFallida(sinCargar, textosDeCatalogoSinCargar(ArticleSection.PRODUCTS, sinCargar), onReintentar)
+                            else Text(
                                 text = "No hay productos",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

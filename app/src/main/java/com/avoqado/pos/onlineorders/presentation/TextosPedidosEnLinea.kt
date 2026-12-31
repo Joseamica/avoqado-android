@@ -28,6 +28,7 @@ object TextosPedidosEnLinea {
     const val CONFIRMANDO_PAGO = "Confirmando el pago…"
     const val PAGADO_CON_TARJETA = "Pagado con tarjeta"
     const val TARJETA_COBRADA_DEVUELVELA = "Tarjeta cobrada: devuélvela desde el panel"
+    const val NO_SE_COBRO = "No se cobró"
     const val NO_SE_COBRO_LA_TARJETA = "No se cobró la tarjeta"
     const val LIBERANDO_LA_TARJETA = "Liberando la tarjeta…"
     const val COMANDA_PAGADO_CON_TARJETA = "PAGADO CON TARJETA"
@@ -36,21 +37,21 @@ object TextosPedidosEnLinea {
     /** Motivo recibido (`rejectReason` del servidor) en texto; null si no hay o es un código que no conocemos. */
     fun textoDelMotivo(rejectReason: String?): String? = when (rejectReason) {
         "PAYMENT_FAILED" -> MOTIVO_PAGO_FALLIDO
-        "OUT_OF_ITEMS" -> MOTIVO_SIN_INGREDIENTES
+        "OUT_OF_ITEMS" -> MOTIVO_AGOTADO
         "CLOSED" -> MOTIVO_CERRADO
         "TOO_BUSY" -> MOTIVO_MUY_OCUPADOS
         "OTHER" -> MOTIVO_OTRO
         else -> null
     }
 
-    const val MOTIVO_SIN_INGREDIENTES = "Sin ingredientes"
+    const val MOTIVO_AGOTADO = "Agotado"
     const val MOTIVO_CERRADO = "Cerrado"
     const val MOTIVO_MUY_OCUPADOS = "Muy ocupados"
     const val MOTIVO_OTRO = "Otro"
 
     /** Texto -> código que espera el servidor. */
     val MOTIVOS: List<Pair<String, String>> = listOf(
-        MOTIVO_SIN_INGREDIENTES to "OUT_OF_ITEMS",
+        MOTIVO_AGOTADO to "OUT_OF_ITEMS",
         MOTIVO_CERRADO to "CLOSED",
         MOTIVO_MUY_OCUPADOS to "TOO_BUSY",
         MOTIVO_OTRO to "OTHER",
@@ -114,7 +115,6 @@ object TextosPedidosEnLinea {
     const val TARJETA_CAMBIO = "El cobro con tarjeta de este pedido acaba de cambiar. Intenta de nuevo."
     // Los mismos textos que el aviso de las mesas (`TableOrderScreen`): un cobro con tarjeta de OTRA venta que sí pasó.
     const val COBRO_ANTERIOR_TITULO = "Cobro anterior"
-    fun cobroAnteriorResuelto(mensaje: String) = "$mensaje. Búscala en Ventas si necesitas dar el ticket."
     const val NO_SE_PUDO_LEER = "No se pudo leer la bandeja. Reintentando…"
     const val SIN_PEDIDOS = "No hay pedidos por ahora"
     const val PAUSAR_TIENDA = "Pausar pedidos"

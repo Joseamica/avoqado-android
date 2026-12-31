@@ -564,6 +564,27 @@ class CashDrawerRetiroTest {
         assertTrue("quedó en la cola: ${cola()}", cola().isEmpty())
     }
 
+    /**
+     * hz:29f1cd57:D2 (Codex r6 y r7): el dinero ya salió del cajón. Lo que conteste alguien en medio (un filtro de red, la página del WiFi) ni deshace el
+     * retiro ni lo da por registrado: se queda guardado y sube después.
+     */
+    @Test fun `la respuesta que no es de Avoqado ni deshace ni confirma un retiro o una entrada`() = runBlocking {
+        // El 200 trae todo lo que traería el de Avoqado: sólo el folio que regresa los distingue, y aquí no regresa el de la petición.
+        for ((code, folio) in listOf(403 to null, 200 to null, 200 to "otro-folio")) {
+            val enMedio = OkHttpClient.Builder().addInterceptor { c ->
+                val cuerpo = if (code == 403) """{"message":"Blocked by corporate proxy","required":"payments:create"}"""
+                else if (pagoAlRetiro(c.request())) retiroDelServidor() else entradaDelServidor(null)
+                Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                    .apply { folio?.let { header("X-Correlation-ID", it) } }.body(cuerpo.toResponseBody()).build()
+            }.build()
+            val r = repo(enMedio).addPayOut(5_000, "Proveedor", localId = "loc-$code-$folio")
+            assertTrue("$code: $r", r is ResultadoDelRetiro.Hecho && !r.confirmado)
+            repo(enMedio).addPayIn(PAY_IN_CENTS, "Cambio")
+        }
+        assertEquals(3, retiros().size)
+        assertEquals("los seis siguen por subir", List(3) { listOf("PAY_OUT", "PAY_IN") }.flatten(), cola().filter { it.rechazadaEn == null }.map { it.kind })
+    }
+
     @Test fun `400, 422 y un 409 cualquiera al momento tambien se deshacen`() = runBlocking {
         for (code in listOf(400, 422, 409)) {
             val r = repo(servidor { code to """{"message":"no ($code)"}""" }).addPayOut(5_000, "Proveedor", localId = "loc-$code")

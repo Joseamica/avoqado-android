@@ -48,7 +48,7 @@ class CategoriasDelCorteTest {
         val destino = servidor.url("/")
         val cliente = OkHttpClient.Builder().addInterceptor { c ->
             val url = c.request().url.newBuilder().scheme(destino.scheme).host(destino.host).port(destino.port).build()
-            c.proceed(c.request().newBuilder().url(url).build())
+            c.proceed(c.request().newBuilder().url(url).build()).conEco(c.request())
         }.build()
         cashDrawerRepo(FakeCashDrawerDao(), cliente, secureStorage = cashDrawerSecureStorageConCola()).getCategoriasDelCorte(sesion)
     }
