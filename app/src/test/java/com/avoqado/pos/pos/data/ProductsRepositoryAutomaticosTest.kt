@@ -96,6 +96,19 @@ class ProductsRepositoryAutomaticosTest {
         return reiniciar().also { it.fetchProducts() }
     }
 
+    /** hz:2eb4740a:D14: como baja una de un grupo de clientes. Esta versión no sabe de quién es la venta: se la pondría a cualquiera. */
+    @Test
+    fun `la de un grupo de clientes se salta, en porciento o en pesos`() = runBlocking {
+        fun deGrupo(id: String, rebaja: String) =
+            """{"id":"$id","name":"Empleados","customerGroupId":"g1",$rebaja,"requiere":["GRUPO"],"priority":9,"scope":"ITEM","productIds":[],"firma":"f"}"""
+        contesta("[${deGrupo("g30", "\"porcentaje\":30")},$cafes,${deGrupo("g10", "\"montoCents\":1000")}]")
+
+        val repo = reiniciar().also { it.fetchProducts() }
+
+        assertEquals(listOf("r2"), repo.reglas())
+        assertEquals(1, repo.products.value.size)
+    }
+
     @Test
     fun `las reglas bajan con el catalogo y quedan guardadas aparte de los productos`() = runBlocking {
         val repo = conDosReglas()
