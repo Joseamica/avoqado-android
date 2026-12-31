@@ -724,7 +724,10 @@ data class OrderDetailItem(
      * calcula el SERVIDOR: null (SERVIDOR viejo, o una cuenta que no se puede repartir) = no se sabe, nunca se estima aquí.
      */
     val parteCents: Int? = null,
-)
+) {
+    /** hz:2d85d6fc:D3 */
+    val extras: String? get() = lineaDeExtras(modifiers.map { it.name to it.notes })
+}
 
 @Serializable
 data class OrderDetailModifier(

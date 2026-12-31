@@ -85,6 +85,8 @@ class ExtrasALaVistaTest {
         val nuevo = json.decodeFromString<TableOrderItem>("""{"id":"i1","productName":"Café","modifiers":[{"name":"Leche de avena","price":10,"notes":"poca"}]}""")
         assertEquals("Leche de avena (Nota: poca)", nuevo.extras)
         assertNull(json.decodeFromString<TableOrderItem>("""{"id":"i1","productName":"Café"}""").extras)
+        val enLaCuenta = """{"id":"i1","productName":"Café","modifiers":[{"id":"m1","name":"Leche de avena","price":10,"notes":"poca"}]}"""
+        assertEquals("Leche de avena (Nota: poca)", json.decodeFromString<com.avoqado.pos.tables.data.OrderDetailItem>(enLaCuenta).extras)
     }
 
     @Test fun `mesa - la cortesia dice con que extras`() {
