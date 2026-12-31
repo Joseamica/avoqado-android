@@ -280,8 +280,8 @@ class ExchangePaymentViewModelTest {
         assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
     }
 
-    /** hz:d412f812:D1: la diferencia cobrada en efectivo después de contar la caja, con el cierre por subir, no entra a esa caja. */
-    @Test fun `P1 la diferencia cobrada tras contar la caja viaja sin caja`() {
+    /** hz:d412f812:D1: con qué caja viaja la diferencia cobrada después de contar, con el cierre por subir. */
+    private fun cajaDeLaDiferenciaTrasContar(metodo: String): String? {
         val cuerpos = cobroDelCambio()
         every { drawer.cajaDelAparato } returns { com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal") }
         coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
@@ -296,8 +296,18 @@ class ExchangePaymentViewModelTest {
         vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
         val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
         vm.begin(draft)
-        vm.choose(vm.options(draft).single { it.method == "CASH" })
-        assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+        vm.choose(vm.options(draft).single { it.method == metodo })
+        return Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content
+    }
+
+    @Test fun `P1 la diferencia cobrada tras contar la caja viaja sin caja`() = assertEquals("NINGUNA", cajaDeLaDiferenciaTrasContar("CASH"))
+
+    /** Auditoría r2 #1: el vale en papel entra al cajón igual que en Cobrar; una app de reparto no. */
+    @Test fun `P1 un vale que entra al cajon viaja sin caja tras contarla, y otro tipo del negocio como siempre`() {
+        tenderFlow.value = listOf(tender("t-vale", "Vale", "OTHER").copy(opensCashDrawer = true))
+        assertEquals("NINGUNA", cajaDeLaDiferenciaTrasContar("TENDER"))
+        tenderFlow.value = listOf(tender("t-reparto", "Reparto", "OTHER").copy(opensCashDrawer = false))
+        assertEquals("PRINCIPAL", cajaDeLaDiferenciaTrasContar("TENDER"))
     }
 
     /** P2: al revés. Se abrió con «Barra» y el aparato pasó a la principal; «Barra» está cerrada: avisa (abrir aquí abriría la de HOY). */

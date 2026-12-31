@@ -304,7 +304,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private suspend fun send(value: ExchangeDraft, option: ExchangeSettlementOption?, terminalId: String? = null) {
         if (!allowed()) return
         var trasContar = false
-        val session = if (option?.method == "CASH") {
+        val session = if (option?.method == "CASH" || option?.entraAlCajon == true) {
             if (puertaDeLaCaja != null) {
                 // Sección 2 (Task 16): la gaveta de la caja con que se ABRIÓ el cambio, no la actual del aparato.
                 val vigente = try { puertaDeLaCaja.sesionDelCobro(cajaDelCambio) }
@@ -312,8 +312,9 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 catch (_: Exception) { null }
                 // hz:d412f812:D1: sólo al COBRAR la diferencia. Lo que se devuelve sale de una caja abierta: eso lo exige el SERVIDOR (422).
                 trasContar = value.settlement.kind == "COLLECT" && drawer.seCobroTrasContar(requireNotNull(venue), vigente, cajaDelCambio)
-                vigente?.takeIf { it.matches(Regex("c[a-z0-9]{24}")) }
-            } else {
+                // Un vale que entra al cajón sólo necesita la marca: su gaveta la pone el SERVIDOR, como siempre.
+                vigente?.takeIf { option?.method == "CASH" && it.matches(Regex("c[a-z0-9]{24}")) }
+            } else if (option?.method != "CASH") null else {
                 val opened = try { drawer.getOpenSession() }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }

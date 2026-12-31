@@ -1911,7 +1911,7 @@ class PaymentSyncService @Inject constructor(
     /**
      * hz:d412f812:D1: el efectivo cobrado después de contar la caja no entra a ella ([CashDrawerRepository.seCobroTrasContar]). La fila no cambia.
      * ponytail: un tipo del catálogo también lleva la marca, porque la cola no sabe si entra al cajón. Marcar de más sólo lo saca de «Métodos de pago» de ese
-     * corte; marcar de menos inventaría un faltante. Si importa: guardar `opensCashDrawer` en la fila.
+     * corte (y, en una caja extra, lo cuenta en el turno de la principal); marcar de menos inventaría un faltante. Si importa: guardar `opensCashDrawer` en la fila.
      */
     private suspend fun conLaCajaQueViaja(payment: PendingPaymentEntity, venueId: String): PendingPaymentEntity {
         val porOtroMedio = payment.tenderTypeId == null &&
