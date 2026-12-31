@@ -361,7 +361,41 @@ class AppStateVenueRecoveryTest {
         rehecha("otra persona") { persona = "luis" }
         rehecha("otra sucursal") { sucursal = "venue-2" }
         rehecha("otros permisos") { permisos = listOf("orders:create", "payments:create") }
-        rehecha("se activaron las reservas") { reservas = true }
+        // hz:d3f49dab:D1: el Calendario cambia sólo la barra.
+        val conReservas = llave()
+        reservas = true
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(conReservas, llave())
+    }
+
+    /** hz:d3f49dab:D1: el dueño lo pone o lo quita en el panel con la app abierta. La pantalla no se rehace: se llevaría la venta. */
+    @Test
+    fun `hz d3f49dab D1 el Calendario que llega de la sucursal cambia la barra y no rehace la pantalla`() = runTest {
+        var prendido = false
+        var avisar: (() -> Unit)? = null
+        val ajustes = AjustesQueTardan()
+        every { ajustes.repo.alGuardarLosAjustes = any() } answers { avisar = firstArg() }
+        val appState = recienIniciada(ajustes, configurarSesion = { every { reservationsEnabled } answers { prendido } })
+        ajustes.alContestar = { prendido = true; avisar!!() } // también con los ajustes que llegan al entrar
+        val llave = appState.mainNavigation.value.contentKey
+        val calendario = com.avoqado.pos.navigation.MainTab.CALENDAR
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+
+        ajustes.contesta(); advanceUntilIdle()
+        assertTrue(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
+
+        prendido = false; avisar!!(); advanceUntilIdle()
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
+
+        // El plan perdió Reservas con el interruptor igual: también se quita, sin reabrir la app (Codex código r1 #4).
+        prendido = true; avisar!!(); advanceUntilIdle()
+        assertTrue(calendario in appState.visibleTabs.value)
+        ajustes.plan = null; avisar!!(); advanceUntilIdle()
+        org.junit.Assert.assertFalse(calendario in appState.visibleTabs.value)
+        assertEquals(llave, appState.mainNavigation.value.contentKey)
     }
 
     @Test
@@ -442,7 +476,7 @@ class AppStateVenueRecoveryTest {
         assertEquals(1, guardadas.size)
     }
 
-    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos, el plan o las reservas, y ahí la venta
+    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos o el plan, y ahí la venta
     //    a medias se borraba sin aviso y sin copia. Se guarda siempre que la pantalla se rehace en la misma sucursal. ──
 
     @Test
@@ -482,7 +516,6 @@ class AppStateVenueRecoveryTest {
     fun `P1 con tu propio PIN y algo cambiado la venta se guarda antes de rehacer y avisa`() = runTest {
         var permisos = listOf("orders:create")
         var conTarjetasDeRegalo = false
-        var reservas = false
         val guardadas = mutableListOf<String>()
         val plan = mockk<PlanManager>(relaxed = true) { every { hasFeature(any()) } answers { conTarjetasDeRegalo && firstArg<String>() == "GIFT_CARDS" } }
         val appState = createAppState(
@@ -490,7 +523,6 @@ class AppStateVenueRecoveryTest {
             configurarSesion = {
                 every { userId } returns "ana"
                 every { venuePermissions } answers { permisos }
-                every { reservationsEnabled } answers { reservas }
             },
         )
         advanceUntilIdle()
@@ -515,7 +547,6 @@ class AppStateVenueRecoveryTest {
 
         conSuPropioPin("permisos") { permisos = listOf("orders:create", "payments:create") }
         conSuPropioPin("plan") { conTarjetasDeRegalo = true }
-        conSuPropioPin("reservas") { reservas = true }
     }
 
     @Test

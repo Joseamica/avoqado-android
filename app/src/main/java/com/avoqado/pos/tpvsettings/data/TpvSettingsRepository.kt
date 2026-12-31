@@ -430,6 +430,26 @@ class TpvSettingsRepository internal constructor(
     /** Motivo obligatorio en los descuentos (encargo f998c8): el switch y la lista del negocio, también sin red (guardados). */
     val motivosDeDescuento: StateFlow<com.avoqado.pos.pos.domain.MotivosDeDescuento> = _motivosDeDescuento.asStateFlow()
 
+    /** hz:d3f49dab:D1: llegaron ajustes de la sucursal y ya están guardados: «Calendario» o el plan que lo incluye pudieron cambiar. Lo pone `AppState`. */
+    @Volatile var alGuardarLosAjustes: (() -> Unit)? = null
+
+    /**
+     * «Activar reservas» en esta caja ya quedó en el SERVIDOR (hz:d3f49dab:D1). Vence los ajustes que venían en camino y olvida la huella:
+     * si el dueño lo apaga en ese momento, la huella vuelve a ser la de antes y la caja creería que ya la tiene. `false` = ya es otra
+     * sucursal: no se toca nada.
+     */
+    fun calendarioActivado(venueId: String): Boolean {
+        synchronized(ticketLock) {
+            if (secureStorage.venueId != venueId) return false
+            refreshTicket.incrementAndGet()
+            _isLoading.value = false
+            secureStorage.guardarCalendario(venueId, true)
+            appliedFingerprints.remove(venueId)
+        }
+        alGuardarLosAjustes?.invoke()
+        return true
+    }
+
     private val _exchangesEnabled = MutableStateFlow(secureStorage.exchangesEnabled)
     val exchangesEnabled: StateFlow<Boolean> = _exchangesEnabled.asStateFlow()
 
@@ -730,8 +750,11 @@ class TpvSettingsRepository internal constructor(
             }
 
             var resolvedSettings = TpvSettings.DEFAULT
-            var redondeoSinDisco = false
+            var algoSinDisco = false // la huella no se da por recibida: el siguiente sondeo lo vuelve a escribir
             val applied = whileCurrent {
+                // hz:d3f49dab:D1: fuera de `panelFailed`: si el SERVIDOR no lo pudo leer, el campo no viaja.
+                // También se guarda si es igual: el de antes, del aparato, se borra al cerrar sesión.
+                result.data?.calendarInPos?.let { if (!secureStorage.guardarCalendario(venueId, it)) algoSinDisco = true }
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
                 // D5 · B2b: con el piloto apagado en el plan guardado, sus fotos de mesas se borran (mejor esfuerzo; nunca frena nada).
@@ -767,7 +790,7 @@ class TpvSettingsRepository internal constructor(
                     // igual para que pantalla y lectura de la sucursal coincidan en el proceso (cada cobro guarda su modo y el SERVIDOR
                     // valida contra ése). La huella queda sin aplicar (abajo): el siguiente sondeo lo vuelve a escribir.
                     if (!secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
-                        redondeoSinDisco = true
+                        algoSinDisco = true
                         Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); el sondeo reintenta")
                     }
                     _cashRoundingMode.value = modoDeRedondeo
@@ -789,13 +812,14 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || redondeoSinDisco) {
+                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || algoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint
                 }
             }
             if (!applied) return
+            alGuardarLosAjustes?.invoke()
             persistTpvSettings(venueId, resolvedSettings)
             Log.d("📦", "✅ Settings loaded (terminal: ${result.data?.activeTerminalId})")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1255,6 +1279,9 @@ internal data class VenueSettingsData(
     /** Saldo a favor (aditivo): el SERVIDOR sabe dar saldo (sus dos llaves). Ausente ⇒ null ⇒ no disponible. */
     @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
     val storeCreditAvailable: Boolean? = null,
+    /** «Calendario» en las cajas de la sucursal (hz:d3f49dab:D1). Ausente (nadie decidió, SERVIDOR viejo) ⇒ null ⇒ se conserva el de la caja. */
+    @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
+    val calendarInPos: Boolean? = null,
     /** Redondeo de efectivo del negocio: `OFF`/`DOWN`/`NEAREST`/`UP`. Ausente (servidor viejo) ⇒ null ⇒ no se redondea. */
     val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */

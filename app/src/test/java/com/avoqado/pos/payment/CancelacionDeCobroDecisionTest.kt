@@ -369,4 +369,13 @@ class CancelacionDeCobroDecisionTest {
         assertEquals(false, CancelacionDeCobro.canceloLaTerminal(ChargeStatusProbe.NotFound))
         assertEquals(false, CancelacionDeCobro.canceloLaTerminal(ChargeStatusProbe.Unreachable))
     }
+
+    /** hz:15ec4b14:D12: «El cobro anterior no se realizó. Búscala en Ventas…» mandaba a buscar una venta que no existe. */
+    @Test
+    fun `D12 - el aviso del cobro anterior manda a Ventas solo si si paso`() {
+        assertEquals("El cobro anterior sí se había realizado. Busca la venta en Ventas si necesitas dar el ticket.",
+            CancelacionDeCobro.avisoDeCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_SI_PASO))
+        assertEquals("El cobro anterior no se realizó.", CancelacionDeCobro.avisoDeCobroAnterior(CancelacionDeCobro.COBRO_ANTERIOR_NO_PASO))
+        assertEquals("Listo, puedes cobrar.", CancelacionDeCobro.avisoDeCobroAnterior(CancelacionDeCobro.DECLARACION_LISTO))
+    }
 }

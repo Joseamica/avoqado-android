@@ -2350,7 +2350,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
+            description = com.avoqado.pos.payment.domain.CancelacionDeCobro.avisoDeCobroAnterior(message),
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null

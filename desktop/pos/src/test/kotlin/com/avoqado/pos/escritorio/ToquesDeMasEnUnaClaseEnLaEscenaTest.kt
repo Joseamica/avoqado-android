@@ -87,7 +87,7 @@ class ToquesDeMasEnUnaClaseEnLaEscenaTest {
         banco.preparar()
         val almacen = Escritorio.inyector.getInstance(SecureStorage::class.java)
         assertTrue(almacen.saveLogin("caja", "caja@prueba.mx", "Caja", "Uno", "venue-a", "Local", "local", "OWNER", "a", "r", venuePermissions = listOf("*:*")))
-        almacen.reservationsEnabled = true
+        almacen.guardarCalendario(almacen.venueId!!, true)
     }
 
     @AfterTest fun soltar() {

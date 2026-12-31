@@ -113,7 +113,14 @@ object CancelacionDeCobro {
     // D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel y la venta se conservó.
     const val TEXTO_CANCELADO_REINTENTAR = "El cobro se canceló. No se cobró la tarjeta."
     const val BOTON_REINTENTAR_TARJETA = "Reintentar tarjeta"
-    const val BOTON_CANCELAR_VENTA_CONSERVADA = "Cancelar venta"
+
+    // «Cobro anterior resuelto»: el mismo aviso en Cobrar, Mesas y Pedidos en línea.
+    const val COBRO_ANTERIOR_SI_PASO = "El cobro anterior sí se había realizado"
+    const val COBRO_ANTERIOR_NO_PASO = "El cobro anterior no se realizó"
+
+    /** hz:15ec4b14:D12: sólo si SÍ pasó hay una venta que buscar; en «no se realizó» o «Listo, puedes cobrar» mandaba a buscar algo que no existe. */
+    fun avisoDeCobroAnterior(mensaje: String): String =
+        if (mensaje == COBRO_ANTERIOR_SI_PASO) "$mensaje. Busca la venta en Ventas si necesitas dar el ticket." else "$mensaje."
 
     // ── La declaración del cajero: «ya revisé la terminal y no se cobró» (etapa 2, 19-sep).
     //    🔴 Los MISMOS textos, cadena por cadena, que iOS: la divergencia `Atendio/Atendió` del
