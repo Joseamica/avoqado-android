@@ -587,6 +587,28 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
+    fun `si cierran la sesion mientras lee el catalogo, la comanda de la llegada sale igual`() = runTest(dispatcher) {
+        val impresora = llegaY { every { it.venueId } returns null }
+        coVerify(exactly = 1) { impresora.printComandas(any(), conEstacion, any(), any(), any()) }
+    }
+
+    @Test
+    fun `si cierran la sesion con la llegada en camino, su comanda sale con las impresoras guardadas`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego())
+        val impresora = mockk<ComandaPrinter>(relaxed = true)
+        val impresoras = defaultPrintConfigRepository(conEstacion)
+        val vm = buildVm(repo, secureStorage = defaultSecureStorage(venueId = null), printConfigRepository = impresoras, comandaPrinter = impresora)
+        advanceUntilIdle()
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { impresora.printComandas(any(), conEstacion, any(), any(), any()) }
+        coVerify(exactly = 0) { impresoras.refresh(any()) } // sin sesión no se le pregunta nada al SERVIDOR
+    }
+
+    @Test
     fun `si cambian de sucursal mientras lee el catalogo, la comanda de la llegada no sale en la otra`() = runTest(dispatcher) {
         val impresora = llegaY { every { it.venueId } returns "otra" }
         coVerify(exactly = 0) { impresora.printComandas(any(), any(), any(), any(), any()) }

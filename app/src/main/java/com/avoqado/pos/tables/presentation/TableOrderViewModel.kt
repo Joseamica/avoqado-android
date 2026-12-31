@@ -4251,9 +4251,10 @@ class TableOrderViewModel @Inject constructor(
             val confirmadasSinConexion = if (loEnviadoSinLeer) 1 else 0
             // Codex r7 #6 y r8 #4: si otra caja movió la cuenta, la comanda dice la mesa donde está ahora. Con la cuenta leída (hay internet)
             // se relee el plano (3 s) antes de buscarla; si no aparece, la de la sesión.
-            if (fresca != null) withTimeoutOrNull(3_000L) { runCatching { repository.refresh(vId) } }
-            // Las impresoras de abajo son las de la sucursal abierta: si cambió mientras se leía, la hoja no sale en la otra.
-            if (venueId != vId) { _isReprinting.value = false; return@withContext }
+            if (fresca != null && venueId == vId) withTimeoutOrNull(3_000L) { runCatching { repository.refresh(vId) } }
+            // Las impresoras de abajo son las de la sucursal abierta: si abrieron otra mientras se leía, la hoja no sale ahí. Sin ninguna
+            // abierta (cerraron la sesión) sale igual.
+            if (venueId.let { it != null && it != vId }) { _isReprinting.value = false; return@withContext }
             // Cuenta con nombre: en una ficha, la etiqueta de SU cuenta («Juan»); en una mesa, «Mesa N» como siempre.
             val mesaAhora = repository.tables.value.firstOrNull { mesa ->
                 mesa.currentOrder?.id == session.orderId || mesa.openOrders.any { it.id == session.orderId }

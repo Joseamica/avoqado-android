@@ -136,7 +136,7 @@ class TableOrderReprintComandasTest {
     private val printerService = mockk<PrinterService>(relaxed = true)
     private val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
     private val tableSession = TableSession()
-    private var sucursal = "venue-1"
+    private var sucursal: String? = "venue-1"
 
     /** Lo que espera el reintento de una comanda entre intentos; una prueba puede detenerlo aquí. */
     private var esperaDelReintento: suspend () -> Unit = {}
@@ -289,6 +289,12 @@ class TableOrderReprintComandasTest {
             tableSession.start(TableSession.Active(tableId = "t9", tableNumber = "9", areaName = null, orderId = "o9", orderNumber = "ORD-9",
                 version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING))
         }
+        salieron(1)
+    }
+
+    @Test
+    fun `si cierran la sesion mientras lee la cuenta, la comanda sale igual`() = runTest {
+        reimprimeY { it.clear(); tableSession.clear(); sucursal = null }
         salieron(1)
     }
 

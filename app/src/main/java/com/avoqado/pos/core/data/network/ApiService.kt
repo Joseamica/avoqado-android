@@ -315,6 +315,8 @@ interface ApiService {
 
     // MARK: - Print Stations (PRINT_STATIONS)
 
+    /** Nadie la pide: se baja sola antes de imprimir y, si no llega, sale con la guardada. De fondo: un 403 no abre el PIN (hz:7f6c365e:D4). */
+    @Headers("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1")
     @GET("mobile/venues/{venueId}/print-config")
     suspend fun getPrintConfig(@Path("venueId") venueId: String): PrintConfigResponse
 
