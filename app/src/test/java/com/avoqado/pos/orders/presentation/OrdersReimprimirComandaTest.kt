@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +40,9 @@ private class DispatcherFalso {
     var resultado: EstadoDeComanda? = EstadoDeComanda.Salio
     /** Si no es nulo, `dispatch` LANZA esto en vez de contestar (disco, bind de la impresora). */
     var lanza: Exception? = null
+    /** Lo que tarda en contestar: con la impresora apagada insiste cerca de un minuto. */
+    var tardaMs = 0L
+    var termino = false
 
     private val lineasSlot = slot<List<RoutableItem>>()
     private val orderTypeSlot = slot<String>()
@@ -47,7 +51,7 @@ private class DispatcherFalso {
     val mock: ComandaDispatcher = mockk {
         coEvery {
             dispatch(any(), capture(lineasSlot), any(), capture(orderTypeSlot), any(), any(), any(), any(), any(), omitirSinComanda = capture(omitirSlot))
-        } coAnswers { lanza?.let { throw it }; resultado }
+        } coAnswers { kotlinx.coroutines.delay(tardaMs); lanza?.let { throw it }; termino = true; resultado }
     }
 
     /** «No lleva comanda»: si la reimpresión pidió el filtro de las ventas del POS. */
@@ -414,6 +418,22 @@ class OrdersReimprimirComandaTest {
         // Y al volver a A, su resultado sigue ahí — no se perdió, sólo estaba en su sitio.
         viewModel.selectOrder("orden-1")
         assertNotNull("el resultado de A se perdió al ir y volver", viewModel.mensajeDeReimpresion.value)
+    }
+
+    /** hz:7f6c365e:D4 (auditoría r1 #1): entre intento e intento no hay nada en camino, y el cambio de persona cierra esta pantalla. */
+    @Test
+    fun `P1 la reimpresion sigue insistiendo aunque entre otra persona`() = runTest {
+        dispatcherFalso.tardaMs = 50_000
+        val viewModel = createViewModel()
+        val pantalla = androidx.lifecycle.ViewModelStore().apply { put("Más", viewModel) }
+        viewModel.selectOrder("orden-1")
+        viewModel.reimprimirComanda("orden-1")
+        runCurrent()
+
+        pantalla.clear()
+        advanceUntilIdle()
+
+        assertTrue("la comanda se quedó a medias y nadie se entera", dispatcherFalso.termino)
     }
 
     /** hz:a5bfc2b4:D1: ya se pagó y espera a que termine su clase; el papel de este aparato haría que la barra lo prepare antes de tiempo. */
