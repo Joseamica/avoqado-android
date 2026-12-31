@@ -124,6 +124,22 @@ class CorteTicketBuilderTest {
         assertTrue("y qué hacer después", t.contains("cierra la caja"))
     }
 
+    /** hz:f6af617a:D1 — 80 mm con «Recorrer a la derecha» en 5: caben 43 columnas, y de 48 la impresora partía cada importe en dos renglones. */
+    @Test
+    fun `en 80 mm con margen ningun renglon del corte se pasa de lo que queda`() {
+        val t = String(
+            CorteTicketBuilder.build(
+                session = cerrada, events = eventos, tenders = tenders, venueName = "Un negocio", paperWidth = PaperWidth.MM80,
+                isPartial = false, leftMarginChars = 5,
+            ),
+            Charsets.ISO_8859_1,
+        )
+        val conImporte = t.lines().map { l -> l.filter { it >= ' ' } }.filter { Regex("""\s\s-?\$[\d,.]+$""").containsMatchIn(it) }
+        assertTrue("hay renglones que medir", conImporte.size >= 4)
+        // Un comando pegado al renglón (negritas, alineación) deja a lo más unas letras de más: 48 columnas no pasan.
+        conImporte.forEach { assertTrue("«$it»", it.trimStart().length <= 43 + 2) }
+    }
+
     // MARK: - Corte definitivo (Z)
 
     /** hz:de3ca3e4:D1 (Codex t14 r1 #2): cerrada por otro aparato sin conteo aquí. Nunca «Conteo real $0.00» ni un faltante. */

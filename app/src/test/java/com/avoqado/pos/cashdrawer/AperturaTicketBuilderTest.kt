@@ -39,7 +39,8 @@ class AperturaTicketBuilderTest {
         conteo: ConteoDeEfectivo? = null,
         reimpresion: Boolean = false,
         ancho: Int = 80,
-    ) = String(AperturaTicketBuilder.build(sesion, negocio, nombreDeLaCaja, aparato, conteo, reimpresion, rollo(ancho)), Charsets.ISO_8859_1)
+        margen: Int = 0,
+    ) = String(AperturaTicketBuilder.build(sesion, negocio, nombreDeLaCaja, aparato, conteo, reimpresion, rollo(ancho).copy(leftMarginChars = margen)), Charsets.ISO_8859_1)
 
     private fun rollo(mm: Int) = SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", paperWidthMm = mm)
 
@@ -108,16 +109,17 @@ class AperturaTicketBuilderTest {
     }
 
     @Test
-    fun `en 58 y 80 mm nada se corta ni se pasa del ancho`() {
-        for (ancho in listOf(58, 80)) {
+    fun `en 58 y 80 mm nada se corta ni se pasa del ancho, tampoco con margen`() {
+        for ((ancho, margen, columnas) in listOf(Triple(58, 0, 32), Triple(58, 5, 32), Triple(80, 0, 48), Triple(80, 5, 43))) {
             val t = papel(
                 caja.copy(openedByName = "Q".repeat(60)), negocio = "Z".repeat(70), nombreDeLaCaja = "Y".repeat(60), aparato = "K".repeat(60),
-                conteo = conteo, ancho = ancho,
+                conteo = conteo, ancho = ancho, margen = margen,
             )
+            assertTrue("$ancho+$margen el monto en su renglón", Regex("Monto inicial: {${columnas - 23}}\\$2,000\\.00").containsMatchIn(t))
             // Sin W: es el segundo byte de `GS W`, la orden del ancho, y se contaría como letra.
             for ((letra, cuantas) in listOf('Q' to 60, 'Z' to 70, 'Y' to 60, 'K' to 60)) {
                 assertEquals("$ancho $letra completa", cuantas, t.count { it == letra })
-                assertTrue("$ancho $letra cabe", Regex("$letra+").findAll(t).maxOf { it.value.length } <= rollo(ancho).paperWidth.charsPerLine)
+                assertTrue("$ancho $letra cabe", Regex("$letra+").findAll(t).maxOf { it.value.length } <= columnas)
             }
         }
     }

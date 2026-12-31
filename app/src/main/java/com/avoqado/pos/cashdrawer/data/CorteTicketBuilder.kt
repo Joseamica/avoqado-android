@@ -505,7 +505,7 @@ object CorteTicketBuilder {
                     // Codex r7 #10: el nombre se parte en renglones, nunca se recorta (dos vales largos salían iguales en 58 mm).
                     parte.renglones.forEach { r ->
                         val importe = if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents)
-                        ReceiptText.twoColumnLines(r.etiqueta, importe, paperWidth.charsPerLine - sangria.length)
+                        ReceiptText.twoColumnLines(r.etiqueta, importe, p.columnas - sangria.length)
                             .forEach { p.printLine(sangria + it) }
                     }
                 }
@@ -535,7 +535,7 @@ object CorteTicketBuilder {
             p.printLine("PROPINAS")
             p.setBold(false)
             propinas.forEach {
-                ReceiptText.twoColumnLines(it.nombre, if (it.oculta) "--" else money(it.cents), paperWidth.charsPerLine).forEach { l -> p.printLine(l) }
+                ReceiptText.twoColumnLines(it.nombre, if (it.oculta) "--" else money(it.cents), p.columnas).forEach { l -> p.printLine(l) }
             }
             // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
             val ocultarTotales = ciego && escondeComoTresPartes(tenders, partes)
@@ -593,7 +593,7 @@ object CorteTicketBuilder {
             // Varias cajas: lo cobrado antes de abrir ya está en el esperado; se dice justo arriba de la diferencia (envuelto al papel).
             antesDeAbrir(events)?.let { a ->
                 p.setBold(false)
-                com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(lineaAntesDeAbrir(a), paperWidth.charsPerLine).forEach { p.printLine(it) }
+                com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(lineaAntesDeAbrir(a), p.columnas).forEach { p.printLine(it) }
                 p.setBold(true)
             }
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
@@ -613,16 +613,16 @@ object CorteTicketBuilder {
         }
         if (!isPartial && llegoDespues?.hayAlgo == true) {
             p.printDivider()
-            imprimirLlegoDespues(p, llegoDespues, session.closedAt, paperWidth.charsPerLine)
+            imprimirLlegoDespues(p, llegoDespues, session.closedAt, p.columnas)
         }
         // Después del efectivo, que es lo primero que busca quien cuenta.
         CategoriasDelCorte.aLaVista(ventasPorCategoria, events, isPartial, ciego)?.let {
             p.printDivider()
-            CategoriasDelCorte.imprimir(p, it, totalSales.takeIf { hasServerBreakdown }, paperWidth.charsPerLine)
+            CategoriasDelCorte.imprimir(p, it, totalSales.takeIf { hasServerBreakdown }, p.columnas)
         }
         if (valesSinCobrar != null) {
             p.printDivider()
-            ValesSinCobrar.imprimir(p, valesSinCobrar, paperWidth.charsPerLine)
+            ValesSinCobrar.imprimir(p, valesSinCobrar, p.columnas)
         }
         if (sinConfirmar) {
             p.printDivider()

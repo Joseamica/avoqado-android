@@ -3,6 +3,7 @@
 # hz:abdd85a0:D2 (12-dic): regeneradas sólo las del ticket de venta («Folio», «Gracias por tu compra», leyenda del QR); los demás papeles no cambiaron.
 # hz:abdd85a0:D2 (13-dic, fase 3): regeneradas sólo las de la comanda («Folio:» en vez de «Orden #:»); los demás papeles no cambiaron.
 # hz:a08efaeb:D7 (14-dic): regeneradas sólo las del ticket de venta (columna «Producto»), la prueba de impresión, la lista de inventario, el conteo y la merma («Producto o insumo»); los demás papeles no cambiaron.
+# hz:f6af617a:D1 (30-dic): regeneradas sólo las de 80 mm con margen: el renglón se arma de lo que queda (42 columnas) y la impresora ya no parte los importes; sin margen no cambió nada.
 internal-58/recibo b1d7363aaaec60756a12befb3086ad811d229def50595a8d41b38e4ae598c738:1111
 internal-58/comanda 63376306df1209173c4a92ee00652f1703e3a0513966ee2dbb6c94e2e8982d26:479
 internal-58/vale 53f906eb2b6106928e2237648388a27d09e5431f2004b078bfea7a4d4638d11e:559
@@ -171,31 +172,31 @@ bluetooth-80/inventario 38c831ca59269334ffdc0d5114730ef66cfb72e73fc2a571527cbbef
 bluetooth-80/conteo 79b99ce4754d17a03c9488280f419ec39694a76df5bae04767fa8e4edc0b473f:633
 bluetooth-80/merma 0f0b4a6b6239d7f6d3d4883649e5aef95827c9490410a1f0a10b3cad16025df0:350
 bluetooth-80/kiosco 18ac9963457bbd14598b8b116e78253b83c70613dafae14a7ac0cd668d391636:367
-usb-80-margen6-pc850/recibo 5ae627274148aad0cbc754c3f8845950dbbeef61c8609c93fa9a2294359db3a9:1418
-usb-80-margen6-pc850/comanda 8e7b8693910f544db586a0e7b4b6cba923a37f628e58a6a71a172467dc495a15:621
-usb-80-margen6-pc850/vale 08088ffe5654c193bc7a87aa6d444e8a815030f3e6991522b27ae6b1242824a5:717
-usb-80-margen6-pc850/vale-externo 4503f4bd160e9b38df5f38c91c2c5c33dd93afdf0c92a5a3f9bbdda51e842e6e:724
+usb-80-margen6-pc850/recibo b7b66c4309ea863af4960a56a1f7f8f083049684c02111a3e9a86ff1062efcfa:1301
+usb-80-margen6-pc850/comanda 8df85aa935bcfaf696d4f09796ac8fbc3050b14a9c92ffab77c0830486122c7f:567
+usb-80-margen6-pc850/vale 71a52616375539ab9f4664f82bdb17e84aa1f426b62a1603e93bc58ccb6c365c:657
+usb-80-margen6-pc850/vale-externo 8115fc219c2538a7f4f2ec7909dc0b254764887fa382b289da3f6e8b8bf52763:664
 usb-80-margen6-pc850/corte 5c28000f867b8dbc4170b0a25de20022c35837c2f6ba240ffdd67c221c17a080:1296
 usb-80-margen6-pc850/corte-parcial a9c9f3d66e2daef3335f8af0f8b3272d8a04432339f16dda068fec38dcbdd211:1298
 usb-80-margen6-pc850/retiro 548e06d3f3902139cc127c3dd8eb37f4e0c0b4aa6b08af5d9735ff3e4f55544e:587
-usb-80-margen6-pc850/prueba b4c4ca1cdc43ddb022e5e109b526ea1c0ad305d969b6eebe89674e4f36b7d854:819
+usb-80-margen6-pc850/prueba 1561a4df2ef7f39dec5e13a06a48f3c003d5363ebc5693bea6a752e3727a3bbb:771
 usb-80-margen6-pc850/etiquetas d4ebdbc4e4ab04328c18f0e119214bd3798bfea591ec2b1ac071801610518ffd:243
-usb-80-margen6-pc850/tarjeta-de-regalo ade9fbf2f797d37a0dfb13071a2c868f10c803c4ca10352232bd584de1e75aef:471
-usb-80-margen6-pc850/inventario b457e3902b22579a9b19ad458a42837e69848baf814d649fa63d340d1071e96d:373
-usb-80-margen6-pc850/conteo 3f042445ec3cb49e80482f817e95bab776279cfe496124b10c29c0e6e5b00e7d:633
-usb-80-margen6-pc850/merma 1a6f20822c8c55b6dcb852905bde7fe3c8623ea27bed7e919361d6c6b9642a70:350
-usb-80-margen6-pc850/kiosco ce77508e9c5a36b96ef922f28df7c81c0e9b2a875a13bd71e47881f2f48af4ce:367
-wifi-80-margen6-pc850/recibo 5ae627274148aad0cbc754c3f8845950dbbeef61c8609c93fa9a2294359db3a9:1418
-wifi-80-margen6-pc850/comanda 8e7b8693910f544db586a0e7b4b6cba923a37f628e58a6a71a172467dc495a15:621
-wifi-80-margen6-pc850/vale 08088ffe5654c193bc7a87aa6d444e8a815030f3e6991522b27ae6b1242824a5:717
-wifi-80-margen6-pc850/vale-externo 4503f4bd160e9b38df5f38c91c2c5c33dd93afdf0c92a5a3f9bbdda51e842e6e:724
+usb-80-margen6-pc850/tarjeta-de-regalo 99ee6d8e15df0a29c7a5c419e8d6a707580803ff1d2e5de849a7d33e8b2f0757:471
+usb-80-margen6-pc850/inventario 75fabe487660781bd645962fa6afddc7d2724a03e468eb9494803410c4c8c511:343
+usb-80-margen6-pc850/conteo 9d5c1c5a76c538965b1066f2331bd96138660728dbb8642a6398e201adedc22b:591
+usb-80-margen6-pc850/merma 9e8fc0a10be148505337ef6dfd4554c08b02248f06df3c1f409cf2df3659107d:338
+usb-80-margen6-pc850/kiosco 5f7b034520f95ee48082ffbb2999e592bdecd8ae3f9f0aef879c62f2e4943c23:349
+wifi-80-margen6-pc850/recibo b7b66c4309ea863af4960a56a1f7f8f083049684c02111a3e9a86ff1062efcfa:1301
+wifi-80-margen6-pc850/comanda 8df85aa935bcfaf696d4f09796ac8fbc3050b14a9c92ffab77c0830486122c7f:567
+wifi-80-margen6-pc850/vale 71a52616375539ab9f4664f82bdb17e84aa1f426b62a1603e93bc58ccb6c365c:657
+wifi-80-margen6-pc850/vale-externo 8115fc219c2538a7f4f2ec7909dc0b254764887fa382b289da3f6e8b8bf52763:664
 wifi-80-margen6-pc850/corte 5c28000f867b8dbc4170b0a25de20022c35837c2f6ba240ffdd67c221c17a080:1296
 wifi-80-margen6-pc850/corte-parcial a9c9f3d66e2daef3335f8af0f8b3272d8a04432339f16dda068fec38dcbdd211:1298
 wifi-80-margen6-pc850/retiro 548e06d3f3902139cc127c3dd8eb37f4e0c0b4aa6b08af5d9735ff3e4f55544e:587
-wifi-80-margen6-pc850/prueba b4c4ca1cdc43ddb022e5e109b526ea1c0ad305d969b6eebe89674e4f36b7d854:819
+wifi-80-margen6-pc850/prueba 1561a4df2ef7f39dec5e13a06a48f3c003d5363ebc5693bea6a752e3727a3bbb:771
 wifi-80-margen6-pc850/etiquetas d4ebdbc4e4ab04328c18f0e119214bd3798bfea591ec2b1ac071801610518ffd:243
-wifi-80-margen6-pc850/tarjeta-de-regalo ade9fbf2f797d37a0dfb13071a2c868f10c803c4ca10352232bd584de1e75aef:471
-wifi-80-margen6-pc850/inventario b457e3902b22579a9b19ad458a42837e69848baf814d649fa63d340d1071e96d:373
-wifi-80-margen6-pc850/conteo 3f042445ec3cb49e80482f817e95bab776279cfe496124b10c29c0e6e5b00e7d:633
-wifi-80-margen6-pc850/merma 1a6f20822c8c55b6dcb852905bde7fe3c8623ea27bed7e919361d6c6b9642a70:350
-wifi-80-margen6-pc850/kiosco ce77508e9c5a36b96ef922f28df7c81c0e9b2a875a13bd71e47881f2f48af4ce:367
+wifi-80-margen6-pc850/tarjeta-de-regalo 99ee6d8e15df0a29c7a5c419e8d6a707580803ff1d2e5de849a7d33e8b2f0757:471
+wifi-80-margen6-pc850/inventario 75fabe487660781bd645962fa6afddc7d2724a03e468eb9494803410c4c8c511:343
+wifi-80-margen6-pc850/conteo 9d5c1c5a76c538965b1066f2331bd96138660728dbb8642a6398e201adedc22b:591
+wifi-80-margen6-pc850/merma 9e8fc0a10be148505337ef6dfd4554c08b02248f06df3c1f409cf2df3659107d:338
+wifi-80-margen6-pc850/kiosco 5f7b034520f95ee48082ffbb2999e592bdecd8ae3f9f0aef879c62f2e4943c23:349

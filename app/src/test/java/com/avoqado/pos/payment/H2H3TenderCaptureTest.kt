@@ -806,7 +806,7 @@ class H2H3TenderCaptureTest {
         coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
         viewModel.abrirCajaDesdeElCobro(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         advanceUntilIdle()
-        coVerify(exactly = 1) { puerta.abrir(50_000, any()) }
+        coVerify(exactly = 1) { puerta.abrir(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL) }
         assertEquals("la pantalla vuelve a arrancar el cobro", 1, viewModel.cajaAbiertaDesdeElCobro.value)
         assertNull(viewModel.puertaDeLaCajaEnPantalla.value)
         assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))

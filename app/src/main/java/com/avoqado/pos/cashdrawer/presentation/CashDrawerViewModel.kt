@@ -149,7 +149,7 @@ class CashDrawerViewModel @Inject constructor(
     fun imprimeAlAbrir(): Boolean = papelDeApertura?.prendido() ?: false
 
     fun imprimirApertura() {
-        papelDeApertura?.imprimir { _aperturaEnviada.value = true }
+        _currentSession.value?.let { caja -> papelDeApertura?.imprimir(caja) { _aperturaEnviada.value = true } }
     }
 
     fun quitarAperturaEnviada() {

@@ -26,7 +26,7 @@ object AperturaTicketBuilder {
         impresora: SavedPrinter,
     ): ByteArray {
         val p = ESCPOSPrinter.para(impresora) // con su margen: en un rollo angosto, sin él sale mocho de la izquierda
-        val ancho = impresora.paperWidth.charsPerLine
+        val ancho = p.columnas
         fun renglones(texto: String) = texto.chunked(ancho).forEach { p.printLine(it) }
         val abierta = VenueTimeZone.at(Instant.ofEpochMilli(caja.openedAt))
 

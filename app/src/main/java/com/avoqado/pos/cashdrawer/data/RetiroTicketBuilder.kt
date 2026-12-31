@@ -22,7 +22,7 @@ object RetiroTicketBuilder {
         leftMarginChars: Int = 0,
     ): ByteArray {
         val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, leftMarginChars, tablaDeAcentos = tablaDeAcentos)
-        val ancho = paperWidth.charsPerLine
+        val ancho = p.columnas
 
         // «Etiqueta   valor» en una línea; si no cabe, la etiqueta sola y el valor partido en renglones del ancho del papel.
         fun fila(etiqueta: String, valor: String) {

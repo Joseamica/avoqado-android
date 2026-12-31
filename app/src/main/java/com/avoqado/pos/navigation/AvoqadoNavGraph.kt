@@ -691,7 +691,7 @@ private fun MainScaffold(
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
-                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId, roleManager.puedeOperarCajon)
+                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId) { roleManager.puedeOperarCajon }
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
@@ -1027,7 +1027,7 @@ private fun MainScaffold(
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
-                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId, roleManager.puedeOperarCajon)
+                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId) { roleManager.puedeOperarCajon }
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,

@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -69,7 +70,9 @@ class PapelDeApertura internal constructor(
     ) : this(repository, printerService, ajustes, secureStorage, context.papelDeAperturaDataStore, alcancePropio(), PLAZO_MS)
 
     enum class Falla { SIN_IMPRESORA, NO_SALIO }
-    data class Aviso(val venueId: String, val cajaId: String?, val falla: Falla)
+
+    /** No salió el papel de [caja]: con ella «Volver a imprimir» saca ESE papel, aunque ya haya otro turno (Codex código r1 #1). */
+    data class Aviso(val caja: CashDrawerSessionEntity, val falla: Falla)
 
     /** La última apertura de este aparato en un negocio: lo que el papel lleva y la caja no guarda, y si ya se le mandó a la impresora. */
     @Serializable
@@ -124,17 +127,13 @@ class PapelDeApertura internal constructor(
         }
     }
 
-    /**
-     * «Volver a imprimir» ([delAviso], la franja que tocó) y el botón de Caja. Saca el de la apertura que HOY está abierta en este aparato: el
-     * servidor pudo ligarla a la de otro. Si al aparato le cambiaron la caja, la franja hablaba de otro fondo: se quita y no sale nada.
-     */
-    fun imprimir(delAviso: Aviso? = null, alMandarlo: () -> Unit = {}) {
+    /** «Volver a imprimir» de la franja (la del aviso) y el botón de Caja (la que se ve): el papel de [caja], no el de la que haya hoy. */
+    fun imprimir(caja: CashDrawerSessionEntity, alMandarlo: () -> Unit = {}) {
         if (!_imprimiendo.compareAndSet(expect = false, update = true)) return
         alcance.launch {
+            val negocio = repository.venueName
             enSuTurno(ocupado = true) {
-                val caja = repository.getOpenSession() ?: repository.sesionQueQuedoAbierta()
-                if (caja == null || (delAviso != null && delAviso.cajaId != caja.cajaId)) return@enSuTurno entendido()
-                val falla = sacar(caja, repository.venueName, notaDe(caja))
+                val falla = sacar(caja, negocio, notaDe(caja))
                 avisar(caja, falla)
                 if (falla == null) alMandarlo()
             }
@@ -142,7 +141,7 @@ class PapelDeApertura internal constructor(
     }
 
     private fun avisar(caja: CashDrawerSessionEntity, falla: Falla?) {
-        _aviso.value = falla?.let { Aviso(caja.venueId, caja.cajaId, it) }
+        _aviso.value = falla?.let { Aviso(caja, it) }
     }
 
     private suspend fun enSuTurno(ocupado: Boolean, trabajo: suspend () -> Unit) = candado.withLock {
@@ -155,12 +154,12 @@ class PapelDeApertura internal constructor(
     }
 
     /** null = se mandó. La marca queda EN DISCO antes del primer byte: si la app muere en medio, el siguiente dice REIMPRESIÓN. */
-    private suspend fun sacar(caja: CashDrawerSessionEntity, negocio: String, nota: Nota?): Falla? = try {
+    private suspend fun sacar(caja: CashDrawerSessionEntity, negocio: String, nota: Nota?): Falla? {
         val limite = System.nanoTime() + plazoMs * 1_000_000
-        // El plazo suelta el turno de la impresora (el recibo y el cajón de la venta van detrás) y la guarda no deja salir lo vencido. Un
-        // controlador trabado que no regresa sí lo retiene: el cajón sale por esa misma impresora, así que tampoco abriría sin este papel.
-        withTimeout(plazoMs) {
-            val impresora = printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) ?: return@withTimeout Falla.SIN_IMPRESORA
+        // Aparte, como el recibo del kiosco: el controlador de WINDOWS puede trabarse en una llamada que ni cancelar suelta. Al vencer el plazo
+        // se avisa y se sigue sin esperarlo, y la guarda no deja salir lo vencido. Sólo retiene su propia impresora: por ahí no saldría nada.
+        val trabajo = alcance.async<Falla?> {
+            val impresora = printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) ?: return@async Falla.SIN_IMPRESORA
             val papel = AperturaTicketBuilder.build(
                 caja = caja,
                 negocio = negocio,
@@ -176,9 +175,13 @@ class PapelDeApertura internal constructor(
             withContext(GuardaDelPrimerByte { System.nanoTime() < limite }) { printerService.sendPrintData(papel, impresora) }
             null
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "No salió el papel de la apertura: ${e.message}")
-        Falla.NO_SALIO
+        return try {
+            withTimeout(plazoMs) { trabajo.await() }
+        } catch (e: Exception) {
+            trabajo.cancel()
+            Log.e(TAG, "No salió el papel de la apertura: ${e.message}")
+            Falla.NO_SALIO
+        }
     }
 
     /** La nota de ESA apertura, aunque el servidor ya le haya cambiado el id. Adoptar la caja de otro aparato nunca deja alias. */

@@ -57,16 +57,14 @@ class PapelDeAperturaTest {
     private var negocio = "v1"
     private var aparato = "Mostrador"
     private var cajaDelAparato: String? = null
+    /** La que se ve en Caja: la que manda su botón. */
     private var abierta: com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity? = null
-    private var quedoAbierta: com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity? = null
     private val alias = mutableMapOf<String, String>()
 
     private val repo = mockk<CashDrawerRepository>(relaxed = true).also {
         every { it.venueName } returns "Estética Rosa"
         every { it.nombreDeLaCaja(any()) } answers { cajaDelAparato }
         every { it.idDeCajaParaElServidor(any(), any()) } answers { alias[firstArg<String?>()] }
-        coEvery { it.getOpenSession() } answers { abierta }
-        coEvery { it.sesionQueQuedoAbierta() } answers { quedoAbierta }
     }
     private val ajustes = mockk<TpvSettingsRepository>(relaxed = true).also {
         every { it.terminalNavigation } answers { MutableStateFlow(TerminalNavigationSettings(terminalName = aparato)) }
@@ -78,6 +76,8 @@ class PapelDeAperturaTest {
     @Volatile private var impresoraFalla = false
     /** Si está puesta, la impresora no contesta hasta que la prueba la abra. */
     @Volatile private var compuerta: CompletableDeferred<Unit>? = null
+    /** WINDOWS: el controlador se traba en su llamada nativa y ni cancelar lo suelta. */
+    @Volatile private var controladorTrabado: java.util.concurrent.CountDownLatch? = null
     @Volatile private var intentos = 0
     private val printer = mockk<PrinterService>(relaxed = true).also {
         coEvery { it.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) } answers { impresora }
@@ -85,6 +85,7 @@ class PapelDeAperturaTest {
             intentos++
             val puede = currentCoroutineContext()[GuardaDelPrimerByte]?.puedeEscribir ?: { true }
             compuerta?.await()
+            controladorTrabado?.await()
             if (!puede()) throw PermisoParaImprimirVencido()
             if (impresoraFalla) throw IOException("apagada")
             papeles += String(firstArg<ByteArray>(), Charsets.ISO_8859_1)
@@ -115,7 +116,8 @@ class PapelDeAperturaTest {
         esperar("no guardó el interruptor") { prendido() == pedido.imprimir }
         quieta()
     }
-    private fun PapelDeApertura.toca() { imprimir(); quieta() }
+    private fun PapelDeApertura.toca() { imprimir(abierta!!); quieta() }
+    private fun PapelDeApertura.volverAImprimir() { imprimir(aviso.value!!.caja); quieta() }
 
     // MARK: - El papel al abrir
 
@@ -215,35 +217,14 @@ class PapelDeAperturaTest {
     }
 
     @Test
-    fun `en Ninguna saca el de la caja que quedo abierta, y sin caja abierta no imprime y quita el aviso`() {
-        impresoraFalla = true
-        val p = pieza()
-        p.abre(caja(), si)
-        impresoraFalla = false
-        abierta = null
-        quedoAbierta = caja()
-        p.toca()
-        assertEquals(1, papeles.size)
-
-        impresoraFalla = true
-        p.toca()
-        assertEquals(Falla.NO_SALIO, p.aviso.value?.falla)
-        quedoAbierta = null
-        impresoraFalla = false
-        p.toca()
-        assertEquals("no hay caja abierta: no sale nada", 1, papeles.size)
-        assertNull(p.aviso.value)
-    }
-
-    @Test
     fun `un segundo toque a media impresion no saca otro, y solo el boton avisa que ya se mando`() {
         val p = pieza()
         p.abre(caja(), si)
         compuerta = CompletableDeferred()
         var enviados = 0
-        p.imprimir { enviados++ }
+        p.imprimir(abierta!!) { enviados++ }
         assertTrue("ocupado desde que se acepta el toque", p.imprimiendo.value)
-        p.imprimir { enviados++ }
+        p.imprimir(abierta!!) { enviados++ }
         compuerta!!.complete(Unit)
         p.quieta()
         assertEquals(2, papeles.size)
@@ -257,7 +238,7 @@ class PapelDeAperturaTest {
         impresoraFalla = true
         val p = pieza()
         p.abre(caja(), si)
-        assertEquals(PapelDeApertura.Aviso("v1", cajaId = null, Falla.NO_SALIO), p.aviso.value)
+        assertEquals("local-1" to Falla.NO_SALIO, p.aviso.value?.let { it.caja.id to it.falla })
         impresoraFalla = false
         p.toca()
         assertTrue(papeles.single().contains("REIMPRESIÓN"))
@@ -266,18 +247,32 @@ class PapelDeAperturaTest {
 
     /** Codex plan r3 #1: el DUEÑO pasó la tableta de la principal a «Barra», ya abierta con otro fondo, con la franja a la vista. */
     @Test
-    fun `Volver a imprimir no saca el fondo de otra caja si cambiaron la del aparato`() {
+    fun `si le cambiaron la caja al aparato, la franja saca el que no salio y el boton el de la que se ve`() {
         impresoraFalla = true
         val p = pieza()
         p.abre(caja(), si)
         impresoraFalla = false
         abierta = caja("barra-1", cents = 80_000).copy(cajaId = "barra")
-        p.imprimir(delAviso = p.aviso.value)
-        p.quieta()
-        assertTrue("la franja hablaba de la otra", papeles.isEmpty())
-        assertNull(p.aviso.value)
+        p.volverAImprimir()
         p.toca()
-        assertTrue("el botón de Caja sí saca la que se ve", papeles.single().contains("\$800.00"))
+        assertTrue(papeles[0].contains("\$500.00"))
+        assertTrue(papeles[1].contains("\$800.00"))
+    }
+
+    /**
+     * Codex código r1 #1: no sale el papel de $500 -> cierran esa caja -> otra tableta abre la MISMA caja con $800 y aquí llega sola, con la
+     * franja todavía a la vista. «Volver a imprimir» es el papel que no salió, no el fondo del turno siguiente.
+     */
+    @Test
+    fun `Volver a imprimir saca el papel que no salio aunque ya haya otro turno en la misma caja`() {
+        impresoraFalla = true
+        val p = pieza()
+        p.abre(caja(), si)
+        impresoraFalla = false
+        abierta = caja("de-otra-tableta", cents = 80_000)
+        p.volverAImprimir()
+        for (s in listOf("\$500.00", "1 x \$500", "REIMPRESIÓN")) assertTrue(s, papeles.single().contains(s))
+        assertNull(p.aviso.value)
     }
 
     /** Codex plan r3 #1: el papel anterior falla cuando ya se abrió otra caja con el interruptor apagado. */
@@ -319,6 +314,30 @@ class PapelDeAperturaTest {
         compuerta!!.complete(Unit)
         Thread.sleep(100)
         assertTrue("lo vencido no sale tarde", papeles.isEmpty())
+    }
+
+    /**
+     * Codex código r1 #3: en WINDOWS la llamada nativa trabada no se puede cancelar. No detiene lo demás: se avisa a su hora, la siguiente
+     * apertura queda anotada y con otra impresora el papel sale. Lo vencido no sale aunque el controlador se destrabe.
+     */
+    @Test
+    fun `un controlador trabado no detiene los papeles siguientes ni saca el suyo tarde`() {
+        val trabado = java.util.concurrent.CountDownLatch(1).also { controladorTrabado = it }
+        try {
+            val p = pieza(plazoMs = 200)
+            abierta = caja("local-1")
+            p.alAbrir(caja("local-1"), si)
+            esperar("avisa aunque siga trabado") { p.aviso.value?.falla == Falla.NO_SALIO }
+            controladorTrabado = null // cambiaron a otra impresora
+            p.abre(caja("local-2", cents = 70_000), no)
+            p.toca()
+            assertTrue(papeles.single().contains("\$700.00"))
+            trabado.countDown()
+            Thread.sleep(200)
+            assertEquals("lo vencido no sale tarde", 1, papeles.size)
+        } finally {
+            trabado.countDown()
+        }
     }
 
     @Test

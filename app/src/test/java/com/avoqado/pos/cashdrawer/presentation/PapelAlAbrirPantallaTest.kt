@@ -38,6 +38,7 @@ import org.robolectric.annotation.Config
 class PapelAlAbrirPantallaTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    private val caja = com.avoqado.pos.cashdrawer.sesionLocal("local-1", openedAt = 0, startingAmountCents = 50_000).copy(venueId = "v1")
     private val pedidos = mutableListOf<Pair<Int, PedidoDelPapel>>()
 
     private fun tocar(texto: String) {
@@ -94,11 +95,11 @@ class PapelAlAbrirPantallaTest {
         var imprimiendo by mutableStateOf(false)
         val tocados = mutableListOf<String>()
         rule.setContent {
-            AvoqadoTheme { FranjaDelPapelDeApertura(aviso, "v1", puedeOperar = true, imprimiendo, { tocados += "volver" }, { tocados += "entendido" }) }
+            AvoqadoTheme { FranjaDelPapelDeApertura(aviso, "v1", puedeOperar = { true }, imprimiendo, { tocados += "volver" }, { tocados += "entendido" }) }
         }
         rule.onNodeWithText("Entendido").assertDoesNotExist()
 
-        rule.runOnIdle { aviso = Aviso("v1", null, Falla.NO_SALIO) }
+        rule.runOnIdle { aviso = Aviso(caja, Falla.NO_SALIO) }
         rule.onNodeWithText("No salió el comprobante del monto inicial. Revisa la impresora.").assertExists()
         rule.mainClock.advanceTimeBy(700)
         rule.onNodeWithText("Volver a imprimir").performSemanticsAction(SemanticsActions.OnClick)
@@ -106,7 +107,7 @@ class PapelAlAbrirPantallaTest {
         rule.runOnIdle { assertEquals(listOf("volver", "entendido"), tocados); imprimiendo = true }
         rule.onNodeWithText("Imprimiendo…").assertIsNotEnabled()
 
-        rule.runOnIdle { aviso = Aviso("v1", null, Falla.SIN_IMPRESORA); imprimiendo = false }
+        rule.runOnIdle { aviso = Aviso(caja, Falla.SIN_IMPRESORA); imprimiendo = false }
         rule.onNodeWithText("No hay impresora de tickets para el comprobante del monto inicial.").assertExists()
     }
 
@@ -114,12 +115,26 @@ class PapelAlAbrirPantallaTest {
     fun `la franja no sale en otra sucursal ni a quien no opera la caja`() {
         var negocio by mutableStateOf("v2")
         var puede by mutableStateOf(true)
-        rule.setContent { AvoqadoTheme { FranjaDelPapelDeApertura(Aviso("v1", null, Falla.NO_SALIO), negocio, puede, false, {}, {}) } }
+        rule.setContent { AvoqadoTheme { FranjaDelPapelDeApertura(Aviso(caja, Falla.NO_SALIO), negocio, { puede }, false, {}, {}) } }
         rule.onNodeWithText("Entendido").assertDoesNotExist()
         rule.runOnIdle { negocio = "v1"; puede = false }
         rule.onNodeWithText("Entendido").assertDoesNotExist()
         rule.runOnIdle { puede = true }
         rule.onNodeWithText("Entendido").assertExists()
+    }
+
+    /** Codex código r1 #2: el DUEÑO le quita la caja a quien tiene la franja enfrente; nada la vuelve a pintar, pero el toque ya no imprime. */
+    @Test
+    fun `si le quitaron la caja con la franja a la vista, tocar no imprime y la quita`() {
+        var puede = true // a propósito no es estado de Compose: el permiso cambia sin avisarle a la pantalla
+        val tocados = mutableListOf<String>()
+        rule.setContent {
+            AvoqadoTheme { FranjaDelPapelDeApertura(Aviso(caja, Falla.NO_SALIO), "v1", { puede }, false, { tocados += "volver" }, { tocados += "entendido" }) }
+        }
+        rule.mainClock.advanceTimeBy(700)
+        puede = false
+        rule.onNodeWithText("Volver a imprimir").performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle { assertEquals(listOf("entendido"), tocados) }
     }
 
     // MARK: - La caja abierta

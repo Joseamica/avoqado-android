@@ -343,7 +343,7 @@ class ExchangePaymentViewModelTest {
         // vc-r3-final #7: la puerta del Cambio revisa con la caja congelada (`revisar(caja)`).
         coEvery { puerta.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
         vm.abrirCajaDesdeElCambio(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
-        coVerify(exactly = 1) { puerta.abrir(50_000, any()) }
+        coVerify(exactly = 1) { puerta.abrir(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL) }
         assertNull(vm.puertaDeLaCajaEnPantalla.value)
         val settlement = Json.parseToJsonElement(cuerpos.single()).jsonObject.getValue("settlement").jsonObject
         assertEquals("la gaveta de la caja con que se abrió el cambio", "c123456789012345678901234",
@@ -370,7 +370,7 @@ class ExchangePaymentViewModelTest {
 
         vm.abrirCajaDesdeElCambio(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
 
-        coVerify(exactly = 1) { puerta.abrir(50_000, any()) }
+        coVerify(exactly = 1) { puerta.abrir(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL) }
         assertTrue("no se mandó el cambio de $80", cuerpos.isEmpty())
         val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
         assertEquals(com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.TEXTO_APERTURA_SIN_SERVIDOR, aviso.texto)

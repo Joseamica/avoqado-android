@@ -68,25 +68,25 @@ internal fun RenglonDeApertura(texto: String, imprimiendo: Boolean, onImprimir: 
 
 /**
  * El papel no salió: se dice en CUALQUIER pantalla, porque la caja también se abre desde un cobro y un aviso encima lo detendría. Sólo en su
- * negocio y a quien opera la caja: a los demás el botón no les sirve.
+ * negocio y a quien opera la caja, que se mira también AL TOCAR: pudieron quitársela con la franja ya pintada (Codex código r1 #2).
  */
 @Composable
-fun FranjaDelPapelDeApertura(papel: PapelDeApertura, venueId: String?, puedeOperar: Boolean) {
+fun FranjaDelPapelDeApertura(papel: PapelDeApertura, venueId: String?, puedeOperar: () -> Boolean) {
     val aviso by papel.aviso.collectAsState()
     val imprimiendo by papel.imprimiendo.collectAsState()
-    FranjaDelPapelDeApertura(aviso, venueId, puedeOperar, imprimiendo, { papel.imprimir(delAviso = aviso) }, papel::entendido)
+    FranjaDelPapelDeApertura(aviso, venueId, puedeOperar, imprimiendo, { aviso?.let { papel.imprimir(it.caja) } }, papel::entendido)
 }
 
 @Composable
 internal fun FranjaDelPapelDeApertura(
     aviso: PapelDeApertura.Aviso?,
     venueId: String?,
-    puedeOperar: Boolean,
+    puedeOperar: () -> Boolean,
     imprimiendo: Boolean,
     onVolver: () -> Unit,
     onEntendido: () -> Unit,
 ) {
-    if (aviso == null || aviso.venueId != venueId || !puedeOperar) return
+    if (aviso == null || aviso.caja.venueId != venueId || !puedeOperar()) return
     // hz:76b70307:D1: al cerrar la franja de arriba, ésta sube a su lugar y el toque repetido la cerraba sin que nadie la leyera.
     var y by remember { mutableFloatStateOf(0f) }
     val tocar = sinToqueRepetido(aviso to y)
@@ -108,7 +108,7 @@ internal fun FranjaDelPapelDeApertura(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        TextButton(enabled = !imprimiendo, onClick = { tocar(onVolver) }) { Text(if (imprimiendo) "Imprimiendo…" else "Volver a imprimir") }
+        TextButton(enabled = !imprimiendo, onClick = { tocar { if (puedeOperar()) onVolver() else onEntendido() } }) { Text(if (imprimiendo) "Imprimiendo…" else "Volver a imprimir") }
         TextButton(onClick = { tocar(onEntendido) }) { Text("Entendido") }
     }
 }
