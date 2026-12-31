@@ -64,6 +64,8 @@ data class Reservation(
     val orderError: String? = null,
     /** hz:97e5caff:D1: su cuenta, si sigue sin cobrar. Null si no debe nada o en un SERVIDOR viejo (no se sabe): entonces no se dice nada. */
     val unpaidOrder: CuentaSinCobrar? = null,
+    /** hz:db4e970e:D1: por qué ya no se cambia quién la atendió; null, sí se cambia. [PersonaFija.NO_SE_SABE] si la respuesta no lo trae (una lista, un SERVIDOR anterior). */
+    val staffLocked: PersonaFija? = PersonaFija.NO_SE_SABE,
     /** hz:15ec4b14:D22: llegó y su paquete la pagó completa. Sólo en la ficha; false en un SERVIDOR anterior. */
     val paidWithPack: Boolean = false,
     /** hz:0e9fdf20:D1: cuándo pidió el PERSONAL un anticipo. Con fecha es «anticipo»; null (o un SERVIDOR viejo) es el depósito en línea. */
@@ -287,4 +289,19 @@ data class LayoutSpot(
 
 /** La cuenta de una reserva que todavía debe. [isTableOrder]: está en una mesa y se cobra en «Mesas». */
 @Serializable
-data class CuentaSinCobrar(val id: String, val orderNumber: String, val amountDueCents: Int, val isTableOrder: Boolean = false)
+data class CuentaSinCobrar(
+    val id: String,
+    val orderNumber: String,
+    val amountDueCents: Int,
+    val isTableOrder: Boolean = false,
+    /** hz:db4e970e:D1: lo que ya pagó, sin propina. 0 en un SERVIDOR anterior. */
+    val paidCents: Int = 0,
+)
+
+/** hz:db4e970e:D1 · ORDER_CLOSED o ORDER_SHARED, y el folio de esa cuenta. Texto suelto: un motivo nuevo no rompe la lectura. */
+@Serializable
+data class PersonaFija(val code: String, val orderNumber: String = "") {
+    companion object {
+        val NO_SE_SABE = PersonaFija("UNKNOWN")
+    }
+}

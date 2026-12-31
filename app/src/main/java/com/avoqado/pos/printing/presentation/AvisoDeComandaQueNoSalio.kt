@@ -20,6 +20,7 @@ import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
+import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -145,7 +146,10 @@ class AvisosDeComanda(
 internal fun loQueTrae(aviso: EstadoDeComanda.NoSalio): String? {
     // Un renglón que va a dos estaciones se lee una vez; dos renglones distintos que se escriben igual, los dos (Codex r6 #2).
     val productos = aviso.trabajo?.planes.orEmpty().flatMap { it.lines }.distinct()
-        .map { (listOf("${it.quantity}× ${it.productName}") + it.modifiers + listOfNotNull(it.notes)).joinToString(" ") }
+        .map {
+            val renglon = if (it.productName.startsWith(MARCA_SIN_CANTIDAD)) it.productName.removePrefix(MARCA_SIN_CANTIDAD) else "${it.quantity}× ${it.productName}"
+            (listOf(renglon) + it.modifiers + listOfNotNull(it.notes)).joinToString(" ")
+        }
         .joinToString(", ").ifEmpty { null }
     // Una estación sin impresora no deja hoja que reintentar: sus productos no están arriba y la lista se leería completa (Codex r7 #2).
     val sinHoja = aviso.trabajo?.saltadas.orEmpty().distinct().joinToString(", ").ifEmpty { null }?.let { "Falta también lo de: $it" }

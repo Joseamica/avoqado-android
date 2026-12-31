@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.data
 
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
@@ -308,7 +309,7 @@ class KitchenPreparationRepositoryTest {
         val entrega = PreparationDeliveryService(mockk(relaxed = true), storage, transporte, mockk(), configs, mockk(), roles)
         val repo = KitchenPreparationRepository(storage, mockk(), cache, intents, outbox, roles, delivery = entrega)
         repo.restoreCapabilities("v1")
-        repo.act("v1", listOf(line.copy(preparation = PreparationCounts(HELD = 1))), PreparationAction.RELEASE, 1, etiqueta = "Mesa M4")
+        repo.act("v1", listOf(line.copy(preparation = PreparationCounts(HELD = 1))), PreparationAction.RELEASE, 1, letrero = LetreroDeCocina("Mesa M4", null))
         val guardado = io.mockk.slot<List<CachedPayloadEntity>>()
         coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", any(), any(), false, null, capture(guardado), "staff-a") }
         val job = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString<com.avoqado.pos.kds.domain.PreparationDeliveryJob>(

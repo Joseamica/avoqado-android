@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.just
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.runs
 import kotlinx.coroutines.CompletableDeferred
@@ -33,7 +34,8 @@ class HojaDeAbrirCajaRevisandoTest {
     private fun puerta(respuesta: suspend () -> EfectivoAntesDeAbrir?) = mockk<PuertaDelCobro>().also { p ->
         coEvery { p.revisar() } returns PuertaDelCobro.Revision("PRINCIPAL", DecisionDeCaja.PedirAbrir("Caja principal"))
         coEvery { p.efectivoAntesDeAbrir() } coAnswers { respuesta() }
-        coEvery { p.abrir(any()) } just runs
+        coEvery { p.abrir(any(), any()) } just runs
+        every { p.imprimeAlAbrir() } returns false
     }
 
     @Test
@@ -48,9 +50,9 @@ class HojaDeAbrirCajaRevisandoTest {
         assertTrue("el botón dice «Revisando…»", revisando.revisando)
         assertNull(revisando.antes)
 
-        hoja.abrir(82_600)
+        hoja.abrir(82_600, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         runCurrent()
-        coVerify(exactly = 0) { puerta.abrir(any()) }
+        coVerify(exactly = 0) { puerta.abrir(any(), any()) }
         assertEquals(0, siguio)
 
         advanceTimeBy(3_001)
@@ -58,9 +60,9 @@ class HojaDeAbrirCajaRevisandoTest {
         assertFalse(lista.revisando)
         assertEquals("ya se sabe lo cobrado antes: la hoja pinta su línea y «Fondo (sin los …)»", antes, lista.antes)
 
-        hoja.abrir(50_000)
+        hoja.abrir(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         advanceUntilIdle()
-        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        coVerify(exactly = 1) { puerta.abrir(50_000, any()) }
         assertEquals("la venta sigue sola", 1, siguio)
     }
 
@@ -96,7 +98,7 @@ class HojaDeAbrirCajaRevisandoTest {
 
         assertNull("la hoja se cerró sola", hoja.estado.value)
         assertEquals("el cobro siguió", 1, siguio)
-        coVerify(exactly = 0) { puerta.abrir(any()) }
+        coVerify(exactly = 0) { puerta.abrir(any(), any()) }
     }
 
     @Test

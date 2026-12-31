@@ -39,14 +39,16 @@ object KdsLanProtocol {
      * son «sin acuse» ⇒ papel. Un acuse laxo escondería una comanda que nadie vio: la respuesta de un aparato viejo, o
      * la de otra entrega que se cruzó.
      */
-    fun esAcuse(line: String?, sourceKey: String, preparationVersion: Int = 0): Boolean {
+    fun esAcuse(line: String?, sourceKey: String, preparationVersion: Int = 0,
+        /** hz:15ec4b14:D25: la comanda lleva la nota de la cuenta: una pantalla que no la enseña no cuenta como enterada ⇒ papel. */
+        conNota: Boolean = false): Boolean {
         val ack = line?.let { decodeAck(it) } ?: return false
         return ack.version == LeaseProtocol.PROTOCOL_VERSION && ack.status == LeaseProtocol.STATUS_OK && ack.sourceKey == sourceKey &&
-            (preparationVersion == 0 || ack.preparationVersion == preparationVersion)
+            (preparationVersion == 0 || ack.preparationVersion == preparationVersion) && (!conNota || ack.nota)
     }
 
-    fun acuse(sourceKey: String, preparationVersion: Int = 0) = KdsComandaAck(status = LeaseProtocol.STATUS_OK,
-        sourceKey = sourceKey, preparationVersion = preparationVersion.takeIf { it > 0 })
+    fun acuse(sourceKey: String, preparationVersion: Int = 0, conNota: Boolean = false) = KdsComandaAck(status = LeaseProtocol.STATUS_OK,
+        sourceKey = sourceKey, preparationVersion = preparationVersion.takeIf { it > 0 }, nota = conNota)
 
     /**
      * hz:74e85c6b:D2: la comanda tardía lleva la hora y el estado de cada producto y puede pasar del tope de una línea
@@ -95,6 +97,12 @@ data class KdsComandaItem(
     /** «Llegó tarde». La pone SÓLO la pantalla al guardar (`KdsTicketsLocalesStore.unir`); lo que diga el mensaje se ignora. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val tardia: Boolean = false,
+    /**
+     * hz:15ec4b14:D25: la nota de la CUENTA ([KdsComanda.notaDeLaCuenta]), no la del platillo ([notes]). La pone SÓLO la pantalla al guardar, en
+     * todos: así sigue ahí si se quita un platillo o si se unen dos tiempos. En el mensaje va una vez: repetida, una nota larga no cabría.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val notaDeLaCuenta: String? = null,
 )
 
 @Serializable
@@ -119,7 +127,12 @@ data class KdsComanda(
     /** hz:74e85c6b:D2: cuánto hace que se mandó a cocina. Una duración: no depende del reloj de cada aparato. `null` = llega en vivo. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val haceMillis: Long? = null,
-)
+    /** hz:15ec4b14:D25: la nota de la cuenta («alérgico a la nuez»). Sin nota no viaja y el mensaje es el de siempre. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val notaDeLaCuenta: String? = null,
+) {
+    val llevaNota: Boolean get() = notaDeLaCuenta != null
+}
 
 @Serializable
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -130,4 +143,7 @@ data class KdsComandaAck(
     val message: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val preparationVersion: Int? = null,
+    /** hz:15ec4b14:D25: esta pantalla enseña la nota de la cuenta que venía. Una versión anterior no lo dice. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val nota: Boolean = false,
 )

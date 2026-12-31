@@ -91,6 +91,23 @@ class EnrutadorLanTest {
         assertFalse(protocol.displayed(EnrutadorLan.responder(encoded, "venue-1", emptySet(), null, null, { true }, { setOf("s") }), command))
     }
 
+    /** hz:15ec4b14:D25 (Codex, código r1): la pantalla dice que la enseña sólo si es la MISMA; sin nota contesta como siempre, sin el campo. */
+    @Test fun `la pantalla contesta la nota solo si es la que ensena`() = runTest {
+        val protocol = com.avoqado.pos.kds.domain.PreparationPeerProtocol
+        val serial = com.avoqado.pos.kds.domain.PreparationPeerProgress.serializer()
+        val command = com.avoqado.pos.kds.domain.PreparationPeerProgress(venueId = "venue-1", deviceId = "d", staffId = "staff",
+            deliveryId = "a:0", intentId = "a", action = com.avoqado.pos.kds.domain.PreparationAction.RELEASE, quantity = 1, items = listOf(
+                com.avoqado.pos.kds.domain.PreparationPeerItem("round:r:s", "sync:r:0", "s", 1, 0, com.avoqado.pos.kds.domain.PreparationCounts(HELD = 1))))
+        suspend fun contesta(nota: String?, ensena: String?, recibe: Boolean = true) = EnrutadorLan.responder(
+            protocol.json.encodeToString(serial, command.copy(nota = nota)), "venue-1", setOf("s"), null, null, { recibe }, { setOf("s") },
+            preparationNota = { it.nota == ensena })
+        assertTrue("\"nota\":true" in contesta("sin nuez", ensena = "sin nuez"))
+        assertFalse("enseña la de antes", "nota" in contesta("sin nuez", ensena = "sin leche"))
+        assertFalse("no la recibió", "nota" in contesta("sin nuez", ensena = "sin nuez", recibe = false))
+        assertFalse("sin nota no se dice nada nuevo", "nota" in contesta(null, ensena = null))
+        assertFalse("nota" in protocol.json.encodeToString(serial, command))
+    }
+
     /** D12 · tubería (hz:e5ee98bc:D4): `quien` contesta el TXT del anuncio; sin él (una app vieja) es «Operación desconocida». */
     @Test fun `quien contesta el TXT del anuncio y una app vieja contesta error`() = runTest {
         val linea = LeaseProtocol.encode(LeaseRequest(op = LeaseProtocol.OP_QUIEN))

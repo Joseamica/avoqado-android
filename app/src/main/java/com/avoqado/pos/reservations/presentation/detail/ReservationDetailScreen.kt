@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -49,6 +50,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -63,10 +65,12 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.payment.presentation.CobrarCuentaPorId
+import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
 import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.PersonaFija
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.displayLabel
@@ -148,10 +152,14 @@ fun ReservationDetailScreen(
     var marcandoQueNoVino by remember { mutableStateOf(false) }
     val puedeNoPresentarse = state.isAllowed(ReservationAction.NO_SHOW)
     LaunchedEffect(puedeNoPresentarse) { if (!puedeNoPresentarse) marcandoQueNoVino = false }
+    /** hz:db4e970e:D1. Con la lista abierta, otra caja cobró su cuenta: ya no se cambia. */
+    var eligiendoQuienAtendio by remember { mutableStateOf(false) }
+    val puedeCambiarQuienAtendio = state.isAllowed(ReservationAction.CHANGE_STAFF)
+    LaunchedEffect(puedeCambiarQuienAtendio) { if (!puedeCambiarQuienAtendio) eligiendoQuienAtendio = false }
     val porConfirmar = remember { mutableStateOf<Pair<RespuestaDelAnticipo, String>?>(null) }
     val ventanaDelAnticipo = remember { mutableStateOf<VentanaDelAnticipo?>(null) }
     /** Una sola a la vez: tocados dos botones antes de que salga la primera, la segunda quedaba debajo, lista bajo el dedo. */
-    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && porConfirmar.value == null && ventanaDelAnticipo.value == null
+    fun sinPreguntas() = porDeshacer == null && !marcandoQueNoVino && !eligiendoQuienAtendio && porConfirmar.value == null && ventanaDelAnticipo.value == null
     fun sinVentanas() = sinPreguntas() && !vaACobrar() && estaEncima()
 
     // hz:0e9fdf20:D23: se creó con «Pedir anticipo» prendido. Si no se le puede pedir, la ficha dice por qué junto a su botón.
@@ -307,7 +315,21 @@ fun ReservationDetailScreen(
                             InfoRow("Personas", r.partySize.toString())
                             InfoRow("Servicio", r.displayServiceName)
                             InfoRow("Mesa", r.table?.let { etiquetaDeMesa(it.number) })
-                            InfoRow("Personal", r.assignedStaff?.displayName)
+                            val sePuedeCambiar = state.isAllowed(ReservationAction.CHANGE_STAFF)
+                            InfoRow("Personal", r.assignedStaff?.displayName ?: "Sin asignar".takeIf { sePuedeCambiar })
+                            if (sePuedeCambiar) CambiarQuienAtendio(
+                                guardando = state.pendingAction == ReservationAction.CHANGE_STAFF,
+                                ocupada = state.pendingAction != null || undoUi.busyId != null || vaACobrar(),
+                                online = isOnline,
+                            ) {
+                                if (sinVentanas()) {
+                                    eligiendoQuienAtendio = true
+                                    viewModel.alElegirQuienAtendio()
+                                }
+                            }
+                            state.personaFija?.let {
+                                Text(porQueNoSeCambia(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (state.seCambiaEnElPanel) {
                                 Text(
                                     LA_CLASE_SE_CAMBIA_EN_EL_PANEL,
@@ -367,6 +389,19 @@ fun ReservationDetailScreen(
             viewModel.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento(deposit?.name, contestaElAnticipo = false, r.startsAt))
         }
     }
+    state.reservation?.takeIf { eligiendoQuienAtendio }?.let { r ->
+        val personal by viewModel.personal.collectAsStateWithLifecycle()
+        StaffSelectorSheet(
+            titulo = "¿Quién atendió a ${r.displayName}?",
+            detalle = loQueCambiaConQuienAtendio(r),
+            staff = personal?.getOrNull().orEmpty(),
+            selectedStaffId = r.assignedStaffId.orEmpty(),
+            isLoading = personal == null,
+            error = personal?.exceptionOrNull()?.let { ServerErrorText.humanize(it, "No se pudo cargar el personal. Ciérrala y vuelve a abrirla.") },
+            onStaffSelected = { viewModel.cambiarQuienAtendio(it.id) },
+            onDismiss = { eligiendoQuienAtendio = false },
+        )
+    }
     cobrando?.let { (id, saldo) ->
         cobroDeLaCuenta(id, saldo) { pagada ->
             cobrando = null
@@ -396,6 +431,7 @@ internal fun successCopy(action: ReservationAction, r: Reservation?, cosa: Strin
     ReservationAction.RESCHEDULE -> "¡${cosa.replaceFirstChar(Char::uppercase)} reagendada!"
     ReservationAction.CREATE -> "¡${cosa.replaceFirstChar(Char::uppercase)} creada!"
     ReservationAction.UPDATE -> "¡${cosa.replaceFirstChar(Char::uppercase)} actualizada!"
+    ReservationAction.CHANGE_STAFF -> r?.assignedStaff?.let { "Listo: ${it.displayName} atendió a ${r.displayName}" } ?: "Listo: ya se cambió quién atendió"
     // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
     ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
         r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
@@ -407,6 +443,35 @@ internal fun successCopy(action: ReservationAction, r: Reservation?, cosa: Strin
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"
+
+// hz:db4e970e:D1 · quién la atendió, ya que llegó. Los mismos textos que el panel (`person` en su reservations.json).
+internal const val CAMBIAR_QUIEN_ATENDIO = "Cambiar quién atendió"
+
+internal fun porQueNoSeCambia(p: PersonaFija): String = when (p.code) {
+    "ORDER_CLOSED" -> "La cuenta ${p.orderNumber} ya se cerró: quién atendió ya no se cambia."
+    "ORDER_SHARED" -> "La cuenta se separó o se juntó con la ${p.orderNumber}: quién atendió ya no se cambia."
+    else -> "Quién atendió ya no se cambia."
+}
+
+internal fun loQueCambiaConQuienAtendio(r: Reservation): List<String> = listOfNotNull(
+    "Elige a quien de verdad atendió. La hora y el precio no cambian.",
+    r.unpaidOrder?.let { "La cuenta ${it.orderNumber} también pasa a nombre de quien elijas. Si pagas comisión a quien atiende, al cobrarla será de esa persona." },
+    r.unpaidOrder?.paidCents?.takeIf { it > 0 }?.let { "La comisión de los ${formatMoneyFromCents(it)} que ya pagó no cambia." },
+)
+
+@Composable
+private fun CambiarQuienAtendio(guardando: Boolean, ocupada: Boolean, online: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = online && !ocupada, shape = RoundedCornerShape(50), modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (guardando) GUARDANDO else CAMBIAR_QUIEN_ATENDIO)
+    }
+    if (!online) {
+        Text(
+            ReservationRepository.mensajeSinRed(ReservationAction.CHANGE_STAFF),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 /** hz:0e9fdf20:D1: lo mismo que dice el panel. */
 internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"

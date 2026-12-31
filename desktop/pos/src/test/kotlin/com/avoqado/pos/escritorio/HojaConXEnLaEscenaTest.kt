@@ -234,7 +234,7 @@ class HojaConXEnLaEscenaTest {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 MaterialTheme {
                     com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(
-                        onConfirm = {}, onDismiss = {}, antes = null, revisando = false, abriendo = abriendo,
+                        onConfirm = { _, _ -> }, imprimir = false, onDismiss = {}, antes = null, revisando = false, abriendo = abriendo,
                     )
                 }
             }
@@ -363,7 +363,7 @@ class HojaConXEnLaEscenaTest {
 
     private fun ruedaEnAbrirCaja(enWindows: Boolean) = laRuedaNoCorreLaHoja(enWindows, "Ingresa el monto inicial") {
         com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(
-            onConfirm = {}, onDismiss = {}, revisando = false, abriendo = true,
+            onConfirm = { _, _ -> }, imprimir = false, onDismiss = {}, revisando = false, abriendo = true,
             // Con lo ya cobrado a la vista la hoja no cabe en la ventana baja: sin esto no hay nada que desplazar.
             antes = com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents = 100, desdeMillis = 0, hastaMillis = 0),
         )
@@ -802,7 +802,7 @@ class HojaConXEnLaEscenaTest {
         setContent {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, letra), LocalEsEscritorio provides enWindows) {
                 com.avoqado.pos.designsystem.theme.AvoqadoTheme {
-                    if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = null, revisando = false)
+                    if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = { _, _ -> }, imprimir = false, onDismiss = {}, antes = null, revisando = false)
                     else com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {})
                 }
             }
@@ -932,7 +932,7 @@ class HojaConXEnLaEscenaTest {
     private fun ComposeUiTest.hojaDeCaja(abrir: Boolean, enWindows: Boolean, salio: () -> Unit) = setContent {
         CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
             com.avoqado.pos.designsystem.theme.AvoqadoTheme {
-                if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = salio, antes = null, revisando = false)
+                if (abrir) com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = { _, _ -> }, imprimir = false, onDismiss = salio, antes = null, revisando = false)
                 else com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
                     expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = salio, efectivoCobradoCents = 50_000,
                 )
@@ -1039,7 +1039,7 @@ class HojaConXEnLaEscenaTest {
         val antes = mutableStateOf<com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?>(null)
         setContent {
             com.avoqado.pos.designsystem.theme.AvoqadoTheme {
-                com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = {}, antes = antes.value, revisando = antes.value == null)
+                com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = { _, _ -> }, imprimir = false, onDismiss = {}, antes = antes.value, revisando = antes.value == null)
             }
         }
         waitForIdle()
@@ -1178,7 +1178,7 @@ class HojaConXEnLaEscenaTest {
         setContent {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 MaterialTheme {
-                    com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = { salidas++ }, antes = null, revisando = false)
+                    com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = { _, _ -> }, imprimir = false, onDismiss = { salidas++ }, antes = null, revisando = false)
                 }
             }
         }

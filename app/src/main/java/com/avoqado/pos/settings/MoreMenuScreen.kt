@@ -136,6 +136,7 @@ import com.avoqado.pos.orders.presentation.OPEN_ORDERS_STATUS_FILTER
 import com.avoqado.pos.maquina.ui.PaginaDeLaMaquina
 import com.avoqado.pos.printing.presentation.PaginaDeImpresoras
 import com.avoqado.pos.reports.presentation.ReportsScreen
+import com.avoqado.pos.reports.presentation.VentasDeHoyScreen
 import com.avoqado.pos.reservations.domain.VenueMode
 import com.avoqado.pos.settings.presentation.ChangeModeContent
 import com.avoqado.pos.settings.presentation.ChangeModeSheet
@@ -343,7 +344,7 @@ fun MoreMenuScreen(
     // hz:ddb06eb6:D6: girar no cierra estas pantallas (su bandera vive en el ViewModel). Las que piden permiso se vuelven a revisar
     // aquí: al rehacerse o volver no hay toque que lo haga.
     if (showArticles && !viewModel.canAccessArticles) showArticles = false
-    if (showReports && !viewModel.canAccessReports) showReports = false
+    if (showReports && !viewModel.canAccessReports && !viewModel.puedeVerVentasDeHoy) showReports = false
     if (showKDS && !viewModel.canAccessKDS) showKDS = false
 
     // hz:f12ba928:D2: estas pantallas se pintan ENCIMA del menú, que sigue vivo abajo. Tapan los toques, pero Tab llegaba a sus botones
@@ -809,11 +810,11 @@ fun MoreMenuScreen(
                     ),
                 )
             }
-            if (viewModel.canAccessReports && visible(PreferenciasDelMenu.INFORMES)) {
+            if ((viewModel.canAccessReports || viewModel.puedeVerVentasDeHoy) && visible(PreferenciasDelMenu.INFORMES)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.BarChart,
-                        label = "Informes",
+                        label = if (viewModel.canAccessReports) "Informes" else "Ventas de hoy",
                         onClick = { showReports = true },
                     ),
                 )
@@ -1049,7 +1050,8 @@ fun MoreMenuScreen(
                     onClick = {},
                 ),
         ) {
-            ReportsScreen(onDismiss = { showReports = false })
+            if (viewModel.canAccessReports) ReportsScreen(onDismiss = { showReports = false })
+            else VentasDeHoyScreen(onDismiss = { showReports = false })
         }
     }
 

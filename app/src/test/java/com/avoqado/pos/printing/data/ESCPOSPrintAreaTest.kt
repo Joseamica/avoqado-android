@@ -111,6 +111,26 @@ class ESCPOSPrintAreaTest {
         assertEquals(0x2E.toByte(), bytes[3])
     }
 
+    /**
+     * hz:f6af617a:D1 — «Recorrer a la derecha» en un rollo que ya ocupa todo el cabezal le quita columnas al renglón: con 5, la impresora
+     * parte a las 43 lo que se arma de 48, y el importe sale partido en dos. El de 58 mm no: se corre dentro de un cabezal de 80.
+     */
+    @Test
+    fun `con margen el renglon cabe en lo que queda del papel`() {
+        fun renglon(ancho: PaperWidth, margen: Int): String {
+            val p = ESCPOSPrinter(paperWidth = ancho, leftMarginChars = margen)
+            p.printTwoColumns("Total:", "\$1,234.00")
+            return String(p.getData(), Charsets.ISO_8859_1).trimEnd('\n')
+        }
+        for ((ancho, margen, columnas) in listOf(
+            Triple(PaperWidth.MM80, 0, 48), Triple(PaperWidth.MM80, 5, 43), Triple(PaperWidth.MM72, 5, 37),
+            Triple(PaperWidth.MM80, 40, 32), // el margen se topa en 16
+            Triple(PaperWidth.MM58, 0, 32), Triple(PaperWidth.MM58, 5, 32),
+        )) {
+            assertEquals("$ancho con margen $margen", columnas, renglon(ancho, margen).length)
+        }
+    }
+
     @Test
     fun `la pagina de prueba trae la regla para poder calibrar`() {
         val data = ESCPOSPrinter(paperWidth = PaperWidth.MM58, leftMarginChars = 6).generateTestPrint()

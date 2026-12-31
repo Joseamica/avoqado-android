@@ -299,6 +299,10 @@ class RoleManager internal constructor(
     val canAccessReports: Boolean
         get() = hasVenuePermission("reports:read", fallbackRoles = MANAGER_UP)
 
+    /** Sólo las ventas de hoy (hz:e255fb63:D1). Sin respaldo por puesto: sin lista de permisos no sale. */
+    val puedeVerVentasDeHoy: Boolean
+        get() = hasVenuePermission("sales:view-today")
+
     /**
      * Reembolsar — espejo EXACTO de `payments:refund`.
      *

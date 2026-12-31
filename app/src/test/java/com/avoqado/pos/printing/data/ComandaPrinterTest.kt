@@ -827,6 +827,16 @@ class ComandaPrinterTest {
         assertTrue(r.deRespaldo)
     }
 
+    /** hz:15ec4b14:D25: sale donde salió el respaldo, sin decir que la pantalla está sin conexión. */
+    @Test
+    fun `CAMBIO LA NOTA de una estacion solo pantalla sale en papel con el nombre de la estacion`() {
+        val nota = tacoLine.copy(productName = "sin nuez", orderItemIds = listOf(com.avoqado.pos.core.domain.printing.RENGLON_DE_NOTA + "o1"))
+        val r = comandaPrinter.resolve(plan("st_barra_sp", listOf(nota)), configConRespaldo, orderNumber = "1234", orderType = "Mesa 4 · CAMBIÓ LA NOTA")
+
+        assertEquals("192.168.1.50", r.savedPrinter?.address)
+        assertEquals("Barra", r.ticket.stationName)
+    }
+
     @Test
     fun `sin marca de respaldo la estacion sin impresora se resuelve como hoy`() {
         val sinMarca = configConRespaldo.copy(stations = listOf(cocinaStation, barraSoloPantalla))

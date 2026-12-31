@@ -1416,7 +1416,7 @@ class TerminalPaymentServiceHttpTest {
 
     @Test
     fun `N6 una conexion cortada o un apreton SSL fallido es sin red`() = runBlocking {
-        for (falla in listOf(java.net.SocketException("Connection reset"), javax.net.ssl.SSLHandshakeException("handshake"))) {
+        for (falla in listOf(java.net.SocketException("Connection reset"), java.io.IOException("unexpected end of stream"), javax.net.ssl.SSLHandshakeException("handshake"))) {
             val cortado = TerminalPaymentService(secureStorage, OkHttpClient.Builder().addInterceptor { throw falla }.build())
             cortado.baseUrl = server.url("/api/v1").toString().trimEnd('/')
             assertTrue("$falla", (cortado.fetchOnlineTerminals() as com.avoqado.pos.payment.data.TerminalListResult.Error).sinRed)

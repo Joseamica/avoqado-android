@@ -36,7 +36,7 @@ class ClienteDeComandas @Inject constructor() {
     /** hz:74e85c6b:D2: como [entregar], distinguiendo a la pantalla que dijo que no de la que no contestó. */
     suspend fun ofrecer(peer: LanPeer, mensaje: KdsComanda, presupuestoMs: Long = PRESUPUESTO_MS): RespuestaDePantalla {
         val respuesta = enviar(peer, KdsLanProtocol.encode(mensaje), presupuestoMs) ?: return RespuestaDePantalla.SILENCIO
-        return if (KdsLanProtocol.esAcuse(respuesta, mensaje.sourceKey, mensaje.preparationVersion)) RespuestaDePantalla.ACUSE else RespuestaDePantalla.RECHAZO
+        return if (KdsLanProtocol.esAcuse(respuesta, mensaje.sourceKey, mensaje.preparationVersion, mensaje.llevaNota)) RespuestaDePantalla.ACUSE else RespuestaDePantalla.RECHAZO
     }
 
     /** Una conexión = una línea = una respuesta. `null` = sin respuesta dentro del presupuesto (o ilegible/excesiva). */

@@ -170,8 +170,11 @@ internal fun unirItemsJson(previos: String, nuevos: String): String {
     // hz:74e85c6b:D2: la caja vuelve a mandar una comanda con lo que sabe AHORA de cada producto: gana la revisión mayor.
     val porId = b.associateBy { it.id }
     val alDia = a.map { viejo ->
-        val otra = porId[viejo.id]?.takeIf { it.preparationRevision > viejo.preparationRevision } ?: return@map viejo
-        viejo.copy(quantity = otra.quantity, preparation = otra.preparation, preparationRevision = otra.preparationRevision)
+        val otra = porId[viejo.id] ?: return@map viejo
+        // hz:15ec4b14:D25: se acusa con la nota puesta, también en una fila guardada antes de que se guardara.
+        val conNota = otra.notaDeLaCuenta?.let { viejo.copy(notaDeLaCuenta = it) } ?: viejo
+        if (otra.preparationRevision <= viejo.preparationRevision) return@map conNota
+        conNota.copy(quantity = otra.quantity, preparation = otra.preparation, preparationRevision = otra.preparationRevision)
     }
     // Nada nuevo ⇒ la fila se queda tal cual (reescribirla le agregaba al texto campos nuevos en `null`, como `course`).
     if (nuevos.isEmpty() && alDia == a) return previos

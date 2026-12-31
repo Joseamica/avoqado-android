@@ -125,6 +125,7 @@ interface FormatterEntryPoint {
     /** El lector de códigos: la ventana del candado de ANDROID le pasa sus teclas para descartar la pistola. */
     fun lectorHidBus(): com.avoqado.pos.pos.data.LectorHidBus
     fun pantallaDelCliente(): com.avoqado.pos.customerdisplay.CustomerDisplayState
+    fun papelDeApertura(): com.avoqado.pos.cashdrawer.data.PapelDeApertura
 }
 
 @Composable
@@ -537,6 +538,8 @@ private fun MainScaffold(
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
     val impresionDePedidos = remember { entryPoint.impresionDePedidoEnLinea() }
+    // hz:308c6202:D1: se crea al entrar: así ya leyó su interruptor cuando la cajera abre la hoja «Abrir caja».
+    val papelDeApertura = remember { entryPoint.papelDeApertura() }
     // PIN de autorización de gerente. Va aquí, en la raíz y junto al diálogo de
     // 403, para que exista UNA sola instancia sin importar qué pantalla disparó
     // la acción bloqueada.
@@ -694,6 +697,7 @@ private fun MainScaffold(
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
+                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId) { roleManager.puedeOperarCajon }
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
@@ -1029,6 +1033,7 @@ private fun MainScaffold(
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
                     com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
+                    com.avoqado.pos.cashdrawer.presentation.FranjaDelPapelDeApertura(papelDeApertura, almacenDeTarjetas.venueId) { roleManager.puedeOperarCajon }
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     franjaDeReservaDeMesa()
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,

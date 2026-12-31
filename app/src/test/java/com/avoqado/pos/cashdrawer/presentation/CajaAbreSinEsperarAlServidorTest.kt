@@ -126,7 +126,7 @@ class CajaAbreSinEsperarAlServidorTest {
         }
         val vm = pantalla(repo)
 
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
 
         esperar("la caja no se pintó mientras el servidor no contestaba") { vm.currentSession.value != null }
         assertEquals(50_000, vm.expectedAmountCents.value)
@@ -158,7 +158,7 @@ class CajaAbreSinEsperarAlServidorTest {
         vm.esperarSuTrabajo()
         assertEquals(listOf("PAY_IN"), vm.rechazadas.value.map { it.kind })
 
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         esperar("la caja no se pintó") { vm.currentSession.value != null }
         vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
         esperar("no dice que está por sincronizar") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
@@ -191,7 +191,7 @@ class CajaAbreSinEsperarAlServidorTest {
         val vm = pantalla(repo)
         vm.esperarSuTrabajo()
 
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         esperar("no se pidió el historial del cierre") { pidieronElHistorial }
         vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
 
@@ -206,7 +206,7 @@ class CajaAbreSinEsperarAlServidorTest {
         val repo = repositorio { contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") }
         val primera = pantalla(repo)
         primera.esperarSuTrabajo()
-        primera.openSession(50_000)
+        primera.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         esperar("la caja no se pintó") { primera.currentSession.value != null }
 
         val otra = pantalla(repo)
@@ -228,7 +228,7 @@ class CajaAbreSinEsperarAlServidorTest {
             throw IOException("colgado")
         }
         val vm = pantalla(repo)
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         esperar("no quedó rechazada") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.RECHAZADA }
         vm.esperarSuTrabajo()
 
@@ -257,7 +257,7 @@ class CajaAbreSinEsperarAlServidorTest {
         val vm = pantalla(repositorio(dao = dao) { envios++; throw IOException("colgado") })
         vm.esperarSuTrabajo()
 
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         vm.esperarSuTrabajo()
 
         assertEquals("la caja no se pintó", 50_000, vm.expectedAmountCents.value)
@@ -317,7 +317,7 @@ class CajaAbreSinEsperarAlServidorTest {
             201 to sesionJson("srv-1", cajaCreada = true, startingAmount = 500.00)
         }
         val vm = pantalla(repo)
-        vm.openSession(50_000)
+        vm.openSession(50_000, com.avoqado.pos.cashdrawer.SIN_PAPEL)
         esperar("sin red no salió el aviso") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
 
         hayRed = true

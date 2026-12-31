@@ -25,7 +25,8 @@ enum class PiezaDeEfectivo(val cents: Int, val esBillete: Boolean) {
 
 /**
  * Lo que la cajera contó pieza por pieza al abrir o cerrar la caja (hz:1d0a1223:D1). Sólo ayuda a sumar: al corte sale el mismo total de
- * siempre, y el desglose no se guarda ni se imprime (founder, 26-dic: opcional; docs/decisiones-de-producto/precedentes.md).
+ * siempre y el desglose no va al SERVIDOR (founder, 26-dic: opcional; docs/decisiones-de-producto/precedentes.md). Al abrir, sale en el
+ * papel para firmar si lo piden (founder, 30-dic, hz:308c6202:D1: [PapelDeApertura]); al cerrar no se imprime.
  */
 data class ConteoDeEfectivo(
     private val piezas: Map<PiezaDeEfectivo, Int> = emptyMap(),

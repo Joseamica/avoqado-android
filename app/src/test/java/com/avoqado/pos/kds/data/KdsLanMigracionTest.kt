@@ -68,4 +68,14 @@ class KdsLanMigracionTest {
         assertEquals(listOf("a", "b"), unidos.map { it.jsonObject["id"]!!.jsonPrimitive.content })
         assertEquals(curso1, unirItemsJson(curso1, "basura que no es json"))
     }
+
+    /** hz:15ec4b14:D25: la fila se guardó antes de actualizar la app. Se contesta «con nota», así que tiene que quedar puesta. */
+    @Test
+    fun `una fila vieja sin nota la recibe aunque el platillo no haya cambiado`() {
+        val vieja = """[{"id":"a","productName":"Café","quantity":1,"modifiers":[],"notes":null}]"""
+        val nueva = """[{"id":"a","productName":"Café","quantity":1,"modifiers":[],"notes":null,"notaDeLaCuenta":"sin nuez"}]"""
+        fun notas(json: String) = Json.parseToJsonElement(json).jsonArray.map { it.jsonObject["notaDeLaCuenta"]?.jsonPrimitive?.content }
+        assertEquals(listOf("sin nuez"), notas(unirItemsJson(vieja, nueva)))
+        assertEquals("una entrega sin nota no la borra", nueva, unirItemsJson(nueva, vieja))
+    }
 }

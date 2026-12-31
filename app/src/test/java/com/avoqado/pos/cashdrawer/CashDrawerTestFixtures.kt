@@ -66,6 +66,9 @@ internal fun ViewModel.esperarSuTrabajo() = runBlocking {
 
 internal const val VENUE_ID = "venue-1"
 internal const val FONDO_CENTS = 500_000 // $5,000.00
+
+/** Abrir la caja sin pedir su papel (hz:308c6202:D1): lo de siempre. */
+internal val SIN_PAPEL = com.avoqado.pos.cashdrawer.data.PedidoDelPapel(imprimir = false, conteo = null)
 internal const val VENTA_CENTS = 28_000 // $280.00
 internal const val REEMBOLSO_CENTS = 15_000 // $150.00
 internal const val PAY_IN_CENTS = 10_000 // $100.00

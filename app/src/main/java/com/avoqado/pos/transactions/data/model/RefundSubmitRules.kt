@@ -167,6 +167,78 @@ fun topeReembolsable(
         (remainingRefundableSale ?: (remainingRefundable - paymentTipAmount)).coerceAtLeast(0.0)
     }
 
+/** Lo que se eligió en la caja, para que la terminal abra con eso (hz:15ec4b14:D7). [amountCents] lleva la propina adentro. */
+data class ImporteParaLaTerminal(val amountCents: Int, val tipRefundCents: Int?)
+
+/**
+ * Con cuánto se abre en la terminal. `null` = con todo lo que queda, como siempre: no se eligió nada, se eligió todo, o los productos se pagaron
+ * entre varios cobros y de éste sale lo que alcance ([avisoDeProductosSobreElTope]). Lo que no vale no llega aquí: [noSeAbreEnLaTerminal].
+ *
+ * [propinaCents]: `null` = la reparte el SERVIDOR. [todosLosProductos]: van todas las piezas que quedan, sin dejar propina; juntas suman a veces 1 o
+ * 2 centavos menos que la venta por el reparto de unidades, y pedirlas «en parte» las rechazaría la terminal que sólo reembolsa completo.
+ */
+fun importeParaLaTerminal(
+    porArticulos: Boolean, importe: Double, propinaCents: Int?, tope: Double, disponible: Double, todosLosProductos: Boolean = false,
+): ImporteParaLaTerminal? {
+    val centavos = centavosDelImporte(importe) + if (porArticulos) propinaCents ?: 0 else 0
+    return ImporteParaLaTerminal(centavos, propinaCents).takeUnless {
+        importe <= 0 || importe > tope + 0.001 || centavosDelImporte(disponible) - centavos <= if (todosLosProductos) 2 else 0
+    }
+}
+
+/**
+ * Se eligió algo que no se puede reembolsar ([importe] en $0, o más de lo que queda): la terminal no se abre con otra cosa y el pie dice por qué.
+ * [entreVariosCobros]: el producto no cabe porque se pagó en más de un cobro; ahí sí se abre, con lo que quede de éste (hz:0e9fdf20:D16).
+ */
+fun noSeAbreEnLaTerminal(seEligioAlgo: Boolean, importe: Double, tope: Double, entreVariosCobros: Boolean): Boolean =
+    seEligioAlgo && (importe <= 0 || importe > tope + 0.001 && !entreVariosCobros)
+
+/**
+ * Las casillas de «Reabastecer existencias» sólo cuentan con «Reembolsar»; a la terminal sólo viaja el importe, y nadie lo decía
+ * (hz:89d0c1e8:D5). Con toda la venta devuelta allá, el SERVIDOR regresa solo lo que salió (`reponerLoQueFalta`); con una parte, nada.
+ */
+fun avisoDeExistenciasEnLaTerminal(hayOtrosCobros: Boolean?, importe: Double, tope: Double): String =
+    if (hayOtrosCobros == false && importe >= tope - 0.021) "Si lo abres en la terminal, al terminar todo regresa solo al inventario, lo marques o no."
+    else "Si lo abres en la terminal, lo que marques aquí no regresa solo: súmalo después en Inventario."
+
+/**
+ * Qué falta, ya abierta en la terminal. [abrioCon] es con cuánto dijo la terminal que abrió. Una de una versión anterior no lo dice: ignora lo
+ * elegido y abre con todo lo que queda, o ni siquiera encontró ese cobro (sólo busca en su última lista). Si nadie lo avisa se le devuelve de más.
+ *
+ * Esa versión sólo sabe repartir la propina en proporción o no tocarla, y lo segundo sólo si del cobro no se ha devuelto nada ([yaSeDevolvioParte]).
+ * Lo que no puede repetir igual no se manda a escribir: le quitaría al mesero una propina que aquí se decidió dejar.
+ */
+fun textoAbiertaEnLaTerminal(pedido: ImporteParaLaTerminal?, abrioCon: Int?, yaSeDevolvioParte: Boolean = false, quedaPropina: Boolean = true): String {
+    val falta = "Falta que la confirmen ahí con la tarjeta — hasta entonces no se ha reembolsado nada. Cuando se haga, la venta se actualiza sola."
+    if (pedido == null) return "Abierta en la terminal. $falta"
+    val importe = formatMoney(pedido.amountCents / 100.0)
+    if (abrioCon == pedido.amountCents) return "Abierta en la terminal con $importe. $falta"
+    val dejaLaPropina = pedido.tipRefundCents == 0 && quedaPropina
+    if ((pedido.tipRefundCents ?: 0) > 0 || dejaLaPropina && yaSeDevolvioParte) {
+        return "Ojo: la terminal no confirmó el importe y su versión no puede repartir la propina como la elegiste. No confirmes nada ahí: actualiza " +
+            "la app de la terminal e inténtalo otra vez."
+    }
+    val pasos = if (dejaLaPropina) ", escribe $importe y quita «Incluir propina en el reembolso»" else " y escribe $importe"
+    return "Ojo: la terminal no confirmó el importe. Si ahí ves este cobro, antes de confirmar enciende «Reembolso parcial»$pasos. Si no ves el " +
+        "cobro o esa opción, no confirmes nada. Hasta que lo confirmen con la tarjeta no se ha reembolsado nada."
+}
+
+/**
+ * La solicitud salió y nadie contestó: pudo abrirse, y una terminal de una versión anterior la abre con el total. Lo que va entre comillas sólo lo
+ * escribe la que sí lo entendió, y con cada reparto de la propina dice otra cosa: puede seguir ahí una solicitud anterior por el mismo importe
+ * (hz:15ec4b14:D7, Codex r1 #5 y r2 #3). Las frases son las de `RefundConfirmationScreen` de la TPV.
+ */
+fun textoSinConfirmarEnLaTerminal(pedido: ImporteParaLaTerminal?, tienePropina: Boolean): String =
+    TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA + pedido?.let {
+        val propina = when {
+            !tienePropina -> "."
+            it.tipRefundCents == null -> ". Incluye la propina."
+            it.tipRefundCents == 0 -> ". La propina no se reembolsa."
+            else -> ", con ${formatMoney(it.tipRefundCents / 100.0)} de propina."
+        }
+        " Si ahí está abierto, confírmalo sólo si dice ${formatMoney(it.amountCents / 100.0)} y «Es el importe que se eligió en la caja$propina»"
+    }.orEmpty()
+
 /**
  * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
  * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta, con qué

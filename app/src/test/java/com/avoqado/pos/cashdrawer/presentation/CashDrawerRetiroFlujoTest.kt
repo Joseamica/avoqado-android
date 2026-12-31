@@ -245,6 +245,18 @@ class CashDrawerRetiroFlujoTest {
         assertNull(vm.avisoDelRetiro.value)
     }
 
+    /** hz:f6af617a:D1: un rollo de 58 mm en una impresora de 80; sin su margen el papel sale mocho de la izquierda. */
+    @Test
+    fun `el comprobante sale con el margen que el negocio le puso a su impresora`() {
+        gerente()
+        impresora = impresora!!.copy(paperWidthMm = 58, leftMarginChars = 5)
+        val vm = vm()
+        vm.tocarRetiro()
+        vm.confirmarRetiro(500_000, "Bajada")
+        esperar("no salió el papel") { papeles.isNotEmpty() }
+        assertTrue(papeles.single().contains("\u001DL\u003C\u0000")) // GS L, 5 columnas de 12 puntos
+    }
+
     @Test
     fun `PIN malo, el teclado lo dice y no se manda nada`() {
         coEvery { override.requestToken(any(), any(), any(), any()) } returns OverrideResult.WrongPin

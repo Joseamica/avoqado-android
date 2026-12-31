@@ -104,6 +104,7 @@ data class PaymentMethodBreakdown(
             "DIGITAL_WALLET" -> "Cartera digital"
             "GIFT_CARD" -> "Tarjeta de regalo"
             "CRYPTOCURRENCY" -> "Criptomoneda"
+            "QR_LEGACY" -> "QR"
             "OTHER" -> "Otro"
             else -> method
         }

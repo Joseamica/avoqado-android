@@ -325,7 +325,7 @@ internal fun CuerpoDeInformes(
 // MARK: - Top Bar
 
 @Composable
-private fun ReportsTopBar(onDismiss: () -> Unit) {
+internal fun ReportsTopBar(onDismiss: () -> Unit, titulo: String = "Informes") {
     val spacing = AvoqadoTheme.spacing
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -340,7 +340,7 @@ private fun ReportsTopBar(onDismiss: () -> Unit) {
             CircleBackButton(onClick = onDismiss)
             Spacer(modifier = Modifier.width(spacing.sm))
             Text(
-                text = "Informes",
+                text = titulo,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,

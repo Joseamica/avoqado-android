@@ -396,6 +396,7 @@ class KDSRepository @Inject constructor(
                 customerName = json.optString("customerName", "").takeIf { it.isNotBlank() && it != "null" },
                 customerContact = json.optString("customerContact", "").takeIf { it.isNotBlank() && it != "null" },
                 canCancelDelivery = json.optBoolean("canCancelDelivery", false),
+                nota = com.avoqado.pos.core.domain.printing.notaParaCocina(json.optString("specialRequests", "").takeIf { it != "null" }),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse order error: ${e.message}")

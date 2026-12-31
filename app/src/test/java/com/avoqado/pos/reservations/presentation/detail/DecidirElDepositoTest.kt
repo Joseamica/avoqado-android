@@ -76,6 +76,7 @@ class DecidirElDepositoTest {
         return ReservationDetailViewModel(
             ReservationRepository(api, dao, red), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), mockk(),
+            mockk(relaxed = true),
         )
     }
 

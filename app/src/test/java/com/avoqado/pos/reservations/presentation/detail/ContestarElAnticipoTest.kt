@@ -89,6 +89,7 @@ class ContestarElAnticipoTest {
         return ReservationDetailViewModel(
             ReservationRepository(api, dao, red), { c }, almacen, estaciones, impresora, mockk(relaxed = true),
             SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(), mockk(),
+            mockk(relaxed = true),
         )
     }
 
