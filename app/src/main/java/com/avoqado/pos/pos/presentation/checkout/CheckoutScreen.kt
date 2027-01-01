@@ -970,8 +970,10 @@ fun CheckoutScreen(
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
     AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow) { showSearch = false }
 
-    // hz:15ec4b14:D13: los números de la computadora escriben en «Teclado» mientras no haya nada encima.
-    val importeConTeclado = !showPaymentFlow && upsellMoment == null && cuentaDelAtajo == null && !seVa && !hayCapaEncima()
+    // hz:15ec4b14:D13: los números de la computadora escriben en «Teclado» mientras no haya nada encima. `cobrandoOtra`: el cobro de una
+    // cuenta («Falta $20 de $100») se abre en su propia ventana, que no es barrera de atajos.
+    val cobrandoOtra by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    val importeConTeclado = !showPaymentFlow && !cobrandoOtra && upsellMoment == null && cuentaDelAtajo == null && !seVa && !hayCapaEncima()
 
     if (isTablet) {
         // iPad-style: 50/50 split con entrada + carrito — o 50/25/25 cuando el

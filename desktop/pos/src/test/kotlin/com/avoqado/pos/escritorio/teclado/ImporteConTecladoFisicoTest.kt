@@ -69,7 +69,7 @@ class ImporteConTecladoFisicoTest {
     }
 
     private inner class Caja(val escena: ImageComposeScene) {
-        private val atajos = AtajosDeLaVentana(AtajosDeTeclado::atender, reloj = { ms }, escribiendo = { escribiendo })
+        private val atajos = AtajosDeLaVentana(AtajosDeTeclado::atender, escribiendo = { escribiendo })
         private val lector = LectorDePistola(reenviar = ::aLaPantalla, emitir = { codigos += it }, programar = { _, f -> pendientes += f })
 
         private fun aLaPantalla(e: KeyEvent) {
@@ -100,8 +100,12 @@ class ImporteConTecladoFisicoTest {
         fun venceElTemporizador() { val l = pendientes.toList(); pendientes.clear(); l.forEach { it() } }
 
         fun sostener(vk: Int, c: Char, veces: Int) {
-            repeat(veces) { evento(KeyEvent(origen, KeyEvent.KEY_PRESSED, ms, 0, vk, c)); venceElTemporizador(); ms += if (it == 0) 500 else 30; cuadro() }
-            evento(KeyEvent(origen, KeyEvent.KEY_RELEASED, ms, 0, vk, c)); cuadro()
+            // Windows repite cada ~30 ms: el temporizador del lector se reinicia con cada una y las suelta todas juntas al final.
+            repeat(veces) {
+                evento(KeyEvent(origen, KeyEvent.KEY_PRESSED, ms, 0, vk, c)); evento(KeyEvent(origen, KeyEvent.KEY_TYPED, ms, 0, KeyEvent.VK_UNDEFINED, c))
+                if (it == 0) { venceElTemporizador(); ms += 500 } else ms += 30
+            }
+            evento(KeyEvent(origen, KeyEvent.KEY_RELEASED, ms, 0, vk, c)); venceElTemporizador(); cuadro()
         }
 
         fun con(modificador: Int, vk: Int, c: Char) {
@@ -177,7 +181,7 @@ class ImporteConTecladoFisicoTest {
         teclear("9999999999")
         assertEquals(99_999_999, importe)
         importe = 0; cuadro()
-        sostener(KeyEvent.VK_5, '5', veces = 20)
+        sostener(KeyEvent.VK_5, '5', veces = 100)   // ~3.5 s
         assertEquals(5, importe)
     }
 

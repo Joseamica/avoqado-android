@@ -31,7 +31,8 @@ import com.avoqado.pos.designsystem.components.TECLAS_DEL_IMPORTE
  */
 class AtajosDeLaVentana(
     private val atender: (Key) -> Boolean,
-    private val reloj: () -> Long = System::currentTimeMillis,
+    /** La hora de la TECLA, no la de entrega: lo que retiene `LectorDePistola`, o una PC trabada, llega de golpe. */
+    private val reloj: (KeyEvent) -> Long = { it.awtEventOrNull?.`when` ?: System.currentTimeMillis() },
     /** Un campo de Compose escribiendo: lo mismo que lee `LectorDePistola`. */
     private val escribiendo: (KeyEvent) -> Boolean = { it.awtEventOrNull?.component?.inputMethodRequests != null },
 ) {
@@ -42,11 +43,11 @@ class AtajosDeLaVentana(
     fun antes(e: KeyEvent): Boolean {
         when (e.type) {
             KeyEventType.KeyDown -> {
-                val ahora = reloj()
+                val ahora = reloj(e)
                 val previa = abajo[e.key]
                 primeraVez = previa == null || ahora - previa > SOSTENIDA_MS
                 abajo[e.key] = ahora
-                if (primeraVez) anotarLaRacha(e)
+                if (primeraVez) anotarLaRacha(ahora)
                 if (!primeraVez && e.key in SIN_REPETICION) return true
             }
             KeyEventType.KeyUp -> abajo.remove(e.key)
@@ -64,9 +65,7 @@ class AtajosDeLaVentana(
             atender(tecla)
     }
 
-    /** Por la hora de la TECLA, no la de entrega: con la PC trabada, lo de una persona también llega de golpe. */
-    private fun anotarLaRacha(e: KeyEvent) {
-        val cuando = e.awtEventOrNull?.`when` ?: return
+    private fun anotarLaRacha(cuando: Long) {
         if (cuando - ultimaMs > RITMO_DE_PISTOLA_MS) {
             AtajosDeTeclado.inicioDeLaRacha = cuando
             AtajosDeTeclado.teclasDeLaRacha = 0
