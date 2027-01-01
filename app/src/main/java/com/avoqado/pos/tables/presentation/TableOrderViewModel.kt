@@ -316,6 +316,13 @@ private const val LIBERAR_INCOMPLETO = "Una parte no se pudo liberar desde aquí
 internal fun cuentaCambioEnOtroAparato(vista: OrderDetail?, fresca: OrderDetail?): Boolean =
     vista != null && fresca != null && vista.id == fresca.id && vista != fresca
 
+/** hz:815d3a29:D2: por qué esta cuenta ya no se cobra ni recibe productos: se juntó con otra o se canceló. Null = ninguna de las dos. PURA. */
+internal fun motivoDeCuentaCancelada(cuenta: OrderDetail?): String? = when {
+    cuenta?.juntadaCon != null -> com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA
+    cuenta?.status == "CANCELLED" || cuenta?.status == "DELETED" -> com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_CANCELADA
+    else -> null
+}
+
 /** No changes to Cart formulas: reject nonrepresentable intermediates before reading its Int total. */
 internal fun valorRondaSinRedComprobado(items: List<CartItem>): Int = items.fold(0) { total, item ->
     val line = if (item.isCortesia) 0 else {
@@ -1501,8 +1508,11 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.rondasYaLeidas += confirmadasAlPedir.filter { it in draftRounds }
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
-                    // hz:14c40593:D4: otra tablet la deshizo o la juntó: vacía y en $0.00, la pantalla dice por qué y a dónde ir.
-                    if (detail.juntadaCon != null) showBlockedReason(com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA)
+                    // hz:14c40593:D4 y hz:815d3a29:D2: otro aparato la juntó o la canceló (o la canceló éste y se perdió la respuesta): la
+                    // pantalla lo dice. Un abono ya cobrado que llega tarde la reabre: entonces deja de decirlo.
+                    val cancelada = motivoDeCuentaCancelada(detail)
+                    if (cancelada != null) showBlockedReason(cancelada)
+                    else if (_blockedNotice.value == com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_CANCELADA) invalidateBlockedNotice()
                     reconcileDraftRounds(detail, confirmadasAlPedir)
                     separandose?.let { soltarSeparados(vId, detail.id, it) }
                     // Toda acción del panel incrementa Order.version en el server;
@@ -1665,13 +1675,9 @@ class TableOrderViewModel @Inject constructor(
         showMessage("Configura los tiempos de esta sucursal en el dashboard, en Configuración › Tiempos de servicio.")
     }
 
-    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó) o se juntó con otra: no acepta productos y lo dice. */
+    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó), se juntó o se canceló: no acepta nada más y lo dice. */
     private fun cuentaCerrada(): Boolean {
-        showBlockedReason(when {
-            tableSession.current() == null -> CUENTA_CERRADA
-            _check.value?.juntadaCon != null -> com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA
-            else -> return false
-        })
+        showBlockedReason(if (tableSession.current() == null) CUENTA_CERRADA else motivoDeCuentaCancelada(_check.value) ?: return false)
         return true
     }
 
@@ -1984,6 +1990,8 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: run { onDone(false, "No hay mesa activa"); return }
         val vId = venueId ?: return
         if (_isSending.value) return
+        // hz:815d3a29:D2: el SERVIDOR la rechazaría; se dice antes de guardar o encolar nada, y lo que no se ha enviado se queda.
+        motivoDeCuentaCancelada(_check.value)?.let { showBlockedReason(it); alTerminar(false, it); return }
         // D24: la categoría decide la estación; un renglón que nació sin ella (catálogo aún sin el producto, borrador viejo)
         // la toma del catálogo AQUÍ, una sola vez: la comanda, el borrador, «Servicio y entregas» y la reimpresión usan la misma
         // (Codex r2: completarla después al imprimir hacía que papel y pantalla eligieran estaciones distintas).
@@ -5090,7 +5098,7 @@ class TableOrderViewModel @Inject constructor(
 
     private suspend fun prepararElCobro(saldoConfirmadoCents: Int?): Boolean {
         // B3 (visto 1): la cuenta ya se cerró (su cobro y su liberación subieron) con la pantalla abierta: se dice, no se calla.
-        if (tableSession.current() == null) { showBlockedReason(CUENTA_CERRADA); return false }
+        if (cuentaCerrada()) return false
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) {
             showBlockedReason("Esta cuenta ya no es la que está abierta en este aparato: vuelve a abrir la mesa para cobrarla.")
             return false

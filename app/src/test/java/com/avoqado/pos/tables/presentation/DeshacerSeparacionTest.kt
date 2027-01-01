@@ -48,6 +48,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
     private val faltaInternet = "Esta separación ya se sincronizó: para deshacer hace falta internet."
     private val terminal = "Hay un cobro con tarjeta en curso para esta cuenta: cancélalo o espera a que termine."
     private val enviaAntes = "Envía o quita los productos pendientes antes de deshacer"
+    private val cancelada = "Esta cuenta está cancelada, abre una nueva."
     private val cambioDespues = "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
 
     // MARK: - Lo que toca y lo que lee el MESERO
@@ -274,10 +275,41 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertEquals(juntada, pantalla.blockedNotice.value)
     }
 
-    @Test fun `una cancelada que no se juntó con otra sigue como siempre`() = runTest {
+    /** hz:815d3a29:D2: se quedaba en pantalla con «Pagar $…» y recibía productos, como si siguiera abierta. */
+    @Test fun `la que otra caja canceló lo dice sola, no se cobra, no recibe ni manda productos y no borra lo que no se había enviado`() = runTest {
         val pantalla = leidaDelServidor()
+        pantalla.addCustomAmount("Café", 3_000)
+        canceladaEnElServidor(juntadaCon = null)
+        pantalla.revisarCambiosDeOtroAparato() // nadie toca nada: lo ve el vigía
+        esperarHasta("enterarse") { pantalla.check.value?.status == "CANCELLED" && !pantalla.isLoadingCheck.value }
+        assertEquals(cancelada, pantalla.blockedNotice.value)
+        assertEquals("nadie la saca de la pantalla", "o2", tablet.sesion.current()?.orderId)
+
+        pantalla.addCustomAmount("Pan", 1_000)
+        assertEquals("el Café sigue y el Pan no entra", 1, pantalla.pendingCount)
+        var mandada: Boolean? = null
+        pantalla.sendRound { ok, _ -> mandada = ok }
+        assertEquals("la ronda ni sale", false, mandada)
+        assertEquals("el Café no se pierde", 1, pantalla.pendingCount)
+        assertTrue("ni queda en la cola", tablet.disco.filas.none { it.type == "ADD_ITEMS" })
+
+        pantalla.clearPending()
+        pantalla.dismissBlockedNotice()
+        assertFalse("no abre el cobro", abreElCobro(pantalla))
+        assertEquals(cancelada, pantalla.blockedNotice.value)
+        ver(pantalla, "o1")
+        assertNull("en otra cuenta ya no es cierto", pantalla.blockedNotice.value)
+    }
+
+    /** Un abono ya cobrado que llega tarde la reabre en el SERVIDOR: la pantalla no se queda diciendo que está cancelada. */
+    @Test fun `si la cancelada se reabre, el aviso se quita y vuelve a recibir productos`() = runTest {
+        val pantalla = leidaDelServidor()
+        val abierta = tablet.cuentas.getValue("o2")
         canceladaEnElServidor(juntadaCon = null)
         releer(pantalla)
+        tablet.cuentas["o2"] = abierta.copy(version = 3)
+        pantalla.loadCheck()
+        esperarHasta("reabrirse") { pantalla.check.value?.status == abierta.status && !pantalla.isLoadingCheck.value }
         assertNull(pantalla.blockedNotice.value)
         pantalla.addCustomAmount("Pan", 1_000)
         assertEquals(1, pantalla.pendingCount)

@@ -95,16 +95,18 @@ class MesasEnPantallaAngostaTest {
     private var cambiando by mutableStateOf(false)
     private var cobros = 0
 
-    private fun pieDeLaCuenta(total: Double, letra: Float = 1f, ancho: Dp = Dp.Unspecified) = compose.setContent {
+    private var motivoDelGris: String? = null
+
+    private fun pieDeLaCuenta(total: Double, letra: Float = 1f, ancho: Dp = Dp.Unspecified, estado: String = "CONFIRMED") = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
                 Box(Modifier.width(ancho)) { TableCheckPanel(
-                    check = OrderDetail(id = "o1", items = listOf(OrderDetailItem(id = "i1", productId = "a", productName = "Arrachera", unitPrice = total, total = total))),
+                    check = OrderDetail(id = "o1", status = estado, items = listOf(OrderDetailItem(id = "i1", productId = "a", productName = "Arrachera", unitPrice = total, total = total))),
                     isLoadingCheck = false, pendingLines = emptyList(), selectedCourse = null, availableCourses = emptyList(), hideSent = false,
                     isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
                     pendingCount = 0, pendingTotalCents = 0, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo((total * 100).toInt()),
                     saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = { cobros++ }, onGuardar = {},
-                    cambiandoDeCuenta = cambiando,
+                    cambiandoDeCuenta = cambiando, onBlocked = { motivoDelGris = it },
                 ) }
             }
         }
@@ -151,6 +153,18 @@ class MesasEnPantallaAngostaTest {
         }
         pagar.performClick()
         assertEquals("el siguiente toque sí", 1, cobros)
+    }
+
+    /** hz:815d3a29:D2 (visto en la D3): una cuenta cancelada seguía con «Pagar $49.00» prendido. */
+    @Test
+    fun `una cuenta cancelada no ofrece Pagar y el toque dice por que`() {
+        pieDeLaCuenta(total = 49.0, estado = "CANCELLED")
+        compose.onNodeWithText("Pagar $49.00").assertDoesNotExist()
+        compose.onNodeWithText("Cancelada").assertIsDisplayed()
+        compose.onNodeWithText("Cancelada").performTouchInput { down(center); up() }
+        compose.waitForIdle()
+        assertEquals(0, cobros)
+        assertEquals("Esta cuenta está cancelada, abre una nueva.", motivoDelGris)
     }
 
     /** N86, 23-dic: «Quitar productos nue…», «Volver a imprimir co…» e «Importe personaliza…». */
