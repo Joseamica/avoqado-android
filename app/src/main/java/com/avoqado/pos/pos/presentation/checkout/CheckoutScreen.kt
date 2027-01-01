@@ -612,7 +612,7 @@ fun CheckoutScreen(
         cartViewModel.consumirResultadoUsarPuntos()
     }
     var showPayLaterSuccessToast by remember { mutableStateOf(false) }
-    var reopenPayLaterToken by remember { mutableIntStateOf(0) }
+    var reabrirPagarDespues by remember { mutableStateOf(false) }
     val checkoutScope = rememberCoroutineScope()
     // hz:83064746:D5: la consulta de «¿la tarjeta ya pagó esta venta?» antes de volver a cobrarla; null = no hay.
     var revisionDelCobroAnterior by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -1066,7 +1066,8 @@ fun CheckoutScreen(
                                         cartViewModel = cartViewModel,
                                         discountsRepository = cartViewModel.discountsRepository,
                                         onCustomerSearch = openPayLaterCustomerPicker,
-                                        reopenPayLaterToken = reopenPayLaterToken,
+                                        reabrirPagarDespues = reabrirPagarDespues,
+                                        onPagarDespuesReabierto = { reabrirPagarDespues = false },
                                         selectedPayLaterCustomerName = selectedCustomer?.name,
                                         onConfirmPayLater = ::confirmPayLaterOrder,
                                         onCreateItem = { showCreateProduct = true },
@@ -1344,7 +1345,8 @@ fun CheckoutScreen(
                                     cartViewModel = cartViewModel,
                                     discountsRepository = cartViewModel.discountsRepository,
                                     onCustomerSearch = openPayLaterCustomerPicker,
-                                    reopenPayLaterToken = reopenPayLaterToken,
+                                    reabrirPagarDespues = reabrirPagarDespues,
+                                    onPagarDespuesReabierto = { reabrirPagarDespues = false },
                                     selectedPayLaterCustomerName = selectedCustomer?.name,
                                     onConfirmPayLater = ::confirmPayLaterOrder,
                                     onCreateItem = { showCreateProduct = true },
@@ -3030,7 +3032,7 @@ fun CheckoutScreen(
                         showCustomersSheet = false
                         if (fromPayLater) {
                             selectedTab = InputTab.SHORTCUTS
-                            reopenPayLaterToken += 1
+                            reabrirPagarDespues = true
                         }
                         customerSelectionContext = CustomerSelectionContext.GENERAL
                     },
@@ -3050,7 +3052,7 @@ fun CheckoutScreen(
                         showCreateCustomer = false
                         if (fromPayLater) {
                             selectedTab = InputTab.SHORTCUTS
-                            reopenPayLaterToken += 1
+                            reabrirPagarDespues = true
                         }
                         customerSelectionContext = CustomerSelectionContext.GENERAL
                     },

@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Pagar después» ya no se abre sola cada vez que se regresa a «Atajos» (ANDROID y WINDOWS, hz:2d85d6fc:D14).** Tras elegir al cliente se abre una vez,
+  como antes; si la cierras, se queda cerrada. iOS: no aplica (no la reabre así).
 - **Dos productos iguales con extras distintos ya se distinguen al devolver, cambiar, dar cortesía, cancelar o quitar un descuento (ANDROID y WINDOWS,
   hz:2d85d6fc:D3).** Dos cafés de $60, uno con leche de avena y otro con shot extra, se leían idénticos y se podía elegir el equivocado. Ahora cada
   renglón y su ventana dicen sus extras completos en Reembolso, «Reabastecer existencias», Cambio, la hoja y la cuenta de la mesa y Más › Cuentas. En la hoja de la mesa
