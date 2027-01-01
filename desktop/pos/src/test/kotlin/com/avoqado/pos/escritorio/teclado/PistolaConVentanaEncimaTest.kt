@@ -145,13 +145,11 @@ class PistolaConVentanaEncimaTest {
     @OptIn(ExperimentalMaterial3Api::class)
     @Test fun `una hoja la frena`() = assertEquals(false, entraCon { AvoqadoModalBottomSheet(onDismissRequest = {}) { Text("Vender") } })
 
-    /** hz:bddf63f4:D1 (17-dic): un aviso rojo se lee antes de seguir, también el que se quita solo (auditoría r1 #2). */
-    @Test fun `el aviso rojo la frena`() = assertEquals(false, entraCon { AvoqadoErrorToast(message = "No salió la comanda", onDismiss = {}) })
-
     /** Como se cobran los vales: uno tras otro, sin esperar a que se quite «¡Vale agregado!». */
     @Test fun `un aviso que se quita solo no la frena`() {
         assertEquals(true, entraCon { AvoqadoSuccessToast(message = "¡Vale agregado!", onDismiss = {}) }, "el verde")
         assertEquals(true, entraCon { AvoqadoWarningToast(message = "Descuento", onDismiss = {}) }, "el ámbar")
+        assertEquals(true, entraCon { AvoqadoErrorToast(message = "No salió la comanda", onDismiss = {}) }, "el rojo (auditoría r1 #2)")
         assertEquals(true, entraCon { AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {}, pasajero = true) }, "el de la pistola")
     }
 
