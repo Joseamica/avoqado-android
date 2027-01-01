@@ -95,7 +95,8 @@ fun AvoqadoErrorToast(
             usePlatformDefaultWidth = false,
         ),
     ) {
-        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
+        // En WINDOWS no: sin botones y con hasta 60 s en pantalla, lo leído en la mesa se perdería callado (hz:8ee25992:D1, auditoría r1 #2).
+        if (!LocalEsEscritorio.current) com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

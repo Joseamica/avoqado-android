@@ -168,6 +168,7 @@ fun AvoqadoModalBottomSheet(
             }
         }),
     ) {
+        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()   // en ANDROID lo trae `ImmersiveWindow` (hz:8ee25992:D1)
         // Al abrir, y cada vez que lo enfocado se va (p. ej. un botón que desaparece al cambiar de nivel), el foco vuelve al ancla.
         if (alAtras != null) LaunchedEffect(conFoco) { if (!conFoco) runCatching { ancla.requestFocus() } }
         contenido()

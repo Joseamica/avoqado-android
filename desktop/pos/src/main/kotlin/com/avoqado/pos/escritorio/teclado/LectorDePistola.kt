@@ -6,6 +6,7 @@ import com.avoqado.pos.bloqueo.VentanaDelCandadoAbierta
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
 import com.avoqado.pos.giftcards.presentation.AvisosPasajeros
+import com.avoqado.pos.giftcards.presentation.VentanasYPistola
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.Window
@@ -206,7 +207,8 @@ fun emisorDelBus(bus: LectorHidBus): (String) -> Unit {
     // D14 (18-nov): por la puerta pública del bus, la misma del lector integrado de Sunmi. Antes se emitía por reflexión
     // sobre `_codigos`, y al cambiar el bus (los códigos viajan con su lectura en inglés) la pistola de Windows se quedaba
     // sin llegar al cobro.
-    return { bus.recibirDelLectorIntegrado(it) }
+    // hz:8ee25992:D1: con una ventana con botones encima se tira, como en ANDROID (founder, 17-dic: «a propósito», hz:bddf63f4:D1).
+    return { if (VentanasYPistola.frenan()) Log.i("Lector", "código descartado con una ventana encima (${it.length} caracteres)") else bus.recibirDelLectorIntegrado(it) }
 }
 
 /**

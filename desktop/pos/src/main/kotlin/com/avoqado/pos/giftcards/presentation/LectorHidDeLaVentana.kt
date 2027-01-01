@@ -11,19 +11,50 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 
-// Windows ya captura por PistolaDeLaVentana; el campo con foco envía con Enter/IME.
+/** La ventana que sí lee la pistola. Windows ya la captura por PistolaDeLaVentana: aquí sólo se anota. El campo con foco envía con Enter/IME. */
 @Composable
-fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) = Unit
+fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) = VentanasYPistola.Registrar(lee = true)
 
-// En Windows la pistola sólo se escucha en la ventana de la caja (LectorDePistola).
+/**
+ * Como en ANDROID, lo que se lee con una ventana encima es de ella y no entra a la venta de atrás (hz:8ee25992:D1: «Cobro con saldo
+ * recuperado» encima y el producto entraba sin verse). Aquí la pistola se capta antes que cualquier ventana, así que se anota cuál está
+ * abierta y [VentanasYPistola.frenan] lo mira al entregar el código.
+ */
 @Composable
-fun SinDisparosDeLaPistola() = Unit
+fun SinDisparosDeLaPistola() = VentanasYPistola.Registrar(lee = false)
+
+/**
+ * Las ventanas abiertas, en el orden en que se abrieron. No se anotan, y dejan leer: los paneles de la caja (pesar: founder, 18-nov, A′ en
+ * precedentes.md), los menús y los avisos que se quitan solos (los vales se leen uno tras otro con «¡Vale agregado!» encima).
+ */
+object VentanasYPistola {
+    private class Anotada(val ventana: FocusManager, val lee: Boolean)   // cada ventana trae su propio FocusManager
+    private val abiertas = mutableListOf<Anotada>()
+
+    /** La de arriba no lee la pistola: lo leído se tira. */
+    fun frenan(): Boolean {
+        val arriba = abiertas.map { it.ventana }.distinct().lastOrNull() ?: return false
+        return abiertas.none { it.ventana === arriba && it.lee }
+    }
+
+    @Composable
+    internal fun Registrar(lee: Boolean) {
+        val ventana = LocalFocusManager.current
+        DisposableEffect(ventana) {
+            val anotada = Anotada(ventana, lee)
+            abiertas += anotada
+            onDispose { abiertas -= anotada }
+        }
+    }
+}
 
 /**
  * Como en ANDROID: el aviso que se quita solo no se queda con el teclado (hz:bddf63f4:D1, Codex r3 #4 y #6). Como diálogo, era la capa
