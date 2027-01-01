@@ -662,8 +662,9 @@ private fun MainScaffold(
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        // Con otro cobro a la vista espera: su «Continuar» abría un cobro encima del de la mesa (hz:d4b40380:D3).
-        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null || isPaying)
+        // Con otro cobro a la vista espera: su «Continuar» abría un cobro encima del de la mesa (hz:d4b40380:D3) o del de «Cobrar», y en
+        // WINDOWS F4, F5 y Esc le llegaban al de atrás (hz:e2e4d9ec:D1).
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null || isPaying || cobroDeCobrarAbierto)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 
