@@ -16,6 +16,7 @@ import com.avoqado.pos.tables.data.OrderDetailsResponse
 import com.avoqado.pos.tables.data.OrderDetailsResult
 import com.avoqado.pos.tables.data.RemovedDiscount
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.data.UpdatedOrder
 import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
 import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_POR_LA_TERMINAL
@@ -23,9 +24,11 @@ import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_POR_UN_PAGO
 import com.avoqado.pos.tables.domain.LO_ENVIADO_IGUAL_AL_SINCRONIZAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.HoraFelizDePrueba.Companion.AGREGADO
+import androidx.lifecycle.viewModelScope
 import io.mockk.coEvery
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -39,7 +42,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -112,9 +117,12 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
     /** Lo que la pantalla anota después de leer va aparte: se le da tiempo de sobra antes de afirmar que NO se movió nada. */
     private fun TestScope.asentar(p: TableOrderViewModel) {
         esperarHasta("quedarse quieta") { quieta(p) }
-        repeat(30) { testScheduler.runCurrent(); Thread.sleep(2) }
+        unMomento()
         esperarHasta("quedarse quieta") { quieta(p) }
     }
+
+    /** Para afirmar que algo NO pasó. */
+    private fun TestScope.unMomento() = repeat(30) { testScheduler.runCurrent(); Thread.sleep(2) }
 
     private fun toca(p: TableOrderViewModel, cliente: String?) =
         p.updateDetails(customerId = cliente.orEmpty(), customerGroupId = grupos[cliente]?.id.orEmpty())
@@ -252,28 +260,201 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         return puerta
     }
 
-    @Test fun `lo que ya va en la ronda no se toca, y lo demas si`() = runTest {
+    // «Enviar» y el cambio de cliente se esperan: si se cruzan, el SERVIDOR guarda el precio de un cliente con el nombre de otro.
+
+    /** Lo que recibió el SERVIDOR, en su orden: «cliente lupita» o «ronda [la firma del descuento de cada renglón]». */
+    private val llegaron = CopyOnWriteArrayList<String>()
+
+    private fun elServidorAnota(antesDeContestar: suspend (OrderDetailsRequest) -> Unit = {}) {
+        contesta = { llegaron += "cliente ${it.customerId}"; antesDeContestar(it); guarda(it); OrderDetailsResponse() }
+        coEvery { api.addOrderItems(SUCURSAL, any(), any()) } coAnswers {
+            llegaron += "ronda ${thirdArg<AddItemsRequest>().items.map { it.autoDiscount?.firma }}"
+            AddItemsResponse(data = UpdatedOrder(secondArg(), 5))
+        }
+    }
+
+    /** Con la cuenta de [antes] y una limonada sin enviar, elige a [cliente] y toca «Enviar» (dos veces) sin que el cambio haya contestado. */
+    private suspend fun TestScope.eligeYEnvia(antes: String?, cliente: String?, contesta: suspend (OrderDetailsRequest) -> Unit = {}): Pair<TableOrderViewModel, CompletableDeferred<Unit>> {
+        val mesa = mesaDe(antes)
+        mesa.addProduct(limonada)
+        val puerta = CompletableDeferred<Unit>()
+        elServidorAnota { puerta.await(); contesta(it) }
+        toca(mesa, cliente)
+        repeat(2) { mesa.sendRound() }
+        esperarHasta("mandar el cambio") { llegaron.isNotEmpty() }
+        unMomento()
+        assertEquals("la ronda espera", listOf("cliente ${cliente.orEmpty()}"), llegaron)
+        assertTrue("«Enviando…»", mesa.isSending.value)
+        return mesa to puerta
+    }
+
+    @Test fun `elegir a Lupita y Enviar en seguida, la ronda sale una vez, con su descuento`() = runTest {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita")
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals(listOf("cliente lupita", "ronda [firma-socias]"), llegaron)
+        assertEquals(emptyList<Int>(), mesa.precios())
+    }
+
+    @Test fun `quitar a Lupita y Enviar en seguida, la ronda sale sin su descuento`() = runTest {
+        val (mesa, puerta) = eligeYEnvia("lupita", null)
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals(listOf("cliente ", "ronda [firma-hora]"), llegaron)
+    }
+
+    @Test fun `si el cambio que espera Enviar cae en la cola, la ronda sale con el descuento de Lupita`() = runTest {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita") { throw SocketTimeoutException("el SERVIDOR no contestó") }
+        puerta.complete(Unit)
+        esperarHasta("mandar la ronda") { llegaron.size == 2 }
+        assertEquals("ronda [firma-socias]", llegaron.last())
+        assertEquals(listOf("UPDATE_DETAILS PENDING"), tablet.enLaCola().filter { it.startsWith("UPDATE_DETAILS") })
+        asentar(mesa)
+    }
+
+    @Test fun `si el SERVIDOR rechaza el cambio que espera Enviar, la ronda sale con lo de antes`() = runTest {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita") { throw rechazo() }
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals(listOf("cliente lupita", "ronda [firma-hora]"), llegaron)
+    }
+
+    /** La ronda no se va a la otra cuenta ni se pierde: al volver sigue por enviar, ya con el precio de Lupita. */
+    @Test fun `cambiar de mesa mientras Enviar espera deja la ronda por enviar en la suya`() = runTest {
+        tablet.cuentas["o2"] = cuentaDe(null).copy(id = "o2", orderNumber = "1002")
+        val (mesa, puerta) = eligeYEnvia(null, "lupita")
+        tablet.abrir(TableSession.Active("m5", "5", "Salón", "o2", "1002", 3, 24750, TableSession.Mode.ORDERING))
+        mesa.loadCheck()
+        esperarHasta("abrir la mesa 5") { mesa.pending.value.isEmpty() }
+        mesa.addProduct(cafe)
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertEquals(listOf("cliente lupita"), llegaron)
+        assertEquals("la mesa 5", listOf(4_000), mesa.precios())
+        assertFalse(mesa.isSending.value)
+
+        tablet.abrirMesa4()
+        lee(mesa)
+        assertEquals("la mesa 4", listOf(7_000), mesa.precios())
+    }
+
+    @Test fun `cerrar la pantalla mientras Enviar espera deja la ronda por enviar, y el cambio de cliente si termina`() = runTest {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita")
+        mesa.viewModelScope.cancel()
+        puerta.complete(Unit)
+        esperarHasta("guardar a Lupita") { !tablet.repo.hayAlgoEnElAire(SUCURSAL, setOf("o1")) }
+        val otra = tablet.pantalla().also { lee(it) }
+        assertEquals(listOf(7_000), otra.precios())
+        assertEquals(listOf("cliente lupita") to emptyList<String>(), llegaron.toList() to tablet.enLaCola())
+        otra.sendRound()
+        asentar(otra)
+        assertEquals(listOf("cliente lupita", "ronda [firma-socias]"), llegaron)
+    }
+
+    @Test fun `el cambio de cliente de una mesa no detiene el Enviar de otra`() = runTest {
         val mesa = mesaDe(null)
+        tablet.cuentas["o2"] = cuentaDe(null).copy(id = "o2", orderNumber = "1002")
+        val puerta = CompletableDeferred<Unit>()
+        elServidorAnota { puerta.await() }
+        toca(mesa, "lupita")
+        esperarHasta("mandar el cambio") { llegaron.isNotEmpty() }
+        tablet.abrir(TableSession.Active("m5", "5", "Salón", "o2", "1002", 3, 24750, TableSession.Mode.ORDERING))
+        mesa.loadCheck()
+        mesa.addProduct(cafe)
+        mesa.sendRound()
+        esperarHasta("mandar la ronda de la mesa 5") { llegaron.size == 2 }
+        puerta.complete(Unit)
+        asentar(mesa)
+    }
+
+    @Test fun `sin internet nadie espera y quedan en la cola en el orden en que se tocaron`() = runTest {
+        val mesa = mesaDe(null, sinRed = true)
+        mesa.addProduct(limonada)
+        toca(mesa, "lupita")
+        mesa.sendRound()
+        esperarHasta("quedar los dos en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING", "ADD_ITEMS PENDING") }
+        asentar(mesa)
+        assertEquals("firma-socias", firmaEnLaCola())
+    }
+
+    @Test fun `una mesa abierta sin internet tampoco espera`() = runTest {
+        abrirSinRed()
+        val mesa = tablet.pantalla().also { lee(it) }
+        mesa.addProduct(limonada)
+        toca(mesa, "lupita")
+        mesa.sendRound()
+        esperarHasta("mandar la ronda") { mesa.queued.value.size == 1 && quieta(mesa) }
+        assertEquals("firma-socias", firmaEnLaCola())
+        mesa.addProduct(cafe)
+        mesa.sendRound()
+        toca(mesa, null)
+        esperarHasta("quitarla") { mesa.grupoDeLaCuenta == null }
+        asentar(mesa)
+        assertEquals(listOf("UPDATE_DETAILS", "ADD_ITEMS", "ADD_ITEMS", "UPDATE_DETAILS"), tablet.disco.filas.map { it.type }.filter { it != "OPEN_TABLE" })
+        assertEquals("se envió antes de quitarla", "firma-socias", firmaEnLaCola())
+    }
+
+    private fun firmaEnLaCola() = tablet.payload("ADD_ITEMS").getValue("items").jsonArray.single().jsonObject
+        .getValue("autoDiscount").jsonObject.getValue("firma").jsonPrimitive.content
+
+    /** Al revés: «Enviar» primero. El cliente se guarda cuando la ronda ya está en la cuenta, y el SERVIDOR la mueve con lo demás enviado. */
+    private suspend fun TestScope.enviaYElige(antes: String?, cliente: String?, cafeAntes: Int, cafeDespues: Int) {
+        val mesa = mesaDe(antes)
+        elServidorAnota()
         mesa.addProduct(limonada)
         val ronda = enviaYNoContesta(mesa)
         mesa.addProduct(cafe)
-        toca(mesa, "lupita")
-        esperarHasta("decidir el café") { mesa.precios().last() == 3_500 }
-        assertEquals("la limonada ya viaja a $80", listOf(8_000, 3_500), mesa.precios())
+        toca(mesa, cliente)
+        unMomento()
+        assertEquals("el cambio espera", emptyList<String>(), llegaron)
+        assertEquals("y nada se ha movido", cafeAntes, mesa.precios().last())
         ronda.complete(Result.success(UpdatedOrder("o1", 5)))
         asentar(mesa)
-        assertEquals(listOf(3_500), mesa.precios())
+        assertEquals(listOf("cliente ${cliente.orEmpty()}"), llegaron)
+        assertEquals("lo que no iba en la ronda", listOf(cafeDespues), mesa.precios())
     }
+
+    @Test fun `Enviar y elegir a Lupita en seguida, el cambio sale cuando la ronda ya contesto`() = runTest { enviaYElige(null, "lupita", 4_000, 3_500) }
+
+    @Test fun `Enviar y quitar a Lupita en seguida, el cambio sale cuando la ronda ya contesto`() = runTest { enviaYElige("lupita", null, 3_500, 4_000) }
 
     @Test fun `si esa ronda se rechaza, lo que regresa se decide con el cliente de ahora`() = runTest {
         val mesa = mesaDe(null)
         mesa.addProduct(limonada)
         val ronda = enviaYNoContesta(mesa)
         toca(mesa, "lupita")
-        esperarHasta("guardar a Lupita") { tablet.cuentas.getValue("o1").customerId == "lupita" }
         ronda.complete(Result.failure(rechazo()))
         asentar(mesa)
+        assertEquals("lupita", tablet.cuentas.getValue("o1").customerId)
         assertEquals(listOf(7_000), mesa.precios())
+    }
+
+    @Test fun `tras una ronda rechazada, recargar el plano no detiene el cambio de cliente`() = runTest {
+        val mesa = mesaDe(null)
+        elServidorAnota()
+        mesa.addProduct(limonada)
+        val ronda = enviaYNoContesta(mesa)
+        val plano = CompletableDeferred<Unit>()
+        coEvery { api.getTables(SUCURSAL, any()) } coAnswers { plano.await(); TablesResponse(data = tablet.plano) }
+        toca(mesa, "lupita")
+        ronda.complete(Result.failure(rechazo()))
+        esperarHasta("mandar el cambio") { llegaron.isNotEmpty() }
+        plano.complete(Unit)
+        asentar(mesa)
+    }
+
+    /** Se cerró la mesa con la ronda en el aire: la ronda cae en la cola y el cambio de cliente que la esperaba sale igual. */
+    @Test fun `cerrar la pantalla con el cambio de cliente esperando a la ronda no lo pierde`() = runTest {
+        val mesa = mesaDe(null)
+        elServidorAnota()
+        mesa.addProduct(limonada)
+        enviaYNoContesta(mesa)
+        toca(mesa, "lupita")
+        unMomento()
+        assertEquals("el cambio espera", emptyList<String>(), llegaron)
+        mesa.viewModelScope.cancel()
+        esperarHasta("guardar a Lupita") { tablet.cuentas.getValue("o1").customerId == "lupita" }
+        assertEquals(listOf("ADD_ITEMS PENDING"), tablet.enLaCola())
     }
 
     @Test fun `una ronda rechazada sin cambio de cliente regresa identica`() = runTest {

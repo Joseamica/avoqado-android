@@ -1701,9 +1701,11 @@ class TableServiceRepository @Inject constructor(
      *
      * hz:0dc01bdd:D1 y hz:15ec4b14:D25: el tipo de pedido y la nota se escriben en la cola ANTES de tocar la red ([alGuardarse]): de ahí los leen
      * la comanda y la pantalla, se salga el mesero de la mesa o se cierre la app.
+     *
+     * [esperarTurno] (hz:2eb4740a:D14): detrás de la ronda que va en camino. Ya «en el aire»: si el mesero sale de la mesa mientras espera, sale igual.
      */
     suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {},
-        customerGroupId: String? = null): Result<DetallesGuardados> {
+        customerGroupId: String? = null, esperarTurno: (suspend () -> Unit)? = null): Result<DetallesGuardados> {
         val cambios = (cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request) as kotlinx.serialization.json.JsonObject)
             .filterValues { it !is kotlinx.serialization.json.JsonNull } +
             // hz:2eb4740a:D14: sólo a la cola, de donde lo vuelve a leer esta tablet; el SERVIDOR sabe solo el grupo de su cliente.
@@ -1714,6 +1716,7 @@ class TableServiceRepository @Inject constructor(
         if (request.orderType != null || request.notes != null) return elegirElTipo(venueId, orderId, cambios, alGuardarse, ::mandar)
         // hz:dcc82294:D6: el freno es por lo que cambia: con la red lenta, el nombre y en seguida los comensales salen los dos.
         return aunqueSalgaDeLaMesa(venueId, orderId, "UPDATE_DETAILS ${cambios.keys.sorted()}", siNo = "No se pudo actualizar la cuenta") { quien, eraLocal ->
+            esperarTurno?.invoke()
             runCatching {
                 detrasDeSuSeparacion(venueId, orderId)
                 detrasDeOtroIgual(venueId, orderId, "UPDATE_DETAILS")

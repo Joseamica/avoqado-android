@@ -558,6 +558,14 @@ class TableOrderViewModel @Inject constructor(
     /** D55: los renglones que «Enviar» capturó. Mientras se envía son de esa ronda (D16) y su desenlace los quita por id. */
     private var renglonesEnVuelo: Set<String> = emptySet()
     private var grupoAlEnviar: String? = null
+    /**
+     * 🔴 DINERO (hz:2eb4740a:D14). «Enviar» y elegir, cambiar o quitar al cliente van de uno en uno en cada cuenta, en el orden en que se tocaron:
+     * cruzados, el SERVIDOR guardaba la ronda con el precio de un cliente y la cuenta a nombre de otro. El turno se suelta en cuanto se sabe
+     * qué pasó: recargar el plano no lo detiene. Por cuenta, con la llave con que nació aquí: su acuse le cambia el id.
+     */
+    private val turnos = mutableMapOf<String, Mutex>()
+    private fun turnoDe(s: TableSession.Active) = turnos.getOrPut(s.localOrderId ?: s.orderId) { Mutex() }
+    private fun soltarTurno(s: TableSession.Active, quien: Any) = turnoDe(s).let { if (it.holdsLock(quien)) it.unlock(quien) }
     private fun vaEnLaRonda(lineItemId: String) = _isSending.value && lineItemId in renglonesEnVuelo
     /** D55: lo que ya se está mandando no se quita ni se cambia (se perdería o la ronda iría distinta de lo que se ve); lo dice. */
     private fun renglonEnVuelo(ids: Collection<String>): Boolean =
@@ -929,7 +937,8 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * 🔴 DINERO (hz:2eb4740a:D14). La única puerta por la que lo que falta por enviar se vuelve a decidir, y sólo si el grupo es OTRO. Lo que ya
-     * va en la ronda en vuelo no se toca: lo decide el SERVIDOR, o [finishDraftRound] si regresa.
+     * va en la ronda en vuelo no se toca: ya viaja con su precio, y el SERVIDOR sólo mueve lo que YA tiene cuando cambia el cliente. Un cambio
+     * hecho aquí espera a la ronda ([turnos]); el de otro aparato puede llegar en medio, y entonces [finishDraftRound] decide lo que regresa.
      */
     private fun seguirAlGrupo(nuevo: GrupoDecidido) {
         val antes = decidido
@@ -2049,27 +2058,15 @@ class TableOrderViewModel @Inject constructor(
             } catch (_: ArithmeticException) { onDone(false, IMPORTE_RONDA_FUERA_DE_LIMITE); return }
               catch (_: IllegalStateException) { onDone(false, IMPORTE_RONDA_FUERA_DE_LIMITE); return }
         }
-        renglonesEnVuelo = lines.map { it.item.id }.toSet()
-        grupoAlEnviar = grupoDeLaCuenta
+        val tocados = lines.map { it.item.id }.toSet()
+        renglonesEnVuelo = emptySet() // mientras espera su turno, un cambio de cliente todavía los decide
         _isSending.value = true
         viewModelScope.launch {
-            bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { _isSending.value = false; onDone(false, it); return@launch }
-            // A5 (D5 · B2a, Codex b2a-r3 #2): ya cobrada aquí sin internet —leído de disco, no de memoria—, una ronda más la rechazaría
-            // el SERVIDOR por cuenta pagada. Si el disco no lo puede asegurar (gris), se manda como hoy.
-            if (session.isProvisional && (leerSaldoDeDisco(vId, session) as? SaldoSinRed.Conocido)?.let { it.hayCobro && it.porPagarCents <= 0 } == true) {
-                _isSending.value = false; showBlockedReason(CUENTA_COBRADA_AQUI); alTerminar(false, CUENTA_COBRADA_AQUI); return@launch
-            }
-            val requests = try {
-                com.avoqado.pos.tables.data.buildTableRoundRequests(lines.map { it.item }, lines.associate { it.item.id to it.course }, lines.associate { it.item.id to it.seat })
-            } catch (e: IllegalArgumentException) {
-                _isSending.value = false
-                onDone(false, e.message ?: "No se pudo preparar el combo")
-                return@launch
-            }
             val roundKey = java.util.UUID.randomUUID().toString()
-            rondaEnVuelo = roundKey
-            try { enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone) }
+            turnoDe(session).lock(roundKey)
+            try { enviarAlTocarle(vId, session.alDia(tableSession.current()), tocados, roundKey, onDone, alTerminar) }
             finally {
+                soltarTurno(session, roundKey)
                 if (rondaEnVuelo == roundKey) rondaEnVuelo = null
                 // hz:61702e3d:D3 (Codex r2 #1): lo que la cola dijo de ESTA ronda mientras viajaba (p. ej. ya resuelta) se aplica ahora.
                 // Codex r3 #1 / r4: sólo si la ronda sigue pintada en la cuenta a la vista (si el mesero cambió de cuenta, no se relee
@@ -2078,6 +2075,30 @@ class TableOrderViewModel @Inject constructor(
                     estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
             }
         }
+    }
+
+    /** Ya le tocó a la ronda (hz:2eb4740a:D14): de lo que había al tocar «Enviar» ([tocados]) va lo que sigue por enviar, como quedó y no como estaba. */
+    private suspend fun enviarAlTocarle(vId: String, session: TableSession.Active, tocados: Set<String>, roundKey: String,
+        onDone: (Boolean, String) -> Unit, alTerminar: (Boolean, String) -> Unit) {
+        bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { _isSending.value = false; onDone(false, it); return }
+        val lines = _pending.value.filter { it.item.id in tocados }.map(::conCategoriaDelCatalogo)
+        if (lines.isEmpty()) { _isSending.value = false; return } // los quitó mientras esperaba
+        renglonesEnVuelo = lines.map { it.item.id }.toSet()
+        grupoAlEnviar = grupoDeLaCuenta
+        // A5 (D5 · B2a, Codex b2a-r3 #2): ya cobrada aquí sin internet —leído de disco, no de memoria—, una ronda más la rechazaría
+        // el SERVIDOR por cuenta pagada. Si el disco no lo puede asegurar (gris), se manda como hoy.
+        if (session.isProvisional && (leerSaldoDeDisco(vId, session) as? SaldoSinRed.Conocido)?.let { it.hayCobro && it.porPagarCents <= 0 } == true) {
+            _isSending.value = false; showBlockedReason(CUENTA_COBRADA_AQUI); alTerminar(false, CUENTA_COBRADA_AQUI); return
+        }
+        val requests = try {
+            com.avoqado.pos.tables.data.buildTableRoundRequests(lines.map { it.item }, lines.associate { it.item.id to it.course }, lines.associate { it.item.id to it.seat })
+        } catch (e: IllegalArgumentException) {
+            _isSending.value = false
+            onDone(false, e.message ?: "No se pudo preparar el combo")
+            return
+        }
+        rondaEnVuelo = roundKey
+        enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone)
     }
 
     /** El cuerpo de [sendRound] desde que la ronda se guarda en el borrador; [rondaEnVuelo] es suya mientras corre. */
@@ -2140,6 +2161,7 @@ class TableOrderViewModel @Inject constructor(
                 esErrorDeRed = { !esRechazoDefinitivoDeRonda(it) },
             )
         } catch (e: CancellationException) { alCancelarLaRonda(vId, session, lines, roundKey); throw e } // D16 (Codex r0 #2)
+        soltarTurno(session, roundKey)
         when (desenlace) {
             is RondaConLlave.Desenlace.Enviada -> {
                 // Saved — hand control back IMMEDIATELY; printing and the floor refresh are slow network hops.
@@ -3115,6 +3137,7 @@ class TableOrderViewModel @Inject constructor(
         var avisada = false
         var otroGrupo = false
         fun enEstaCuenta() = venueId == vId && session.orderId in tableSession.current()?.idsDeLaOrden.orEmpty()
+        val turno = Any()
         suspend fun guardar() = repository.updateOrderDetails(
             vId, session.orderId,
             com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
@@ -3125,6 +3148,7 @@ class TableOrderViewModel @Inject constructor(
                 if (notes != null) { avisar(); avisada = true }
             },
             customerGroupId = customerGroupId,
+            esperarTurno = if (customerGroupId == null) null else suspend { turnoDe(session).lock(turno) },
         ).also {
             // hz:2eb4740a:D14: hasta aquí se decide lo que falta por enviar: ya lo aceptó el SERVIDOR, o quedó en la cola. Si lo rechazó, nada se movió.
             // Se decide ANTES de leer el disco: mientras se lee puede contestar el siguiente cambio de cliente, y ése es el que vale.
@@ -3132,6 +3156,7 @@ class TableOrderViewModel @Inject constructor(
                 val nuevo = decidido.copy(grupoId = customerGroupId.ifEmpty { null })
                 otroGrupo = nuevo.grupoId != grupoDeLaCuenta
                 seguirAlGrupo(nuevo)
+                soltarTurno(session, turno)
                 val hasta = leerGrupos(vId, session)?.maxOfOrNull { g -> g.seq } ?: 0L
                 // Sin espacio no se decidió: su fila de la cola se queda sin tomar, para decidirlo al volver a abrir la mesa.
                 if (hasta > decidido.hasta && grupoDeLaCuenta == nuevo.grupoId && enEstaCuenta()) seguirAlGrupo(decidido.copy(hasta = hasta))
@@ -3149,7 +3174,7 @@ class TableOrderViewModel @Inject constructor(
                 // Mientras está por subir, el tipo no mueve lo que se debe: la cuenta leída sigue sirviendo para cobrar sin internet (Codex r7). «Pagar»
                 // sí espera a que salga: `hayAlgoEnElAire`.
                 if (soloElTipo) guardar() else mutar { guardar() }
-            } } finally { yaEscrito() }
+            } } finally { yaEscrito(); soltarTurno(session, turno) }
             resultado.fold(
                 onSuccess = { guardado ->
                     // hz:d8f737a3:D3: el aviso sale en cuanto el SERVIDOR contesta (antes de recargar el plano) y sólo en la cuenta que
