@@ -36,6 +36,7 @@ import com.avoqado.pos.pos.data.model.VariantOption
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.product.variantes.TextosVariantes
 import com.avoqado.pos.tables.data.GrupoDecidido
+import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.presentation.TableOrderScreen
@@ -98,15 +99,15 @@ class GrupoAlTocarEnLaMesaTest {
     private fun <T> poner(campo: String, valor: T) = (ProductsRepository::class.java.getDeclaredField(campo).apply { isAccessible = true }
         .get(catalogo.productsRepository) as MutableStateFlow<T>).run { value = valor }
 
-    /** La mesa 5 con [grupo] = el del cliente de su cuenta, como la dejó guardada esta caja. */
+    /** La mesa 5 con [grupo] = el del cliente de su cuenta, como la dejó guardada esta caja; [leida] = la última lectura del SERVIDOR. */
     @OptIn(InternalTestApi::class, InternalComposeUiApi::class)
-    private fun mesaDe(grupo: String?, ancho: Int, prueba: ComposeUiTest.() -> Unit) =
+    private fun mesaDe(grupo: String?, ancho: Int, leida: OrderDetail? = null, prueba: ComposeUiTest.() -> Unit) =
         SkikoComposeUiTest(ancho, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest {
             mainClock.autoAdvance = false
             banco.preparar()
             Escritorio.inyector.getInstance(SecureStorage::class.java)
                 .saveLogin("ana", "ana@prueba.mx", "Ana", "López", "venue-a", "Local", "local", "OWNER", "a", "r")
-            TableRoundDraftStore(Escritorio.contexto).save("venue-a", "o1", emptyList(), emptyMap(), grupo = GrupoDecidido(grupoId = grupo))
+            TableRoundDraftStore(Escritorio.contexto).save("venue-a", "o1", emptyList(), emptyMap(), leida, grupo = GrupoDecidido(grupoId = grupo))
             Escritorio.inyector.getInstance(TableSession::class.java).start(
                 TableSession.Active(tableId = "t1", tableNumber = "5", areaName = null, orderId = "o1", orderNumber = "ORD-1", version = 1,
                     totalCents = 0, mode = TableSession.Mode.ORDERING), "venue-a")
@@ -174,19 +175,33 @@ class GrupoAlTocarEnLaMesaTest {
     @Test fun `atras con Enviando no ofrece descartar lo que ya se mando, en ventana ancha`() = mesaDe(null, 1280) { atrasNoOfreceDescartar() }
     @Test fun `atras con Enviando no ofrece descartar lo que ya se mando, en ventana angosta`() = mesaDe(null, 500) { atrasNoOfreceDescartar() }
 
-    /** Sin internet: la pestaña decía «Sin cliente asignado a la cuenta.» con el cliente recién elegido. */
-    private fun ComposeUiTest.laPestanaDiceQueEstaPorSubir() {
+    /** Sin internet: la pestaña decía lo de [antes] con el cliente recién elegido, y luego no dejaba quitarlo: lo que falta por enviar seguía rebajado. */
+    private fun ComposeUiTest.loElegidoSinInternetSeDiceYSeQuita(antes: String) {
+        toca("Café")
+        entra("cafe")
         if (onAllNodes(hasClickAction() and hasText("Cliente")).fetchSemanticsNodes().isEmpty()) toca("Ver cuenta", hasText("Ver cuenta", substring = true))
         toca("Cliente")
         fun dice(texto: String) = onAllNodes(hasText(texto)).fetchSemanticsNodes().isNotEmpty()
-        esperar("ver la pestaña") { dice("Sin cliente asignado a la cuenta.") }
-        runOnIdle { cuenta.updateDetails(customerId = "lupita", customerGroupId = "grupo-a") }
+        fun centro(texto: String) = onAllNodes(hasText(texto)).onFirst().fetchSemanticsNode().boundsInRoot.center.y
+        esperar("ver la pestaña") { dice(antes) }
+        runOnIdle { cuenta.updateDetails(customerId = "ana", customerGroupId = "grupo-a") }
         esperar("decir que está por subir") { dice("Cambio de cliente por sincronizar") }
-        assertEquals(false, dice("Sin cliente asignado a la cuenta."))
+        assertEquals(false, dice(antes))
+        esperar("rebajar el café") { entraron() == listOf("cafe" to "socias") }
+        repeat(2) { // sigue ahí mientras no suba: repetirlo no hace daño
+            toca("Quitar")
+            esperar("quitarla") { entraron() == listOf("cafe" to "todos") && !cuenta.hayMutacionEnVuelo }
+            assertEquals(centro("Cambio de cliente por sincronizar"), centro("Quitar"), 2f, "en la misma fila")
+        }
     }
 
-    @Test fun `el cliente elegido sin internet se dice en su pestana, en ventana ancha`() = mesaDe(null, 1280) { laPestanaDiceQueEstaPorSubir() }
-    @Test fun `el cliente elegido sin internet se dice en su pestana, en ventana angosta`() = mesaDe(null, 500) { laPestanaDiceQueEstaPorSubir() }
+    private val sinCliente = "Sin cliente asignado a la cuenta."
+    private val conLupita = OrderDetail(id = "o1", status = "CONFIRMED", paymentStatus = "PENDING", version = 1, customerId = "lupita", customerDisplayName = "Lupita", customerGroup = null)
+
+    @Test fun `el cliente elegido sin internet se dice y se puede quitar, en ventana ancha`() = mesaDe(null, 1280) { loElegidoSinInternetSeDiceYSeQuita(sinCliente) }
+    @Test fun `el cliente elegido sin internet se dice y se puede quitar, en ventana angosta`() = mesaDe(null, 500) { loElegidoSinInternetSeDiceYSeQuita(sinCliente) }
+    @Test fun `el que se cambio por otro sin internet se puede quitar, en ventana ancha`() = mesaDe(null, 1280, conLupita) { loElegidoSinInternetSeDiceYSeQuita("Lupita") }
+    @Test fun `el que se cambio por otro sin internet se puede quitar, en ventana angosta`() = mesaDe(null, 500, conLupita) { loElegidoSinInternetSeDiceYSeQuita("Lupita") }
 
     @Test fun `con el cliente de un grupo entra con el de su grupo, en ventana ancha`() = mesaDe("grupo-a", 1280) { porLosTresLados("socias") }
     @Test fun `con el cliente de un grupo entra con el de su grupo, en ventana angosta`() = mesaDe("grupo-a", 500) { porLosTresLados("socias") }

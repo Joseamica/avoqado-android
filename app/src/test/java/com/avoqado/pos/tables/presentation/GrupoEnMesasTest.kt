@@ -671,6 +671,24 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         assertEquals(listOf(8_000), mesa.precios())
     }
 
+    /** Se tocó a Lupita por error: la cuenta acaba como si no, también cuando suben las dos filas. */
+    @Test fun `sin internet, elegir a Lupita y quitarla regresa lo que falta por enviar, y al subir gana la ultima`() = runTest {
+        val mesa = mesaDe(null, sinRed = true)
+        listOf(limonada, cafe).forEach { mesa.addProduct(it) }
+        elige(mesa, "lupita")
+        assertEquals(listOf(7_000, 3_500), mesa.precios())
+        elige(mesa, null)
+        assertEquals(listOf(8_000, 4_000), mesa.precios())
+        assertEquals(List(2) { "UPDATE_DETAILS PENDING" }, tablet.enLaCola())
+
+        val subieron = CopyOnWriteArrayList<String>()
+        tablet.conRed.value = true
+        subeLaCola { _, fila -> subieron += fila.getValue("customerId").jsonPrimitive.content; quedaDe(subieron.last().ifEmpty { null }); confirmado() }
+        asentar(mesa)
+        assertEquals(listOf("lupita", ""), subieron.toList())
+        assertEquals(listOf(8_000, 4_000) to false, mesa.precios() to mesa.clientePorSubir)
+    }
+
     /** Review Focus 4. */
     @Test fun `P1 dos cafes para Lupita sin internet, se cierra la app, y al reabrir siguen con su descuento y el siguiente tambien`() = runTest {
         caja.termina()

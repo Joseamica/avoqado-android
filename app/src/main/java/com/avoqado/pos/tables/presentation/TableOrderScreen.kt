@@ -3439,9 +3439,9 @@ internal fun TableClientePanel(
             .padding(AvoqadoTheme.spacing.md),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
     ) {
-        if (porSubir || customerName.isNullOrBlank()) {
+        if (!porSubir && customerName.isNullOrBlank()) {
             Text(
-                text = if (porSubir) "Cambio de cliente por sincronizar" else "Sin cliente asignado a la cuenta.",
+                text = "Sin cliente asignado a la cuenta.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3455,10 +3455,11 @@ internal fun TableClientePanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(customerName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    // Por sincronizar también se quita: si no, sin internet no hay cómo deshacer una elección por error (hz:2eb4740a:D14).
+                    if (!porSubir) Text(customerName.orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Cliente de la cuenta",
-                        style = MaterialTheme.typography.bodySmall,
+                        if (porSubir) "Cambio de cliente por sincronizar" else "Cliente de la cuenta",
+                        style = if (porSubir) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
