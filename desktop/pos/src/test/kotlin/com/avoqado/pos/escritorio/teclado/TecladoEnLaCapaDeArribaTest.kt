@@ -82,6 +82,7 @@ import com.avoqado.pos.pos.presentation.cart.ConfirmacionSinPartes
 import com.avoqado.pos.pos.presentation.cart.PremioDeCartillaRow
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
 import com.avoqado.pos.pos.presentation.upsell.UpsellContext
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.pos.presentation.upsell.UpsellViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -269,6 +270,19 @@ class TecladoEnLaCapaDeArribaTest {
         tabDesdeLaVenta("encima")
         encima.value = false; waitForIdle()
         tabDesdeLaVenta("abajo")
+    }
+
+    /** hz:15ec4b14:D13: la ventana del cobro de una cuenta no es barrera de atajos; los números caían en la venta de atrás. */
+    @Test fun `con el cobro de otra cuenta encima los numeros no escriben en Teclado`() = runDesktopComposeUiTest(1280, 800) {
+        cobrar()
+        fun ocho() = runOnIdle { AtajosDeTeclado.atender(Key.Eight) }.also { waitForIdle() }
+        try {
+            PaymentOverlayState.setPaying(true); waitForIdle()
+            assertFalse(ocho(), "cayó en la venta de atrás")
+            PaymentOverlayState.setPaying(false); waitForIdle()
+            assertTrue(ocho(), "al cerrarlo, escribe")
+            assertEquals(1, nodos(hasText("$0.08")).size)
+        } finally { PaymentOverlayState.setPaying(false) }
     }
 
     @Test fun `la pistola abre la ficha debajo del detalle`() = runDesktopComposeUiTest(1280, 800) {
