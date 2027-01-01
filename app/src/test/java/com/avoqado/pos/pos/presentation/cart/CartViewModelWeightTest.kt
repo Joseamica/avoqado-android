@@ -290,6 +290,20 @@ class CartViewModelWeightTest {
         coVerify(exactly = 0) { areaTicketRepository.addTicket(any()) }
     }
 
+    /** hz:f61f7158:D1 (auditoría r1 #1): «Falta $20 de $100» se abre mientras el SERVIDOR busca el vale: no se aparta para la venta tapada. */
+    @Test
+    fun `P1 si se abre el cobro de otra cuenta mientras se busca el vale no se pide`() = runTest {
+        coEvery { areaTicketRepository.resolveCheckoutScan("9470000015") } coAnswers {
+            com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
+            AreaTicketScanData(type = "AREA_TICKET", code = "9470000015")
+        }
+        val vm = createViewModel()
+        try {
+            assertTrue(vm.resolveScannedBarcode("9470000015") is ScannedBarcodeResult.Error)
+            coVerify(exactly = 0) { areaTicketRepository.addTicket(any()) }
+        } finally { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
+    }
+
     @Test
     fun `P1 si el cobro se abre mientras responde el servidor, el vale no toca el carrito`() = runTest {
         coEvery { areaTicketRepository.resolveCheckoutScan("9470000015") } returns AreaTicketScanData(type = "AREA_TICKET", code = "9470000015")

@@ -3867,7 +3867,8 @@ class CartViewModel @Inject constructor(
                         ScannedBarcodeResult.Error(VALE_CON_VENTA_A_MEDIAS)
                     } else if (!settings.areaTickets.allowMixedCart && hasNormalItems) {
                         ScannedBarcodeResult.Error("Esta sucursal cobra los vales en un carrito separado.")
-                    } else if (cobroAbierto) {
+                    } else if (cobroAbierto || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) {
+                        // También el de otra cuenta («Falta $20 de $100»), que tapa esta venta (hz:f61f7158:D1).
                         ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else if (!soltarApartadoDeOtraVenta(venta)) {
                         ScannedBarcodeResult.Error(VALES_SOLTAR_ANTERIOR)
