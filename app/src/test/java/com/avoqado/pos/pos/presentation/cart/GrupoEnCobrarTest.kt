@@ -31,6 +31,7 @@ import com.avoqado.pos.pos.domain.resolveUpsellSuggestions
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.presentation.HoraFelizDePrueba
 import com.avoqado.pos.tables.presentation.HoraFelizDePrueba.Companion.AGREGADO
+import com.avoqado.pos.tables.presentation.VentaQueVuelve
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -353,6 +354,36 @@ class GrupoEnCobrarTest {
         assertTrue(conReglas.restaurarFoto(foto))
         conReglas.addProduct(cafe)
         assertEquals(10_500, conReglas.cartState.value.totalCents)
+    }
+
+    /** hz:2eb4740a:D14: no basta con borrarlas, ahí volver a decidir da lo mismo: aquí el dueño también subió el suyo y prendió otro. */
+    @Test
+    fun `P1 el dueno cambio las reglas y el carrito guardado vuelve como lo vio la clienta`() {
+        val vm = carrito(HoraFelizDePrueba(reglas = VentaQueVuelve.ANTES)).also(VentaQueVuelve::armar)
+        assertEquals(VentaQueVuelve.COMO_LA_VIO, VentaQueVuelve.vista(vm))
+        val antes = decidido(vm.items)
+        assertTrue(vm.saveCurrentCart("Afuera"))
+
+        listOf(VentaQueVuelve.SUBIERON, VentaQueVuelve.APAGADAS).forEach { reglas ->
+            val copias = SavedCartsRepository(disco.reiniciarProceso().context)
+            val otroDia = carrito(HoraFelizDePrueba(reglas = reglas), copias)
+            assertEquals(Restauracion.Hecha, otroDia.restoreSavedCart(copias.savedCarts.value.single()))
+            assertEquals(VentaQueVuelve.COMO_LA_VIO, VentaQueVuelve.vista(otroDia))
+            assertEquals(antes, decidido(otroDia.items))
+        }
+    }
+
+    @Test
+    fun `P1 el dueno cambio las reglas y la foto del cobro vuelve como la vio la clienta`() {
+        val vm = carrito(HoraFelizDePrueba(reglas = VentaQueVuelve.ANTES)).also(VentaQueVuelve::armar)
+        val foto = Json.encodeToString(FotoDeLaVenta.serializer(), vm.fotoDeLaVenta())
+
+        listOf(VentaQueVuelve.SUBIERON, VentaQueVuelve.APAGADAS).forEach { reglas ->
+            val otroDia = carrito(HoraFelizDePrueba(reglas = reglas))
+            assertTrue(otroDia.restaurarFoto(Json.decodeFromString(FotoDeLaVenta.serializer(), foto)))
+            assertEquals(VentaQueVuelve.COMO_LA_VIO, VentaQueVuelve.vista(otroDia))
+            assertEquals(vm.items, otroDia.items)
+        }
     }
 
     // MARK: - Cuándo se agregó

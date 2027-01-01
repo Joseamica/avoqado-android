@@ -24,6 +24,7 @@ import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.SavedCartItem
+import com.avoqado.pos.tables.presentation.VentaQueVuelve
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -352,6 +353,23 @@ class PagarDespuesCarritoTest {
             assertEquals(listOf(agregado, agregado, ""), mandados.map { it.optString("addedAt") })
             assertEquals(listOf("", """["socias"]""", ""), mandados.map { it.optString("removedAutoDiscounts") })
             assertEquals(listOf("firma-socias", null, null), mandados.map { it.optJSONObject("autoDiscount")?.getString("firma") })
+        }
+    }
+
+    /** hz:2eb4740a:D14: el catálogo nuevo baja mientras la venta va en camino. */
+    @Test
+    fun `P1 el dueno cambio las reglas mientras se mandaba y la que el SERVIDOR regresa vuelve como la vio la clienta`() = runTest {
+        listOf(VentaQueVuelve.SUBIERON, VentaQueVuelve.APAGADAS).forEach { reglas ->
+            val caja = com.avoqado.pos.tables.presentation.HoraFelizDePrueba(reglas = VentaQueVuelve.ANTES)
+            val vm = createViewModel(automaticos = caja.pon).also(VentaQueVuelve::armar)
+            val antes = vm.cartState.value.items
+            coEvery { ordenes.enviarPagarDespues(any(), any()) } answers {
+                caja.cambia(reglas)
+                OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"No se pudo"}""")
+            }
+            vm.createPayLaterOrder("c-lupita")
+            assertEquals(VentaQueVuelve.COMO_LA_VIO, VentaQueVuelve.vista(vm))
+            assertEquals(antes, vm.cartState.value.items)
         }
     }
 
