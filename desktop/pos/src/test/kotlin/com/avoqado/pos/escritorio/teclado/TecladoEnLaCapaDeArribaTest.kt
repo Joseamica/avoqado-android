@@ -285,6 +285,32 @@ class TecladoEnLaCapaDeArribaTest {
         } finally { PaymentOverlayState.setPaying(false) }
     }
 
+    /** hz:e2e4d9ec:D1: …y F12 abría por debajo el cobro de la venta de atrás, F3 su «Buscar», y Esc se lo cerraba. */
+    @Test fun `con el cobro de otra cuenta encima F12, F3 y Esc no llegan a la venta de atras`() = comoEnLaVentana {
+        cobrar()
+        fun llega(k: Key) = runOnIdle { AtajosDeTeclado.atender(k) }.also { waitForIdle() }
+        fun conOtraCuenta(prueba: () -> Unit) {
+            PaymentOverlayState.setPaying(true); waitForIdle()
+            prueba()
+            PaymentOverlayState.setPaying(false); waitForIdle()
+        }
+        try {
+            conOtraCuenta {
+                assertEquals(emptyList(), listOf(Key.F12, Key.F3).filter { llega(it) }, "llegaron a la venta de atrás")
+            }
+            assertEquals(0, nodos(cobro).size)
+            assertTrue(llega(Key.F3), "al cerrarla, F3 abre «Buscar»")
+            onNode(hasSetTextAction() and isFocused()).performTextInput("caf"); waitForIdle()
+            conOtraCuenta {
+                assertEquals(emptyList(), listOf(Key.F3, Key.Escape).filter { llega(it) }, "llegaron al «Buscar» de atrás")
+            }
+            assertEquals(1, nodos(campoDeBuscar).size, "«Buscar» sigue abierto")
+            assertTrue(llega(Key.Escape), "al cerrarla, Esc cierra «Buscar»")
+            assertTrue(llega(Key.F12), "al cerrarla, F12 cobra")
+            assertEquals(1, nodos(cobro).size)
+        } finally { PaymentOverlayState.setPaying(false) }
+    }
+
     @Test fun `la pistola abre la ficha debajo del detalle`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); abrirDetalle(); pistola("FLA-1")
         assertEquals(1, nodos(ficha).size, "la ficha sí se abrió, debajo")

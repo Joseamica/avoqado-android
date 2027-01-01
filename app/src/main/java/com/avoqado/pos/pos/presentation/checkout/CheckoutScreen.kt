@@ -745,6 +745,8 @@ fun CheckoutScreen(
     ) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
+        // Ni con el cobro de otra cuenta encima: «Revisando el cobro anterior…» termina segundos después y lo abría debajo (hz:e2e4d9ec:D1).
+        if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
         // hz:f240839f:D15: F12 puede entrar antes de que corra el efecto que suelta la mesa pegada; este cobro se la llevaría.
         cartViewModel.consumePendingTableCobrar()
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
@@ -953,26 +955,27 @@ fun CheckoutScreen(
     // Al irse de «Cobrar» ya no (hz:f240839f:D18): al cambiar de pestaña convive ~700 ms con «Mesas», y soltaba la mesa que se cobra ahí.
     var seVa by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { seVa = false; onPauseOrDispose { seVa = true } }
+    // El cobro de otra cuenta («Falta $20 de $100») se abre encima en su propia ventana, que no es barrera para no apagar sus teclas: aquí
+    // se apagan las de la venta de atrás (hz:15ec4b14:D13, hz:e2e4d9ec:D1).
+    val cobrandoOtra by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
         activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
-            cuentaDelAtajo == null && !seVa,
+            cuentaDelAtajo == null && !cobrandoOtra && !seVa,
     ) {
         runPrimaryAction(closePhoneCart = true)
     }
-    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
+    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null && !cobrandoOtra) {
         // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).
         if (!cartViewModel.detenerPorPagarDespues()) { showIPhoneCart = false; abrirBuscador() }
     }
     // Con «Buscar» ya abierto, F3 le regresa el cursor sin tocar lo escrito: un clic en el carrito o una hoja se lo llevan (hz:f240839f:D5).
-    AtajoDeTeclado(Key.F3, activo = showSearch && !showPaymentFlow && cuentaDelAtajo == null && !hayCapaEncima()) { cursorDeBuscar.requestFocus() }
+    AtajoDeTeclado(Key.F3, activo = showSearch && !showPaymentFlow && cuentaDelAtajo == null && !cobrandoOtra && !hayCapaEncima()) { cursorDeBuscar.requestFocus() }
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
-    AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow) { showSearch = false }
+    AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow && !cobrandoOtra) { showSearch = false }
 
-    // hz:15ec4b14:D13: los números de la computadora escriben en «Teclado» mientras no haya nada encima. `cobrandoOtra`: el cobro de una
-    // cuenta («Falta $20 de $100») se abre en su propia ventana, que no es barrera de atajos.
-    val cobrandoOtra by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    // hz:15ec4b14:D13: los números de la computadora escriben en «Teclado» mientras no haya nada encima.
     val importeConTeclado = !showPaymentFlow && !cobrandoOtra && upsellMoment == null && cuentaDelAtajo == null && !seVa && !hayCapaEncima()
 
     if (isTablet) {
