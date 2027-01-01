@@ -46,6 +46,8 @@ data class SavedCart(
      */
     val attachedCustomerName: String? = null,
     val attachedCustomerDescuento: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
+    /** hz:2eb4740a:D14: su grupo, para lo que se agregue después de restaurarlo. */
+    val attachedCustomerGroupId: String? = null,
     val autorizacionDelDescuento: AutorizacionDelDescuento? = null,
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
     /**
@@ -121,6 +123,9 @@ data class SavedCartItem(
     /// hz:3d4be3d8:D3: el descuento automático de la línea y si la cajera lo quitó (`CartItem.automatico`). Nulo en carritos viejos.
     val automatico: AutomaticoDelRenglon? = null,
     val automaticoQuitado: Boolean = false,
+    /// hz:2eb4740a:D14: cuándo se agregó y los que se le quitaron antes de cambiar al cliente (`CartItem`). Nulo y vacío en carritos viejos.
+    val agregadoEn: String? = null,
+    val automaticosQuitados: Set<String> = emptySet(),
 ) {
     /**
      * Renglón en la lista de «Carritos guardados». D6: la línea por peso va con `quantity = 1` y decía «x1»; ahora dice

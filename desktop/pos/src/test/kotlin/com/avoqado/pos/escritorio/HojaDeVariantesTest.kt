@@ -194,6 +194,21 @@ class HojaDeVariantesTest {
         runOnIdle { assertEquals("pl-m-az" to feliz, entregado) }
     }
 
+    /** hz:2eb4740a:D14: como la ficha y el peso. El cliente cambió (otra caja, o contestó el SERVIDOR) con la hoja abierta. */
+    @Test fun `P1 si cambia el grupo del cliente con la hoja abierta entra con el del grupo nuevo`() = runComposeUiTest {
+        fun regla(id: String) = AutomaticoDelRenglon(id, id, 20.0, "firma", "2026-12-29T00:30:00Z")
+        var grupo by mutableStateOf<String?>(null)
+        var entregado: String? = null
+        setContent {
+            escena { HojaDeVariantes(g1, automaticoDe = { regla(grupo ?: "todos") }, onElegir = { _, a -> entregado = a?.id }, onCerrar = {}, grupoId = grupo) }
+        }
+        onNodeWithText("Azul").performClick()
+        onNodeWithText("M").performClick()
+        runOnIdle { grupo = "socias" }
+        onNodeWithText(TextosVariantes.AGREGAR).performClick()
+        runOnIdle { assertEquals("socias", entregado) }
+    }
+
     /** hz:2eb4740a:D14: entre un % y un monto gana el que más rebaja a ESE precio. Si el precio cambia con la hoja abierta, se vuelve a elegir. */
     @Test fun `P1 si cambia el precio de la variante elegida entra con el descuento del precio nuevo`() = runComposeUiTest {
         fun regla(id: String) = AutomaticoDelRenglon(id, "Tardeada", firma = "firma", agregadoEn = "2026-12-29T00:30:00Z", montoCents = 1_000)

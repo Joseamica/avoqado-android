@@ -4,6 +4,8 @@ import com.avoqado.pos.payment.data.model.AutoDiscountRequest
 import com.avoqado.pos.payment.data.model.OrderItemRequest
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.descuentoPideMotivo
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,6 +62,20 @@ class OrderItemsFromCartAutomaticoTest {
         assertNull(conCortesia.autoDiscount)
         assertEquals("d1" to null, conDescuento.discountId to conDescuento.autoDiscount)
         assertEquals(9_000 to null, conPrecio.adjustedUnitPrice to conPrecio.autoDiscount)
+    }
+
+    /** hz:2eb4740a:D14: como se guardaron en el renglón; uno de la versión anterior no los trae y su pedido se escribe como antes. */
+    @Test
+    fun `P1 cuando se agrego y los que se le quitaron viajan tal cual, y sin ellos el renglon se escribe como antes`() {
+        val suyo = limonada.copy(agregadoEn = "2026-12-29T00:20:00Z")
+        assertEquals("2026-12-29T00:20:00Z" to null, pedido(suyo).single().let { it.addedAt to it.removedAutoDiscounts })
+        val quitado = pedido(suyo.copy(automaticoQuitado = true, automaticosQuitados = setOf("regla-9"))).single()
+        assertEquals("2026-12-29T00:20:00Z" to listOf("regla-9", "regla-1"), quitado.addedAt to quitado.removedAutoDiscounts)
+
+        val importeLibre = CartItem(id = "i1", type = CartItemType.CustomAmount, name = "Envío", unitPrice = 1_000)
+        val cuerpo = Json { encodeDefaults = true }.encodeToString(pedido(limonada, importeLibre))
+        assertFalse(cuerpo, "removedAutoDiscounts" in cuerpo)
+        assertEquals("sólo el de su descuento", 1, cuerpo.split("\"addedAt\"").size - 1)
     }
 
     @Test

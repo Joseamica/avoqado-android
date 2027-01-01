@@ -1005,6 +1005,9 @@ class OrderRepository @Inject constructor(
                                         item.autoDiscount
                                             ?.takeIf { !item.isCortesia && item.discountId.isNullOrBlank() && item.adjustedUnitPrice == null }
                                             ?.let { put("autoDiscount", buildJsonObject { put("firma", it.firma); put("addedAt", it.addedAt) }) }
+                                        // hz:2eb4740a:D14: siempre, también con cortesía u otra rebaja: por debajo se decide igual.
+                                        item.addedAt?.let { put("addedAt", it) }
+                                        item.removedAutoDiscounts?.let { ids -> put("removedAutoDiscounts", JsonArray(ids.map { JsonPrimitive(it) })) }
                                     } else {
                                         // Custom amount line item (e.g. "Otro importe")
                                         put("name", item.name)

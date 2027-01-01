@@ -36,10 +36,22 @@ class TableRoundRequestsAutomaticoTest {
         assertEquals(null, manda(tresConDiezMenos.copy(unitPrice = 0)))
     }
 
+    /** hz:2eb4740a:D14 · Con esto el SERVIDOR decide otra vez lo enviado si cambia el cliente: va fuera del descuento, lleve o no. */
+    @Test fun `todo producto dice cuando se agrego y los que se le quitaron a mano`() {
+        fun pedido(item: CartItem) = buildTableRoundRequests(listOf(item)).single().let { Triple(it.addedAt, it.removedAutoDiscounts, it.autoDiscount?.firma) }
+        val agregada = limonada.copy(agregadoEn = "2026-12-29T00:30:00Z")
+        assertEquals(Triple("2026-12-29T00:30:00Z", null, "firma-hora"), pedido(agregada))
+        assertEquals(Triple("2026-12-29T00:30:00Z", null, null), pedido(agregada.copy(automatico = null)))
+        assertEquals(Triple("2026-12-29T00:30:00Z", listOf("regla-1"), null), pedido(agregada.copy(automaticoQuitado = true)))
+        assertEquals("el quitado antes de cambiar de cliente", Triple("2026-12-29T00:30:00Z", listOf("regla-0"), "firma-hora"), pedido(agregada.copy(automaticosQuitados = setOf("regla-0"))))
+        assertEquals("de cortesía también", Triple("2026-12-29T00:30:00Z", null, null), pedido(agregada.copy(isCortesia = true)))
+    }
+
     /** Como Retrofit, que manda los nulos explícitos: un SERVIDOR anterior recibe el mismo cuerpo de siempre. */
     @Test fun `sin descuento automatico el cuerpo no cambia`() {
         val comoRetrofit = Json { encodeDefaults = true }
-        assertFalse("autoDiscount" in comoRetrofit.encodeToString(buildTableRoundRequests(listOf(limonada.copy(automatico = null)))))
+        val cuerpo = comoRetrofit.encodeToString(buildTableRoundRequests(listOf(limonada.copy(automatico = null))))
+        listOf("autoDiscount", "addedAt", "removedAutoDiscounts").forEach { assertFalse(it, it in cuerpo) }
     }
 
     @Test fun `el descuento de la cuenta dice de que renglon es, y uno de un SERVIDOR anterior se lee igual`() {

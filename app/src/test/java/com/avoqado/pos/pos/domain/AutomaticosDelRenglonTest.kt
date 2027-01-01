@@ -73,7 +73,7 @@ class AutomaticosDelRenglonTest {
         listOf(null, AutomaticosGuardados("venue-1", emptyList(), "2026-12-29T00:30:00Z", "arranque-a", 0, 0)).forEach { guardadas ->
             val memoria = mockk<SecureStorage>()
             val pon = PonAutomaticos(mockk { every { automaticos } returns MutableStateFlow(guardadas) }, memoria, mockk(), mockk())
-            assertNull(pon.para(Product(id = "sopa", name = "Sopa", priceValue = 100.0)))
+            assertNull(pon.para(Product(id = "sopa", name = "Sopa", priceValue = 100.0), null))
             verify(exactly = 0) { memoria.venueId }
         }
     }
@@ -90,19 +90,19 @@ class AutomaticosDelRenglonTest {
         val diezPesos = AutomaticoDelRenglon("diez", "Martes de corte", firma = "firma-diez", agregadoEn = HoraFelizDePrueba.AGREGADO, montoCents = 1_000)
         val veintePorCiento = AutomaticoDelRenglon("veinte", "Hora feliz", 20.0, "firma-veinte", HoraFelizDePrueba.AGREGADO)
 
-        assertEquals(diezPesos, pon.para(Product(id = "corte", name = "Corte", priceValue = 30.0)))
-        assertEquals(veintePorCiento, pon.para(Product(id = "corte", name = "Corte", priceValue = 80.0)))
+        assertEquals(diezPesos, pon.para(Product(id = "corte", name = "Corte", priceValue = 30.0), null))
+        assertEquals(veintePorCiento, pon.para(Product(id = "corte", name = "Corte", priceValue = 80.0), null))
 
         val conExtra = renglon("a").copy(unitPrice = 3_000, selectedModifiers = listOf(SelectedModifier("g", "Extras", "m", "Barba", 9_000)))
-        assertEquals(diezPesos, pon.para(conExtra))
-        assertEquals(veintePorCiento, pon.para(conExtra.copy(unitPrice = 8_000)))
+        assertEquals(diezPesos, pon.para(conExtra, null))
+        assertEquals(veintePorCiento, pon.para(conExtra.copy(unitPrice = 8_000), null))
     }
 
     /** hz:2eb4740a:D14 · `priceInCents` se topa en $21,474,836.47: con el precio recortado ganaba el monto, que rebaja menos. */
     @Test
     fun `arriba de 21 millones gana la que mas rebaja al precio completo`() {
         fun gana(precio: Double, vararg reglas: ReglaAutomatica) =
-            HoraFelizDePrueba(reglas = reglas.toList()).pon.para(Product(id = "oro", name = "Oro", priceValue = precio, soldByWeight = true))?.id
+            HoraFelizDePrueba(reglas = reglas.toList()).pon.para(Product(id = "oro", name = "Oro", priceValue = precio, soldByWeight = true), null)?.id
         fun monto(cents: Int) = ReglaAutomatica(id = "a-monto", name = "Monto", montoCents = cents, scope = "ITEM", firma = "m")
         fun porCiento(cuanto: Double) = ReglaAutomatica(id = "b-por-ciento", name = "Por ciento", value = cuanto, scope = "ITEM", firma = "p")
 
@@ -119,5 +119,38 @@ class AutomaticosDelRenglonTest {
         val puesto = renglon("a", horaFeliz)
         assertEquals(2, listOf(puesto).agregarOJuntar(renglon("b", horaFeliz).copy(automaticoQuitado = true)).size)
         assertEquals("al reves, sigue sin el", 1, listOf(puesto.copy(automaticoQuitado = true)).agregarOJuntar(renglon("b", horaFeliz)).size)
+    }
+
+    // MARK: - Con un cliente de un grupo (hz:2eb4740a:D14)
+
+    private val delGrupo = AutomaticoDelRenglon("regla-a", "Empleados", 30.0, "firma-a", "2026-12-29T00:30:00Z", grupoId = "a")
+
+    @Test
+    fun `otra pieza con el descuento del mismo grupo se junta, y sin el no`() {
+        val puesto = renglon("a", delGrupo)
+        assertEquals(listOf(2 to 14_000), listOf(puesto).agregarOJuntar(renglon("b", delGrupo)).map { it.quantity to it.totalPrice })
+        assertEquals("ya sin cliente", listOf(1 to 7_000, 1 to 10_000), listOf(puesto).agregarOJuntar(renglon("b")).map { it.quantity to it.totalPrice })
+    }
+
+    @Test
+    fun `a un renglon que recuerda haber quitado uno no se le junta la pieza que lo trae`() {
+        val sinEl = renglon("a").copy(automaticosQuitados = setOf("regla-a"))
+        assertEquals(listOf(1 to 10_000, 1 to 7_000), listOf(sinEl).agregarOJuntar(renglon("b", delGrupo)).map { it.quantity to it.totalPrice })
+        val loRecuerda = renglon("a", delGrupo).copy(automaticosQuitados = setOf("regla-a"))
+        assertEquals("aunque lo traiga", 2, listOf(loRecuerda).agregarOJuntar(renglon("b", delGrupo)).size)
+
+        val otra = listOf(sinEl).agregarOJuntar(renglon("b")).single()
+        assertEquals("sin descuento las dos, si: y no se le olvida", 2 to setOf("regla-a"), otra.quantity to otra.automaticosQuitados)
+    }
+
+    @Test
+    fun `dos piezas juntas conservan la hora mas vieja`() {
+        fun hora(vieja: String?, automatico: AutomaticoDelRenglon? = null) =
+            listOf(renglon("a", automatico).copy(agregadoEn = vieja)).agregarOJuntar(renglon("b", automatico).copy(agregadoEn = "2026-12-29T00:58:00Z")).single().agregadoEn
+
+        assertEquals("2026-12-29T00:40:00Z", hora("2026-12-29T00:40:00Z"))
+        // El renglón que ya estaba lo guardó la versión anterior, sin hora: la de su descuento, y si no traía, la de la pieza nueva.
+        assertEquals(horaFeliz.agregadoEn, hora(null, horaFeliz))
+        assertEquals("2026-12-29T00:58:00Z", hora(null))
     }
 }

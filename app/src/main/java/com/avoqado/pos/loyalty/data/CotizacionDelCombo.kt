@@ -147,7 +147,8 @@ internal fun cuerpoDeLaCotizacion(s: CartState, staffId: String, customerId: Str
 
 /**
  * A2: las ENTRADAS con que el SERVIDOR valora el combo, en texto: el cuerpo del alta (el mismo armador, [pedidoDelAlta]) sin lo del pago,
- * sin notas y sin «Usar sin …», más la definición de cada descuento (también uno dormido). Cambia con cantidades, peso, extras (también de
+ * sin notas, sin la hora ni los automáticos quitados de cada producto (hz:2eb4740a:D14: con ellos no lo valora) y sin «Usar sin …», más la
+ * definición de cada descuento (también uno dormido). Cambia con cantidades, peso, extras (también de
  * $0), precio a mano, descuentos, cortesías, promociones y su selección, `catalogAt`, vendedor, premio y versión. Lo que devuelve la
  * cotización no entra (adoptarla no la vence). El cliente tampoco: cambiarlo quita el premio (`CartViewModel.elegirCliente`).
  */
@@ -162,7 +163,7 @@ internal fun huellaDelCombo(s: CartState): String {
         stampRewardVersion = premio?.version,
     )
     val raiz = Json.parseToJsonElement(cuerpo).jsonObject
-    val renglones = raiz["items"]?.jsonArray.orEmpty().map { JsonObject(it.jsonObject - "notes" - "modifierNotes") }
+    val renglones = raiz["items"]?.jsonArray.orEmpty().map { JsonObject(it.jsonObject - "notes" - "modifierNotes" - "addedAt" - "removedAutoDiscounts") }
     val descuentosDeRenglon = s.items.joinToString("|") { "${it.itemDiscountId},${it.itemDiscountType},${it.itemDiscountValue},${it.itemDiscountMax}" }
     return "${JsonObject(raiz + ("items" to JsonArray(renglones)))}#renglones=$descuentosDeRenglon#cuenta=${s.orderDiscount}"
 }

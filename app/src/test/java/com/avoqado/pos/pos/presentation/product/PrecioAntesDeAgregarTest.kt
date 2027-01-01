@@ -18,6 +18,7 @@ import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -107,16 +108,16 @@ class PrecioAntesDeAgregarTest {
         val app = "src/main/java/com/avoqado/pos"
         mapOf(
             "$app/pos/presentation/checkout/CheckoutScreen.kt" to listOf(
-                "cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio)",
-                "val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }",
+                "cartViewModel::automaticoDe, grupo, cartViewModel::ahoraDelNegocio)",
+                "val automatico = remember(product.id, selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }",
                 "                    automatico = automatico,\n                )\n                selectedProduct = null",
                 "cartViewModel.addProductByWeight(product, weightKg, automatico)",
                 "cartViewModel.addProduct(product, automatico)",
             ),
             "$app/tables/presentation/TableOrderScreen.kt" to listOf(
-                "val automatico = remember(product.id) { viewModel.automaticoDe(product) }",
+                "val automatico = remember(product.id, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(product) }",
                 "cortesiaReason = cortesiaReason, automatico = automatico,",
-                "val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }",
+                "val automatico = remember(pieza.captura.apertura, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(pieza.captura.product) }",
                 "viewModel.agregarPesada(apertura, kg, automatico)",
                 "viewModel.addProduct(product, automatico)",
             ),
@@ -124,5 +125,11 @@ class PrecioAntesDeAgregarTest {
             val texto = File(archivo).readText()
             lineas.forEach { assertTrue("$archivo: falta «$it»", it in texto) }
         }
+        // hz:2eb4740a:D14: la cuadrícula y el buscador de Mesas (tablet y teléfono) traen el catálogo de Cobrar, que no sabe de quién es la mesa.
+        val mesas = File("$app/tables/presentation/TableOrderScreen.kt").readText()
+        fun cuantos(despues: String) = Regex("""(ProductGridView|SearchOverlayView)\($despues""").findAll(mesas).count()
+        assertEquals("los llamados de Mesas", 4, cuantos(""))
+        assertEquals("deciden con el cliente de la mesa", 4,
+            cuantos("""\s+viewModel = catalogViewModel,\s+automaticoDe = viewModel::automaticoDe, grupoId = viewModel\.grupoDeLaCuenta,"""))
     }
 }

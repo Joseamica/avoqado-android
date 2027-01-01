@@ -78,9 +78,11 @@ class CounterUpsellAcceptor(
                 unavailable += card
                 return@forEach
             }
-            // hz:2eb4740a:D14: con montos, el precio decide qué automático gana; si es otro, el de la tarjeta ya no es el que toca.
+            // hz:2eb4740a:D14: con montos, el precio decide qué automático gana; si es otro, el de la tarjeta ya no es el que toca. Ni si
+            // escanearon la tarjeta de alguien de otro grupo con la tira abierta.
             val cambioElPrecio = card.precioConQueSeArmo != null && card.precioConQueSeArmo != product.priceValue
-            val automatico = if (cambioElPrecio) cartViewModel.automaticoDe(product) else card.automatico
+            val cambioElGrupo = card.grupoConQueSeArmo != cartViewModel.selectedCustomer.value?.grupoId
+            val automatico = if (cambioElPrecio || cambioElGrupo) cartViewModel.automaticoDe(product) else card.automatico
             // Se agrega con el precio VIVO del producto, no con el de la tarjeta:
             // cobrar un precio viejo porque la pantalla lo dijo es la misma clase de
             // bug que el snapshot congelado.

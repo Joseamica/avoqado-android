@@ -79,6 +79,10 @@ import com.avoqado.pos.pos.presentation.product.variantes.agruparCatalogo
 @Composable
 fun ProductGridView(
     viewModel: CartViewModel,
+    /** hz:2eb4740a:D14: el descuento automático según DE QUIÉN es la venta. Sin default: [viewModel] es sólo el catálogo, y no sabe de la mesa. */
+    automaticoDe: (Product) -> AutomaticoDelRenglon?,
+    /** El grupo del cliente de esa venta. */
+    grupoId: String?,
     /** Con el descuento automático de este momento o, si salió de la hoja de tallas, el que enseñó su botón (hz:3d4be3d8:D3). */
     onProductTap: (Product, AutomaticoDelRenglon?) -> Unit,
     onPackTap: ((com.avoqado.pos.articles.data.model.CreditPack) -> Unit)? = null,
@@ -99,7 +103,7 @@ fun ProductGridView(
     // siempre — el registro puede estar desfasado y el producto sí existir en
     // el anaquel. El aviso lo emite el ViewModel al agregar; el chip del tile
     // conserva la etiqueta. (Antes el tap abría un modal que mataba la venta.)
-    val tapOrInfo: (Product) -> Unit = { p -> onProductTap(p, viewModel.automaticoDe(p)) }
+    val tapOrInfo: (Product) -> Unit = { p -> onProductTap(p, automaticoDe(p)) }
 
     val allProductsUnfiltered by viewModel.enVenta.collectAsState()
     val categoriesUnfiltered by viewModel.categories.collectAsState()
@@ -138,7 +142,7 @@ fun ProductGridView(
     )
 
     // La variante elegida sigue el MISMO camino que tocar un producto suelto en esta pantalla (R1).
-    HojaDeLaFamiliaAbierta(viewModel, abierta, onCerrar = { abierta = null }, onElegir = onProductTap, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
+    HojaDeLaFamiliaAbierta(viewModel, automaticoDe, grupoId, abierta, onCerrar = { abierta = null }, onElegir = onProductTap, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
 }
 
 /** La cuadrícula sin ViewModel (la pinta `ProductGridView` y la prueba de escritorio de «Menú del aparato»). */

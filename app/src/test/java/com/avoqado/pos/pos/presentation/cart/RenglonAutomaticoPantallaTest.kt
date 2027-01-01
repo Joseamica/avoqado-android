@@ -268,7 +268,7 @@ class RenglonAutomaticoPantallaTest {
         every { vales.session.ventaDuena } returns null
         every { vales.session.current() } returns null
         val reglas = mockk<PonAutomaticos>()
-        every { reglas.para(any<Product>()) } answers { ahora }
+        every { reglas.para(any<Product>(), any()) } answers { ahora }
         return CartViewModel(
             productsRepository = productos,
             discountsRepository = mockk<DiscountsRepository>(relaxed = true).also { every { it.discounts } returns MutableStateFlow(emptyList()) },
