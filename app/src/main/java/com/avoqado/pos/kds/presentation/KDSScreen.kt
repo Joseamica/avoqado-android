@@ -272,7 +272,7 @@ fun KDSScreen(
                 terminar = { com.avoqado.pos.kds.domain.botonTerminar(it, preparationCapabilities,
                     puedeMarcarListo = com.avoqado.pos.kds.domain.PreparationAction.READY in allowedPreparationActions, sinConexion = sinConexion) },
                 terminando = terminando,
-                onTerminar = { terminarDe = it },
+                onTerminar = { if (it.cancelNotice) viewModel.terminarComanda(it) else terminarDe = it },
                 avisando = avisando,
                 onRepartidor = viewModel::verRepartidor,
                 onCancelar = { porCancelar = it },

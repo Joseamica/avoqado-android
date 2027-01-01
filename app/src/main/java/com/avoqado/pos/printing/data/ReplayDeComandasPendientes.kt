@@ -89,6 +89,7 @@ class ReplayDeComandasPendientes @Inject constructor(
             var ultimo: EstadoDeComanda? = null
             for (trabajo in trabajos) {
                 if (!store.sigueVigente(trabajo)) continue
+                store.saliendo = trabajo
                 val canceladas = comandaDispatcher.canceladasDe(trabajo) // antes de la última revisión: puede tardar (Codex r4 #4)
                 // 🔴 Antes de CADA comanda, no una vez por pasada (Codex D1 r7 #1): si a media pasada cambian de sucursal y
                 // regresan, la config en memoria puede ser la de la otra; sin refresco, la siguiente comanda salía con
@@ -108,6 +109,7 @@ class ReplayDeComandasPendientes @Inject constructor(
             }
             return ultimo
         } finally {
+            store.saliendo = null
             candado.unlock()
         }
     }

@@ -419,6 +419,49 @@ class ComandasPendientesStore @Inject constructor(
         return Hoja(encabezado, marcha, enTurno)
     }
 
+    /** hz:0555ee15:D28: la que el reloj está reintentando, desde ANTES de preguntar qué se canceló: lo que se cancele después ya no lo alcanza. */
+    @Volatile var saliendo: TrabajoPendiente? = null
+
+    /**
+     * hz:0555ee15:D28: espera a que termine la comanda de estos [renglones] que se está imprimiendo o insistiendo. Sin esto, visto en la D3, la hoja «CANCELADO»
+     * salía ANTES que su comanda y la cocina la leía como un pedido nuevo. Con tope siempre: una hoja en desorden es mejor que ninguna.
+     * Le da a [listos] cada grupo en cuanto puede salir: una impresora apagada no retrasa el aviso en la que ya imprimió (auditoría r3 #1). Por eso
+     * también espera poco si la comanda va a varias impresoras, o a una de varias de la caja, que llevan los mismos productos.
+     */
+    suspend fun esperarLoQueSale(venueId: String, renglones: Set<String>, listos: suspend (Set<String>) -> Unit) {
+        var quedan = renglones
+        for ((enUnaSola, tope) in listOf(false to ESPERA_CON_OTRA_IMPRESORA_MS, true to ESPERA_DE_LO_QUE_SALE_MS)) {
+            val (esperan, van) = quedan.partition { estaSaliendo(venueId, setOf(it), enUnaSola) }
+            if (van.isNotEmpty()) listos(van.toSet())
+            quedan = esperan.toSet()
+            if (quedan.isEmpty()) return
+            kotlinx.coroutines.withTimeoutOrNull(tope) { while (estaSaliendo(venueId, quedan, enUnaSola)) delay(ESPERA_DEL_TURNO_MS) }
+        }
+        listos(quedan)
+    }
+
+    private fun estaSaliendo(venueId: String, renglones: Set<String>, enUnaSola: Boolean): Boolean = synchronized(cerrojo) {
+        entradas.filter { it.venueId == venueId && (it.enCurso || (it.estado.trabajo != null && it.estado.trabajo == saliendo)) }
+            .map { it.estado.trabajo?.planes.orEmpty() }.filter { !enUnaSola || (it.size == 1 && !esImpresoraDeLaCaja(it.single().stationId)) }
+            .any { planes -> planes.any { plan -> plan.lines.any { l -> l.piezas.orEmpty().keys.any(renglones::contains) } } }
+    }
+
+    /**
+     * hz:0555ee15:D28: los renglones cuya comanda la cocina todavía NO tiene en papel y nadie está imprimiendo: cuando salga, saldrá sin lo cancelado
+     * ([LoCancelado]). No cuentan una hoja «¡MARCHAR!» ni la segunda copia de una comanda: ésas son de algo que la cocina ya leyó.
+     * Tampoco una de varias impresoras de la caja ([enCadaImpresoraDeCocina]): otra pudo sacar los mismos productos. Ahí sobra una hoja, no falta un aviso.
+     */
+    fun renglonesPorSalir(venueId: String): Set<String> = synchronized(cerrojo) {
+        asegurarLeido(System.currentTimeMillis())
+        entradas.filter { !it.enCurso && it.venueId == venueId }.mapNotNull { it.estado.trabajo }.filter { it.marcha == null && it != saliendo }.flatMap { trabajo ->
+            trabajo.planes.filter { plan ->
+                if (esImpresoraDeLaCaja(plan.stationId)) return@filter false
+                val faltan = trabajo.copiasPendientes[plan.stationId] ?: return@filter true
+                faltan >= (trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.copies ?: 1)
+            }.flatMap { plan -> plan.lines.flatMap { it.piezas.orEmpty().keys } }
+        }.toSet()
+    }
+
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
         plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
     }.toSet()
@@ -643,6 +686,9 @@ class ComandasPendientesStore @Inject constructor(
         val REINTENTOS_DEL_CIERRE_MS = listOf(1_000L, 5_000L, 30_000L)
         const val TAG = "ComandasPendientes"
         const val ESPERA_DEL_TURNO_MS = 200L
+        /** Un poco más que lo que insiste una comanda antes de rendirse ([PoliticaDeReintento.INTENTOS_MAXIMOS], ~1 minuto). */
+        const val ESPERA_DE_LO_QUE_SALE_MS = 120_000L
+        const val ESPERA_CON_OTRA_IMPRESORA_MS = 15_000L
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
 

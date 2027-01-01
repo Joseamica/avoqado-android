@@ -2703,8 +2703,9 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("cancelar un producto enviado")) return
+        val vista = _check.value?.takeIf { it.id in session.idsDeLaOrden }
         viewModelScope.gesto {
-            mutarCuenta(vId, session) { mutar { repository.voidItemDeLaMesa(vId, session.orderId, itemId, reason) } }.fold(
+            mutarCuenta(vId, session) { mutar { repository.voidItemDeLaMesa(vId, session.orderId, itemId, reason, vista) } }.fold(
                 onSuccess = { version ->
                     // La versión que devolvió el SERVIDOR: sin ella, el siguiente Enviar daría 409 hasta releer la cuenta.
                     if (version != null && tableSession.contextoActual() == contextoDeSesion && tableSession.current()?.orderId == session.orderId)

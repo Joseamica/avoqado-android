@@ -334,6 +334,16 @@ class KdsReglasTest {
         assertEquals(BotonTerminar.OCULTO, boton(conAnulado))
     }
 
+    @Test fun `D28 lo que la caja cancelo no se va solo - se queda con su Enterado`() {
+        val cancelada = conTiempos(PreparationCounts(CANCELLED = 1), PreparationCounts(READY = 1)).copy(cancelNotice = true)
+        assertFalse(terminadaEnCocina(cancelada))
+        assertEquals(listOf("t"), sinTerminadasEnCocina(listOf(cancelada), conTerminar).map { it.id })
+        assertEquals(BotonTerminar.HABILITADO, boton(cancelada))
+        assertEquals(BotonTerminar.GRIS_SIN_RED, boton(cancelada, sinRed = true))
+        assertEquals(BotonTerminar.OCULTO, boton(cancelada, puede = false))
+        assertEquals("sin aviso, como siempre", BotonTerminar.OCULTO, boton(cancelada.copy(cancelNotice = false)))
+    }
+
     @Test fun `D2 sin red o con avances por sincronizar el boton se ve en gris`() {
         val viva = conTiempos(PreparationCounts(PREPARING = 1), PreparationCounts(PENDING = 1))
         assertEquals(BotonTerminar.GRIS_SIN_RED, boton(viva, sinRed = true))

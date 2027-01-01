@@ -596,7 +596,8 @@ class KDSViewModel @Inject constructor(
     }
 
     /** Las que llegan tarde llegan juntas: suena la primera, y las demás hasta pasados [ENTRE_SONIDOS_DE_TARDIAS_MS]. */
-    private fun suenan(nuevas: List<KDSOrder>) {
+    private fun suenan(comandas: List<KDSOrder>) {
+        val nuevas = comandas.filterNot { it.cancelNotice } // no hay nada que preparar (hz:0555ee15:D28)
         if (nuevas.isEmpty() || nuevas.all { it.conTardias() } && sonoUnaTardia?.isActive == true) return
         playNotificationSound()
         if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
@@ -728,11 +729,12 @@ class KDSViewModel @Inject constructor(
         if (id in _terminando.value) return
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
-        val filas = vista.items.filter { it.removedAt == null }.mapNotNull { preparationLine(vista, it) }
+        // «Enterado» dice que vio lo cancelado, así que manda también esas filas (hz:0555ee15:D28).
+        val filas = vista.items.filter { it.removedAt == null || vista.cancelNotice }.mapNotNull { preparationLine(vista, it) }
         if (seTerminaAqui(vista, _sinConexion.value)) return terminarEnEsteAparato(vista, filas, venueId, repository)
         // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
         if (_sinConexion.value) {
-            sumarAviso(AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false))
+            sumarAviso(AvisoDeCocina(if (vista.cancelNotice) TextosDeCocina.ENTERADO_SIN_RED else TextosDeCocina.TERMINAR_SIN_RED, esError = false))
             return
         }
         if ((avanzando[id] ?: 0) > 0) {
@@ -774,7 +776,7 @@ class KDSViewModel @Inject constructor(
                         if (r.pendientesDeLiberar.isNotEmpty()) {
                             sumarAviso(AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false))
                         } else if (terminada) {
-                            _exito.value = TextosDeCocina.COMANDA_TERMINADA
+                            if (!vista.cancelNotice) _exito.value = TextosDeCocina.COMANDA_TERMINADA
                             // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
                             // regresa a «Pendiente»).
                             _comandas.value = _comandas.value.filterNot { it.id == id }

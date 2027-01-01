@@ -306,10 +306,11 @@ fun KDSOrderCard(
                 modifier = Modifier.testTag("kds-listo-${order.id}"),
             )
 
-            // hz:6ee38407:D2: con tiempos, toda la comanda de un toque (sólo con internet y sin avances por sincronizar).
+            // hz:6ee38407:D2: con tiempos, toda la comanda de un toque (sólo con internet y sin avances por sincronizar). La que la caja dejó sin
+            // nada sólo se quita: «Enterado» (hz:0555ee15:D28).
             if (order.preparationVersion == 1 && terminar != BotonTerminar.OCULTO) {
                 PrimaryButton(
-                    text = TextosDeCocina.TERMINAR_COMANDA,
+                    text = if (order.cancelNotice) TextosDeCocina.ENTERADO else TextosDeCocina.TERMINAR_COMANDA,
                     onClick = onTerminar,
                     enabled = terminar == BotonTerminar.HABILITADO,
                     isLoading = terminando,
@@ -317,7 +318,7 @@ fun KDSOrderCard(
                     modifier = Modifier.testTag("kds-terminar-${order.id}"),
                 )
                 when (terminar) {
-                    BotonTerminar.GRIS_SIN_RED -> TextosDeCocina.TERMINAR_SIN_RED
+                    BotonTerminar.GRIS_SIN_RED -> if (order.cancelNotice) TextosDeCocina.ENTERADO_SIN_RED else TextosDeCocina.TERMINAR_SIN_RED
                     BotonTerminar.GRIS_PENDIENTE -> TextosDeCocina.TERMINAR_PENDIENTE
                     else -> null
                 }?.let {
