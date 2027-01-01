@@ -345,7 +345,7 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         assertEquals("la mesa 4", listOf(7_000), mesa.precios())
     }
 
-    // Se cerró la pantalla (la app, en la PC o la tablet) con «Enviar» tocado: lo que ya se mandó llega a cocina igual.
+    // Se cerró la pantalla con «Enviar» tocado y la app sigue viva: lo que ya se mandó llega a cocina igual. (Si muere la app, queda por enviar.)
 
     private fun comandas(): Int {
         val hojas = mutableListOf<List<ComandaDispatcher.Pedido>>()
