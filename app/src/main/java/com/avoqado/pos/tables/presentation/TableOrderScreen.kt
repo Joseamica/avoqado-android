@@ -868,6 +868,7 @@ fun TableOrderScreen(
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
+                                porSubir = viewModel.clientePorSubir,
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
@@ -1070,6 +1071,7 @@ fun TableOrderScreen(
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
+                                porSubir = viewModel.clientePorSubir,
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
@@ -3411,6 +3413,7 @@ private fun MoveTableDialog(
 @Composable
 internal fun TableClientePanel(
     customerName: String?,
+    porSubir: Boolean,
     onPickCustomer: () -> Unit,
     onDetachCustomer: () -> Unit,
 ) {
@@ -3420,9 +3423,9 @@ internal fun TableClientePanel(
             .padding(AvoqadoTheme.spacing.md),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
     ) {
-        if (customerName.isNullOrBlank()) {
+        if (porSubir || customerName.isNullOrBlank()) {
             Text(
-                text = "Sin cliente asignado a la cuenta.",
+                text = if (porSubir) "Cambio de cliente por sincronizar" else "Sin cliente asignado a la cuenta.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

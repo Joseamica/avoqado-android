@@ -766,6 +766,29 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         }
     }
 
+    @Test fun `mientras un cambio de cliente de esta cuenta este por subir, la pestana Cliente lo dice`() = runTest {
+        tablet.cuentas["o2"] = cuentaDe(null).copy(id = "o2", orderNumber = "1002")
+        for ((antes, cliente) in listOf(null to "lupita", "lupita" to null)) {
+            val mesa = mesaDe(antes, sinRed = true)
+            assertFalse("sin cambios", mesa.clientePorSubir)
+            elige(mesa, cliente)
+            assertTrue("$antes → $cliente", mesa.clientePorSubir)
+            assertTrue("al reabrir la app", reabrir().clientePorSubir)
+
+            tablet.abrir(TableSession.Active("m5", "5", "Salón", "o2", "1002", 3, 24750, TableSession.Mode.ORDERING))
+            val otra = tablet.pantalla().also { lee(it) }
+            assertFalse("la mesa 5", otra.clientePorSubir)
+            tablet.abrirMesa4()
+            lee(otra)
+            assertTrue("de vuelta en la 4", otra.clientePorSubir)
+
+            tablet.conRed.value = true
+            subeLaCola { _, _ -> quedaDe(cliente); confirmado() }
+            asentar(otra)
+            assertFalse("ya subió", otra.clientePorSubir)
+        }
+    }
+
     @Test fun `sin internet, con algo enviado y un grupo de por medio, dice que lo enviado puede quedarse con su precio`() = runTest {
         val mesa = mesaDe(null, sinRed = true)
         fun TableOrderViewModel.dice() = actionMessage.value to mensajeSinRed.value

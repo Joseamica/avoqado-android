@@ -566,6 +566,9 @@ class TableOrderViewModel @Inject constructor(
     private val turnos = mutableMapOf<String, Mutex>()
     private fun turnoDe(s: TableSession.Active) = turnos.getOrPut(s.localOrderId ?: s.orderId) { Mutex() }
     private fun soltarTurno(s: TableSession.Active, quien: Any) = turnoDe(s).let { if (it.holdsLock(quien)) it.unlock(quien) }
+    /** hz:2eb4740a:D14: la cuenta cuyo cliente se eligió, cambió o quitó aquí y sigue por subir: su lectura todavía trae el de antes. */
+    private var clientePorSubirDe by mutableStateOf<String?>(null)
+    val clientePorSubir: Boolean get() = clientePorSubirDe?.let { it in tableSession.current()?.idsDeLaOrden.orEmpty() } == true
     private fun vaEnLaRonda(lineItemId: String) = _isSending.value && lineItemId in renglonesEnVuelo
     /** D55: lo que ya se está mandando no se quita ni se cambia (se perdería o la ronda iría distinta de lo que se ve); lo dice. */
     private fun renglonEnVuelo(ids: Collection<String>): Boolean =
@@ -3035,7 +3038,9 @@ class TableOrderViewModel @Inject constructor(
 
     /** hz:2eb4740a:D14: los grupos de los clientes que se eligieron aquí («» = sin grupo), como [leerTipos]. Aparte: lo que sale a cocina no los espera. */
     private suspend fun leerGrupos(vId: String, s: TableSession.Active, leida: OrderDetail? = chequeLeido): List<TipoElegido>? =
-        try { syncOutbox.gruposElegidos(vId, llavesDeSuTipo(s, leida)) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        try { syncOutbox.gruposElegidos(vId, llavesDeSuTipo(s, leida)).also { grupos ->
+            if (venueId == vId && s.orderId in tableSession.current()?.idsDeLaOrden.orEmpty()) clientePorSubirDe = s.orderId.takeIf { grupos.any { !it.confirmado } }
+        } } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
     /** Manda el cliente que se eligió aquí mientras la lectura no lo traiga; si no, el de la lectura. */
     private suspend fun seguirAlGrupoLeido(vId: String, s: TableSession.Active, leida: OrderDetail, alPedir: AlPedirLaCuenta, sigueVigente: () -> Boolean) {

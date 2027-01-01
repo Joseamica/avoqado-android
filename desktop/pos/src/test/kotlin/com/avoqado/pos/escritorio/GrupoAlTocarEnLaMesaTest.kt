@@ -154,6 +154,20 @@ class GrupoAlTocarEnLaMesaTest {
         assertEquals(listOf("cafe" to descuento, "jugo" to descuento, "pl-m" to descuento), entraron())
     }
 
+    /** Sin internet: la pestaña decía «Sin cliente asignado a la cuenta.» con el cliente recién elegido. */
+    private fun ComposeUiTest.laPestanaDiceQueEstaPorSubir() {
+        if (onAllNodes(hasClickAction() and hasText("Cliente")).fetchSemanticsNodes().isEmpty()) toca("Ver cuenta", hasText("Ver cuenta", substring = true))
+        toca("Cliente")
+        fun dice(texto: String) = onAllNodes(hasText(texto)).fetchSemanticsNodes().isNotEmpty()
+        esperar("ver la pestaña") { dice("Sin cliente asignado a la cuenta.") }
+        runOnIdle { cuenta.updateDetails(customerId = "lupita", customerGroupId = "grupo-a") }
+        esperar("decir que está por subir") { dice("Cambio de cliente por sincronizar") }
+        assertEquals(false, dice("Sin cliente asignado a la cuenta."))
+    }
+
+    @Test fun `el cliente elegido sin internet se dice en su pestana, en ventana ancha`() = mesaDe(null, 1280) { laPestanaDiceQueEstaPorSubir() }
+    @Test fun `el cliente elegido sin internet se dice en su pestana, en ventana angosta`() = mesaDe(null, 500) { laPestanaDiceQueEstaPorSubir() }
+
     @Test fun `con el cliente de un grupo entra con el de su grupo, en ventana ancha`() = mesaDe("grupo-a", 1280) { porLosTresLados("socias") }
     @Test fun `con el cliente de un grupo entra con el de su grupo, en ventana angosta`() = mesaDe("grupo-a", 500) { porLosTresLados("socias") }
     @Test fun `sin cliente entra con el de todos, en ventana ancha`() = mesaDe(null, 1280) { porLosTresLados("todos") }
