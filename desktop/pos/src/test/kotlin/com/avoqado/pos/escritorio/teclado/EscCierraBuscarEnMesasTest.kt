@@ -41,14 +41,20 @@ import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
+import com.avoqado.pos.payment.domain.PaymentOverlayState
+import com.avoqado.pos.pos.data.LectorHidBus
+import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.presentation.TableOrderScreen
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * hz:f240839f:D8: en Mesas de WINDOWS, Esc cierra «Buscar» como su flecha «←» y se queda en la mesa. Con algo encima, Esc es de lo que se ve
@@ -205,5 +211,39 @@ class EscCierraBuscarEnMesasTest {
         runOnIdle { cuenta.cobroDeLaMesa.abierto = false }
         cuadros()
         sigueBuscando("al cerrar el cobro")
+    }
+
+    /** «Cuenta abierta · Falta $20 de $100» sale sola encima de la mesa («Cobro con saldo recuperado») y no es barrera de atajos (hz:f61f7158:D1). */
+    private fun ComposeUiTest.cobrandoOtra(encima: Boolean) { runOnIdle { PaymentOverlayState.setPaying(encima) }; cuadros() }
+
+    @Test fun `con el cobro de otra cuenta encima, Esc no cierra el Buscar que tapa`() = enLaVentana(1280) {
+        buscarCaf()
+        try {
+            cobrandoOtra(true)
+            esc()
+            sigueBuscando("con la cuenta encima")
+            cobrandoOtra(false)
+            esc()
+            cerroBuscarYSigueEnLaMesa()
+        } finally { PaymentOverlayState.setPaying(false) }
+    }
+
+    @Test fun `con el cobro de otra cuenta encima, la pistola no agrega a la mesa`() = enLaVentana(1280) {
+        runOnIdle {
+            @Suppress("UNCHECKED_CAST")
+            (ProductsRepository::class.java.getDeclaredField("_products").apply { isAccessible = true }
+                .get(catalogo.productsRepository) as MutableStateFlow<List<Product>>).value = listOf(Product(id = "agua", name = "Agua fresca", priceValue = 25.0, sku = "AGU-1"))
+        }
+        cuadros()
+        fun pistola() { runOnIdle { emisorDelBus(Escritorio.inyector.getInstance(LectorHidBus::class.java))("AGU-1") }; cuadros() }
+        fun sinMandar() = cuantos(hasText("Sin mandar", substring = true))
+        try {
+            cobrandoOtra(true)
+            pistola()
+            assertEquals(0, sinMandar(), "entró a la mesa tapada")
+            cobrandoOtra(false)
+            pistola()
+            assertTrue(sinMandar() > 0, "al cerrarla, la pistola vuelve a servir")
+        } finally { PaymentOverlayState.setPaying(false) }
     }
 }

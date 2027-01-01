@@ -677,6 +677,8 @@ class CarritoGuardadoDurableTest {
         val usos = Regex("codigoEntraALaVenta\\(([^\n]*)").findAll(lectura).map { it.groupValues[1] }.toList()
         assertEquals(2, usos.size)
         usos.forEach { assertTrue(it, it.contains("revisionDelCobroAnterior != null")) }
+        // hz:f61f7158:D1: ni con el cobro de otra cuenta encima; las dos veces, porque esa ventana puede abrirse mientras se consulta el código.
+        usos.forEach { assertTrue(it, it.contains("cobrandoOtraCuenta()")) }
     }
 
     /** Estática a propósito, como la de arriba: la puerta común revisa lo ya cobrado ANTES de armar el cobro. */

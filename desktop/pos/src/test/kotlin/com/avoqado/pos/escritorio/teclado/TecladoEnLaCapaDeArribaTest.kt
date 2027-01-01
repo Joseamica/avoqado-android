@@ -311,6 +311,32 @@ class TecladoEnLaCapaDeArribaTest {
         assertEquals(1, nodos(campo and isFocused()).size, "la ficha tapada le quitó el teclado al campo del peso")
     }
 
+    /** hz:f61f7158:D1: con «Falta $20 de $100» encima, lo leído entraba a la venta tapada, o abría su ficha detrás, sin que nadie lo viera. */
+    @Test fun `con el cobro de otra cuenta encima la pistola no toca la venta de atras`() = runDesktopComposeUiTest(1280, 800) {
+        cobrar()
+        val agua = Product(id = "agua", name = "Agua fresca", priceValue = 25.0, sku = "AGU-1")
+        runOnIdle {
+            @Suppress("UNCHECKED_CAST")
+            (ProductsRepository::class.java.getDeclaredField("_products").apply { isAccessible = true }
+                .get(carrito.productsRepository) as MutableStateFlow<List<Product>>).value = listOf(flauta, queso, agua)
+        }
+        waitForIdle()
+        fun renglones() = carrito.cartState.value.items.map { it.name to it.quantity }
+        val antes = renglones()
+        try {
+            PaymentOverlayState.setPaying(true); waitForIdle()
+            listOf("AGU-1", "FLA-1", "QUE-1", "NO-EXISTE").forEach { codigo ->
+                pistola(codigo)
+                assertEquals(antes, renglones(), "$codigo entró a la venta tapada")
+                assertEquals(0, nodos(hasTestTag("panel-encima")).size, "$codigo abrió algo detrás")
+                assertEquals(0, nodos(hasText("Producto no encontrado", substring = true)).size, "$codigo avisó detrás")
+            }
+            PaymentOverlayState.setPaying(false); waitForIdle()
+            pistola("AGU-1")
+            assertEquals(antes + ("Agua fresca" to 1), renglones(), "al cerrarlo, la pistola vuelve a servir")
+        } finally { PaymentOverlayState.setPaying(false) }
+    }
+
     @Test fun `clientes, tambien si el cobro se abre debajo`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); tocar("Agregar cliente"); tecladoSoloEn(hasTestTag("panel-encima"), "clientes")
         // El «No, gracias» lo toca el cliente en SU pantalla: la propina también es suya y la caja sólo espera, adentro del cobro. Sin esa
