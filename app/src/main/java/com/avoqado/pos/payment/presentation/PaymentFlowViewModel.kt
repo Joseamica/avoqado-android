@@ -3994,7 +3994,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun EstadoDeLaCuenta.esRepartible(): Boolean = admitePagoMixto && permiteCobrar && faltaCents > 0
 
     private fun EstadoDeLaCuenta.motivoParaNoCobrar(): String? = when {
-        cierre == CierreDeLaCuenta.CANCELADA -> "Esta cuenta está cancelada, abre una nueva."
+        cierre == CierreDeLaCuenta.CANCELADA -> CancelacionDeCobro.CUENTA_CANCELADA
         cierre == CierreDeLaCuenta.JUNTADA -> CancelacionDeCobro.CUENTA_JUNTADA
         cierre == CierreDeLaCuenta.CERRADA -> "Esta cuenta está cerrada."
         pagada -> "Esta cuenta ya está pagada."

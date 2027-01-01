@@ -349,7 +349,8 @@ fun TableOrderScreen(
             initialCourse = availableCourses.firstOrNull { it.legacyCourse == selectedCourse },
             onConfirmWithCourses = { selections, times, extras ->
                 val marcadas = com.avoqado.pos.pos.presentation.promotions.piezasConExtras(combo, selections, gruposDeLaPieza)
-                if (viewModel.addPromotion(combo, selections, times, extras, marcadas)) selectedCombo = null
+                // Cancelada mientras se elegía: se cierra para que se lea el aviso, que queda detrás.
+                if (viewModel.addPromotion(combo, selections, times, extras, marcadas) || motivoDeCuentaCancelada(check) != null) selectedCombo = null
             },
         )
     }
@@ -381,7 +382,7 @@ fun TableOrderScreen(
         enLinea = recompensasEnLinea,
         // Mientras se relee la cuenta (una mutación propia, un acuse, el toque) el detalle que se ve es viejo (Codex android r7 #4).
         actualizandoCuenta = !cuentaCompletaAqui && cargandoCuenta,
-        cuentaCancelada = check?.status == "CANCELLED" || check?.status == "DELETED",
+        cuentaCancelada = motivoDeCuentaCancelada(check) != null,
         cuentaCambioAlLeer = loyalty?.let { l -> check?.let { com.avoqado.pos.tables.data.maximoCeroContradiceLaCuenta(l, it) } } == true,
     )
     val recompensasSinRed =
@@ -565,8 +566,11 @@ fun TableOrderScreen(
     }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     // En el teléfono el aviso vive en «Ver cuenta», y «Pagar» la cerró: se vuelve a abrir (hz:f240839f:D18).
-    LaunchedEffect(activa == null, showPayment) {
+    // hz:815d3a29:D2: igual si otro aparato la canceló o la juntó; ese aviso lo pone la lectura de la cuenta.
+    val motivoCancelada = motivoDeCuentaCancelada(check)
+    LaunchedEffect(activa == null, showPayment, motivoCancelada) {
         if (activa == null && !showPayment && !exited) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) }
+        if (activa != null && motivoCancelada != null && !showPayment && !exited) { showPhoneCheck = true; panelTab = PanelTab.CUENTA }
     }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
@@ -576,16 +580,25 @@ fun TableOrderScreen(
         return true
     }
 
+    /** hz:815d3a29:D2: con la cuenta cancelada, el toque dice por qué no hace nada; en el teléfono ese aviso vive en «Ver cuenta» y se abre. */
+    fun avisaCancelada(): Boolean {
+        viewModel.showBlockedReason(motivoDeCuentaCancelada(check) ?: return false)
+        showPhoneCheck = true
+        panelTab = PanelTab.CUENTA // «Cliente» no enseña avisos
+        return true
+    }
+
     fun handleProductTap(product: Product, automatico: AutomaticoDelRenglon? = viewModel.automaticoDe(product)) {
         // Mientras el cobro se prepara o está abierto, lo leído (cámara o pistola) no entra: el importe ya se está congelando.
         if (preparandoPago || showPayment || showSplitImporte) return
         if (blockIfReadOnly()) return
+        if (avisaCancelada()) return // antes de pedir extras o peso
         if (product.soldByWeight) return viewModel.pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product, automatico)
     }
 
     fun fireSend() {
-        if (blockIfReadOnly()) return
+        if (blockIfReadOnly() || avisaCancelada()) return
         // Square: Enviar se queda en la mesa — el panel muestra la ronda recién
         // enviada como bloque nuevo; se sale con Regresar/Guardar.
         viewModel.sendRound()
@@ -713,7 +726,7 @@ fun TableOrderScreen(
                             if (showCombos) {
                                 com.avoqado.pos.pos.presentation.promotions.PromotionsPanel(vigentes = promotionCatalog.active, proximas = promotionCatalog.upcoming,
                                     estado = promotionState, planPermitido = promotionsViewModel.planPermitido, planRequerido = promotionsViewModel.planRequerido, tierRequerido = promotionsViewModel.tierRequerido, puedeAplicar = promotionsViewModel.puedeAplicar && !readOnlyCheck,
-                                    onPromotionTap = { selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
+                                    onPromotionTap = { if (!avisaCancelada()) selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
                             } else {
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     TableSearchBar(onSearchTap = { showSearch = true })
@@ -894,7 +907,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         com.avoqado.pos.pos.presentation.promotions.PromotionsPanel(vigentes = promotionCatalog.active, proximas = promotionCatalog.upcoming,
                             estado = promotionState, planPermitido = promotionsViewModel.planPermitido, planRequerido = promotionsViewModel.planRequerido, tierRequerido = promotionsViewModel.tierRequerido, puedeAplicar = promotionsViewModel.puedeAplicar && !readOnlyCheck,
-                            onPromotionTap = { selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
+                            onPromotionTap = { if (!avisaCancelada()) selectedCombo = it }, onYaEmpezo = promotionsViewModel::refrescarDeFondo)
                     }
                 } else {
                     Box(modifier = Modifier.weight(1f)) {
@@ -2127,6 +2140,7 @@ internal fun TableCheckPanel(
 
         // ── CTA hierarchy swap (Square) ─────────────────────────────────
         HorizontalDivider()
+        val motivoCancelada = motivoDeCuentaCancelada(check)
         if (blockedNotice != null) {
             Box(modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm)) {
                 BlockedNoticeCard(blockedNotice, onDismissNotice, onReviewPayment)
@@ -2145,7 +2159,7 @@ internal fun TableCheckPanel(
             ) {
                 if (hasPending) {
                     BlockedTapOverlay(
-                        reason = if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
+                        reason = motivoCancelada ?: if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
                         onBlocked = onBlocked,
                         modifier = Modifier.weight(0.35f),
                     ) {
@@ -2196,7 +2210,8 @@ internal fun TableCheckPanel(
                     val sinCargos = itemCount <= 0
                     // Sin leer la cuenta al día, «sin artículos» no es «sin cargos» (D3, 11-nov): sigue bloqueado, con la verdad.
                     // 9b: ya cobrada aquí sin internet, no se ofrece cobrarla otra vez.
-                    val motivoParaNoPagar = motivoSinCargos.takeIf { sinCargos }
+                    val motivoParaNoPagar = motivoCancelada
+                        ?: motivoSinCargos.takeIf { sinCargos }
                         ?: motivoCobradaAqui
                         ?: CUENTA_SE_ACTUALIZA.takeIf { cambiandoDeCuenta }
                     // `key`: tras cambiar de cuenta es otro botón. Apagarlo y prenderlo no cancelaba el toque que ya había empezado, y cobraba la otra.
@@ -2208,7 +2223,7 @@ internal fun TableCheckPanel(
                             modifier = Modifier.weight(if (angosta) 1f else 0.5f),
                         ) {
                             PrimaryButton(
-                                text = textoDePagar(motivoCobradaAqui,
+                                text = if (motivoCancelada != null) "Cancelada" else textoDePagar(motivoCobradaAqui,
                                     conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
                                 onClick = onPagar,
                                 enabled = motivoParaNoPagar == null,
