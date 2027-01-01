@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.designsystem.components.AtajosDelImporte
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.sinTeclasDeClic
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** Tope del teclado: el mismo `MAX_TERMINAL_PAYMENT_CENTS` del servidor ($1,000,000.00). */
@@ -51,7 +56,18 @@ fun NumericKeypadView(
     onNoteTap: () -> Unit = {},
     noteText: String = "",
     useCompactSizing: Boolean = false,
+    /** WINDOWS: los números de la computadora también escriben. Falso con algo encima: serían de lo que se ve arriba. */
+    conTecladoFisico: Boolean = true,
 ) {
+    // El importe al momento: el de la última composición se atrasa cuando llegan dos teclas juntas.
+    val alMomento = remember { intArrayOf(amountCents) }
+    SideEffect { alMomento[0] = amountCents }
+    val poner = { cents: Int -> alMomento[0] = cents; onAmountChange(cents) }
+    val agregar = { if (alMomento[0] > 0) { onAddToCart(); alMomento[0] = 0 } }
+    AtajosDelImporte(conTecladoFisico, importe = { alMomento[0] }, conCifra = ::siguienteMontoDelTeclado, poner = poner, agregar = agregar)
+    // Enter volvía a picar el número que quedó elegido con el ratón: 8 con el ratón, 50 con el teclado y Enter daban 8508.
+    val sinEnter = Modifier.sinTeclasDeClic(LocalEsEscritorio.current)
+
     val formattedAmount = formatMoneyFromCents(amountCents)
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val isCompact = useCompactSizing || screenHeight < 700
@@ -128,7 +144,8 @@ fun NumericKeypadView(
                             color = MaterialTheme.colorScheme.outline,
                             shape = RoundedCornerShape(50),
                         )
-                        .clickable { onAmountChange(amount * 100) }
+                        .then(sinEnter)
+                        .clickable { poner(amount * 100) }
                         .padding(vertical = if (isCompact) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.sm),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -176,18 +193,16 @@ fun NumericKeypadView(
                     row.forEach { key ->
                         KeypadButton(
                             label = key,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(sinEnter),
                             isAction = key == "+",
                             fontSize = keypadFontSize,
                             onClick = {
                                 when (key) {
-                                    "C" -> onAmountChange(0)
-                                    "+" -> {
-                                        if (amountCents > 0) onAddToCart()
-                                    }
+                                    "C" -> poner(0)
+                                    "+" -> agregar()
                                     else -> {
                                         val digit = key.toIntOrNull() ?: return@KeypadButton
-                                        onAmountChange(siguienteMontoDelTeclado(amountCents, digit))
+                                        poner(siguienteMontoDelTeclado(alMomento[0], digit))
                                     }
                                 }
                             },
