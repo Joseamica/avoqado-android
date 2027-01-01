@@ -132,6 +132,8 @@ fun AvoqadoWarningToast(
     // Sólo el que pide quien lo pinta y sin botones. Con el foco suelto, Enter apretaba «Venta nueva» detrás del saldo (Codex r9 #1) y la
     // cajera podía seguir sin leer «La terminal sí cobró» o «Venta a medio cobrar» (r10).
     VentanaDeAviso(pasajero = pasajero && !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
+        // Con botones espera una decisión: en WINDOWS tampoco deja que la pistola meta algo detrás (hz:8ee25992:D1). En ANDROID ya lo hace la ventana.
+        if (esAccionable) com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
             // Con `dejaBloquear` el reloj corre, y leer o desplazar una comanda larga también es usar la caja (hz:f240839f:D11).
             modifier = Modifier

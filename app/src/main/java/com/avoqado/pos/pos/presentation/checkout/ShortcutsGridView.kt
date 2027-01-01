@@ -145,7 +145,8 @@ fun ShortcutsGridView(
     cartViewModel: CartViewModel,
     discountsRepository: DiscountsRepository,
     onCustomerSearch: () -> Unit = {},
-    reopenPayLaterToken: Int = 0,
+    reabrirPagarDespues: Boolean = false,
+    onPagarDespuesReabierto: () -> Unit = {},
     selectedPayLaterCustomerName: String? = null,
     onConfirmPayLater: () -> Unit = {},
     onCreateItem: () -> Unit = {},
@@ -161,9 +162,11 @@ fun ShortcutsGridView(
     // CARRITO, no esta pantalla: la venta ya salió del carrito y el envío vive en el ViewModel.
     val payLaterEnCurso by cartViewModel.pagarDespuesEnCurso.collectAsState()
 
-    LaunchedEffect(reopenPayLaterToken) {
-        if (reopenPayLaterToken > 0) {
+    // Se pide una sola vez: esta vista se monta de nuevo cada vez que se vuelve a «Atajos» (hz:2d85d6fc:D14).
+    LaunchedEffect(reabrirPagarDespues) {
+        if (reabrirPagarDespues) {
             showPayLaterModal = true
+            onPagarDespuesReabierto()
         }
     }
 
