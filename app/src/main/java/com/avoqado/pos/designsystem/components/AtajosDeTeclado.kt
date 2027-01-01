@@ -217,7 +217,7 @@ private val CIFRAS: Map<Key, Int> = listOf(
 ).flatMap { it.withIndex() }.associate { it.value to it.index }
 
 /** Lo que escribe [AtajosDelImporte]. Con el cursor en un campo son del campo: la ventana no se las da a los atajos. */
-internal val TECLAS_DEL_IMPORTE: Set<Key> = CIFRAS.keys + setOf(Key.Plus, Key.NumPadAdd, Key.Backspace)
+internal val TECLAS_DEL_IMPORTE: Set<Key> = CIFRAS.keys + setOf(Key.Plus, Key.Backspace)
 
 /**
  * WINDOWS (hz:15ec4b14:D13): el teclado de la computadora escribe el importe. [importe] se lee AL MOMENTO: dos teclas casi juntas llegan de
@@ -239,8 +239,7 @@ internal fun AtajosDelImporte(activo: Boolean, importe: () -> Int, conCifra: (In
     }
     CIFRAS.forEach { (tecla, cifra) -> AtajoDeTeclado(tecla, activo) { siEsDePersona { poner(conCifra(importe(), cifra)) } } }
     AtajoDeTeclado(Key.Backspace, activo) { siEsDePersona { poner(importe() / 10) } }
-    AtajoDeTeclado(Key.Plus, activo) { siEsDePersona(agregar) }
-    AtajoDeTeclado(Key.NumPadAdd, activo) { siEsDePersona(agregar) }
+    AtajoDeTeclado(Key.Plus, activo) { siEsDePersona(agregar) }   // cualquier «+»: la ventana los junta
 }
 
 /** El mismo largo mínimo de un código que `LectorDePistola`. */

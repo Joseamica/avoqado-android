@@ -54,11 +54,15 @@ class AtajosDeLaVentana(
         return false
     }
 
-    fun despues(e: KeyEvent): Boolean =
-        e.type == KeyEventType.KeyDown && primeraVez &&
-            !e.isAltPressed && !e.isCtrlPressed && !e.isShiftPressed && !e.isMetaPressed &&
-            !(e.key in TECLAS_DEL_IMPORTE && escribiendo(e)) &&
-            atender(e.key)
+    fun despues(e: KeyEvent): Boolean {
+        // «+» por lo que escribe, no por su tecla: en el teclado en inglés es Mayús y «=».
+        val mas = e.awtEventOrNull?.keyChar == '+'
+        val tecla = if (mas) Key.Plus else e.key
+        return e.type == KeyEventType.KeyDown && primeraVez &&
+            !e.isAltPressed && !e.isCtrlPressed && (mas || !e.isShiftPressed) && !e.isMetaPressed &&
+            !(tecla in TECLAS_DEL_IMPORTE && escribiendo(e)) &&
+            atender(tecla)
+    }
 
     /** Por la hora de la TECLA, no la de entrega: con la PC trabada, lo de una persona también llega de golpe. */
     private fun anotarLaRacha(e: KeyEvent) {

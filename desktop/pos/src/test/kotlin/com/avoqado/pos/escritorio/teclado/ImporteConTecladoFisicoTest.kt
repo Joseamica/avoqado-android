@@ -21,15 +21,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.avoqado.escritorio.ActividadDeEscritorio
+import com.avoqado.escritorio.Bitacora
+import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.escritorio.enElHiloDeSwing
 import com.avoqado.pos.pos.presentation.checkout.NumericKeypadView
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
+import java.nio.file.Files
 import org.junit.Rule
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -52,6 +58,15 @@ class ImporteConTecladoFisicoTest {
     private val pendientes = mutableListOf<() -> Unit>()
 
     @get:Rule val enSwing = enElHiloDeSwing
+
+    /** El teclado pide el contexto de escritorio (`LocalConfiguration`), como en Main. */
+    @BeforeTest fun contextoDeEscritorio() {
+        if (runCatching { Escritorio.contexto }.isSuccess) return
+        val carpeta = Files.createTempDirectory("Avoqado POS importe")
+        Bitacora.iniciar(carpeta)
+        val actividad = ActividadDeEscritorio(carpeta)
+        Escritorio.instalar(actividad, Inyector.crear(actividad))
+    }
 
     private inner class Caja(val escena: ImageComposeScene) {
         private val atajos = AtajosDeLaVentana(AtajosDeTeclado::atender, reloj = { ms }, escribiendo = { escribiendo })
@@ -89,9 +104,9 @@ class ImporteConTecladoFisicoTest {
             evento(KeyEvent(origen, KeyEvent.KEY_RELEASED, ms, 0, vk, c)); cuadro()
         }
 
-        fun conCtrl(vk: Int, c: Char) {
-            evento(KeyEvent(origen, KeyEvent.KEY_PRESSED, ms, InputEvent.CTRL_DOWN_MASK, vk, c))
-            evento(KeyEvent(origen, KeyEvent.KEY_RELEASED, ms + 2, InputEvent.CTRL_DOWN_MASK, vk, c)); ms += 150; cuadro()
+        fun con(modificador: Int, vk: Int, c: Char) {
+            evento(KeyEvent(origen, KeyEvent.KEY_PRESSED, ms, modificador, vk, c))
+            evento(KeyEvent(origen, KeyEvent.KEY_RELEASED, ms + 2, modificador, vk, c)); ms += 150; venceElTemporizador(); cuadro()
         }
 
         fun clic(x: Float, y: Float) = listOf(PointerEventType.Press, PointerEventType.Release).forEach {
@@ -140,6 +155,13 @@ class ImporteConTecladoFisicoTest {
         assertEquals(850, importe)
         teclear("\b\b\b\b+")
         assertEquals(0 to 0, importe to agregados.size)
+    }
+
+    @Test fun `el mas del teclado en ingles, que es Mayus e igual, tambien agrega y en un campo no`() = enCobrar {
+        teclear("85"); con(InputEvent.SHIFT_DOWN_MASK, KeyEvent.VK_EQUALS, '+')
+        assertEquals(listOf(85) to 0, agregados.toList() to importe)
+        teclear("85"); campo.requestFocus(); cuadro(); con(InputEvent.SHIFT_DOWN_MASK, KeyEvent.VK_EQUALS, '+')
+        assertEquals(1 to 85, agregados.size to importe)
     }
 
     @Test fun `P1 dos teclas casi juntas no pierden ninguna`() = enCobrar {
@@ -201,7 +223,7 @@ class ImporteConTecladoFisicoTest {
         enCobrar {
             hoja = true; cuadro(); teclear("85+")
             hoja = false; activo = false; cuadro(); teclear("85+")
-            activo = true; cuadro(); conCtrl(KeyEvent.VK_5, '5')
+            activo = true; cuadro(); con(InputEvent.CTRL_DOWN_MASK, KeyEvent.VK_5, '5')
             assertEquals(0 to 0, importe to agregados.size)
             teclear("8")
             assertEquals(8, importe, "al quitarse, escribe")
