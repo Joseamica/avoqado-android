@@ -7935,6 +7935,24 @@ class PaymentFlowViewModelTest {
         assertEquals("lo que se cobra no cambia", 7900, ctx.totalCents)
     }
 
+    /** hz:2d85d6fc:D12: la cuenta de una cita se cobra con UN renglón por el saldo; su descuento sólo se enseña, no entra al dinero. */
+    @Test
+    fun `D12 cobrar una cuenta con descuento ensena el descuento y el cobro sigue siendo el saldo`() {
+        fun servicio(nombre: String, centavos: Int) =
+            com.avoqado.pos.payment.data.model.PaymentItem(name = nombre, quantity = 1, unitPrice = centavos, lineTotal = centavos)
+        val cart = CartState(
+            items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 114_000)),
+            renglonesParaVer = listOf(servicio("Masaje", 80_000), servicio("Facial", 60_000)),
+        )
+        viewModel.startPaymentFlow(cart)
+
+        val ctx = viewModel.buildPaymentContext()
+        assertEquals(140_000, ctx.subtotalCents)
+        assertEquals(26_000, ctx.discountCents)
+        assertEquals("lo que se cobra no cambia", 114_000, ctx.totalCents)
+        assertEquals(2, ctx.items.sumOf { it.quantity })
+    }
+
     // MARK: - D12: el cobro de una cuenta abierta hecho con la copia (sólo efectivo, captura previa y caja desde el primer envío)
 
     private val desdeLaCopia = com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA

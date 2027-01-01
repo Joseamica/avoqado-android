@@ -11413,16 +11413,21 @@ class PaymentFlowViewModel @Inject constructor(
 
         return when (splitTypeValue) {
             // Con el total que dijo el servidor, la misma cuenta que el papel: lo cobrado manda y el descuento (un cupón) es lo que falta.
-            "FULLPAYMENT" -> PaymentContext(
-                subtotalCents = segunElServidor?.subtotal ?: cart.subtotalMostradoCents,
-                discountCents = segunElServidor?.descuento ?: (cart.descuentosMostradosCents + premioEnLaCuenta(cart)),
-                taxCents = segunElServidor?.impuesto ?: cart.taxCents,
-                tipCents = currentTipCents,
-                totalCents = segunElServidor?.total ?: (cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents),
-                rating = currentRating,
-                items = visibleItems,
-                splitType = splitTypeValue,
-            )
+            "FULLPAYMENT" -> {
+                // hz:2d85d6fc:D12: una cuenta se cobra con UN renglón por el saldo, ya sin su descuento: si los productos que se enseñan suman
+                // más, esa diferencia es el descuento. Se suma arriba y se resta abajo: lo que se cobra no cambia.
+                val yaRebajado = (cart.renglonesParaVer.sumOf { it.lineTotal } - cart.subtotalCents).coerceAtLeast(0)
+                PaymentContext(
+                    subtotalCents = (segunElServidor?.subtotal ?: cart.subtotalMostradoCents) + yaRebajado,
+                    discountCents = (segunElServidor?.descuento ?: (cart.descuentosMostradosCents + premioEnLaCuenta(cart))) + yaRebajado,
+                    taxCents = segunElServidor?.impuesto ?: cart.taxCents,
+                    tipCents = currentTipCents,
+                    totalCents = segunElServidor?.total ?: (cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents),
+                    rating = currentRating,
+                    items = visibleItems,
+                    splitType = splitTypeValue,
+                )
+            }
             // D8 (27-oct): renglones a su precio, la línea «Descuento» y lo cobrado cuadran (bruto − cobrado = descuento).
             "BYPRODUCT" -> {
                 val bruto = maxOf(brutoDeLaSeleccion(cart), baseAmount)
