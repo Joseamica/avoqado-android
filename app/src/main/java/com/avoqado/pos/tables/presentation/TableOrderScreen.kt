@@ -1342,7 +1342,8 @@ fun TableOrderScreen(
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
                 // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
-                onBarcodeScanned = { codigo -> if (showBarcodeScanner && !cobrandoAlgo) alEscanearLectura(codigo, null) },
+                // Con el cobro de otra cuenta encima no agrega, y se cierra: la cámara no vuelve a leer hasta abrirla otra vez (hz:f61f7158:D1).
+                onBarcodeScanned = { codigo -> if (cobrandoAlgo) showBarcodeScanner = false else if (showBarcodeScanner) alEscanearLectura(codigo, null) },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )

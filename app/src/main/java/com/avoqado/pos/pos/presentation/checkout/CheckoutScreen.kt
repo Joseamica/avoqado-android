@@ -1914,6 +1914,7 @@ fun CheckoutScreen(
     val cobrandoOtraCuenta = { com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value }
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
+        if (cobrandoOtraCuenta()) showBarcodeScanner = false // la cámara no vuelve a leer hasta abrirla otra vez
         if (!codigoEntraALaVenta(cobroAbierto = cobrandoOtraCuenta() || revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
         if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false

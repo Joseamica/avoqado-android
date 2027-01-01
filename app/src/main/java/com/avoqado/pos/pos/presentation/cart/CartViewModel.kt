@@ -3847,6 +3847,8 @@ class CartViewModel @Inject constructor(
             val venta = _cartState.value.identidadDeVenta
             val negocio = secureStorage.venueId
             fun sigueLaVenta() = _cartState.value.identidadDeVenta == venta && secureStorage.venueId == negocio
+            // También el de otra cuenta («Falta $20 de $100»), que tapa esta venta (hz:f61f7158:D1).
+            fun hayCobro() = cobroAbierto || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value
             val resolved = areaTicketRepository.resolveCheckoutScan(code)
             when (resolved.type) {
                 "PRODUCT" -> localProduct?.let(ScannedBarcodeResult::ProductFound)
@@ -3867,14 +3869,15 @@ class CartViewModel @Inject constructor(
                         ScannedBarcodeResult.Error(VALE_CON_VENTA_A_MEDIAS)
                     } else if (!settings.areaTickets.allowMixedCart && hasNormalItems) {
                         ScannedBarcodeResult.Error("Esta sucursal cobra los vales en un carrito separado.")
-                    } else if (cobroAbierto || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) {
-                        // También el de otra cuenta («Falta $20 de $100»), que tapa esta venta (hz:f61f7158:D1).
+                    } else if (hayCobro()) {
                         ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else if (!soltarApartadoDeOtraVenta(venta)) {
                         ScannedBarcodeResult.Error(VALES_SOLTAR_ANTERIOR)
                     } else if (!sigueLaVenta()) {
                         // Soltar el apartado anterior pudo esperar a la red.
                         ScannedBarcodeResult.Error(VALES_VENTA_CAMBIO_AL_LEER)
+                    } else if (hayCobro()) {
+                        ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else {
                         // Pedir el vale CAMBIA el servidor: una vez pedido se termina aunque la pantalla se vaya (cambiar
                         // de pestaña, girar la tablet). Si no, el servidor quedaba con el vale y el carrito sin él, y el
