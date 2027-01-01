@@ -895,17 +895,29 @@ internal fun saldoLeidoDelServidor(cuenta: com.avoqado.pos.tables.data.OrderDeta
     cuenta.preBillBalance?.remainingBalanceCents?.takeIf { it == cents && it >= 0 }
 
 /**
+ * hz:2d85d6fc:D12: «Ver productos» al cobrar desde «Cuentas» decía «(1)» con dos servicios y no enseñaba el descuento. Los renglones de la
+ * cuenta, como en Mesas ([com.avoqado.pos.tables.presentation.renglonesDeLaMesaParaVer]): sólo si suman lo que se cobra más su descuento, al
+ * centavo. Con un abono, un anticipo o un cargo por servicio, vacío, y queda el renglón del saldo. PURA.
+ */
+internal fun renglonesDeLaCuentaParaVer(cuenta: com.avoqado.pos.tables.data.OrderDetail, cents: Int):
+    List<com.avoqado.pos.payment.data.model.PaymentItem> =
+    com.avoqado.pos.tables.presentation.renglonesDeLaMesaParaVer(cuenta.items, emptyList(), cents + cuenta.discountAmount.aCentavos())
+
+/**
  * El carrito de un solo renglón con el que se cobra lo que falta de una cuenta. Sus dos ids son guardables: girar la tablet rehace la
  * pantalla, el cobro sigue con el carrito de antes y «Pagar con saldo» los compara completos (hz:f240839f:D17). Al cerrar el cobro se
  * olvidan: `identidadDeVenta` es la llave de la máquina de efectivo y dos cobros seguidos de la misma cuenta no la comparten.
+ * [renglones]: sólo para la pantalla (`CartState.renglonesParaVer`); se congelan con el carrito y no entran al dinero.
  */
 @Composable
-internal fun carritoDelSaldo(orderId: String, cents: Int, nombre: String): CartState {
+internal fun carritoDelSaldo(orderId: String, cents: Int, nombre: String,
+    renglones: List<com.avoqado.pos.payment.data.model.PaymentItem> = emptyList()): CartState {
     // `key`: rememberSaveable no compara sus entradas al restaurar; sin él, si Android mató la app, la cuenta que se pinta en este
     // mismo lugar heredaría la identidad de la anterior (y su «Esta venta ya se cobró»).
     val ids = key(orderId, cents) { rememberSaveable { arrayListOf(java.util.UUID.randomUUID().toString(), java.util.UUID.randomUUID().toString()) } }
     return remember(orderId, cents) {
-        CartState(items = listOf(CartItem(id = ids[0], type = CartItemType.CustomAmount, name = nombre, unitPrice = cents)), identidadDeVenta = ids[1])
+        CartState(items = listOf(CartItem(id = ids[0], type = CartItemType.CustomAmount, name = nombre, unitPrice = cents)), identidadDeVenta = ids[1],
+            renglonesParaVer = renglones)
     }
 }
 
@@ -1013,7 +1025,8 @@ fun CobroDeCuentaScreen(
         LaunchedEffect(cuenta) { if (cuenta != null) ultimaCuentaLeida = cuenta }
         val cuentaDelRegreso = cuenta ?: ultimaCuentaLeida?.takeIf { consultasEnCurso > 0 }
         Box(Modifier.fillMaxSize().anilloDeFoco()) { if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
-            val cart = carritoDelSaldo(cuenta.id, cents, if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente")
+            val cart = carritoDelSaldo(cuenta.id, cents, if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente",
+                renglonesDeLaCuentaParaVer(cuenta, cents))
             // hz:86fd7984:D2: la clienta LIGADA a la cuenta, congelada con el carrito: es llave del arranque del cobro, y una relectura
             // con el recibo a la vista lo reiniciaría encima.
             val clienta = remember(cuenta.id, cents) { cuenta.customerId?.takeIf { it.isNotBlank() } to cuenta.clientaLigada() }
