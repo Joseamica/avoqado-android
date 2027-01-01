@@ -766,13 +766,13 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         }
     }
 
-    @Test fun `sin internet, con algo enviado y un grupo de por medio, dice que lo enviado se queda con su precio`() = runTest {
+    @Test fun `sin internet, con algo enviado y un grupo de por medio, dice que lo enviado puede quedarse con su precio`() = runTest {
         val mesa = mesaDe(null, sinRed = true)
         fun TableOrderViewModel.dice() = actionMessage.value to mensajeSinRed.value
         elige(mesa, "zoe")
         assertEquals("sin grupo, el de hoy", SE_APLICARA_AL_SINCRONIZAR to SE_APLICARA_AL_SINCRONIZAR, mesa.dice())
         elige(mesa, "lupita")
-        assertEquals("Se aplicará al sincronizar: lo ya enviado se queda con su precio", mesa.actionMessage.value)
+        assertEquals("Se aplicará al sincronizar: lo ya enviado puede quedarse con su precio", mesa.actionMessage.value)
         assertEquals(LO_ENVIADO_IGUAL_AL_SINCRONIZAR to LO_ENVIADO_IGUAL_AL_SINCRONIZAR, mesa.dice())
         elige(mesa, "ana")
         assertEquals("el mismo grupo", SE_APLICARA_AL_SINCRONIZAR to SE_APLICARA_AL_SINCRONIZAR, mesa.dice())

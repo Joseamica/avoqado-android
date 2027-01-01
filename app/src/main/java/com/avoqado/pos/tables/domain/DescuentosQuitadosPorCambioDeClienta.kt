@@ -31,4 +31,4 @@ fun avisoDeLoEnviadoIgual(motivo: String?): String? = when (motivo) {
 const val LO_ENVIADO_IGUAL_POR_UN_PAGO = "Ya hay un pago: lo enviado se queda igual"
 const val LO_ENVIADO_IGUAL_POR_LA_TERMINAL = "Hay un cobro en la terminal: lo enviado se queda igual"
 /** El cambio quedó en la cola, sin internet o detrás de algo por subir. */
-const val LO_ENVIADO_IGUAL_AL_SINCRONIZAR = "$SE_APLICARA_AL_SINCRONIZAR: lo ya enviado se queda con su precio"
+const val LO_ENVIADO_IGUAL_AL_SINCRONIZAR = "$SE_APLICARA_AL_SINCRONIZAR: lo ya enviado puede quedarse con su precio"
