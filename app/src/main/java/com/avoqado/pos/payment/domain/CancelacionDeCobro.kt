@@ -254,6 +254,9 @@ object CancelacionDeCobro {
     const val RECHAZO_CUENTA_CANCELADA = "La cuenta está cancelada: este cobro NO se envió, no se cobró nada."
     /** hz:14c40593:D4 (H15): la cerró «Fusionar cuentas» o «Deshacer separación»: sigue viva en la otra; «abre una nueva» la dejaría sin cobrar. */
     const val CUENTA_JUNTADA = "Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí."
+
+    /** El mismo texto del SERVIDOR (`MENSAJE_CUENTA_CANCELADA`), decidido el 3-oct. */
+    const val CUENTA_CANCELADA = "Esta cuenta está cancelada, abre una nueva."
     const val RECHAZO_CUENTA_PAGADA = "La cuenta ya está pagada. Este cobro NO se envió."
     const val RECHAZO_CUENTA_INEXISTENTE = "La cuenta ya no existe. Este cobro NO se envió."
     const val COBRO_EN_CURSO_BLOQUEA_CUENTA =
