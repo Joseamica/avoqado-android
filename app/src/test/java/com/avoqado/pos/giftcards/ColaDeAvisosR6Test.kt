@@ -27,6 +27,10 @@ class ColaDeAvisosR6Test {
         // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) los avisos de saldo esperan a que se destape; hz:d1835da2:D1: y
         // en el arranque, hasta que el candado decide.
         assertTrue(fuente.contains("otraPantallaAbierta=avisosEsperan||resultadosDeTarjetas.isNotEmpty()||cuentaConSaldoDeArranque!=null"))
+        // hz:e2e4d9ec:D1: y con el cobro de una mesa o el de «Cobrar» a la vista; su «Continuar» abría otro cobro encima.
+        assertTrue(fuente.contains("cuentaConSaldoDeArranque!=null||isPaying||cobrandoEnCobrar)"))
+        val cobrar=File(dir,"app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText().replace(Regex("\\s+"), "")
+        assertTrue(cobrar.substringAfter("funproceedToPayment(").substringBefore("consumePendingTableCobrar()").contains("PaymentOverlayState.isPaying.value)return"))
         assertTrue(fuente.contains("LaunchedEffect(resultadosRecuperados,pendientesDeTarjetas,avisosEsperan){if(avisosEsperan)return@LaunchedEffect"))
         assertTrue(venta!!.contains("PantallaDelPos.avisosEsperan.collectAsState()if(avisosEsperan)return"))
     }

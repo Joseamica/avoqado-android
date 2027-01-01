@@ -219,7 +219,7 @@ class VerPedidoConUnCobroDeMesaTest {
         assertTrue("navController.irAPestana(tab.route, aSuRaiz)" in grafo)
         assertTrue("salesNotices.opensPendingSales && !isPaying" in grafo)
         // Otra ventana de cobro encima apagaría la señal al cerrarse, con el cobro de la mesa todavía a la vista.
-        assertTrue("cuentaConSaldoDeArranque != null || isPaying)" in grafo)
+        assertTrue("cuentaConSaldoDeArranque != null || isPaying || cobrandoEnCobrar)" in grafo)
         // Desde que toca «Pagar» hasta que cierra el último aviso del cobro.
         assertTrue("if (preparandoPago || showPayment || showSplitImporte || previousChargeNotice != null) DisposableEffect(Unit) {"
             in fuente("tables/presentation/TableOrderScreen.kt"))
