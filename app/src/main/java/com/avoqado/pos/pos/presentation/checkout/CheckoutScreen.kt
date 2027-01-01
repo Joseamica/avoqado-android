@@ -745,6 +745,8 @@ fun CheckoutScreen(
     ) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
+        // Ni con el cobro de otra cuenta encima: «Revisando el cobro anterior…» termina segundos después y lo abría debajo (hz:e2e4d9ec:D1).
+        if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
         // hz:f240839f:D15: F12 puede entrar antes de que corra el efecto que suelta la mesa pegada; este cobro se la llevaría.
         cartViewModel.consumePendingTableCobrar()
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
