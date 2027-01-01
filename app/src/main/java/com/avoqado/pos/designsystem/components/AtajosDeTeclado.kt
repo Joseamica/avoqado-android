@@ -1,5 +1,6 @@
 package com.avoqado.pos.designsystem.components
 
+import android.util.Patterns
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,10 +8,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -126,6 +130,52 @@ fun Modifier.mandaAlSoltarEnter(alSoltar: () -> Unit): Modifier = onPreviewKeyEv
 }
 
 /**
+ * WINDOWS (hz:5e5cb690:D1): el único campo de una ventana que manda algo («Enviar ticket»). El cursor entra solo —y regresa si el envío
+ * falló y el campo se vuelve a prender— y Enter hace lo mismo que el botón, si está [listo]. En ANDROID, nada: ahí abriría el teclado.
+ */
+@Composable
+fun Modifier.campoQueManda(editable: Boolean, listo: Boolean, enviar: () -> Unit): Modifier {
+    if (!LocalEsEscritorio.current) return this
+    val foco = remember { FocusRequester() }
+    val enter = remember { EnterDePersona() }
+    val listoAhora by rememberUpdatedState(listo)
+    val enviarAhora by rememberUpdatedState(enviar)
+    LaunchedEffect(editable) { if (editable) runCatching { foco.requestFocus() } }
+    return focusRequester(foco).onPreviewKeyEvent { e -> enter.tecla(e.key, e.type) { if (listoAhora) enviarAhora() } }
+}
+
+/** Para que Enter lo mande: el SERVIDOR no revisa el correo, y «ana@ejemplo» se daba por enviado. El botón sigue igual. */
+internal fun correoCompleto(correo: String): Boolean = Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches()
+
+/**
+ * Con el cursor en un campo la pistola escribe ahí su código y lo termina con Enter: 10 números en «WhatsApp» son un teléfono completo, y
+ * el ticket saldría a un desconocido. Un Enter pegado a la tecla anterior (menos de [PAUSA_MS]) es suyo y no manda. Como
+ * [mandaAlSoltarEnter], se queda las dos mitades y manda al soltar: el campo ya no está y ese soltar caería en la pantalla de atrás.
+ */
+internal class EnterDePersona(private val reloj: () -> Long = System::currentTimeMillis) {
+    private var ultima = 0L
+    private var manda = false
+
+    /** @return true si la tecla es Enter: no sigue su camino. */
+    fun tecla(tecla: Key, tipo: KeyEventType, enviar: () -> Unit): Boolean {
+        val esEnter = tecla == Key.Enter || tecla == Key.NumPadEnter
+        if (tipo == KeyEventType.KeyDown) {
+            val ahora = reloj()
+            manda = esEnter && ahora - ultima >= PAUSA_MS
+            ultima = ahora
+        } else if (esEnter && manda) {
+            manda = false
+            enviar()
+        }
+        return esEnter
+    }
+
+    // ponytail: por tiempo, como `LectorDePistola` (una pistola va a ~10 ms por tecla y él espera 100); lo exacto sería saber de qué
+    // aparato llega cada tecla.
+    private companion object { const val PAUSA_MS = 100L }
+}
+
+/**
  * Mientras [cobroAbierto], lo de atrás (la venta) sólo recibe las teclas de [pasaDetrasDelCobro]: un producto que quedó con
  * el foco se «picaba» con Enter —la pistola termina cada código con Enter— y entraba al carrito sin cobrarse (pendientes,
  * Codex r1 #1). Va en la raíz de la venta, hermana del cobro (en iOS el cobro es otra pantalla y no hace falta).
@@ -138,7 +188,7 @@ fun Modifier.sinTeclasDetrasDelCobro(cobroAbierto: () -> Boolean): Modifier {
     val quitarElMio = { if (MovimientoConTab.tapado === aviso) MovimientoConTab.tapado = null }
     DisposableEffect(Unit) { onDispose(quitarElMio) }
     return onFocusChanged { if (it.hasFocus) MovimientoConTab.tapado = aviso else quitarElMio() }
-        .onPreviewKeyEvent { (regla() && !pasaDetrasDelCobro(it)) || tabSigueEnLaTira(it) }
+        .onPreviewKeyEvent { (regla() && !pasaDetrasDelCobro(it)) || tabSigueEnLoDeArriba(it, tapada = regla()) }
 }
 
 /**

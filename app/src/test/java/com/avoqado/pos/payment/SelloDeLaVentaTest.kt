@@ -733,6 +733,88 @@ class SelloDeLaVentaTest {
         assertNull(viewModel.attachedCustomerName.value)
     }
 
+    // MARK: - Enviar el ticket de una venta ENCOLADA (hz:2d85d6fc:D5)
+    // Con «Venta sincronizada» arriba, «Enviar por correo» y «WhatsApp» seguían en gris: nadie le daba a la pantalla el id del pago.
+
+    @Test
+    fun `P1 al sincronizar la venta encolada, el ticket se manda con el id que el servidor le dio a SU fila`() = runTest {
+        coEvery { cashPaymentRepository.pagoDelServidor("fila-1") } returns "pago-servidor-9"
+        coEvery { orderRepository.sendReceiptEmail(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any(), any()) } returns Result.success(Unit)
+        cobrarSinRed(customerId = null, customerName = null)
+        advanceUntilIdle()
+        viewModel.sendReceiptEmail("cliente@prueba.mx")
+        advanceUntilIdle()
+        coVerify(exactly = 0) { orderRepository.sendReceiptEmail(any(), any(), any(), any()) }
+        assertNull(viewModel.pagoYaSincronizado.value)
+        val alCobrar = viewModel.state.value
+
+        estadoDeLaFila.value = "SYNCED"
+        advanceUntilIdle()
+        viewModel.sendReceiptEmail("cliente@prueba.mx")
+        viewModel.sendReceiptWhatsApp("5550000000")
+        advanceUntilIdle()
+
+        assertEquals("con esto se prenden los dos botones", "pago-servidor-9", viewModel.pagoYaSincronizado.value)
+        coVerify(exactly = 1) { orderRepository.sendReceiptEmail("pago-servidor-9", "cliente@prueba.mx", null, null) }
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp("pago-servidor-9", "5550000000", null, null) }
+        assertEquals("la pantalla de cobrado no vuelve a empezar", alCobrar, viewModel.state.value)
+    }
+
+    @Test
+    fun `P1 la mesa cobrada sin red manda el ticket del pago de SU intent`() = runTest {
+        val intent = MutableStateFlow<String?>("PENDING")
+        every { syncOutbox.observarEstado("intent-1") } returns intent
+        coEvery { syncOutbox.pagoDelServidor("intent-1") } returns "pago-mesa-9"
+        coEvery { orderRepository.sendReceiptEmail(any(), any(), any(), any()) } returns Result.success(Unit)
+        cobrarMesaSinRed()
+        advanceUntilIdle()
+
+        intent.value = "ACKED"
+        advanceUntilIdle()
+        viewModel.sendReceiptEmail("cliente@prueba.mx")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { orderRepository.sendReceiptEmail("pago-mesa-9", "cliente@prueba.mx", null, null) }
+    }
+
+    @Test
+    fun `P1 sin saber el pago del servidor no se manda ningun ticket`() = runTest {
+        coEvery { cashPaymentRepository.pagoDelServidor("fila-1") } returns null
+        cobrarSinRed(customerId = null, customerName = null)
+        advanceUntilIdle()
+        for (estado in listOf(null, "FAILED")) { // fila ya limpiada (se lee como sincronizada) y rechazada
+            estadoDeLaFila.value = estado
+            advanceUntilIdle()
+            viewModel.sendReceiptEmail("cliente@prueba.mx")
+            advanceUntilIdle()
+        }
+        coVerify(exactly = 0) { orderRepository.sendReceiptEmail(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 la venta nueva sin red no manda el ticket de la anterior, aunque la anterior suba despues`() = runTest {
+        coEvery { cashPaymentRepository.pagoDelServidor("fila-1") } returns "pago-servidor-9"
+        cobrarSinRed(customerId = null, customerName = null)
+        advanceUntilIdle()
+        coEvery {
+            cashPaymentRepository.queueCashPayment(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), lineasDelTicket = any(),
+            )
+        } returns "fila-2"
+        every { cashPaymentRepository.observarEstado("fila-2") } returns MutableStateFlow("PENDING")
+        cobrar()
+        advanceUntilIdle()
+        assertEquals("premisa", ColaDelCobro.Pagos("fila-2"), (viewModel.state.value as PaymentFlowState.Success).colaDelCobro)
+
+        estadoDeLaFila.value = "SYNCED"
+        advanceUntilIdle()
+        viewModel.sendReceiptEmail("cliente@prueba.mx")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { orderRepository.sendReceiptEmail(any(), any(), any(), any()) }
+    }
+
     // MARK: - Agregar el cliente a una venta de MESA encolada sin red, o encolada sin fila (18-oct)
     // Antes caían en «el último pago de $X del mismo empleado en 15 min». Ahora: el id del intent PAY_CASH ACKED, o nada.
 

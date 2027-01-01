@@ -124,7 +124,7 @@ class KDSRepository @Inject constructor(
         // #7: los folios cerrados sólo en la vuelta del sondeo (en cualquier página); cambiar de página o releer tras una acción no.
         val preguntas = if (conCerradas) folios.take(100).map { "folios=" + URLEncoder.encode(it, "UTF-8") } else emptyList()
         val consulta = (listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
-            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100") + preguntas)
+            "urgencyVersion=1", "kitchenDoneVersion=1", "cancelNoticeVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100") + preguntas)
             .joinToString("&")
         val request = Request.Builder().url(ruta(venueId, "kds/orders?$consulta"))
             .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
@@ -397,6 +397,7 @@ class KDSRepository @Inject constructor(
                 customerContact = json.optString("customerContact", "").takeIf { it.isNotBlank() && it != "null" },
                 canCancelDelivery = json.optBoolean("canCancelDelivery", false),
                 nota = com.avoqado.pos.core.domain.printing.notaParaCocina(json.optString("specialRequests", "").takeIf { it != "null" }),
+                cancelNotice = json.optBoolean("cancelNotice", false),
             )
         } catch (e: Exception) {
             Log.e(TAG, "Parse order error: ${e.message}")

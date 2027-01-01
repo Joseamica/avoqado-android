@@ -303,6 +303,12 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
 
     private suspend fun send(value: ExchangeDraft, option: ExchangeSettlementOption?, terminalId: String? = null) {
         if (!allowed()) return
+        // hz:d412f812:D4: la caja con que se abrió el Cambio ya se contó y su cierre sigue por subir. Se dice lo mismo que diría el SERVIDOR con el
+        // cierre arriba: nunca «¡Cambio hecho!» con el efectivo restado de un corte ya contado, ni fuera de todo corte.
+        if (value.settlement.kind == "PAYOUT" && option?.method == "CASH" && drawer.sigueSinSubirElConteo(requireNotNull(venue), cajaDelCambio)) {
+            _message.value = if (drawer.sesionVigenteDelCobro(cajaDelCambio) == null) TextosCambio.CAJA_DEL_CAMBIO_CERRADA else TextosCambio.CIERRE_POR_SUBIR
+            return
+        }
         var trasContar = false
         val session = if (option?.method == "CASH" || option?.entraAlCajon == true) {
             if (puertaDeLaCaja != null) {
@@ -310,7 +316,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 val vigente = try { puertaDeLaCaja.sesionDelCobro(cajaDelCambio) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
-                // hz:d412f812:D1: sólo al COBRAR la diferencia. Lo que se devuelve sale de una caja abierta: eso lo exige el SERVIDOR (422).
+                // hz:d412f812:D1: sólo al COBRAR la diferencia. Lo que se devuelve sale de una caja abierta (arriba).
                 trasContar = value.settlement.kind == "COLLECT" && drawer.seCobroTrasContar(requireNotNull(venue), vigente, cajaDelCambio)
                 // Un vale que entra al cajón sólo necesita la marca: su gaveta la pone el SERVIDOR, como siempre.
                 vigente?.takeIf { option?.method == "CASH" && it.matches(Regex("c[a-z0-9]{24}")) }

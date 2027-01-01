@@ -276,9 +276,10 @@ fun FolioPorPagarCard(
  * Parte 2 (mockup 2c·2): lo que la cuenta ya trae rebajado, en verde con su monto («Café gratis (premio de Ana) −$65.00»), y «y N más»
  * si el SERVIDOR trae más de los que manda (nunca se esconden). Así «pidió latte y shake, ¿por qué $69?» se ve aquí. Sin beneficios, nada.
  * Verde del carrito en claro (`DiscountText`, 4.9:1); en oscuro `Success`, que sí se lee sobre la superficie oscura.
+ * También la pinta [OnlineOrderCard] (hz:6124f3f4:D1).
  */
 @Composable
-private fun BeneficiosDelFolio(pedido: OnlineOrder) {
+internal fun BeneficiosDelFolio(pedido: OnlineOrder) {
     if (pedido.beneficios.isEmpty()) return
     val verde = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Success else DiscountText
     Column(Modifier.fillMaxWidth().testTag("folio-beneficios-${pedido.orderId}"), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs)) {

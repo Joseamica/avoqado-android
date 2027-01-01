@@ -51,6 +51,8 @@ data class KDSOrder(
     val canCancelDelivery: Boolean = false,
     /** hz:15ec4b14:D25: la nota de la CUENTA («alérgico a la nuez»), lo que el MESERO escribió en «Nombre y notas». `null` = sin nota. */
     val nota: String? = null,
+    /** hz:0555ee15:D28: ya no hay nada que preparar porque la caja lo canceló: se queda tachada hasta que la cocina toque «Enterado». */
+    val cancelNotice: Boolean = false,
 )
 
 /** Lo que el negocio eligió para imprimir los pedidos de un proveedor de delivery. */
@@ -105,7 +107,7 @@ data class KDSOrderItem(
 
 /** D15 × D17 (QA del conjunto): «Recientes» cuenta sólo lo que se preparó; lo anulado (o retirado) va aparte. */
 fun resumenDePlatillos(items: List<KDSOrderItem>): String {
-    val anulados = items.count { it.removedAt != null }
+    val anulados = items.count { it.quitado() != null }
     val vivos = items.size - anulados
     val platillos = "$vivos ${if (vivos == 1) "producto" else "productos"}"
     return if (anulados == 0) platillos else "$platillos · $anulados ${if (anulados == 1) "cancelado" else "cancelados"}"
@@ -116,9 +118,12 @@ data class RenglonQuitado(val etiqueta: String, val nombre: String)
 
 private val ETIQUETAS_DE_QUITADO = listOf("ANULADO", "CANCELADO", "RETIRADO")
 
-/** D15: `null` si el renglón sigue vivo; si el servidor lo quitó, su etiqueta (la del nombre, o «CANCELADO») y el nombre sin ella. */
+/**
+ * D15: `null` si el renglón sigue vivo; si el servidor lo quitó, su etiqueta (la del nombre, o «CANCELADO») y el nombre sin ella. También el que
+ * tiene canceladas todas sus piezas: así llega el de una cuenta cancelada completa, sin `removedAt` (hz:0555ee15:D28).
+ */
 fun KDSOrderItem.quitado(): RenglonQuitado? {
-    if (removedAt == null) return null
+    if (removedAt == null && preparation?.let { quantity > 0 && it.CANCELLED == quantity } != true) return null
     val etiqueta = ETIQUETAS_DE_QUITADO.firstOrNull { productName.startsWith("$it · ") } ?: return RenglonQuitado("CANCELADO", productName)
     // D2 (un mismo nombre): el SERVIDOR todavía puede mandar «ANULADO · »; en la pantalla se lee «CANCELADO».
     return RenglonQuitado(if (etiqueta == "ANULADO") "CANCELADO" else etiqueta, productName.removePrefix("$etiqueta · "))

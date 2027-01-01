@@ -40,6 +40,19 @@ class TableSyncCoordinatorTest {
         coVerify(exactly = 2) { repository.refresh("v") }
     }
 
+    /** hz:0555ee15:D28: «Cancelar cuenta» que subió por la cola también le avisa a la cocina, aunque ya haya entrado otra persona; rechazada, no. */
+    @Test fun `a cancelled order that went through the queue tells the kitchen`() = runTest {
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val repository = mockk<TableServiceRepository>(relaxed = true)
+        val coordinator = TableSyncCoordinator(mockk<SyncOutbox>(), TableSession(), repository, storage, mockk<SyncIntentDao>(relaxed = true))
+        val hecha = SyncAck("a", "ACKED", result = buildJsonObject { put("orderId", "o") }, contextoDeSesion = 99, tipo = "CANCEL_ORDER")
+        coordinator.handle(hecha)
+        coordinator.handle(hecha.copy(status = "REJECTED", errorCode = "ORDER_MOVED"))
+        coordinator.handle(hecha.copy(tipo = "MOVE_ORDER"))
+        coVerify(exactly = 1) { repository.cuentaCanceladaPorLaCola(any(), any()) }
+        coVerify { repository.cuentaCanceladaPorLaCola("v", "o") }
+    }
+
     /** D20 (hz:0c7658c1:D20): un rechazo rebasea el plano al SERVIDOR (la mesa cuya apertura se rechazó deja de verse «Por sincronizar»). */
     @Test fun `a rejection reconciles the offline marks and re-reads the floor`() = runTest {
         val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"

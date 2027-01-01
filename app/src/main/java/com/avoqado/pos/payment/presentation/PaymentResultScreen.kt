@@ -90,6 +90,8 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.domain.PermissionLabels
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
+import com.avoqado.pos.designsystem.components.campoQueManda
+import com.avoqado.pos.designsystem.components.correoCompleto
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 
@@ -481,7 +483,14 @@ fun PaymentResultScreen(
 
                 // «Ofrecer recibo» apagado: sin envío. «Sin recibo», imprimir y «Venta nueva» siguen (igual que iOS).
                 if (offerReceipt) {
+                    // Cobro en cola: por qué todavía no se manda, o dónde sí (sincronizada, pero este aparato ya no sabe qué pago es).
+                    val porQueNoSeManda = if (canSendReceipt) null else when (sincronizacion) {
+                        SincronizacionDelCobro.PENDIENTE, SincronizacionDelCobro.REGISTRANDO -> "Al sincronizar"
+                        SincronizacionDelCobro.SINCRONIZADA -> "Desde Ventas"
+                        SincronizacionDelCobro.NINGUNA, SincronizacionDelCobro.RECHAZADA -> null
+                    }
                     ReceiptOptionRow(
+                        detalle = porQueNoSeManda,
                         icon = rememberVectorPainter(Icons.Filled.Email),
                         title = when {
                             isSendingEmail -> "Enviando ticket por correo..."
@@ -501,6 +510,7 @@ fun PaymentResultScreen(
                     HorizontalDivider(modifier = Modifier.padding(start = 48.dp))
 
                     ReceiptOptionRow(
+                        detalle = porQueNoSeManda,
                         icon = painterResource(R.drawable.ic_whatsapp),
                         title = when {
                             isSendingWhatsApp -> "Enviando ticket por WhatsApp..."
@@ -726,6 +736,7 @@ private fun ReceiptInputDialog(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
+            modifier = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled && correoCompleto(value), enviar = onConfirm),
             enabled = !isSending,
             keyboardType = keyboardType,
         )
@@ -788,6 +799,7 @@ private fun WhatsAppReceiptDialog(
             onDigitsChange = onDigitsChange,
             enabled = !isSending,
             placeholder = "Número",
+            campo = Modifier.campoQueManda(editable = !isSending, listo = confirmEnabled, enviar = onConfirm),
         )
     }
 }

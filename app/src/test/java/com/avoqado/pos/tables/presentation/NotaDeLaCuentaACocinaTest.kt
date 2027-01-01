@@ -219,6 +219,8 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         for ((papel, hojas) in listOf(emptyList<SavedPrinter>() to 0, listOf(SavedPrinter(id = "r", name = "Caja", connectionType = "wifi", address = "10.0.0.9", port = 9100)) to 1)) {
             every { tablet.impresoras.savedPrinters } returns MutableStateFlow(papel)
             escribe(pantalla, "$nuez $hojas")
+            // La hoja se pide después de escribir la fila: `escribe` puede volver antes.
+            if (hojas > 0) esperarHasta("avisar") { avisos().isNotEmpty() }
             assertEquals(hojas, avisos().size)
         }
         val aviso = avisos().single()

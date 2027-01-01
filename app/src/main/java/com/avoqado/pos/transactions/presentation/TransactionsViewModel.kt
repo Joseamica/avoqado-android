@@ -925,20 +925,8 @@ class TransactionsViewModel @Inject constructor(
 
     // MARK: - Dynamic filter options (built from loaded data)
 
-    fun methodOptions(): List<Pair<String, String>> {
-        val methods = listaVigente().mapNotNull { it.method }.toSet()
-        return methods.sorted().map { m ->
-            when (m) {
-                "CASH" -> m to "Efectivo"
-                "CARD" -> m to "Tarjeta"
-                "CREDIT_CARD" -> m to "Tarjeta de crédito"
-                "DEBIT_CARD" -> m to "Tarjeta de débito"
-                "TRANSFER" -> m to "Transferencia"
-                else -> m to m.replace("_", " ")
-                    .replaceFirstChar { it.uppercase() }
-            }
-        }
-    }
+    fun methodOptions(): List<Pair<String, String>> =
+        listaVigente().mapNotNull { it.method }.distinct().sorted().map { it to PaymentMethodDisplay.label(it) }
 
     fun staffOptions(): List<Pair<String, String>> {
         val names = listaVigente()

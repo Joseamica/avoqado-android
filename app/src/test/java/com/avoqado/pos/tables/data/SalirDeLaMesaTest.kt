@@ -309,7 +309,8 @@ class SalirDeLaMesaTest {
         val resultados = mutableListOf<Boolean>()
         for (cambio in listOf(OrderDetailsRequest(name = "Lupita", notes = ""), OrderDetailsRequest(covers = 4), OrderDetailsRequest(covers = 5)))
             launch { resultados += m.repo.updateOrderDetails(venue, "orden-1", cambio).isSuccess }
-        runCurrent()
+        // Con la nota se lee antes el disco, en otro hilo: se espera de verdad (hz:2d85d6fc:D9).
+        esperarHasta("el nombre y los comensales") { m.peticiones == 2 && resultados.size == 1 }
         val salieron = m.peticiones
         lenta.complete(Unit); advanceUntilIdle()
         assertEquals("los comensales dos veces no", 2, salieron)

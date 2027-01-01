@@ -536,6 +536,17 @@ class MaquinaDeEfectivoTest {
         assertEquals(SincronizacionDelCobro.RECHAZADA, estado("AQ000000000003"))
     }
 
+    /** hz:2d85d6fc:D5: con él la pantalla de cobrado manda el ticket. Un `null` del SERVIDOR nunca es el texto «null». */
+    @Test
+    fun `el pago de un folio sale de la respuesta guardada, y sin venta no hay`() = runTest {
+        val m = maquina()
+        val base = CobroEnMaquinaEntity("AQ000000000001", "venue-1", "venta-1", "{}", 1_000, 0, 1_000, null, null, 1, EstadoDelIntento.PAGADO)
+        dao.insertar(base.copy(subido = true, respuestaServidor = """{"ack":"TERMINADO","paymentId":"pago-7"}"""))
+        dao.insertar(base.copy(referenceCC = "AQ000000000002", subido = true, respuestaServidor = """{"paymentId":null}"""))
+        dao.insertar(base.copy(referenceCC = "AQ000000000003"))
+        assertEquals(listOf("pago-7", null, null, null), (1..4).map { m.pagoDelServidor("AQ00000000000$it") })
+    }
+
     // MARK: - Comprobantes (C7, R5#9, R3#11)
 
     private val pagadoSubido = CobroEnMaquinaEntity(

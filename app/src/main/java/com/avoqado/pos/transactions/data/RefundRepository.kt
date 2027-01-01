@@ -155,6 +155,8 @@ internal data class AssociatedRefundRequest(
     val covers: List<String>? = null,
     /** hz:801a9cf9:D2: los reembolsos de TODA la cuenta que se veían. Si ya tiene otro, el SERVIDOR lo rechaza sin escribir (409 `PACK_NEW_REFUND`). */
     val devolucionesDelFolioVistas: List<String>? = null,
+    /** hz:d412f812:D4: «NINGUNA» si la caja ya se contó y su cierre sigue por subir. `null` (no viaja) = la del aparato, como siempre. */
+    val cajaDelCobro: String? = null,
 )
 
 @Serializable
@@ -314,6 +316,7 @@ class RefundRepository @Inject constructor(
         parts: List<RefundPart>? = null,
         covers: List<String>? = null,
         devolucionesDelFolioVistas: List<String>? = null,
+        cajaDelCobro: String? = null,
     ): String = jsonReembolsos.encodeToString(
         AssociatedRefundRequest.serializer(),
         AssociatedRefundRequest(
@@ -330,6 +333,7 @@ class RefundRepository @Inject constructor(
             parts = parts,
             covers = covers?.takeIf { it.isNotEmpty() },
             devolucionesDelFolioVistas = devolucionesDelFolioVistas, // vacía sí viaja: «no había ninguno»
+            cajaDelCobro = cajaDelCobro,
         ),
     )
 
