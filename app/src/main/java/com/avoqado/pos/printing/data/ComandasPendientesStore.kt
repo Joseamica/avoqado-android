@@ -424,17 +424,25 @@ class ComandasPendientesStore @Inject constructor(
 
     /**
      * hz:0555ee15:D28: espera a que termine la comanda de estos [renglones] que se está imprimiendo o insistiendo. Sin esto, visto en la D3, la hoja «CANCELADO»
-     * salía ANTES que su comanda y la cocina la leía como un pedido nuevo. Si la comanda va a varias impresoras espera poco: una apagada no puede
-     * retrasar el aviso en la que ya imprimió. Con tope siempre: una hoja en desorden es mejor que ninguna.
+     * salía ANTES que su comanda y la cocina la leía como un pedido nuevo. Con tope siempre: una hoja en desorden es mejor que ninguna.
+     * Le da a [listos] cada grupo en cuanto puede salir: una impresora apagada no retrasa el aviso en la que ya imprimió (auditoría r3 #1). Por eso
+     * también espera poco si la comanda va a varias impresoras, o a una de varias de la caja, que llevan los mismos productos.
      */
-    suspend fun esperarLoQueSale(venueId: String, renglones: Set<String>) {
-        kotlinx.coroutines.withTimeoutOrNull(ESPERA_CON_OTRA_IMPRESORA_MS) { while (estaSaliendo(venueId, renglones)) delay(ESPERA_DEL_TURNO_MS) }
-        kotlinx.coroutines.withTimeoutOrNull(ESPERA_DE_LO_QUE_SALE_MS) { while (estaSaliendo(venueId, renglones, enUnaSola = true)) delay(ESPERA_DEL_TURNO_MS) }
+    suspend fun esperarLoQueSale(venueId: String, renglones: Set<String>, listos: suspend (Set<String>) -> Unit) {
+        var quedan = renglones
+        for ((enUnaSola, tope) in listOf(false to ESPERA_CON_OTRA_IMPRESORA_MS, true to ESPERA_DE_LO_QUE_SALE_MS)) {
+            val (esperan, van) = quedan.partition { estaSaliendo(venueId, setOf(it), enUnaSola) }
+            if (van.isNotEmpty()) listos(van.toSet())
+            quedan = esperan.toSet()
+            if (quedan.isEmpty()) return
+            kotlinx.coroutines.withTimeoutOrNull(tope) { while (estaSaliendo(venueId, quedan, enUnaSola)) delay(ESPERA_DEL_TURNO_MS) }
+        }
+        listos(quedan)
     }
 
-    private fun estaSaliendo(venueId: String, renglones: Set<String>, enUnaSola: Boolean = false): Boolean = synchronized(cerrojo) {
+    private fun estaSaliendo(venueId: String, renglones: Set<String>, enUnaSola: Boolean): Boolean = synchronized(cerrojo) {
         entradas.filter { it.venueId == venueId && (it.enCurso || (it.estado.trabajo != null && it.estado.trabajo == saliendo)) }
-            .map { it.estado.trabajo?.planes.orEmpty() }.filter { !enUnaSola || it.size == 1 }
+            .map { it.estado.trabajo?.planes.orEmpty() }.filter { !enUnaSola || (it.size == 1 && !esImpresoraDeLaCaja(it.single().stationId)) }
             .any { planes -> planes.any { plan -> plan.lines.any { l -> l.piezas.orEmpty().keys.any(renglones::contains) } } }
     }
 

@@ -128,13 +128,13 @@ class ComandasPendientesStoreTest {
     fun `espera a que termine la comanda de ese producto, no la de otro, y nunca para siempre`() = kotlinx.coroutines.test.runTest {
         val conLlave = fallo.copy(trabajo = fallo.trabajo!!.copy(planes = listOf(plan.copy(lines = plan.lines.map { it.copy(piezas = mapOf("sync:r:0" to 1)) }))))
         val store = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(conLlave, System.currentTimeMillis()) }
-        store.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        store.esperarLoQueSale("venue-1", setOf("sync:r:0")) {}
         assertEquals("guardada, nadie la está sacando", 0L, testScheduler.currentTime)
 
         store.saliendo = store.vigentes().single().trabajo
-        store.esperarLoQueSale("venue-1", setOf("sync:otro:0"))
+        store.esperarLoQueSale("venue-1", setOf("sync:otro:0")) {}
         assertEquals("es de otro producto", 0L, testScheduler.currentTime)
-        val espera = launch { store.esperarLoQueSale("venue-1", setOf("sync:r:0")) }
+        val espera = launch { store.esperarLoQueSale("venue-1", setOf("sync:r:0")) {} }
         kotlinx.coroutines.delay(5_000)
         assertTrue("sigue saliendo", espera.isActive)
         store.saliendo = null
@@ -143,15 +143,33 @@ class ComandasPendientesStoreTest {
 
         store.saliendo = store.vigentes().single().trabajo
         val antes = testScheduler.currentTime
-        store.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        store.esperarLoQueSale("venue-1", setOf("sync:r:0")) {}
         assertTrue("con tope", testScheduler.currentTime - antes in 120_000L..140_000L)
 
         // Con otra impresora en la misma comanda, la suya pudo haber salido ya: espera poco.
         val enDos = conLlave.copy(trabajo = conLlave.trabajo!!.let { t -> t.copy(planes = t.planes + t.planes.single().copy(stationId = "st_cocina")) })
         val otro = ComandasPendientesStore(AlmacenFalso()).also { it.guardar(enDos, System.currentTimeMillis()); it.saliendo = it.vigentes().single().trabajo }
         val desde = testScheduler.currentTime
-        otro.esperarLoQueSale("venue-1", setOf("sync:r:0"))
+        otro.esperarLoQueSale("venue-1", setOf("sync:r:0")) {}
         assertTrue(testScheduler.currentTime - desde in 15_000L..16_000L)
+    }
+
+    /** hz:0555ee15:D28, auditoría r3 #1: los tacos ya salieron en Cocina y la caja sigue insistiendo con la Barra apagada. */
+    @Test
+    fun `una impresora apagada no retrasa el CANCELADO de la que ya imprimio`() = kotlinx.coroutines.test.runTest {
+        fun saliendo(estacion: String) = fallo.copy(trabajo = fallo.trabajo!!.copy(planes = listOf(plan.copy(stationId = estacion, lines = plan.lines.map { it.copy(piezas = mapOf("cerveza" to 1)) }))))
+            .let { f -> ComandasPendientesStore(AlmacenFalso()).also { it.guardar(f, System.currentTimeMillis()); it.saliendo = it.vigentes().single().trabajo } }
+        val salieron = mutableListOf<Pair<Long, Set<String>>>()
+        saliendo("st_barra").esperarLoQueSale("venue-1", setOf("taco", "cerveza")) { salieron += testScheduler.currentTime to it }
+        assertEquals(0L to setOf("taco"), salieron.first())
+        assertEquals(setOf("cerveza"), salieron.last().second)
+        assertTrue("la cerveza sí espera a su comanda", salieron.last().first >= 120_000L)
+
+        // Sin estaciones, las dos impresoras de la caja llevan lo mismo: la otra ya pudo imprimirlo.
+        val desde = testScheduler.currentTime
+        salieron.clear()
+        saliendo("${IMPRESORA_DE_LA_CAJA}p2").esperarLoQueSale("venue-1", setOf("cerveza")) { salieron += testScheduler.currentTime - desde to it }
+        assertTrue(salieron.single().first in 15_000L..16_000L)
     }
 
     @Test

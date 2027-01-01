@@ -97,9 +97,13 @@ class CancelacionEnPapel @Inject constructor(
 
     private suspend fun sacar(venueId: String, cuenta: OrderDetail, items: List<OrderDetailItem>, etiqueta: String) {
         if (sinCocina(venueId)) return
+        val porLlave = items.groupBy { it.externalId ?: it.id }
+        pendientes.esperarLoQueSale(venueId, porLlave.keys) { listos -> imprimir(venueId, cuenta, listos.flatMap(porLlave::getValue), etiqueta) }
+    }
+
+    private suspend fun imprimir(venueId: String, cuenta: OrderDetail, items: List<OrderDetailItem>, etiqueta: String) {
         val config = configDeImpresion.savedConfig(venueId)
         val soloPantalla = config.stations.filter(KitchenDeliveryPolicy::esSoloPantalla).map { it.id }.toSet()
-        pendientes.esperarLoQueSale(venueId, items.mapNotNull { it.externalId }.toSet())
         val porSalir = pendientes.renglonesPorSalir(venueId)
         val renglones = items.filter { it.productId != null && it.quantity > 0 && it.sentToKitchenAt != null && it.externalId !in porSalir }.map(::renglon)
             .filter { r -> PrintRoutingMapper.rutear(listOf(r), config, omitirSinComanda = true).plans.any { it.stationId !in soloPantalla } }

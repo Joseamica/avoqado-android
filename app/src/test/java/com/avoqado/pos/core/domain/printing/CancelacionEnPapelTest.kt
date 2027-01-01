@@ -45,6 +45,7 @@ class CancelacionEnPapelTest {
         every { impresoras.savedPrinters } returns MutableStateFlow(if (!cocina) emptyList() else
             listOf(SavedPrinter(id = "k", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100, roles = listOf("kitchen"))))
         every { pendientes.renglonesPorSalir("v") } returns emptySet()
+        coEvery { pendientes.esperarLoQueSale("v", any(), any()) } coAnswers { thirdArg<suspend (Set<String>) -> Unit>()(secondArg()) }
         every { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             salieron += thirdArg<List<ComandaDispatcher.Pedido>>()
             Job()
@@ -79,7 +80,10 @@ class CancelacionEnPapelTest {
         val papel = papel()
         val item = platillo("i1")
         // Mientras salía no se sabe; al terminar resulta que no salió: la comanda irá sin lo cancelado y la hoja sobra.
-        coEvery { pendientes.esperarLoQueSale("v", setOf("sync:r:i1")) } answers { every { pendientes.renglonesPorSalir("v") } returns setOf("sync:r:i1") }
+        coEvery { pendientes.esperarLoQueSale("v", setOf("sync:r:i1"), any()) } coAnswers {
+            every { pendientes.renglonesPorSalir("v") } returns setOf("sync:r:i1")
+            thirdArg<suspend (Set<String>) -> Unit>()(secondArg())
+        }
         papel.producto("v", cuenta(item), item, "Mesa 5")
         advanceUntilIdle()
         assertEquals(emptyList<String>(), nombres())
