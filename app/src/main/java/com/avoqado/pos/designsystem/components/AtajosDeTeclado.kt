@@ -44,6 +44,10 @@ object AtajosDeTeclado {
 
     private val pila = mutableListOf<Registro>()
 
+    /** Cuándo empezó la racha de teclas pegadas (el ritmo de la pistola) de la que se atiende y cuántas lleva. La anota la ventana. */
+    internal var inicioDeLaRacha = 0L
+    internal var teclasDeLaRacha = 1
+
     /** true = la tecla era de un atajo activo y ya se hizo lo de su botón. Con la caja tapada ninguno hace nada (hz:5e806e4b). */
     fun atender(tecla: Key): Boolean {
         if (com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value) return false
@@ -205,6 +209,42 @@ private val TECLAS_QUE_PASAN_DETRAS_DEL_COBRO = setOf(
     Key.MoveHome, Key.MoveEnd, Key.PageUp, Key.PageDown,
     Key.VolumeUp, Key.VolumeDown, Key.VolumeMute, Key.Back,
 )
+
+/** Los dígitos del teclado: los de arriba y los del bloque numérico. */
+private val CIFRAS: Map<Key, Int> = listOf(
+    listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine),
+    listOf(Key.NumPad0, Key.NumPad1, Key.NumPad2, Key.NumPad3, Key.NumPad4, Key.NumPad5, Key.NumPad6, Key.NumPad7, Key.NumPad8, Key.NumPad9),
+).flatMap { it.withIndex() }.associate { it.value to it.index }
+
+/** Lo que escribe [AtajosDelImporte]. Con el cursor en un campo son del campo: la ventana no se las da a los atajos. */
+internal val TECLAS_DEL_IMPORTE: Set<Key> = CIFRAS.keys + setOf(Key.Plus, Key.NumPadAdd, Key.Backspace)
+
+/**
+ * WINDOWS (hz:15ec4b14:D13): el teclado de la computadora escribe el importe. [importe] se lee AL MOMENTO: dos teclas casi juntas llegan de
+ * golpe (`LectorDePistola` las junta) y la pantalla no se repinta entre una y otra.
+ *
+ * Un código de la pistola no es un importe. Con su Enter se lo queda el lector; si no lo manda, o si la PC se trabó a media lectura, sus
+ * números llegan hasta aquí: a la cuarta tecla pegada el importe vuelve al de antes y se ignora el resto. Uno de 1 a 3 números es idéntico a
+ * una persona: queda a la vista, sin agregarse. Enter no agrega (la pistola termina cada código con Enter; founder, 19-oct).
+ */
+@Composable
+internal fun AtajosDelImporte(activo: Boolean, importe: () -> Int, conCifra: (Int, Int) -> Int, poner: (Int) -> Unit, agregar: () -> Unit) {
+    val antes = remember { longArrayOf(-1L, 0L) }   // la racha que se está escribiendo y el importe de antes de ella
+    val siEsDePersona = { accion: () -> Unit ->
+        if (antes[0] != AtajosDeTeclado.inicioDeLaRacha) {
+            antes[0] = AtajosDeTeclado.inicioDeLaRacha
+            antes[1] = importe().toLong()
+        }
+        if (AtajosDeTeclado.teclasDeLaRacha < TECLAS_DE_UN_CODIGO) accion() else poner(antes[1].toInt())
+    }
+    CIFRAS.forEach { (tecla, cifra) -> AtajoDeTeclado(tecla, activo) { siEsDePersona { poner(conCifra(importe(), cifra)) } } }
+    AtajoDeTeclado(Key.Backspace, activo) { siEsDePersona { poner(importe() / 10) } }
+    AtajoDeTeclado(Key.Plus, activo) { siEsDePersona(agregar) }
+    AtajoDeTeclado(Key.NumPadAdd, activo) { siEsDePersona(agregar) }
+}
+
+/** El mismo largo mínimo de un código que `LectorDePistola`. */
+private const val TECLAS_DE_UN_CODIGO = 4
 
 /** La tecla en chiquito a la derecha de su botón. Sólo en Windows. */
 @Composable

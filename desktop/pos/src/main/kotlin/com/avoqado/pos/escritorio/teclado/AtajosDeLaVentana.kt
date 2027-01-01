@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio.teclado
 
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -9,6 +10,8 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import com.avoqado.pos.designsystem.components.AtajosDeTeclado
+import com.avoqado.pos.designsystem.components.TECLAS_DEL_IMPORTE
 
 /**
  * Lo que la ventana de Windows le pasa a los atajos de teclado del cobro (`AtajosDeTeclado`, founder 19-oct).
@@ -19,6 +22,8 @@ import androidx.compose.ui.input.key.type
  * - [despues] va en `onKeyEvent`: recibe sólo lo que la pantalla NO usó (un campo de texto se queda sus dígitos, una
  *   hoja su Esc) y lo entrega una vez por apretón: sostener F5 no repite el cobro.
  * - Con Alt, Ctrl, Mayús o Windows no hace nada: Alt+F4 tiene que seguir cerrando la ventana.
+ * - Lo que escribe (los números del importe) no llega a los atajos con el cursor en un campo: Compose usa el «carácter» y deja pasar el
+ *   «abajo», y la misma cifra caería en los dos lados (hz:15ec4b14:D13).
  *
  * Si Windows se come el «soltar» (la ventana perdió el foco con la tecla abajo), la tecla vuelve a contar tras
  * [SOSTENIDA_MS] sin repeticiones. Windows tarda hasta ~1 s en empezar a repetir (retardo máximo del teclado) y luego
@@ -27,9 +32,12 @@ import androidx.compose.ui.input.key.type
 class AtajosDeLaVentana(
     private val atender: (Key) -> Boolean,
     private val reloj: () -> Long = System::currentTimeMillis,
+    /** Un campo de Compose escribiendo: lo mismo que lee `LectorDePistola`. */
+    private val escribiendo: (KeyEvent) -> Boolean = { it.awtEventOrNull?.component?.inputMethodRequests != null },
 ) {
     private val abajo = mutableMapOf<Key, Long>()
     private var primeraVez = false
+    private var ultimaMs = 0L
 
     fun antes(e: KeyEvent): Boolean {
         when (e.type) {
@@ -38,6 +46,7 @@ class AtajosDeLaVentana(
                 val previa = abajo[e.key]
                 primeraVez = previa == null || ahora - previa > SOSTENIDA_MS
                 abajo[e.key] = ahora
+                if (primeraVez) anotarLaRacha(e)
                 if (!primeraVez && e.key in SIN_REPETICION) return true
             }
             KeyEventType.KeyUp -> abajo.remove(e.key)
@@ -48,10 +57,24 @@ class AtajosDeLaVentana(
     fun despues(e: KeyEvent): Boolean =
         e.type == KeyEventType.KeyDown && primeraVez &&
             !e.isAltPressed && !e.isCtrlPressed && !e.isShiftPressed && !e.isMetaPressed &&
+            !(e.key in TECLAS_DEL_IMPORTE && escribiendo(e)) &&
             atender(e.key)
+
+    /** Por la hora de la TECLA, no la de entrega: con la PC trabada, lo de una persona también llega de golpe. */
+    private fun anotarLaRacha(e: KeyEvent) {
+        val cuando = e.awtEventOrNull?.`when` ?: return
+        if (cuando - ultimaMs > RITMO_DE_PISTOLA_MS) {
+            AtajosDeTeclado.inicioDeLaRacha = cuando
+            AtajosDeTeclado.teclasDeLaRacha = 0
+        }
+        AtajosDeTeclado.teclasDeLaRacha++
+        ultimaMs = cuando
+    }
 
     companion object {
         const val SOSTENIDA_MS = 2_000L
+        /** El `maxIntervaloMs` de `LectorDePistola`. */
+        const val RITMO_DE_PISTOLA_MS = 60L
         val SIN_REPETICION = setOf(
             Key.Enter, Key.NumPadEnter, Key.Escape,
             Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,

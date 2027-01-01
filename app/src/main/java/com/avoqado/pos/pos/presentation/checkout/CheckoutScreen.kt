@@ -970,6 +970,9 @@ fun CheckoutScreen(
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
     AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow) { showSearch = false }
 
+    // hz:15ec4b14:D13: los números de la computadora escriben en «Teclado» mientras no haya nada encima.
+    val importeConTeclado = !showPaymentFlow && upsellMoment == null && cuentaDelAtajo == null && !seVa && !hayCapaEncima()
+
     if (isTablet) {
         // iPad-style: 50/50 split con entrada + carrito — o 50/25/25 cuando el
         // panel de promociones entra como TERCERA columna.
@@ -1047,6 +1050,7 @@ fun CheckoutScreen(
                                         },
                                         onNoteTap = { showNoteDialog = true },
                                         noteText = currentNote,
+                                        conTecladoFisico = importeConTeclado,
                                         useCompactSizing = true,
                                     )
                                 }
@@ -1322,6 +1326,7 @@ fun CheckoutScreen(
                                     },
                                     onNoteTap = { showNoteDialog = true },
                                     noteText = currentNote,
+                                    conTecladoFisico = importeConTeclado,
                                     useCompactSizing = false,
                                 )
                             }
