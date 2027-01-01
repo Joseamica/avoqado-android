@@ -71,6 +71,10 @@ import com.avoqado.pos.pos.presentation.scanner.teclasParaElLector
 @Composable
 fun SearchOverlayView(
     viewModel: CartViewModel,
+    /** hz:2eb4740a:D14: el descuento automático según DE QUIÉN es la venta. Sin default: [viewModel] es sólo el catálogo, y no sabe de la mesa. */
+    automaticoDe: (Product) -> AutomaticoDelRenglon?,
+    /** El grupo del cliente de esa venta. */
+    grupoId: String?,
     /** Con el descuento automático de este momento o, si salió de la hoja de tallas, el que enseñó su botón (hz:3d4be3d8:D3). */
     onProductTap: (Product, AutomaticoDelRenglon?) -> Unit,
     onCreateProduct: ((String) -> Unit)? = null,
@@ -98,7 +102,7 @@ fun SearchOverlayView(
     val lector = LocalLectorHid.current
     val elegir: (ResultadoDeBusqueda) -> Unit = { resultado ->
         when (resultado) {
-            is ResultadoDeBusqueda.DeProducto -> onProductTap(resultado.producto, viewModel.automaticoDe(resultado.producto))
+            is ResultadoDeBusqueda.DeProducto -> onProductTap(resultado.producto, automaticoDe(resultado.producto))
             // La familia abre la misma hoja que su botón en la cuadrícula; lo elegido sigue por `onProductTap`.
             is ResultadoDeBusqueda.DeFamilia -> { cierresAlAbrir = viewModel.cierresDeHojas.value; abierta = resultado.familia.groupId }
         }
@@ -254,7 +258,7 @@ fun SearchOverlayView(
         }
     }
 
-    HojaDeLaFamiliaAbierta(viewModel, abierta, onCerrar = { abierta = null }, onElegir = onProductTap, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
+    HojaDeLaFamiliaAbierta(viewModel, automaticoDe, grupoId, abierta, onCerrar = { abierta = null }, onElegir = onProductTap, teclasDeLaHoja = teclasDeLaHoja, cierresAlAbrir = cierresAlAbrir)
 }
 
 @Composable

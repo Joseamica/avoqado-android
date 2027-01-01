@@ -24,6 +24,7 @@ import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.SavedCartItem
+import com.avoqado.pos.tables.presentation.VentaQueVuelve
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -294,7 +295,7 @@ class PagarDespuesCarritoTest {
     @Test
     fun `P1 el descuento automatico viaja a la cuenta, en linea y desde la fila sin red, con el total que se vio`() = runTest {
         val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
-        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>(), any()) } returns auto })
         fun autoDe(cuerpo: String) = JSONObject(cuerpo).getJSONArray("items").getJSONObject(0).getJSONObject("autoDiscount")
             .let { it.getString("firma") to it.getString("addedAt") }
 
@@ -313,11 +314,70 @@ class PagarDespuesCarritoTest {
         assertEquals("firma-1" to "2026-12-29T00:30:00Z", autoDe(guardada.cuerpo))
     }
 
+    /** hz:2eb4740a:D14: la venta guardada reenvía lo mismo; si el SERVIDOR la rechaza, regresa con su grupo y sin decidir nada otra vez. */
+    @Test
+    fun `P1 cada producto manda cuando se agrego y los que se le quitaron, y la que regresa conserva su grupo`() = runTest {
+        val deGrupo = com.avoqado.pos.pos.data.model.ReglaAutomatica(
+            id = "socias", name = "Socias", porcentaje = 30.0, customerGroupId = "grupo-a", requiere = listOf("GRUPO"), scope = "ITEM", firma = "firma-socias",
+        )
+        val hora = com.avoqado.pos.tables.presentation.HoraFelizDePrueba(reglas = listOf(deGrupo))
+        val agregado = com.avoqado.pos.tables.presentation.HoraFelizDePrueba.AGREGADO
+        val ana = com.avoqado.pos.customers.data.model.Customer(
+            id = "cli-1", firstName = "Ana", customerGroup = com.avoqado.pos.customers.data.model.GrupoDelCliente("grupo-a", "Socias"),
+        )
+        val vm = createViewModel(automaticos = hora.pon)
+        fun armar() {
+            hora.empieza()
+            vm.setSelectedCustomer(ana)
+            vm.addProduct(cafe)
+            vm.addProduct(pan)
+            vm.quitarAutomatico(vm.cartState.value.items.last().id)
+            vm.addCustomAmount("Envío", 1_000)
+            assertEquals(7_000 + 2_000 + 1_000, vm.cartState.value.totalCents)
+            hora.termina() // se manda dos horas después
+        }
+        fun renglones(cuerpo: String) = JSONObject(cuerpo).getJSONArray("items").let { a -> List(a.length()) { a.getJSONObject(it) } }
+
+        armar()
+        responde(400, """{"message":"No se pudo"}""")
+        vm.createPayLaterOrder("cli-1")
+        assertEquals("grupo-a", vm.selectedCustomer.value?.grupoId)
+        assertEquals(10_000, vm.cartState.value.totalCents)
+        assertEquals(listOf(agregado, agregado, null), vm.cartState.value.items.map { it.agregadoEn })
+
+        vm.clearCart()
+        armar()
+        sinRed()
+        vm.createPayLaterOrder("cli-1")
+        listOf(enviados.first(), fila.filas.value.single().cuerpo).map(::renglones).forEach { mandados ->
+            assertEquals(listOf(agregado, agregado, ""), mandados.map { it.optString("addedAt") })
+            assertEquals(listOf("", """["socias"]""", ""), mandados.map { it.optString("removedAutoDiscounts") })
+            assertEquals(listOf("firma-socias", null, null), mandados.map { it.optJSONObject("autoDiscount")?.getString("firma") })
+        }
+    }
+
+    /** hz:2eb4740a:D14: el catálogo nuevo baja mientras la venta va en camino. */
+    @Test
+    fun `P1 el dueno cambio las reglas mientras se mandaba y la que el SERVIDOR regresa vuelve como la vio la clienta`() = runTest {
+        listOf(VentaQueVuelve.SUBIERON, VentaQueVuelve.APAGADAS).forEach { reglas ->
+            val caja = com.avoqado.pos.tables.presentation.HoraFelizDePrueba(reglas = VentaQueVuelve.ANTES)
+            val vm = createViewModel(automaticos = caja.pon).also(VentaQueVuelve::armar)
+            val antes = vm.cartState.value.items
+            coEvery { ordenes.enviarPagarDespues(any(), any()) } answers {
+                caja.cambia(reglas)
+                OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"No se pudo"}""")
+            }
+            vm.createPayLaterOrder("c-lupita")
+            assertEquals(VentaQueVuelve.COMO_LA_VIO, VentaQueVuelve.vista(vm))
+            assertEquals(antes, vm.cartState.value.items)
+        }
+    }
+
     @Test
     fun `una firma que el SERVIDOR no reconoce regresa la venta al carrito con su texto`() = runTest {
         val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
         val auto = com.avoqado.pos.pos.data.model.AutomaticoDelRenglon("regla-1", "Hora feliz", 15.0, "firma-1", "2026-12-29T00:30:00Z")
-        val vm = createViewModel(automaticos = mockk { every { para(any<Product>()) } returns auto })
+        val vm = createViewModel(automaticos = mockk { every { para(any<Product>(), any()) } returns auto })
         vm.addProduct(cafe)
         vm.setSelectedCustomer("cli-1", "Ana")
         responde(400, """{"code":"AUTO_DISCOUNT_INVALIDO","message":"$texto"}""")

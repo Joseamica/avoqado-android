@@ -42,6 +42,18 @@ class GirarConElCobroAbiertoTest {
         rule.runOnIdle { assertNotEquals(antes.identidadDeVenta, carrito!!.identidadDeVenta) }
     }
 
+    /** hz:2d85d6fc:D12: los productos sólo se enseñan: el renglón que se cobra es el mismo con o sin ellos. */
+    @Test fun `los productos que se ensenan no cambian lo que se cobra`() {
+        val vistos = listOf(com.avoqado.pos.payment.data.model.PaymentItem("Masaje", 1, 80_000, 80_000))
+        rule.setContent { carrito = carritoDelSaldo("o1", 72_000, "Saldo pendiente", vistos) }
+        rule.runOnIdle {
+            assertEquals(vistos, carrito!!.renglonesParaVer)
+            assertEquals(72_000, carrito!!.totalCents)
+            assertEquals(listOf("Saldo pendiente"), carrito!!.items.map { it.name })
+            assertEquals(null, carrito!!.orderDiscount)
+        }
+    }
+
     // Android mata la app en segundo plano: al volver, el lugar que ocupaba la cuenta A puede pintar la B.
     @Test fun `otra cuenta no hereda la identidad guardada`() {
         val giro = StateRestorationTester(rule)

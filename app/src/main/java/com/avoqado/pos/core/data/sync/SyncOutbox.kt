@@ -1181,6 +1181,9 @@ class SyncOutbox @Inject constructor(
     /** hz:15ec4b14:D25: igual, las notas de la cuenta que se escribieron en este aparato («» = la borraron). */
     suspend fun notasEscritas(venueId: String, ids: Set<String>): List<TipoElegido> = escritoAqui(venueId, ids, "notes")
 
+    /** hz:2eb4740a:D14: igual, los grupos de los clientes que se eligieron sin internet («» = sin cliente, o el suyo no tiene grupo). */
+    suspend fun gruposElegidos(venueId: String, ids: Set<String>): List<TipoElegido> = escritoAqui(venueId, ids, "customerGroupId")
+
     private suspend fun escritoAqui(venueId: String, ids: Set<String>, campo: String): List<TipoElegido> = withContext(Dispatchers.IO) {
         val filas = dao.cambiosDeTipo(venueId).filter { campoDelPayload(it.payloadJson, campo) != null }
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })

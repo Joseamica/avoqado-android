@@ -944,7 +944,8 @@ fun CheckoutScreen(
         // que ofrecer, el cobro espera a que se resuelva la tira; si no (sin
         // reglas, perilla apagada, grupo de control, o cualquier error), sigue
         // de largo. Ofrecer un postre jamás puede impedir un cobro.
-        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, cartViewModel::ahoraDelNegocio) != null) return
+        val grupo = cartViewModel.selectedCustomer.value?.grupoId
+        if (upsellViewModel.offer(cartViewModel.cartState.value, upsellContext, cartViewModel::automaticoDe, grupo, cartViewModel::ahoraDelNegocio) != null) return
 
         proceedToPayment()
     }
@@ -1005,6 +1006,7 @@ fun CheckoutScreen(
                     if (showSearch) {
                         SearchOverlayView(
                             viewModel = cartViewModel,
+                            automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                             focusRequester = cursorDeBuscar,
                             teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                             onProductTap = { product, automatico ->
@@ -1078,6 +1080,7 @@ fun CheckoutScreen(
                                 InputTab.PRODUCTS -> {
                                     ProductGridView(
                                         viewModel = cartViewModel,
+                                        automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                                         onProductTap = { product, automatico ->
                                             handleProductTap(
@@ -1277,6 +1280,7 @@ fun CheckoutScreen(
                 if (showSearch) {
                     SearchOverlayView(
                         viewModel = cartViewModel,
+                        automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                         focusRequester = cursorDeBuscar,
                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                         onProductTap = { product, automatico ->
@@ -1354,6 +1358,7 @@ fun CheckoutScreen(
                             InputTab.PRODUCTS -> {
                                 ProductGridView(
                                     viewModel = cartViewModel,
+                                    automaticoDe = cartViewModel::automaticoDe, grupoId = selectedCustomer?.grupoId,
                                     teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                                     onProductTap = { product, automatico ->
                                         handleProductTap(
@@ -1420,7 +1425,7 @@ fun CheckoutScreen(
         // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(product.id) { cartViewModel.automaticoDe(product) }
+        val automatico = remember(product.id, selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
@@ -1477,7 +1482,7 @@ fun CheckoutScreen(
             scaleCaptureViewModel.start(areaOperationsState.settings?.scaleIntegration)
         }
         // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember { cartViewModel.automaticoDe(product) }
+        val automatico = remember(selectedCustomer?.grupoId) { cartViewModel.automaticoDe(product) }
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
@@ -1913,14 +1918,17 @@ fun CheckoutScreen(
     // 🔴 UN solo manejador para la cámara y para el lector de pistola: el `when` sobre
     // `ScannedBarcodeResult` vive aquí una vez. Duplicarlo por canal de entrada es
     // exactamente el defecto que tuvo el servidor con los sellos (tarjeta sí, efectivo no).
+    // «Falta $20 de $100» tapa la venta: lo leído entraba sin que nadie lo viera (hz:f61f7158:D1). Se ignora, como con cualquier cobro abierto.
+    val cobrandoOtraCuenta = { com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value }
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
-        if (!codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (cobrandoOtraCuenta()) showBarcodeScanner = false // la cámara no vuelve a leer hasta abrirla otra vez
+        if (!codigoEntraALaVenta(cobroAbierto = cobrandoOtraCuenta() || revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
         if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
-                codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
+                codigoEntraALaVenta(cobroAbierto = cobrandoOtraCuenta() || revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
             }
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).
@@ -2011,7 +2019,7 @@ fun CheckoutScreen(
                         // como siempre: el MISMO cliente conserva el descuento que ya se sabía.
                         val ficha = result.card.ficha
                         if (ficha != null) {
-                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha.descuentoDelCliente)
+                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha)
                         } else {
                             cartViewModel.setSelectedCustomer(c.id, nombre)
                             // Codex B r3 #4, r4 #3: su ficha no se leyó y su descuento no está puesto: que la cajera lo sepa (cada vez).
@@ -3017,7 +3025,7 @@ fun CheckoutScreen(
                     // queda creado, pero no se liga solo a la venta (Codex, cliente en cobrar r3 #1 y r4 #2; saldo a favor r5).
                     onCustomerCreated = { customer ->
                         val fromPayLater = customerSelectionContext == CustomerSelectionContext.PAY_LATER
-                        cartViewModel.setSelectedCustomer(customer.id, customer.fullName)
+                        cartViewModel.setSelectedCustomer(customer)
                         showCreateCustomer = false
                         showCustomersSheet = false
                         if (fromPayLater) {

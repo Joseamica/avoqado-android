@@ -463,6 +463,14 @@ data class OrderItemRequest(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val autoDiscount: AutoDiscountRequest? = null,
     /**
+     * hz:2eb4740a:D14: cuándo se agregó y los automáticos que se le quitaron a mano, lleve o no descuento: con eso el SERVIDOR lo decide
+     * otra vez si cambia el cliente. Salen de lo guardado en el renglón: un reintento manda lo mismo.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val addedAt: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val removedAutoDiscounts: List<String>? = null,
+    /**
      * 🔴 D7 v16 (hz:ca384958:D7): lo que el cliente vio que cuesta este renglón ya con su descuento (centavos; null en cortesía). Sólo
      * viaja como `displayedLineTotal` junto con el total que se revisa ([OrderRepository.buildCreateOrderPayload]); nunca se serializa.
      */

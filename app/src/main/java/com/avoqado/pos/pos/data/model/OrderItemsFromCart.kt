@@ -179,6 +179,8 @@ private fun CartItem.toOrderItemRequest(): OrderItemRequest {
         catalogAt = catalogAt.takeIf { delCatalogo },
         adjustedUnitPrice = ajusteQueViaja(),
         autoDiscount = automaticoQueViaja(),
+        addedAt = agregadoEn,
+        removedAutoDiscounts = quitadas.toList().ifEmpty { null },
         lineaQueVioElCliente = totalPrice.takeUnless { isCortesia },
     )
 }

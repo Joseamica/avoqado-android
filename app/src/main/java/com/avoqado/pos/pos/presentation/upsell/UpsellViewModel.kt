@@ -135,6 +135,7 @@ class UpsellViewModel @Inject constructor(
         cart: CartState,
         context: UpsellContext,
         automaticoDe: (Product) -> AutomaticoDelRenglon?,
+        grupoId: String? = null,
         ahora: () -> ZonedDateTime = { VenueTimeZone.now() },
     ): Moment? = runCatching {
         // D13: una tira viva de otra venta se suelta antes de decidir nada de ésta (el grupo de control de B la pisaba).
@@ -158,7 +159,7 @@ class UpsellViewModel @Inject constructor(
             // tablet mal configurada dispara las reglas de otra franja horaria.
             nowLocal = VenueTimeZone.now().toLocalDateTime(),
             automaticoDe = automaticoDe,
-        )
+        ).map { it.copy(grupoConQueSeArmo = grupoId) }
         if (cards.isEmpty()) return null
 
         if (UpsellHoldout.isHoldout(impressionId, repository.holdoutPercent)) {

@@ -1925,12 +1925,14 @@ class CartViewModel @Inject constructor(
 
     /**
      * Cliente atado a la venta: el `id` es lo que viaja al server, `name` lo que se pinta. D2: [descuentoDelCliente] es el que el
-     * negocio le asignó, tal como llegó en el cliente que se eligió (nunca se vuelve a buscar en la memoria de clientes).
+     * negocio le asignó, tal como llegó en el cliente que se eligió (nunca se vuelve a buscar en la memoria de clientes). Igual
+     * [grupoId], su grupo (hz:2eb4740a:D14).
      */
     data class SelectedCustomer(
         val id: String,
         val name: String,
         val descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
+        val grupoId: String? = null,
     )
 
     /**
@@ -2545,9 +2547,12 @@ class CartViewModel @Inject constructor(
      * El descuento automático que le toca en este momento (hz:3d4be3d8:D3). Quien enseña un precio antes de agregar lo pide UNA vez y lo
      * entrega al agregar: lo que se leyó es lo que entra, aunque la hora empiece o termine en medio.
      */
-    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product)
+    fun automaticoDe(product: Product): AutomaticoDelRenglon? = ponAutomaticos?.para(product, _selectedCustomer.value?.grupoId)
 
-    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
+    /** hz:2eb4740a:D14: cuándo se agregó un producto, traiga o no descuento. Con uno, la hora con que se leyó su precio. */
+    private fun horaDeAgregar(automatico: AutomaticoDelRenglon?): String? = automatico?.agregadoEn ?: ponAutomaticos?.horaDeAgregar()
+
+    fun addProduct(product: Product, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, _selectedCustomer.value?.grupoId)) {
         if (cobroLoImpide()) return
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el registro
         // del sistema puede estar desfasado y el producto sí existir en el
@@ -2563,6 +2568,7 @@ class CartViewModel @Inject constructor(
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
             automatico = automatico,
+            agregadoEn = horaDeAgregar(automatico),
         )
         _cartState.update { state ->
             // Con cuál se junta lo dice `seJuntaCon`. Por qué:
@@ -2604,7 +2610,7 @@ class CartViewModel @Inject constructor(
         /** f998c8: el descuento lo trae una sugerencia (upsell), no una persona: no pide motivo. */
         descuentoSugerido: Boolean = false,
         /** Lo puesto a mano manda sobre éste; si se quita, vuelve. */
-        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product),
+        automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, _selectedCustomer.value?.grupoId),
     ) {
         if (cobroLoImpide()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
@@ -2628,6 +2634,7 @@ class CartViewModel @Inject constructor(
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
             automatico = automatico,
+            agregadoEn = horaDeAgregar(automatico),
         ).conDescuento(discount)
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added product with modifiers: ${product.name} x$quantity (${modifiers.size} mods)")
@@ -2640,7 +2647,7 @@ class CartViewModel @Inject constructor(
      * lo calcula [CartItem.totalPrice] (round(weightKg × precio/kg)). El aviso de stock lo da el
      * panel de captura (no bloquea aquí — el backend es la autoridad al cobrar).
      */
-    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product)) {
+    fun addProductByWeight(product: Product, weightKg: Double, automatico: AutomaticoDelRenglon? = ponAutomaticos?.para(product, _selectedCustomer.value?.grupoId)) {
         if (cobroLoImpide()) return
         if (weightKg <= 0) return
         val newItem = CartItem(
@@ -2655,6 +2662,7 @@ class CartViewModel @Inject constructor(
             serviceCourse = immediateServiceCourse(),
             catalogAt = product.catalogAt,
             automatico = automatico,
+            agregadoEn = horaDeAgregar(automatico),
         )
         _cartState.update { it.copy(items = it.items + newItem) }
         Log.d("🛒", "Added weighted product: ${product.name} (${weightKg} kg)")
@@ -3376,6 +3384,8 @@ class CartViewModel @Inject constructor(
                     catalogAt = item.catalogAt,
                     automatico = item.automatico,
                     automaticoQuitado = item.automaticoQuitado,
+                    agregadoEn = item.agregadoEn,
+                    automaticosQuitados = item.automaticosQuitados,
                 )
             },
             orderDiscount = state.orderDiscount,
@@ -3390,6 +3400,7 @@ class CartViewModel @Inject constructor(
             // D2: el nombre y el descuento del cliente, el PIN del gerente y los «quitados» viajan con la venta.
             attachedCustomerName = cliente?.name,
             attachedCustomerDescuento = cliente?.descuentoDelCliente,
+            attachedCustomerGroupId = cliente?.grupoId,
             autorizacionDelDescuento = state.autorizacionDelDescuento,
             descuentosDeClienteQuitados = state.descuentosDeClienteQuitados,
             llavePagarDespues = state.llavePagarDespues,
@@ -3847,6 +3858,8 @@ class CartViewModel @Inject constructor(
             val venta = _cartState.value.identidadDeVenta
             val negocio = secureStorage.venueId
             fun sigueLaVenta() = _cartState.value.identidadDeVenta == venta && secureStorage.venueId == negocio
+            // También el de otra cuenta («Falta $20 de $100»), que tapa esta venta (hz:f61f7158:D1).
+            fun hayCobro() = cobroAbierto || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value
             val resolved = areaTicketRepository.resolveCheckoutScan(code)
             when (resolved.type) {
                 "PRODUCT" -> localProduct?.let(ScannedBarcodeResult::ProductFound)
@@ -3867,13 +3880,15 @@ class CartViewModel @Inject constructor(
                         ScannedBarcodeResult.Error(VALE_CON_VENTA_A_MEDIAS)
                     } else if (!settings.areaTickets.allowMixedCart && hasNormalItems) {
                         ScannedBarcodeResult.Error("Esta sucursal cobra los vales en un carrito separado.")
-                    } else if (cobroAbierto) {
+                    } else if (hayCobro()) {
                         ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else if (!soltarApartadoDeOtraVenta(venta)) {
                         ScannedBarcodeResult.Error(VALES_SOLTAR_ANTERIOR)
                     } else if (!sigueLaVenta()) {
                         // Soltar el apartado anterior pudo esperar a la red.
                         ScannedBarcodeResult.Error(VALES_VENTA_CAMBIO_AL_LEER)
+                    } else if (hayCobro()) {
+                        ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else {
                         // Pedir el vale CAMBIA el servidor: una vez pedido se termina aunque la pantalla se vaya (cambiar
                         // de pestaña, girar la tablet). Si no, el servidor quedaba con el vale y el carrito sin él, y el
@@ -4173,20 +4188,26 @@ class CartViewModel @Inject constructor(
 
     /**
      * D2: la lista de clientes pasa el cliente que recibió, con su descuento (spec r4 #1: nunca se vuelve a buscar en memoria). Es la
-     * lectura más nueva del cliente: su descuento —o su `null`— manda aunque sea el mismo cliente (C10, Codex r5 #2).
+     * lectura más nueva del cliente: su descuento —o su `null`— manda aunque sea el mismo cliente (C10, Codex r5 #2). Su grupo, igual.
      */
     fun setSelectedCustomer(customer: com.avoqado.pos.customers.data.model.Customer) =
-        elegirCliente(customer.id, customer.fullName, customer.descuentoDelCliente, traeSuDescuento = true)
+        elegirCliente(customer.id, customer.fullName, customer.descuentoDelCliente, customer.customerGroup?.id, traeSuDescuento = true)
 
     /**
      * hz:9520ac8a:D4 · B: la tarjeta escaneada con su ficha leída: como desde «Clientes», su descuento (o su `null`) manda aunque sea el
-     * mismo cliente (C10).
+     * mismo cliente (C10). Su grupo puede no venir: entonces la MISMA clienta conserva el que ya se sabía (hz:2eb4740a:D14).
      */
     fun setSelectedCustomerConSuFicha(
         customerId: String,
         customerName: String?,
-        descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente?,
-    ) = elegirCliente(customerId, customerName, descuentoDelCliente, traeSuDescuento = true)
+        ficha: com.avoqado.pos.loyalty.data.FichaDelEscaneo,
+    ) {
+        val traeSuGrupo = ficha.customerGroup != com.avoqado.pos.loyalty.data.FichaDelEscaneo.SIN_LEER
+        elegirCliente(
+            customerId, customerName, ficha.descuentoDelCliente, ficha.customerGroup?.id.takeIf { traeSuGrupo },
+            traeSuDescuento = true, traeSuGrupo = traeSuGrupo,
+        )
+    }
 
     /**
      * hz:9520ac8a:D4 · B (Codex B r3 #4): la tarjeta se leyó pero su ficha no (la consulta falló o tardó): la clienta queda ligada sin su
@@ -4201,12 +4222,13 @@ class CartViewModel @Inject constructor(
         _avisoDeDescuento.value = textoFichaSinLeer(nombre)
     }
 
-    /** Tarjeta escaneada, alta nueva, quitar al cliente: sin descuento, el MISMO cliente conserva el que ya se sabía. */
+    /** Tarjeta escaneada sin su ficha, quitar al cliente: sin descuento o sin grupo, el MISMO cliente conserva los que ya se sabían. */
     fun setSelectedCustomer(
         customerId: String?,
         customerName: String? = null,
         descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
-    ) = elegirCliente(customerId, customerName, descuentoDelCliente, traeSuDescuento = false)
+        grupoId: String? = null,
+    ) = elegirCliente(customerId, customerName, descuentoDelCliente, grupoId, traeSuDescuento = false)
 
     /**
      * hz:9520ac8a:D4 · B (Codex B r4 #1): sube con CADA elección de cliente (aunque repita los mismos datos). Una tarjeta que se leyó antes
@@ -4219,7 +4241,9 @@ class CartViewModel @Inject constructor(
         customerId: String?,
         customerName: String?,
         descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente?,
+        grupoId: String?,
         traeSuDescuento: Boolean,
+        traeSuGrupo: Boolean = traeSuDescuento,
     ) {
         if (cobroLoImpide()) return
         revisionDeCliente++
@@ -4229,7 +4253,8 @@ class CartViewModel @Inject constructor(
         val id = customerId?.trim()?.takeIf { it.isNotEmpty() }
         // D2: la tarjeta escaneada del MISMO cliente no trae su descuento; se conserva el que ya se sabía.
         val descuento = if (traeSuDescuento) descuentoDelCliente else descuentoDelCliente ?: anterior?.descuentoDelCliente?.takeIf { previous == id }
-        val nuevo = id?.let { SelectedCustomer(it, customerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente", descuento) }
+        val grupo = if (traeSuGrupo) grupoId else grupoId ?: anterior?.grupoId?.takeIf { previous == id }
+        val nuevo = id?.let { SelectedCustomer(it, customerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente", descuento, grupo) }
         if (_selectedCustomer.value == nuevo) return
         _selectedCustomer.value = nuevo
         if (previous != id) {
@@ -4274,6 +4299,11 @@ class CartViewModel @Inject constructor(
                     autorizacionDelDescuento = e.autorizacionDelDescuento?.takeIf { it.discountId == descuento?.discountId },
                 )
             }
+        }
+        // 🔴 DINERO. hz:2eb4740a:D14: sólo si cambió el GRUPO: otra persona del mismo no toca nada, ni un descuento quitado a mano. Con una
+        // parte cobrada la orden ya lleva sus precios.
+        if (anterior?.grupoId != nuevo?.grupoId && !precioYaDecidido() && !cobrandoUnaMesa()) {
+            ponAutomaticos?.let { pon -> _cartState.update { e -> e.copy(items = e.items.map { pon.alCambiarDeCliente(it, nuevo?.grupoId) }) } }
         }
         ponerDescuentoDelClienteSiToca()
     }
@@ -4879,6 +4909,8 @@ class CartViewModel @Inject constructor(
                 // El mismo de cuando se agregó, aunque la regla ya venció o se borró: no se busca en el catálogo.
                 automatico = savedItem.automatico,
                 automaticoQuitado = savedItem.automaticoQuitado,
+                agregadoEn = savedItem.agregadoEn,
+                automaticosQuitados = savedItem.automaticosQuitados,
                 // D679 (Codex android r1 #4): la línea de un paquete vuelve con su «Ilimitado» o «10 créditos».
                 subtitle = savedItem.packSubtitle ?: savedItem.promotionName,
             )
@@ -4934,7 +4966,10 @@ class CartViewModel @Inject constructor(
         _eventosDelAviso.update { it.copy(sinRedAlPedir = false) }
         clientaDeLaClase = null // la de la venta guardada no la puso la clase que había aquí
         _selectedCustomer.value = savedCart.attachedCustomerId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            SelectedCustomer(it, savedCart.attachedCustomerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente", savedCart.attachedCustomerDescuento)
+            SelectedCustomer(
+                it, savedCart.attachedCustomerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente",
+                savedCart.attachedCustomerDescuento, savedCart.attachedCustomerGroupId,
+            )
         }
         ponerDescuentoDelClienteSiToca()
         Log.d("🛒", "Restored saved cart: ${savedCart.name}")
@@ -5590,7 +5625,7 @@ class CartViewModel @Inject constructor(
         if (duenos.any { !it.first() }) return false
         duenos.forEach { it.third() }
         // El cliente primero (sus efectos tocan el carrito vacío de ahora) y luego la venta tal como era: marca, PIN y «quitados» (D2).
-        setSelectedCustomer(foto.clienteId, foto.clienteNombre, foto.clienteDescuento)
+        setSelectedCustomer(foto.clienteId, foto.clienteNombre, foto.clienteDescuento, foto.clienteGrupoId)
         // D19 (Codex r7 #5): como «Carritos guardados», la venta que vuelve toma el mínimo que la caja ya conoce.
         // D19 (Codex r8 #2): sólo una foto de la app de antes toma el mínimo del catálogo; la de esta versión vuelve tal cual (D13).
         _cartState.value = foto.aCartState().let { if (foto.minimoConocido) it else it.conMinimoDelCatalogo(discountsRepository.discounts.value) }

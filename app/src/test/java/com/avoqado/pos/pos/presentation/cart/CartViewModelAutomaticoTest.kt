@@ -738,7 +738,7 @@ class CartViewModelAutomaticoTest {
             vm.updateItemPriceAdjustment(vm.items.last().id, 9_000)
             vm.updateQuantity(vm.items.last().id, 2)
             repeat(2) { vm.addProduct(limonada) }
-            return vm.items.map { it.copy(id = "") }
+            return vm.items.map { it.copy(id = "", agregadoEn = null) } // su hora la guardan todos (hz:2eb4740a:D14)
         }
         val antes = recorrido(createViewModel(conAutomaticos = false))
         assertEquals(listOf(4, 4, 1, 1, 2, 1, 2, 2, 2), antes.map { it.quantity })

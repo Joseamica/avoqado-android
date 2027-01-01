@@ -17,6 +17,18 @@ fun avisoDeDescuentosQuitados(nombres: List<String>): String? {
     }
 }
 
-/** Si [mensaje] es el aviso de [avisoDeDescuentosQuitados] (la pantalla lo deja más tiempo para leerlo). */
+/** Si [mensaje] es el aviso de [avisoDeDescuentosQuitados] o de [avisoDeLoEnviadoIgual] (la pantalla lo deja más tiempo para leerlo). */
 fun esAvisoDeDescuentosQuitados(mensaje: String): Boolean =
-    mensaje.startsWith("Se quitó el descuento «") || mensaje.startsWith("Se quitaron los descuentos «")
+    mensaje.startsWith("Se quitó el descuento «") || mensaje.startsWith("Se quitaron los descuentos «") ||
+        mensaje == LO_ENVIADO_IGUAL_POR_UN_PAGO || mensaje == LO_ENVIADO_IGUAL_POR_LA_TERMINAL
+
+/** hz:2eb4740a:D14: por qué lo ya enviado se quedó con su precio al cambiar al cliente ([motivo]: `sentItemsKept` del SERVIDOR). */
+fun avisoDeLoEnviadoIgual(motivo: String?): String? = when (motivo) {
+    "PAYMENT" -> LO_ENVIADO_IGUAL_POR_UN_PAGO
+    "TERMINAL_CHARGE" -> LO_ENVIADO_IGUAL_POR_LA_TERMINAL
+    else -> null
+}
+const val LO_ENVIADO_IGUAL_POR_UN_PAGO = "Ya hay un pago: lo enviado se queda igual"
+const val LO_ENVIADO_IGUAL_POR_LA_TERMINAL = "Hay un cobro en la terminal: lo enviado se queda igual"
+/** El cambio quedó en la cola, sin internet o detrás de algo por subir. */
+const val LO_ENVIADO_IGUAL_AL_SINCRONIZAR = "$SE_APLICARA_AL_SINCRONIZAR: lo ya enviado puede quedarse con su precio"

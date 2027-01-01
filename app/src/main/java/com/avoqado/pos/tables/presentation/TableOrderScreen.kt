@@ -553,14 +553,17 @@ fun TableOrderScreen(
     val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
-        if (pendingLines.isNotEmpty()) showDiscardDialog = true
+        // Con «Enviando…» no hay nada que descartar: lo que se ve ya se mandó, y salir espera a que termine (hz:2eb4740a:D14).
+        if (pendingLines.isNotEmpty() && !isSending) showDiscardDialog = true
         else {
             if (viewModel.exitToFloor()) exitOnce()
         }
     }
     BackHandler { if (!showPayment) requestExit() }
     // En WINDOWS, Esc cierra «Buscar» como su flecha «←» y se queda en la mesa; con el cobro o algo encima, Esc es de eso (hz:f240839f:D8).
-    AtajoDeTeclado(Key.Escape, activo = showSearch && !showCombos && !showPayment && !hayCapaEncima()) {
+    // `cobrandoAlgo`: también el de otra cuenta («Falta $20 de $100»), que se abre solo encima y no es barrera (hz:f61f7158:D1).
+    val cobrandoAlgo by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    AtajoDeTeclado(Key.Escape, activo = showSearch && !showCombos && !showPayment && !cobrandoAlgo && !hayCapaEncima()) {
         catalogViewModel.updateSearchQuery("")
         showSearch = false
     }
@@ -711,6 +714,7 @@ fun TableOrderScreen(
                     if (showSearch && !showCombos) {
                         SearchOverlayView(
                             viewModel = catalogViewModel,
+                            automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                             onProductTap = { p, automatico -> handleProductTap(p, automatico); showSearch = false },
                             onDismiss = { showSearch = false },
                         )
@@ -732,6 +736,7 @@ fun TableOrderScreen(
                                     TableSearchBar(onSearchTap = { showSearch = true })
                                     ProductGridView(
                                         viewModel = catalogViewModel,
+                                        automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                                         onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                                         menuCategoryIds = menuCategoryIds,
                                         onVerTodo = verTodoDeLaCuadricula,
@@ -879,8 +884,9 @@ fun TableOrderScreen(
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
+                                porSubir = viewModel.clientePorSubir,
                                 onPickCustomer = { showCustomerPicker = true },
-                                onDetachCustomer = { viewModel.updateDetails(customerId = "") },
+                                onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
                         }
                     }
@@ -893,6 +899,7 @@ fun TableOrderScreen(
             // Al elegir un producto el campo se vacía (abría con el texto viejo). En tableta NO: ahí la cajera agrega varios de una búsqueda.
             SearchOverlayView(
                 viewModel = catalogViewModel,
+                automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                 onProductTap = { p, automatico -> handleProductTap(p, automatico); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
                 llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
@@ -913,6 +920,7 @@ fun TableOrderScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         ProductGridView(
                             viewModel = catalogViewModel,
+                            automaticoDe = viewModel::automaticoDe, grupoId = viewModel.grupoDeLaCuenta,
                             onProductTap = { p, automatico -> handleProductTap(p, automatico) },
                             menuCategoryIds = menuCategoryIds,
                             onVerTodo = verTodoDeLaCuadricula,
@@ -1079,8 +1087,9 @@ fun TableOrderScreen(
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
                                 customerName = check?.clientaLigada(),
+                                porSubir = viewModel.clientePorSubir,
                                 onPickCustomer = { showCustomerPicker = true },
-                                onDetachCustomer = { viewModel.updateDetails(customerId = "") },
+                                onDetachCustomer = { viewModel.updateDetails(customerId = "", customerGroupId = "") },
                             )
                         }
                     }
@@ -1160,7 +1169,7 @@ fun TableOrderScreen(
     selectedProduct?.let { elegido ->
         val product = productoDeLaFicha(elegido)
         // El que enseña la ficha es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(product.id) { viewModel.automaticoDe(product) }
+        val automatico = remember(product.id, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(product) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
@@ -1194,7 +1203,7 @@ fun TableOrderScreen(
         // Se para al cerrarse como sea: X, «Agregar», otra cuenta, otra persona o salir de la mesa.
         DisposableEffect(Unit) { onDispose { bascula.stop() } }
         // El que enseña esta ventana es el que entra (hz:3d4be3d8:D3).
-        val automatico = remember(pieza.captura.apertura) { viewModel.automaticoDe(pieza.captura.product) }
+        val automatico = remember(pieza.captura.apertura, viewModel.grupoDeLaCuenta) { viewModel.automaticoDe(pieza.captura.product) }
         VentanaDePeso(
             pieza = pieza,
             isTablet = isTablet,
@@ -1311,7 +1320,8 @@ fun TableOrderScreen(
     // el código entraba a las dos (Codex d2 #1).
     val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
         if (disparoEntraALaCuenta(
-                cobroAbierto = preparandoPago || showPayment || showSplitImporte,
+                // `isPaying`: el cobro de otra cuenta encima de la mesa tampoco cuenta como ventana (hz:f61f7158:D1).
+                cobroAbierto = preparandoPago || showPayment || showSplitImporte || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value,
                 // Éstos tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker || porPesar.isNotEmpty(),
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
@@ -1339,7 +1349,8 @@ fun TableOrderScreen(
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
                 // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
-                onBarcodeScanned = { codigo -> if (showBarcodeScanner) alEscanearLectura(codigo, null) },
+                // Con el cobro de otra cuenta encima no agrega, y se cierra: la cámara no vuelve a leer hasta abrirla otra vez (hz:f61f7158:D1).
+                onBarcodeScanned = { codigo -> if (cobrandoAlgo) showBarcodeScanner = false else if (showBarcodeScanner) alEscanearLectura(codigo, null) },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )
@@ -1765,7 +1776,7 @@ fun TableOrderScreen(
                 viewModel = customersViewModel,
                 onCustomerSelected = { customer ->
                     showCustomerPicker = false
-                    viewModel.updateDetails(customerId = customer.id)
+                    viewModel.updateDetails(customerId = customer.id, customerGroupId = customer.customerGroup?.id.orEmpty())
                 },
                 onDismiss = { showCustomerPicker = false },
                 onCreateCustomer = { },
@@ -3422,6 +3433,7 @@ private fun MoveTableDialog(
 @Composable
 internal fun TableClientePanel(
     customerName: String?,
+    porSubir: Boolean,
     onPickCustomer: () -> Unit,
     onDetachCustomer: () -> Unit,
 ) {
@@ -3431,7 +3443,7 @@ internal fun TableClientePanel(
             .padding(AvoqadoTheme.spacing.md),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
     ) {
-        if (customerName.isNullOrBlank()) {
+        if (!porSubir && customerName.isNullOrBlank()) {
             Text(
                 text = "Sin cliente asignado a la cuenta.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -3447,10 +3459,11 @@ internal fun TableClientePanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(customerName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    // Por sincronizar también se quita: si no, sin internet no hay cómo deshacer una elección por error (hz:2eb4740a:D14).
+                    if (!porSubir) Text(customerName.orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Cliente de la cuenta",
-                        style = MaterialTheme.typography.bodySmall,
+                        if (porSubir) "Cambio de cliente por sincronizar" else "Cliente de la cuenta",
+                        style = if (porSubir) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

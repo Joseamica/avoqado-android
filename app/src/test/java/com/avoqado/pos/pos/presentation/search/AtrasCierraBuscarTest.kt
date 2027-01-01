@@ -106,7 +106,7 @@ class AtrasCierraBuscarTest {
                     pestana(nav, "cobrar", cobrando = { cobrando }) {
                         if (mesa) BackHandler { if (!cobrando) pideSalirDeLaMesa++ }
                         Box {
-                            if (buscando) SearchOverlayView(viewModel = vm, onProductTap = { _, _ -> buscando = false }, onDismiss = { buscando = false })
+                            if (buscando) SearchOverlayView(viewModel = vm, automaticoDe = { null }, grupoId = null, onProductTap = { _, _ -> buscando = false }, onDismiss = { buscando = false })
                             else Text("Pantalla de atrás")
                             if (creando) CreateProductView(productsRepository = repo, onProductCreated = { creando = false }, onDismiss = { creando = false })
                         }

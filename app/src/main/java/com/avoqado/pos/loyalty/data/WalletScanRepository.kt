@@ -104,7 +104,13 @@ data class WalletScanResponse(
 @Serializable
 data class FichaDelEscaneo(
     val descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
-)
+    /** hz:2eb4740a:D14: `null` = ya no tiene. Si no viene (no se pudo leer, o servidor anterior), [SIN_LEER]: la caja conserva el que sabía. */
+    val customerGroup: com.avoqado.pos.customers.data.model.GrupoDelCliente? = SIN_LEER,
+) {
+    companion object {
+        val SIN_LEER = com.avoqado.pos.customers.data.model.GrupoDelCliente("", "")
+    }
+}
 
 /**
  * ¿Este código escaneado PARECE la tarjeta de un cliente?

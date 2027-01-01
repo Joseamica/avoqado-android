@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.loyalty.data.FichaDelEscaneo
 import com.avoqado.pos.pos.domain.lineaDeExtras
 import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.Serializable
@@ -324,6 +325,14 @@ data class AddOrderItemRequest(
     /** hz:3d4be3d8:D3: el descuento automático que vio el cliente, firmado por el SERVIDOR. Null = no viaja, como [displayedUnitPrice]. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val autoDiscount: com.avoqado.pos.payment.data.model.AutoDiscountRequest? = null,
+    /**
+     * hz:2eb4740a:D14: cuándo se agregó el producto y los automáticos que se le quitaron a mano, lleve o no descuento: con eso el SERVIDOR lo
+     * decide otra vez si cambia el cliente. Salen de lo guardado en el renglón: un reintento o la cola mandan lo mismo.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val addedAt: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val removedAutoDiscounts: List<String>? = null,
 )
 
 @Serializable
@@ -518,7 +527,11 @@ data class CancelacionDeCuenta(val success: Boolean = false, val message: String
 data class OrderDetailsResponse(val success: Boolean = true, val data: OrderDetailsResult? = null)
 
 @Serializable
-data class OrderDetailsResult(val removedDiscounts: List<RemovedDiscount> = emptyList())
+data class OrderDetailsResult(
+    val removedDiscounts: List<RemovedDiscount> = emptyList(),
+    /** hz:2eb4740a:D14, aditivo: por qué lo ya enviado se quedó con su precio (`PAYMENT` o `TERMINAL_CHARGE`). null = no se quedó nada, o uno viejo. */
+    val sentItemsKept: String? = null,
+)
 
 @Serializable
 data class RemovedDiscount(val name: String = "")
@@ -572,6 +585,11 @@ data class OrderDetail(
     val customerId: String? = null,
     /** Aditivo (hz:d8f737a3:D6): el nombre de la clienta LIGADA; `customerName` es la etiqueta y no la sigue al cambiarla. */
     val customerDisplayName: String? = null,
+    /**
+     * hz:2eb4740a:D14, aditivo: el grupo de esa clienta, que decide qué descuento automático le toca a cada producto. `null` = no tiene. Si no
+     * viene (SERVIDOR anterior), [FichaDelEscaneo.SIN_LEER]: no se sabe.
+     */
+    val customerGroup: com.avoqado.pos.customers.data.model.GrupoDelCliente? = FichaDelEscaneo.SIN_LEER,
     val specialRequests: String? = null,
     val covers: Int? = null,
     /** Cumplimiento actual del cheque. */
@@ -625,6 +643,9 @@ data class OrderDetail(
      * que nació con ella si se separó de otra (hz:14c40593:D4).
      */
     val otrasLlaves: List<String> get() = cuentasUnidas.orEmpty() + listOfNotNull(separadaDe?.newLocalOrderId)
+
+    /** hz:2eb4740a:D14: el id de [customerGroup]; `null` = sin grupo, o un SERVIDOR que no lo dice. */
+    val grupoId: String? get() = customerGroup?.id?.ifEmpty { null }
 }
 
 /**

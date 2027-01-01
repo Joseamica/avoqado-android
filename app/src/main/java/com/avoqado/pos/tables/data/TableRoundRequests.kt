@@ -7,6 +7,7 @@ import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
 import com.avoqado.pos.pos.data.model.automaticoQueViaja
 import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import com.avoqado.pos.pos.data.model.promotionRefDe
+import com.avoqado.pos.pos.data.model.quitadas
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.notasPorExtra
 
@@ -48,6 +49,9 @@ fun buildTableRoundRequests(
             displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { delCatalogo && it.isNotEmpty() },
             catalogAt = item.catalogAt.takeIf { delCatalogo },
             autoDiscount = item.automaticoQueViaja(),
+            // hz:2eb4740a:D14: con esto el SERVIDOR decide otra vez lo enviado si cambia el cliente. Tal cual se guardó, nunca «ahora».
+            addedAt = item.agregadoEn,
+            removedAutoDiscounts = item.quitadas.toList().ifEmpty { null },
         )
     }
 }

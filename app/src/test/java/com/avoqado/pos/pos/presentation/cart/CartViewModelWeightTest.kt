@@ -290,6 +290,20 @@ class CartViewModelWeightTest {
         coVerify(exactly = 0) { areaTicketRepository.addTicket(any()) }
     }
 
+    /** hz:f61f7158:D1 (auditoría r1 #1): «Falta $20 de $100» se abre mientras el SERVIDOR busca el vale: no se aparta para la venta tapada. */
+    @Test
+    fun `P1 si se abre el cobro de otra cuenta mientras se busca el vale no se pide`() = runTest {
+        coEvery { areaTicketRepository.resolveCheckoutScan("9470000015") } coAnswers {
+            com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
+            AreaTicketScanData(type = "AREA_TICKET", code = "9470000015")
+        }
+        val vm = createViewModel()
+        try {
+            assertTrue(vm.resolveScannedBarcode("9470000015") is ScannedBarcodeResult.Error)
+            coVerify(exactly = 0) { areaTicketRepository.addTicket(any()) }
+        } finally { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
+    }
+
     @Test
     fun `P1 si el cobro se abre mientras responde el servidor, el vale no toca el carrito`() = runTest {
         coEvery { areaTicketRepository.resolveCheckoutScan("9470000015") } returns AreaTicketScanData(type = "AREA_TICKET", code = "9470000015")
@@ -897,6 +911,25 @@ class CartViewModelWeightTest {
         assertEquals(VALES_VENTA_CAMBIO_AL_LEER, (result as? ScannedBarcodeResult.Error)?.message)
         assertEquals(listOf("Hamburguesa"), vm.cartState.value.items.map { it.name })
         coVerify(exactly = 1) { areaTicketRepository.cancel(soloSi = "checkout-1") }
+    }
+
+    /** hz:f61f7158:D1 (auditoría r2 #1): soltar el apartado de la venta anterior espera a la red; «Falta $20 de $100» se abrió en medio. */
+    @Test
+    fun `P1 si se abre el cobro de otra cuenta mientras se suelta el apartado anterior el vale no se pide`() = runTest {
+        val real = sesionVacia()
+        real.update("venue-1", checkoutConVales("linea-a" to "10.00").copy(status = "OPEN"))
+        real.anotarVentaDuena("venta-anterior")
+        coEvery { areaTicketRepository.resolveCheckoutScan("9470000015") } returns AreaTicketScanData(type = "AREA_TICKET", code = "9470000015")
+        coEvery { areaTicketRepository.cancel(soloSi = "checkout-1") } coAnswers {
+            com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
+            real.clearIf("checkout-1"); null
+        }
+        val vm = createViewModel()
+        try {
+            assertTrue(vm.resolveScannedBarcode("9470000015") is ScannedBarcodeResult.Error)
+            coVerify(exactly = 1) { areaTicketRepository.cancel(soloSi = "checkout-1") }
+            coVerify(exactly = 0) { areaTicketRepository.addTicket(any()) }
+        } finally { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
     }
 
     // J7 (vales-ciclo r0): reimprimir o guardar el PDF de un vale anterior termina SÓLO la venta que lo emitió.

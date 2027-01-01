@@ -151,6 +151,8 @@ data class UpsellCard(
     val automatico: AutomaticoDelRenglon? = null,
     /** hz:2eb4740a:D14: el precio de lista con que se eligió [automatico]. Con otro al aceptar, se elige otra vez. */
     val precioConQueSeArmo: Double? = null,
+    /** El grupo del cliente que tenía la venta: con otro al aceptar, también se elige otra vez. */
+    val grupoConQueSeArmo: String? = null,
 ) {
     /**
      * `displayPriceCents` en PESOS. COMPUTADO, no guardado — así los dos NUNCA

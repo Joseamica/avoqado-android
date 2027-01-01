@@ -19,8 +19,9 @@ import kotlinx.serialization.json.JsonTransformingSerializer
  * Un descuento que el dueño marcó «se pone solo en la caja» (hz:3d4be3d8:D3). Baja con el catálogo. La [firma] la pone el SERVIDOR
  * y regresa tal cual en la venta; [daysOfWeek] empieza en 0 = domingo y las horas son «HH:mm» del negocio.
  *
- * hz:2eb4740a:D14: es un % ([value]) o un monto por pieza o por kilo ([montoCents]), nunca los dos. [requiere] es lo que la caja tendría que
- * saber además de esto: esta versión no sabe nada más, así que con algo ahí no la pone.
+ * hz:2eb4740a:D14: es un % ([porCiento]) o un monto por pieza o por kilo ([montoCents]), nunca los dos. [requiere] es lo que la caja tiene
+ * que saber además de esto: aquí sólo de quién es la venta (`GRUPO`, para la de un grupo de clientes, [customerGroupId]). Con otra cosa, no
+ * la pone. El % de una de grupo baja en [porcentaje], y no en [value], para que una caja anterior no se la ponga a cualquiera.
  */
 @Serializable
 data class ReglaAutomatica(
@@ -28,6 +29,8 @@ data class ReglaAutomatica(
     val name: String,
     val value: Double? = null,
     val montoCents: Int? = null,
+    val customerGroupId: String? = null,
+    val porcentaje: Double? = null,
     @Serializable(with = ListaONada::class)
     val requiere: List<String> = emptyList(),
     val priority: Int = 0,
@@ -42,10 +45,13 @@ data class ReglaAutomatica(
     val firma: String,
 ) {
     init {
-        require((value == null) != (montoCents == null)) { "la regla $id trae % y monto, o ninguno" }
+        require(customerGroupId == null || value == null) { "la regla $id es de un grupo y trae su % donde las de todos" }
+        require((porCiento == null) != (montoCents == null)) { "la regla $id trae % y monto, o ninguno" }
         require(montoCents == null || montoCents > 0) { "la regla $id trae un monto de $montoCents centavos" }
-        require(requiere.isEmpty()) { "la regla $id pide $requiere" }
+        require(requiere == listOfNotNull("GRUPO".takeIf { customerGroupId != null })) { "la regla $id pide $requiere" }
     }
+
+    val porCiento: Double? get() = if (customerGroupId == null) value else porcentaje
 }
 
 /** `null` es lo mismo que una lista vacía o que no venga. */

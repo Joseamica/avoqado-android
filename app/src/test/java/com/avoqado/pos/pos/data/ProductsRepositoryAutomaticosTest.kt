@@ -96,6 +96,61 @@ class ProductsRepositoryAutomaticosTest {
         return reiniciar().also { it.fetchProducts() }
     }
 
+    /** hz:2eb4740a:D14: como baja una de un grupo de clientes. */
+    private fun deGrupo(id: String, campos: String) =
+        """{"id":"$id","name":"Empleados",$campos,"priority":9,"scope":"ITEM","productIds":[],"firma":"f"}"""
+
+    @Test
+    fun `la de un grupo de clientes se lee, en porciento o en pesos, y sin ese grupo no se aplica`() = runBlocking {
+        val grupo = """"customerGroupId":"g1","requiere":["GRUPO"]"""
+        contesta("[${deGrupo("g30", """$grupo,"porcentaje":30""")},$cafes,${deGrupo("g10", """$grupo,"montoCents":1000,"value":null""")}]")
+        val repo = reiniciar().also { it.fetchProducts() }
+
+        assertEquals(listOf("g30", "r2", "g10"), repo.reglas())
+        assertEquals(1, repo.products.value.size)
+        val reglas = repo.automaticos.value!!.reglas
+        assertEquals(listOf(30.0 to null, 12.5 to null, null to 1_000), reglas.map { it.porCiento to it.montoCents })
+        fun toca(grupoId: String?) =
+            com.avoqado.pos.pos.domain.AutomaticosDeCaja.elegir(reglas, "pa", "cat", 5_000, Instant.parse(hora), java.time.ZoneId.of("America/Mexico_City"), grupoId)?.id
+        assertEquals(listOf(null, null, "g30"), listOf(toca(null), toca("g2"), toca("g1")))
+
+        sinRed = true
+        assertEquals("y vuelven del disco", reglas, reiniciar().also { it.fetchProducts() }.automaticos.value?.reglas)
+    }
+
+    /** Nunca se adivina de quién es: la que no dice bien su grupo no se pone, ni a los de ese grupo ni a cualquiera. */
+    @Test
+    fun `la de un grupo que no se entiende se salta, y las demas y el catalogo entran`() = runBlocking {
+        val malas = listOf(
+            """"customerGroupId":"g1","requiere":["GRUPO"],"value":30""",
+            """"customerGroupId":"g1","requiere":["GRUPO"],"value":30,"porcentaje":30""",
+            """"customerGroupId":"g1","requiere":["GRUPO"],"porcentaje":30,"montoCents":1000""",
+            """"customerGroupId":"g1","requiere":["GRUPO"]""",
+            """"customerGroupId":"g1","requiere":["GRUPO"],"montoCents":0""",
+            """"customerGroupId":"g1","porcentaje":30""",
+            """"customerGroupId":"g1","value":30""",
+            """"customerGroupId":"g1","requiere":[],"montoCents":1000""",
+            """"requiere":["GRUPO"],"porcentaje":30""",
+            """"requiere":["GRUPO"],"value":30""",
+            """"requiere":["GRUPO"],"montoCents":1000""",
+            """"customerGroupId":null,"requiere":["GRUPO"],"montoCents":1000""",
+            """"customerGroupId":"g1","requiere":["GRUPO","MINIMO"],"porcentaje":30""",
+            """"customerGroupId":"g1","requiere":["MINIMO"],"porcentaje":30""",
+            """"porcentaje":30""",
+        ).map { deGrupo(id = it.replace('"', '\''), campos = it) }
+        contesta("[$panes,${malas.joinToString(",")},$cafes]")
+        val repo = reiniciar().also { it.fetchProducts() }
+
+        assertEquals(listOf("r1", "r2"), repo.reglas())
+        assertEquals(listOf("pa"), repo.products.value.map { it.id })
+        assertNull(repo.error.value)
+
+        // Control: un porcentaje suelto en una general no cuenta, como hasta hoy.
+        contesta("[${deGrupo("bien", """"montoCents":1000,"porcentaje":30""")}]")
+        repo.fetchProducts()
+        assertEquals(null to 1_000, repo.automaticos.value?.reglas?.single()?.let { it.porCiento to it.montoCents })
+    }
+
     @Test
     fun `las reglas bajan con el catalogo y quedan guardadas aparte de los productos`() = runBlocking {
         val repo = conDosReglas()
@@ -307,7 +362,7 @@ class ProductsRepositoryAutomaticosTest {
         assertEquals(null to 1_000, reglas.first().let { it.value to it.montoCents })
         val zona = java.time.ZoneId.of("America/Mexico_City")
         fun toca(producto: String, entre: List<ReglaAutomatica>) =
-            com.avoqado.pos.pos.domain.AutomaticosDeCaja.elegir(entre, producto, "cat", 5_000, Instant.parse(hora), zona)?.id
+            com.avoqado.pos.pos.domain.AutomaticosDeCaja.elegir(entre, producto, "cat", 5_000, Instant.parse(hora), zona, null)?.id
         assertEquals("m", toca("pa", reglas))
         assertEquals("m", toca("otro", reglas))
         val sinElMonto = reglas.filter { it.id != "m" }
