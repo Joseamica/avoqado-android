@@ -1918,14 +1918,17 @@ fun CheckoutScreen(
     // 🔴 UN solo manejador para la cámara y para el lector de pistola: el `when` sobre
     // `ScannedBarcodeResult` vive aquí una vez. Duplicarlo por canal de entrada es
     // exactamente el defecto que tuvo el servidor con los sellos (tarjeta sí, efectivo no).
+    // «Falta $20 de $100» tapa la venta: lo leído entraba sin que nadie lo viera (hz:f61f7158:D1). Se ignora, como con cualquier cobro abierto.
+    val cobrandoOtraCuenta = { com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value }
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
-        if (!codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (cobrandoOtraCuenta()) showBarcodeScanner = false // la cámara no vuelve a leer hasta abrirla otra vez
+        if (!codigoEntraALaVenta(cobroAbierto = cobrandoOtraCuenta() || revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
         if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
-                codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
+                codigoEntraALaVenta(cobroAbierto = cobrandoOtraCuenta() || revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
             }
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).

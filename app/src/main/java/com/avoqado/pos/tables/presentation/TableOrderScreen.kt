@@ -561,7 +561,9 @@ fun TableOrderScreen(
     }
     BackHandler { if (!showPayment) requestExit() }
     // En WINDOWS, Esc cierra «Buscar» como su flecha «←» y se queda en la mesa; con el cobro o algo encima, Esc es de eso (hz:f240839f:D8).
-    AtajoDeTeclado(Key.Escape, activo = showSearch && !showCombos && !showPayment && !hayCapaEncima()) {
+    // `cobrandoAlgo`: también el de otra cuenta («Falta $20 de $100»), que se abre solo encima y no es barrera (hz:f61f7158:D1).
+    val cobrandoAlgo by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    AtajoDeTeclado(Key.Escape, activo = showSearch && !showCombos && !showPayment && !cobrandoAlgo && !hayCapaEncima()) {
         catalogViewModel.updateSearchQuery("")
         showSearch = false
     }
@@ -1318,7 +1320,8 @@ fun TableOrderScreen(
     // el código entraba a las dos (Codex d2 #1).
     val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
         if (disparoEntraALaCuenta(
-                cobroAbierto = preparandoPago || showPayment || showSplitImporte,
+                // `isPaying`: el cobro de otra cuenta encima de la mesa tampoco cuenta como ventana (hz:f61f7158:D1).
+                cobroAbierto = preparandoPago || showPayment || showSplitImporte || com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value,
                 // Éstos tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker || porPesar.isNotEmpty(),
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
@@ -1346,7 +1349,8 @@ fun TableOrderScreen(
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
                 // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
-                onBarcodeScanned = { codigo -> if (showBarcodeScanner) alEscanearLectura(codigo, null) },
+                // Con el cobro de otra cuenta encima no agrega, y se cierra: la cámara no vuelve a leer hasta abrirla otra vez (hz:f61f7158:D1).
+                onBarcodeScanned = { codigo -> if (cobrandoAlgo) showBarcodeScanner = false else if (showBarcodeScanner) alEscanearLectura(codigo, null) },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )
