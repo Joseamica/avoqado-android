@@ -569,8 +569,8 @@ fun TableOrderScreen(
     // hz:815d3a29:D2: igual si otro aparato la canceló o la juntó; ese aviso lo pone la lectura de la cuenta.
     val motivoCancelada = motivoDeCuentaCancelada(check)
     LaunchedEffect(activa == null, showPayment, motivoCancelada) {
-        if (showPayment || exited) return@LaunchedEffect
-        if (activa == null) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) } else if (motivoCancelada != null) { showPhoneCheck = true; panelTab = PanelTab.CUENTA }
+        if (activa == null && !showPayment && !exited) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) }
+        if (activa != null && motivoCancelada != null && !showPayment && !exited) { showPhoneCheck = true; panelTab = PanelTab.CUENTA }
     }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
