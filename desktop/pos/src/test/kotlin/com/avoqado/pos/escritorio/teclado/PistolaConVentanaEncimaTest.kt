@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio.teclado
 
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,6 +24,8 @@ import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
+import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
@@ -137,6 +140,13 @@ class PistolaConVentanaEncimaTest {
 
     @Test fun `un aviso con botones la frena`() =
         assertEquals(false, entraCon { AvoqadoWarningToast(message = "Cobro con saldo recuperado", onDismiss = {}, primaryLabel = "Continuar", onPrimary = {}) })
+
+    /** Sin `ImmersiveWindow()` propia, como «Tarjeta de regalo» y «¿Qué hará este aparato?»: la marca la pone la hoja (auditoría r1 #1). */
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun `una hoja la frena`() = assertEquals(false, entraCon { AvoqadoModalBottomSheet(onDismissRequest = {}) { Text("Vender") } })
+
+    /** hz:bddf63f4:D1 (17-dic): un aviso rojo se lee antes de seguir, también el que se quita solo (auditoría r1 #2). */
+    @Test fun `el aviso rojo la frena`() = assertEquals(false, entraCon { AvoqadoErrorToast(message = "No salió la comanda", onDismiss = {}) })
 
     /** Como se cobran los vales: uno tras otro, sin esperar a que se quite «¡Vale agregado!». */
     @Test fun `un aviso que se quita solo no la frena`() {
