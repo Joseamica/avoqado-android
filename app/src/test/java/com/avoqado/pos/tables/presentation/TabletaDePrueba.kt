@@ -139,6 +139,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     @Volatile var alResolver: () -> Unit = {}
     /** Lo que tarda el disco en decir los tipos elegidos. */
     @Volatile var antesDeLeerLosTipos: suspend () -> Unit = {}
+    /** Lo que tarda el disco en escribir una fila de la cola. */
+    @Volatile var antesDeEscribir: suspend () -> Unit = {}
     /** El disco se llenó: nada nuevo se puede escribir en la cola. */
     @Volatile var lleno = false
     /** La app ya murió: la respuesta que venía en camino no alcanza a soltar su fila. */
@@ -166,7 +168,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     }
     override suspend fun insert(entity: SyncIntentEntity): Long = super<SyncIntentDao>.insert(entity)
     override suspend fun insertWithNextSeq(entity: SyncIntentEntity): Long = super<SyncIntentDao>.insertWithNextSeq(entity)
-    override suspend fun insertWithNextSeqTransactionQ16(entity: SyncIntentEntity): Long = enUnaTransaccion { super<SyncIntentDao>.insertWithNextSeqTransactionQ16(entity) }
+    override suspend fun insertWithNextSeqTransactionQ16(entity: SyncIntentEntity): Long { antesDeEscribir()
+        return enUnaTransaccion { super<SyncIntentDao>.insertWithNextSeqTransactionQ16(entity) } }
     override suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long =
         enUnaTransaccion { super<SyncIntentDao>.insertWithNextSeqYTarjeta(entity, tarjeta) }
     override suspend fun insertPreparationWithNextSeq(entity: SyncIntentEntity, snapshots: List<CachedPayloadEntity>): Long =

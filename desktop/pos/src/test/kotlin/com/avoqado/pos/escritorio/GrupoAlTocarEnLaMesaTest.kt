@@ -154,6 +154,26 @@ class GrupoAlTocarEnLaMesaTest {
         assertEquals(listOf("cafe" to descuento, "jugo" to descuento, "pl-m" to descuento), entraron())
     }
 
+    /** «Atrás» con «Enviando…», espere a un cambio de cliente o ya vaya en camino: ofrecía descartar lo que el MESERO ya mandó. */
+    private fun ComposeUiTest.atrasNoOfreceDescartar() {
+        fun dice(texto: String) = onAllNodes(hasText(texto)).fetchSemanticsNodes().isNotEmpty()
+        toca("Café")
+        entra("cafe")
+        @Suppress("UNCHECKED_CAST") val enviando = TableOrderViewModel::class.java.getDeclaredField("_isSending").apply { isAccessible = true }.get(cuenta) as MutableStateFlow<Boolean>
+        runOnIdle { enviando.value = true }
+        cuadros()
+        toca("Volver", hasContentDescription("Volver"))
+        assertEquals(false, dice("Productos sin enviar"))
+        assertEquals("La cuenta se está actualizando. Intenta en un momento.", cuenta.blockedNotice.value)
+        runOnIdle { enviando.value = false }
+        cuadros()
+        toca("Volver", hasContentDescription("Volver"))
+        esperar("avisar de lo que sí falta por enviar") { dice("Productos sin enviar") }
+    }
+
+    @Test fun `atras con Enviando no ofrece descartar lo que ya se mando, en ventana ancha`() = mesaDe(null, 1280) { atrasNoOfreceDescartar() }
+    @Test fun `atras con Enviando no ofrece descartar lo que ya se mando, en ventana angosta`() = mesaDe(null, 500) { atrasNoOfreceDescartar() }
+
     /** Sin internet: la pestaña decía «Sin cliente asignado a la cuenta.» con el cliente recién elegido. */
     private fun ComposeUiTest.laPestanaDiceQueEstaPorSubir() {
         if (onAllNodes(hasClickAction() and hasText("Cliente")).fetchSemanticsNodes().isEmpty()) toca("Ver cuenta", hasText("Ver cuenta", substring = true))

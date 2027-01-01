@@ -552,7 +552,8 @@ fun TableOrderScreen(
     val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
-        if (pendingLines.isNotEmpty()) showDiscardDialog = true
+        // Con «Enviando…» no hay nada que descartar: lo que se ve ya se mandó, y salir espera a que termine (hz:2eb4740a:D14).
+        if (pendingLines.isNotEmpty() && !isSending) showDiscardDialog = true
         else {
             if (viewModel.exitToFloor()) exitOnce()
         }

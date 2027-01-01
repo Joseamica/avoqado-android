@@ -2066,8 +2066,10 @@ class TableOrderViewModel @Inject constructor(
         _isSending.value = true
         viewModelScope.launch {
             val roundKey = java.util.UUID.randomUUID().toString()
-            turnoDe(session).lock(roundKey)
-            try { enviarAlTocarle(vId, session.alDia(tableSession.current()), tocados, roundKey, onDone, alTerminar) }
+            // Se cerró la pantalla mientras esperaba: lo que ya se mandó no se pierde ni espera más. Sale por la cola, como está decidido.
+            val leToco = try { turnoDe(session).lock(roundKey); true } catch (_: CancellationException) { false }
+            suspend fun enviar() = enviarAlTocarle(vId, session.alDia(tableSession.current()), tocados, roundKey, porLaCola = !leToco, onDone, alTerminar)
+            try { if (leToco) enviar() else withContext(NonCancellable) { enviar() } }
             finally {
                 soltarTurno(session, roundKey)
                 if (rondaEnVuelo == roundKey) rondaEnVuelo = null
@@ -2082,7 +2084,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** Ya le tocó a la ronda (hz:2eb4740a:D14): de lo que había al tocar «Enviar» ([tocados]) va lo que sigue por enviar, como quedó y no como estaba. */
     private suspend fun enviarAlTocarle(vId: String, session: TableSession.Active, tocados: Set<String>, roundKey: String,
-        onDone: (Boolean, String) -> Unit, alTerminar: (Boolean, String) -> Unit) {
+        porLaCola: Boolean, onDone: (Boolean, String) -> Unit, alTerminar: (Boolean, String) -> Unit) {
         bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { _isSending.value = false; onDone(false, it); return }
         val lines = _pending.value.filter { it.item.id in tocados }.map(::conCategoriaDelCatalogo)
         if (lines.isEmpty()) { _isSending.value = false; return } // los quitó mientras esperaba
@@ -2101,20 +2103,20 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         rondaEnVuelo = roundKey
-        enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone)
+        enviarRondaGuardada(vId, session, lines, requests, roundKey, porLaCola || session.isProvisional, onDone)
     }
 
     /** El cuerpo de [sendRound] desde que la ronda se guarda en el borrador; [rondaEnVuelo] es suya mientras corre. */
     private suspend fun enviarRondaGuardada(vId: String, session: TableSession.Active, lines: List<PendingLine>,
-        requests: List<AddOrderItemRequest>, roundKey: String, onDone: (Boolean, String) -> Unit) {
+        requests: List<AddOrderItemRequest>, roundKey: String, porLaCola: Boolean, onDone: (Boolean, String) -> Unit) {
         try {
             if (session.isProvisional && tieneSeparacion) repository.importePorSincronizar(vId, session.orderId)
-            stageDraftRound(vId, session.orderId, roundKey, lines)
+            withContext(NonCancellable) { stageDraftRound(vId, session.orderId, roundKey, lines) } // ya le tocó: cerrar la pantalla no la deja a medias
         }
         catch (_: Exception) { _isSending.value = false; onDone(false, "No se pudo guardar la ronda — intenta de nuevo"); return }
         // Offline-first Corte B: una sesión PROVISIONAL (mesa abierta sin
         // red) nunca toca el server directo — su orden aún no existe allá.
-        if (session.isProvisional) {
+        if (porLaCola) {
             // Offline-first: la ronda se escribe como intent ADD_ITEMS (write-ahead) y se marca «Por sincronizar». El reducer le
             // pone a cada renglón `sync:<intentId>:<idx>`.
             try {
@@ -2147,14 +2149,16 @@ class TableOrderViewModel @Inject constructor(
             RondaConLlave.enviar(
                 guardarRetenido = {
                     bloqueoDeSaldo(vId, session, revisarSaldo = false)?.let { throw IllegalStateException(it) }
-                    syncOutbox.enqueue(
-                        vId,
-                        com.avoqado.pos.core.data.sync.SyncIntentTypes.ADD_ITEMS,
-                        payloadDeRonda(session, conLlaves),
-                        id = roundKey,
-                        retenido = true,
-                        createdAtLocal = draftDates[roundKey],
-                    )
+                    withContext(NonCancellable) { // igual (hz:2eb4740a:D14): la fila queda escrita y la ronda sale
+                        syncOutbox.enqueue(
+                            vId,
+                            com.avoqado.pos.core.data.sync.SyncIntentTypes.ADD_ITEMS,
+                            payloadDeRonda(session, conLlaves),
+                            id = roundKey,
+                            retenido = true,
+                            createdAtLocal = draftDates[roundKey],
+                        )
+                    }
                 },
                 enLinea = {
                     enviarRondaEnLinea(vId, session, conLlaves).onFailure { ultimoErrorEnLinea = it }

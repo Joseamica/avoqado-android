@@ -6,6 +6,7 @@ import com.avoqado.pos.loyalty.data.FichaDelEscaneo
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ReglaAutomatica
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.tables.data.AddItemsRequest
 import com.avoqado.pos.tables.data.AddItemsResponse
 import com.avoqado.pos.tables.data.OpenCheckSummary
@@ -26,9 +27,15 @@ import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.HoraFelizDePrueba.Companion.AGREGADO
 import androidx.lifecycle.viewModelScope
 import io.mockk.coEvery
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -338,17 +345,59 @@ class GrupoEnMesasTest : ConTabletaDePrueba() {
         assertEquals("la mesa 4", listOf(7_000), mesa.precios())
     }
 
-    @Test fun `cerrar la pantalla mientras Enviar espera deja la ronda por enviar, y el cambio de cliente si termina`() = runTest {
+    // Se cerró la pantalla (la app, en la PC o la tablet) con «Enviar» tocado: lo que ya se mandó llega a cocina igual.
+
+    private fun comandas(): Int {
+        val hojas = mutableListOf<List<ComandaDispatcher.Pedido>>()
+        runCatching { verify { tablet.cocina.despacharEnFondo(any(), any(), capture(hojas), any(), any(), any(), any(), any()) } } // sin ninguna, truena
+        return hojas.size
+    }
+
+    /** Una fila, una comanda y nada por enviar; tampoco al volver a abrir la mesa. */
+    private fun TestScope.salioUnaVez(firma: String) {
+        esperarHasta("mandarla a cocina") { comandas() > 0 }
+        unMomento()
+        assertEquals(1 to listOf("ADD_ITEMS PENDING"), comandas() to tablet.enLaCola())
+        assertEquals(firma, firmaEnLaCola())
+        assertEquals("al volver a abrirla", emptyList<Int>() to 1, tablet.pantalla().also { lee(it) }.let { it.precios() to it.queued.value.size })
+        assertEquals(1 to listOf("ADD_ITEMS PENDING"), comandas() to tablet.enLaCola())
+    }
+
+    @Test fun `cerrar la pantalla mientras Enviar espera manda la ronda ya, por la cola y con su comanda`() = runTest {
         val (mesa, puerta) = eligeYEnvia(null, "lupita")
         mesa.viewModelScope.cancel()
+        esperarHasta("escribir la ronda") { tablet.enLaCola().isNotEmpty() }
+        assertEquals("sin esperar a que conteste el cambio", listOf("cliente lupita"), llegaron)
         puerta.complete(Unit)
         esperarHasta("guardar a Lupita") { !tablet.repo.hayAlgoEnElAire(SUCURSAL, setOf("o1")) }
-        val otra = tablet.pantalla().also { lee(it) }
-        assertEquals(listOf(7_000), otra.precios())
-        assertEquals(listOf("cliente lupita") to emptyList<String>(), llegaron.toList() to tablet.enLaCola())
-        otra.sendRound()
-        asentar(otra)
-        assertEquals(listOf("cliente lupita", "ronda [firma-socias]"), llegaron)
+        salioUnaVez("firma-hora")
+    }
+
+    /** El cambio contesta y la pantalla se cierra en ese instante; con [despues], cuando la ronda ya empezó a escribirse. */
+    private suspend fun TestScope.cierraAlTocarle(despues: Boolean) {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita")
+        val escrita = CompletableDeferred<Unit>()
+        if (despues) tablet.disco.antesDeEscribir = { escrita.await() }
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            mesa.pending.first { it.single().item.totalPrice == 7_000 } // se decide, y en ese mismo paso le toca
+            launch(tablet.hilo) { if (despues) yield(); mesa.viewModelScope.cancel(); escrita.complete(Unit) }
+        }
+        puerta.complete(Unit)
+        salioUnaVez("firma-socias")
+        assertEquals("nunca en línea", listOf("cliente lupita"), llegaron)
+    }
+
+    @Test fun `cerrar la pantalla en el instante en que a Enviar le toca, la ronda sale una vez`() = runTest { cierraAlTocarle(despues = false) }
+
+    @Test fun `cerrar la pantalla cuando la ronda ya se esta escribiendo, sale una vez`() = runTest { cierraAlTocarle(despues = true) }
+
+    @Test fun `mientras Enviar espera no se sale de la mesa, como con la ronda en camino`() = runTest {
+        val (mesa, puerta) = eligeYEnvia(null, "lupita")
+        assertFalse(mesa.exitToFloor())
+        assertEquals("La cuenta se está actualizando. Intenta en un momento.", mesa.blockedNotice.value)
+        puerta.complete(Unit)
+        asentar(mesa)
+        assertTrue("ya salió", mesa.exitToFloor())
     }
 
     @Test fun `el cambio de cliente de una mesa no detiene el Enviar de otra`() = runTest {
