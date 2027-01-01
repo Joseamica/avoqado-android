@@ -78,6 +78,8 @@ class TableServiceRepository @Inject constructor(
     private val draftStore: TableRoundDraftStore,
     /** Colores de mesa por tiempo: el ajuste de la sucursal, guardado aparte del plano ([RegistroDeColores]). */
     private val secureStorage: com.avoqado.pos.core.data.local.SecureStorage,
+    /** hz:0555ee15:D28: la hoja «CANCELADO» de la cocina. Hilt SIEMPRE la inyecta; opcional sólo por las pruebas que no la usan. */
+    private val cancelacionEnPapel: com.avoqado.pos.core.domain.printing.CancelacionEnPapel? = null,
 ) {
     // MARK: - Offline fallback (Corte B2)
 
@@ -1488,9 +1490,7 @@ class TableServiceRepository @Inject constructor(
         envio: suspend (quien: Pair<Long, String?>, eraLocal: Boolean) -> Result<T>): Result<T> {
         val quien = quienToca()
         val eraLocal = esIdLocal(orderId)
-        val mesa = (_tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
-            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) } }
-            ?: etiqueta ?: tableSession.current()?.takeIf { orderId in it.idsDeLaOrden }?.etiqueta)?.let { "$it: " }.orEmpty()
+        val mesa = etiquetaDe(orderId, etiqueta)?.let { "$it: " }.orEmpty()
         val gesto = Triple(venueId, orderId, id)
         if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
         val fila = FilaDeLaCola(quien)
@@ -1514,6 +1514,11 @@ class TableServiceRepository @Inject constructor(
         currentCoroutineContext().ensureActive()
         return resultado
     }
+
+    private fun etiquetaDe(orderId: String, siNoEsta: String? = null): String? =
+        _tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
+            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) } }
+            ?: siNoEsta ?: tableSession.current()?.takeIf { orderId in it.idsDeLaOrden }?.etiqueta
 
     /** hz:4df35876:D1: ¿un cambio de esta cuenta sigue en el aire, aunque la pantalla que lo mandó ya se cerró? «Pagar» lo espera. */
     fun hayAlgoEnElAire(venueId: String, ids: Set<String>): Boolean = enElAire.any { it.first == venueId && it.second in ids }
@@ -1835,8 +1840,44 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ voidItem failed: ${it.message}") }
 
     /** Lo mismo desde Mesas: termina y dice qué pasó aunque se salga (hz:4df35876:D1). El mismo producto no se regala y se cancela a la vez. */
-    suspend fun voidItemDeLaMesa(venueId: String, orderId: String, itemId: String, reason: String): Result<Int?> =
-        aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ -> voidItem(venueId, orderId, itemId, reason) }
+    suspend fun voidItemDeLaMesa(venueId: String, orderId: String, itemId: String, reason: String,
+        /** hz:0555ee15:D28: la cuenta que se veía al tocar: de ella sale la hoja de la cocina (después de cancelarlo ya no trae el producto). */
+        vista: OrderDetail? = null): Result<Int?> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "ITEM $itemId", siNo = "No se pudo cancelar el producto") { _, _ ->
+            val mesa = etiquetaDe(orderId) ?: "Cuenta"
+            voidItem(venueId, orderId, itemId, reason).also { r ->
+                val papel = cancelacionEnPapel ?: return@also
+                val cuenta = vista ?: return@also
+                val item = cuenta.items.firstOrNull { it.id == itemId } ?: return@also
+                val error = r.exceptionOrNull()
+                when {
+                    error == null -> papel.producto(venueId, cuenta, item, mesa)
+                    isNetworkError(error) || error.sinConfirmarTrasAutorizar() -> papel.productoEnDuda(venueId, cuenta, item, mesa)
+                }
+            }
+        }
+
+    /** Lo mismo sin respuesta y sin cola (con el PIN del gerente, o ya entró otra persona): se le pregunta al SERVIDOR si quedó cancelada. */
+    private fun preguntarSiSeCancelo(venueId: String, orderId: String, mesa: String?, error: Throwable) {
+        if (isNetworkError(error) || error.sinConfirmarTrasAutorizar()) cancelacionEnPapel?.cuenta(venueId, orderId, mesa ?: "Cuenta", enDuda = true)
+    }
+
+    /** La mesa de cada cuenta que se fue a la cola para cancelarse: al subir, el plano ya no la trae. Sólo en memoria: sin ella, la hoja dice «Cuenta». */
+    private val mesaDeLaCancelada = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** hz:0555ee15:D28: «Cancelar cuenta» se fue a la cola (sin internet o con la respuesta perdida) y el SERVIDOR ya la aceptó. */
+    suspend fun cuentaCanceladaPorLaCola(venueId: String, orderId: String) {
+        val llave = mesaDeLaCancelada.keys.firstOrNull { it == orderId || idAlEnviar(venueId, it) == orderId } // abierta sin internet: la llave es la de aquí
+        avisarACocina(venueId, orderId, llave?.let { mesaDeLaCancelada.remove(it) })
+    }
+
+    /** hz:0555ee15:D28: el SERVIDOR ya canceló la cuenta. [mesa] se lee ANTES de cancelarla: después la mesa ya está libre. */
+    private fun avisarACocina(venueId: String, orderId: String, mesa: String?) {
+        val de = mesa ?: "Cuenta"
+        cancelacionEnPapel?.cuenta(venueId, orderId, de) {
+            tableSession.avisos.dejar(AvisosDeMesa.Aviso("$de: ${com.avoqado.pos.core.domain.printing.CancelacionEnPapel.NO_SE_PUDO}", AvisosDeMesa.Tipo.NEUTRAL, venueId))
+        }
+    }
 
     /**
      * El canje desde Mesas, igual que [voidItemDeLaMesa]. Pedidos llama a [redeemLoyaltyPoints]: tiene su tope y su «en duda».
@@ -1857,11 +1898,15 @@ class TableServiceRepository @Inject constructor(
         autorizacion: String? = null,
         /** La sesión que pidió el PIN: con otra, la petición no sale. */
         sello: Long? = null,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> {
+        val mesa = etiquetaDe(orderId)
+        return runCatching {
         val r = apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
             errorLocal = autorizacion?.let { "1" }, sello = sello?.let { com.avoqado.pos.core.data.network.SelloDePeticion(it) })
         check(r.success) { "El SERVIDOR no confirmó la cancelación" }
         syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", orderId)
+        avisarACocina(venueId, orderId, mesa)
+        }.onFailure { preguntarSiSeCancelo(venueId, orderId, mesa, it) }
     }
 
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
@@ -1874,16 +1919,19 @@ class TableServiceRepository @Inject constructor(
         if (efectivoRechazado) return@aunqueSalgaDeLaMesa Result.failure(IllegalStateException(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR))
         // Ola 7: la cola decide (r11): con trabajo de la cuenta en camino, por la cola detrás de él; si no, HTTP con el id del servidor.
         val envio = envioDe(venueId, elegida)
+        val mesa = etiquetaDe(elegida)
         runCatching {
         if (envio.porCola) throw PorLaCola()
         apiService.cancelOrder(venueId, envio.id, CancelOrderRequest(reason, esperado))
         syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", envio.id)
+        avisarACocina(venueId, envio.id, mesa)
         Aplicado.AHORA
     }.orQueueOffline(venueId, "CANCEL_ORDER", Aplicado.AL_SINCRONIZAR, quien = quien) {
+        mesa?.let { mesaDeLaCancelada[envio.id] = it }
         put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
-    }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}") }
+    }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}"); preguntarSiSeCancelo(venueId, envio.id, mesa, it) }
     }
 
     /**

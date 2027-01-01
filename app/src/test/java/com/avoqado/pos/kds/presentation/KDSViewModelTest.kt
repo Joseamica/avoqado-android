@@ -1758,6 +1758,25 @@ class KDSViewModelTest {
         assertTrue(terminarDe !in vm.terminando.value)
     }
 
+    @Test fun `D28 Enterado manda tambien las filas canceladas, quita la tarjeta y no dice Comanda terminada`() = runTest {
+        val base = conTiempos()
+        val c = base.copy(cancelNotice = true, items = base.items.mapIndexed { i, it -> it.copy(
+            removedAt = if (i == 0) "2026-12-31T12:00:00.000Z" else null,
+            preparation = com.avoqado.pos.kds.domain.PreparationCounts(CANCELLED = it.quantity)) })
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        assertTrue("se queda en la pantalla", vm.comandas.value.any { it.id == terminarDe })
+        coEvery { repo.terminar(terminarDe, any()) } returns com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), emptyList())
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repo.terminar(terminarDe, c.items.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) }) }
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+        assertNull(vm.exito.value)
+    }
+
     @Test fun `D2 exito con 101 filas - se guardan en lotes de 100, se relee y dice Comanda terminada`() = runTest {
         val c = conTiempos(filas = 101)
         val vm = armarTerminar(c)

@@ -69,6 +69,24 @@ class ReplayDeComandasPendientesTest {
         coVerify(exactly = 0) { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) }
     }
 
+    /** hz:0555ee15:D28: lo que se cancela con la hoja ya saliendo necesita su «CANCELADO»; si no salió, vuelve a esperar. */
+    @Test
+    fun `mientras se esta sacando no cuenta como por salir`() = runTest {
+        val conLlave = trabajo.copy(planes = listOf(plan.copy(lines = plan.lines.map { it.copy(piezas = mapOf("sync:r:0" to 2)) })))
+        val store = ComandasPendientesStore(AlmacenFalsoReplay()).also { it.guardar(fallo.copy(trabajo = conLlave)) }
+        val vistos = mutableListOf<Set<String>>()
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.canceladasDe(any()) } coAnswers { vistos += store.renglonesPorSalir("venue-1"); emptySet() }
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
+            vistos += store.renglonesPorSalir("venue-1"); fallo.copy(trabajo = conLlave)
+        }
+
+        ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
+
+        assertEquals(listOf(emptySet<String>(), emptySet()), vistos)
+        assertEquals(setOf("sync:r:0"), store.renglonesPorSalir("venue-1"))
+    }
+
     private fun conPendiente(): Pair<ComandasPendientesStore, AlmacenFalsoReplay> {
         val almacen = AlmacenFalsoReplay()
         val store = ComandasPendientesStore(almacen)

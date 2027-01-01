@@ -54,7 +54,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.getOrderDetail(any(),any())} returns Result.success(detalle)
         coEvery {repo.getCustomerLoyalty(any(),any(),any())} returns Result.failure(IllegalStateException("sin lealtad en esta prueba"))
         coEvery {repo.compItem(any(),any(),any(),any(), any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.voidItemDeLaMesa(any(),any(),any(),any())} answers {writes++;Result.success(2)}
+        coEvery {repo.voidItemDeLaMesa(any(),any(),any(),any(),any())} answers {writes++;Result.success(2)}
         coEvery {repo.compWholeOrder(any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.cancelOrder(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}

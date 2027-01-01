@@ -74,6 +74,12 @@ class TableSyncCoordinator @Inject constructor(
     }
 
     internal suspend fun handle(ack: com.avoqado.pos.core.data.sync.SyncAck) {
+        // hz:0555ee15:D28: antes de mirar quién está en la caja: la cocina tiene que enterarse aunque ya haya entrado otra persona.
+        if (ack.isAcked && ack.tipo == "CANCEL_ORDER") {
+            val cuenta = ack.result?.get("orderId")?.jsonPrimitive?.contentOrNull
+            val sucursal = secureStorage.venueId
+            if (cuenta != null && sucursal != null) repository.cuentaCanceladaPorLaCola(sucursal, cuenta)
+        }
         // Null is compatibility for manual fixtures; SyncOutbox tags every real emission.
         val sessionEpoch = ack.contextoDeSesion ?: tableSession.contextoActual()
         if (tableSession.contextoActual() != sessionEpoch) return
