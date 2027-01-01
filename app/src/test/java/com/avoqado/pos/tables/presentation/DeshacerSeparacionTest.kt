@@ -301,6 +301,22 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertNull("en otra cuenta ya no es cierto", pantalla.blockedNotice.value)
     }
 
+    /** 🔴 DINERO: «abre una nueva» invitaba a cobrar otra vez el abono que este aparato ya recibió y el SERVIDOR todavía no conoce. */
+    @Test fun `si este aparato guarda un cobro por revisar de la cancelada, eso se dice primero`() = runTest {
+        tablet.colaDeCobros = mockk(relaxed = true) {
+            coEvery { efectivoDelPedido(any()) } returns EfectivoDelPedido.NINGUNO
+            coEvery { efectivoDelPedido("o2") } returns EfectivoDelPedido.POR_REVISAR
+            coEvery { cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        val pantalla = leidaDelServidor()
+        canceladaEnElServidor(juntadaCon = null)
+        releer(pantalla)
+        esperarHasta("leer la cola") { pantalla.blockedNotice.value == MESA_COBRO_POR_REVISAR }
+        pantalla.addCustomAmount("Pan", 1_000)
+        esperarHasta("leer la cola otra vez") { pantalla.blockedNotice.value == MESA_COBRO_POR_REVISAR }
+        assertEquals("sigue sin recibir productos", 0, pantalla.pendingCount)
+    }
+
     /** Un abono ya cobrado que llega tarde la reabre en el SERVIDOR: la pantalla no se queda diciendo que está cancelada. */
     @Test fun `si la cancelada se reabre, el aviso se quita y vuelve a recibir productos`() = runTest {
         val pantalla = leidaDelServidor()

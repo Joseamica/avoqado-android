@@ -2336,6 +2336,20 @@ class TableOrderViewModel @Inject constructor(
         _blockedNotice.value = aviso
         avisoDeRecompensas = false
         ponerAlDiaElAvisoDeLaCola() // la cola pudo cambiar entre leerla y escribir el aviso
+        if (aviso == com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_CANCELADA) primeroElDineroSinSubir(aviso)
+    }
+
+    /**
+     * 🔴 DINERO (hz:815d3a29:D2, auditoría r1 #1): «abre una nueva» invitaría a cobrar otra vez un abono que este aparato ya recibió y el
+     * SERVIDOR todavía no conoce. Si alguna de las dos colas guarda uno de esta cuenta, se dice eso, con su acceso a «Revisar».
+     */
+    private fun primeroElDineroSinSubir(aviso: String) {
+        val vId = venueId ?: return
+        val session = tableSession.current() ?: return
+        viewModelScope.launch {
+            val dinero = avisoDeDineroSinSubir(vId, session) ?: return@launch
+            if (_blockedNotice.value == aviso && venueId == vId && tableSession.current()?.orderId == session.orderId) mostrarAvisoDeColas(vId, session, dinero)
+        }
     }
 
     private fun motivoDePagarSinEnviar(): String? = when {

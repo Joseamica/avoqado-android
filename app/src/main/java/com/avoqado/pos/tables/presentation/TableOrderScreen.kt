@@ -349,7 +349,8 @@ fun TableOrderScreen(
             initialCourse = availableCourses.firstOrNull { it.legacyCourse == selectedCourse },
             onConfirmWithCourses = { selections, times, extras ->
                 val marcadas = com.avoqado.pos.pos.presentation.promotions.piezasConExtras(combo, selections, gruposDeLaPieza)
-                if (viewModel.addPromotion(combo, selections, times, extras, marcadas)) selectedCombo = null
+                // Cancelada mientras se elegía: se cierra para que se lea el aviso, que queda detrás.
+                if (viewModel.addPromotion(combo, selections, times, extras, marcadas) || motivoDeCuentaCancelada(check) != null) selectedCombo = null
             },
         )
     }
@@ -569,7 +570,7 @@ fun TableOrderScreen(
     val motivoCancelada = motivoDeCuentaCancelada(check)
     LaunchedEffect(activa == null, showPayment, motivoCancelada) {
         if (showPayment || exited) return@LaunchedEffect
-        if (activa == null) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) } else if (motivoCancelada != null) showPhoneCheck = true
+        if (activa == null) { showPhoneCheck = true; viewModel.showBlockedReason(CUENTA_CERRADA) } else if (motivoCancelada != null) { showPhoneCheck = true; panelTab = PanelTab.CUENTA }
     }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
@@ -583,6 +584,7 @@ fun TableOrderScreen(
     fun avisaCancelada(): Boolean {
         viewModel.showBlockedReason(motivoDeCuentaCancelada(check) ?: return false)
         showPhoneCheck = true
+        panelTab = PanelTab.CUENTA // «Cliente» no enseña avisos
         return true
     }
 
