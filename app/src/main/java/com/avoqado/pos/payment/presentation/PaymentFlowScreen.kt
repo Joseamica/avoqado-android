@@ -992,7 +992,7 @@ fun PaymentFlowScreen(
                     // desmentido ni el que tecleó un gerente); sin él no hay línea de «Cambio».
                     val esDeLaMaquina = currentState.colaDelCobro is com.avoqado.pos.payment.data.model.ColaDelCobro.Maquina
 
-                    val resultadoDeMesa = cuentaMixta?.takeIf { it.admitePagoMixto && it.cierre == null && it.faltaCents == 0 }
+                    val resultadoDeMesa = cuentaMixta?.takeIf { it.cobradaCompleta }
                     PaymentResultScreen(
                         accionesDeRedHabilitadas = accionesDeRedHabilitadas,
                         // Sin red el cobro va en cola y la tarjeta todavía no se activa: ahí no hay nada que entregar aún.

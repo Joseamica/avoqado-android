@@ -2453,7 +2453,7 @@ class PaymentFlowViewModel @Inject constructor(
                 } ?: run {
                     // hz:2d85d6fc:D20: una mesa pagada en varias partes: toda la cuenta, como la lee la caja, y abajo lo que se acaba de pagar.
                     val enPartes = estadoDeLaCuenta.value
-                        ?.takeIf { it.admitePagoMixto && it.cierre == null && it.faltaCents == 0 && it.totalCents != st.saleCents }
+                        ?.takeIf { it.cobradaCompleta && it.totalCents != st.saleCents }
                     com.avoqado.pos.customerdisplay.CustomerContent.Done(
                         totalCents = enPartes?.totalCents ?: st.totalAmount,
                         ultimoPagoCents = st.totalAmount.takeIf { enPartes != null },

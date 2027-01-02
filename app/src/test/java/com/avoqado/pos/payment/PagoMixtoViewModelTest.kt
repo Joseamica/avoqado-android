@@ -6036,6 +6036,24 @@ class PagoMixtoViewModelTest {
         assertEquals(100_000 to 60_000, gracias.totalCents to gracias.ultimoPagoCents)
     }
 
+    /** Auditoría r1 de hz:2d85d6fc:D20: en $0.00 también «falta 0» antes de cobrar, y el «Gracias» decía $0.00 a quien dejó $10 de propina. */
+    @Test fun `D20 una mesa en cero que solo deja propina dice lo que se pago`() = runTest {
+        val vm = modelo(pidePropina = true)
+        abrir(vm, semilla = 0, detalle = cuenta(total = 0, falta = 0))
+        runCurrent()
+        vm.submitTip(1_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        }
+        vm.confirmCashPreset(1_000)
+        runCurrent()
+
+        val gracias = pantallaDelCliente.content.value as CustomerContent.Done
+        assertEquals(1_000 to null, gracias.totalCents to gracias.ultimoPagoCents)
+        assertFalse(requireNotNull(vm.estadoDeLaCuenta.value).cobradaCompleta)
+    }
+
     @Test fun `P1 no consulta sellos ni imprime hasta el ultimo saldo confirmado`() = runTest {
         val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, apertura = "parte-1", cliente = "cliente")
