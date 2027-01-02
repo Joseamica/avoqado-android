@@ -34,12 +34,21 @@ object ServerErrorText {
     const val SIN_ACCESO_A_LA_SUCURSAL = "Ya no tienes acceso a esta sucursal. Pide a tu gerente que te active o entra con otra cuenta."
     private const val SIN_ACCESO_EN_INGLES = "No access to this venue"
 
+    /**
+     * Una venta nueva a nombre de alguien dado de baja: el rechazo es a propósito (founder, 21-nov), pero llegaba en inglés y con ids
+     * (hz:nube0000:na6aaa61). El inglés se queda en el servidor, como los de arriba.
+     */
+    const val VENDEDOR_DADO_DE_BAJA =
+        "La persona a cuyo nombre va esta venta ya no está activa en esta sucursal. Regresa, elige a otra en «Vendiendo» y vuelve a cobrar."
+    private val VENDEDOR_DADO_DE_BAJA_EN_INGLES = Regex("""Staff \S+ is not assigned to venue \S+ or is inactive""")
+
     private const val SIN_PERMISO = "No tienes permiso para hacer esto."
 
     /** hz:5e806e4b:D10: un «no» guardado, que puede leer cualquiera de la sucursal: «No tienes permiso» le hablaría a quien sí lo tiene. */
     fun paraQuienRevisa(guardado: String): String {
         val mensaje = humanize(guardado, guardado)   // una versión anterior lo guardó como vino del SERVIDOR, en inglés
         if (mensaje == SIN_ACCESO_A_LA_SUCURSAL) return "Quien la mandó ya no tiene acceso a esta sucursal."
+        if (mensaje == VENDEDOR_DADO_DE_BAJA) return "La persona a cuyo nombre iba ya no está activa en esta sucursal."
         if (!mensaje.startsWith(SIN_PERMISO)) return mensaje
         val accion = mensaje.substringAfter('«', "").substringBefore('»')
         return if (accion.isEmpty()) "Falta un permiso para esta acción." else "Falta el permiso «$accion»."
@@ -263,6 +272,8 @@ object ServerErrorText {
         if (text.equals("Order is already paid", ignoreCase = true)) return CUENTA_YA_PAGADA
 
         if (text == SIN_ACCESO_EN_INGLES) return SIN_ACCESO_A_LA_SUCURSAL
+
+        if (VENDEDOR_DADO_DE_BAJA_EN_INGLES.matches(text)) return VENDEDOR_DADO_DE_BAJA
 
         // Otros errores que el server manda en inglés y no significan nada para quien
         // está en el piso.
