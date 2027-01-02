@@ -63,6 +63,11 @@ class Q15QuarantineOutcomeTest {
    assertEquals(fallback,vm().detalleRechazo(error))
   }
  }
+ /** hz:nube0000:na6aaa61: el efectivo ya se recibió; «elige a otra y vuelve a cobrar» es para quien está cobrando, no para quien revisa. */
+ @Test fun `un vendedor dado de baja en un cobro guardado no pide volver a cobrar`() {
+  val hint=vm().detalleRechazo("Error 400: {\"message\":\"Staff cmt1 is not assigned to venue cmt2 or is inactive\"}")
+  assertEquals("La persona a cuyo nombre iba ya no está activa en esta sucursal.",hint)
+ }
  @Test fun detalle400_conserva_causa_real_sin_json_html_ni_controles() {
   val hint=vm().detalleRechazo("Error 400: {\"message\":\"<b>No se puede pagar una cuenta cancelada</b>\\u0000\",\"stack\":\"interno\"}")
   assertTrue(hint.contains("No se puede pagar una cuenta cancelada"))
