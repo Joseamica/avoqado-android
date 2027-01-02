@@ -52,6 +52,16 @@ class ServerErrorTextTest {
         assertEquals("No tienes permiso para hacer esto.", ServerErrorText.humanize("Forbidden"))
     }
 
+    /** Cobrar una venta a nombre de alguien dado de baja enseñaba «Staff cmt… is not assigned to venue cmt… or is inactive» (hz:nube0000:na6aaa61). */
+    @Test
+    fun `un vendedor dado de baja se dice en espanol, sin ids y con que hacer`() {
+        val delServidor = "Staff cmtwfpana001ic996lz8q2uuq is not assigned to venue cmtwfpls606ioc996lbvfsbbg or is inactive"
+        assertEquals(ServerErrorText.VENDEDOR_DADO_DE_BAJA, ServerErrorText.humanize(delServidor))
+        assertTrue(ServerErrorText.VENDEDOR_DADO_DE_BAJA.contains("«Vendiendo»"))
+        // Guardada sin internet: quien la revisa después ya no está cobrando.
+        assertEquals("La persona a cuyo nombre iba ya no está activa en esta sucursal.", ServerErrorText.paraQuienRevisa(delServidor))
+    }
+
     /** D59 (D3, 12-nov): la mesa vieja de la tablet ofrecía cobrar una cuenta que ya se cobró en la terminal; salía en inglés. */
     @Test
     fun `D59 Order is already paid se dice en espanol y aclara que el cobro no se registro`() {

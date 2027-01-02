@@ -6,6 +6,12 @@
 - **Las casillas de extras respetan el máximo del grupo (ANDROID y WINDOWS, hz:nube0000:na4a64f4).** Si el menú dice «máximo 2», al marcar dos las demás se
   apagan; se quita una para poner otra. Bajo el nombre del grupo se lee «Hasta 2». Antes se podían marcar todas, también sin internet. Una venta ya armada se
   cobra igual. iOS: no aplica (ya respeta el máximo).
+- **Si un producto no se puede eliminar, la caja dice por qué (ANDROID y WINDOWS, hz:d4ff7f2a:D1).** Con una orden de compra abierta que lo trae decía sólo «Error
+  al eliminar producto»; ahora dice en qué orden viene y qué hacer, como ya pasaba con las categorías. iOS: misma ficha que el siguiente.
+- **Vender a nombre de alguien dado de baja lo dice en español (ANDROID y WINDOWS, hz:nube0000:na6aaa61).** Salía un texto en inglés con claves internas. Ahora dice
+  que esa persona ya no está activa en la sucursal y que elijas a otra en «Vendiendo». La venta se sigue rechazando igual. Y al cobrar en efectivo un
+  importe suelto, cualquier rechazo dice su motivo en vez de «Error al registrar pago rápido (400)». iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Una cita que agendó el personal dice «Canal: El personal» (ANDROID y WINDOWS, hz:2d85d6fc:D18).** Decía «Dashboard», el nombre del panel, también si se
   había agendado en la caja. Sólo cambia la palabra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En una PC sin pantalla táctil, la rueda del ratón ya mueve las filas que se deslizan de lado (WINDOWS, hz:b0318b41:D12).** Mesas y personal de una reserva,
