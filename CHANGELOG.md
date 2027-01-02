@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Una cita que agendó el personal dice «Canal: El personal» (ANDROID y WINDOWS, hz:2d85d6fc:D18).** Decía «Dashboard», el nombre del panel, también si se
+  había agendado en la caja. Sólo cambia la palabra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Pagar después» ya no se abre sola cada vez que se regresa a «Atajos» (ANDROID y WINDOWS, hz:2d85d6fc:D14).** Tras elegir al cliente se abre una vez,
   como antes; si la cierras, se queda cerrada. iOS: no aplica (no la reabre así).
 - **Dos productos iguales con extras distintos ya se distinguen al devolver, cambiar, dar cortesía, cancelar o quitar un descuento (ANDROID y WINDOWS,

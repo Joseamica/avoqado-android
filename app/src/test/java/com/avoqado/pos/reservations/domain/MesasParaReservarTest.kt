@@ -61,4 +61,8 @@ class MesasParaReservarTest {
         for (giro in listOf("SPA", "OTHER", null)) assertEquals("cita", cosaQueSeReserva(giro))
         assertEquals("Sin reserva", ReservationChannel.WALK_IN.displayLabel(cosaQueSeReserva("BAR")))
     }
+
+    @Test
+    fun `la que agendó alguien del negocio dice El personal, no el nombre del panel`() =
+        assertEquals("El personal", ReservationChannel.DASHBOARD.displayLabel("cita"))
 }
