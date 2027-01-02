@@ -1,11 +1,14 @@
 package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.loyalty.data.PremioPorAplicar
+import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.printing.data.model.ComboPrintLines
+import com.avoqado.pos.printing.receiptlayout.ReceiptDiscount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -189,6 +192,103 @@ class DesgloseParaElClienteTest {
         assertEquals("Cambio de precio" to 2_000, pantalla.renglones.last().let { it.nombre to it.precioCents })
         assertEquals(12_000, pantalla.subtotalCents)
         assertEquals(listOf(DescuentoCliente("Descuento (BIENVENIDA)", 1_200)), pantalla.descuentos)
+    }
+
+    // MARK: - hz:2d85d6fc:D17: al cobrar una cuenta que ya existe, la clienta leía «1× Saldo pendiente»
+
+    private fun visto(nombre: String, cents: Int, combo: ComboPrintLines.Tag? = null) =
+        PaymentItem(name = nombre, quantity = 1, unitPrice = cents, lineTotal = cents, combo = combo)
+
+    private val cita = CartState(
+        items = listOf(CartItem(id = "s", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 114_000)),
+        renglonesParaVer = listOf(visto("Masaje", 80_000), visto("Facial", 60_000)),
+        descuentosParaVer = listOf(ReceiptDiscount("Empleados", 26_000)),
+    )
+
+    private fun alCobrar(cart: CartState, propina: Int = 0, completo: Boolean = true, monto: Int = cart.totalCents) =
+        desgloseDelCobro(cart = cart, tipCents = propina, premioCents = 0, esPagoCompleto = completo, montoACobrarCents = monto)
+
+    private fun cuadra(pantalla: CustomerContent.Total) {
+        assertEquals(pantalla.subtotalCents, pantalla.renglones.sumOf { it.precioCents ?: 0 })
+        assertEquals(
+            pantalla.totalCents,
+            pantalla.subtotalCents - pantalla.descuentos.sumOf { it.cents } + pantalla.taxCents + pantalla.tipCents,
+        )
+    }
+
+    @Test
+    fun `D17 la clienta lee los servicios de su cuenta y su descuento, y el total no cambia`() {
+        val pantalla = alCobrar(cita, propina = 10_000)
+
+        assertEquals(listOf("Masaje" to 80_000, "Facial" to 60_000), pantalla.renglones.map { it.nombre to it.precioCents })
+        assertEquals(listOf(DescuentoCliente("Descuento (Empleados)", 26_000)), pantalla.descuentos)
+        assertEquals(124_000, pantalla.totalCents)
+        cuadra(pantalla)
+        assertEquals("llaves únicas: la lista truena si se repiten", 2, pantalla.renglones.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun `D17 si los nombres no suman la rebaja sale un solo Descuento`() {
+        val pantalla = alCobrar(cita.copy(descuentosParaVer = listOf(ReceiptDiscount("Empleados", 20_000))))
+
+        assertEquals(listOf(DescuentoCliente("Descuento", 26_000)), pantalla.descuentos)
+        cuadra(pantalla)
+    }
+
+    @Test
+    fun `D17 con un abono la cuenta no trae renglones y sigue Saldo pendiente`() {
+        val conAbono = cita.copy(renglonesParaVer = emptyList())
+
+        assertEquals(listOf("Saldo pendiente"), alCobrar(conAbono).renglones.map { it.nombre })
+        assertEquals(emptyList<DescuentoCliente>(), alCobrar(conAbono).descuentos)
+    }
+
+    @Test
+    fun `D17 una parte sigue siendo Tu parte, y si se cobra otro importe no se ensenan los productos`() {
+        val parte = alCobrar(cita, completo = false, monto = 57_000)
+        assertEquals("Tu parte" to 57_000, parte.etiqueta to parte.totalCents)
+        assertEquals(emptyList<RenglonCliente>(), parte.renglones)
+
+        // Pago mixto: ya entró una parte y falta menos que la cuenta entera.
+        assertEquals(listOf("Saldo pendiente"), alCobrar(cita, monto = 64_000).renglones.map { it.nombre })
+    }
+
+    /** Una mesa ya trae su subtotal bruto y su descuento en el carrito: no se resta dos veces. */
+    @Test
+    fun `D17 una mesa ensena sus productos y su descuento una sola vez`() {
+        val mesa = CartState(
+            items = listOf(CartItem(id = "m", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 14_000)),
+            orderDiscount = Discount(id = "order-discount", name = "Hora feliz", value = 20.0, type = "FIXED"),
+            renglonesParaVer = listOf(visto("Café", 10_000), visto("Té", 4_000)),
+        )
+
+        val pantalla = alCobrar(mesa)
+
+        assertEquals(listOf("Café", "Té"), pantalla.renglones.map { it.nombre })
+        assertEquals(listOf(DescuentoCliente("Descuento (Hora feliz)", 2_000)), pantalla.descuentos)
+        assertEquals(12_000, pantalla.totalCents)
+        cuadra(pantalla)
+    }
+
+    @Test
+    fun `D17 el combo de una cuenta sale con su nombre y sus piezas sin precio, y el detalle se explica`() {
+        val combo = ComboPrintLines.Tag("i1", "Combo del día")
+        val cuenta = CartState(
+            items = listOf(CartItem(id = "s", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 31_500)),
+            renglonesParaVer = listOf(
+                visto("Hamburguesa", 8_500, combo), visto("Refresco", 1_500, combo),
+                visto("Arrachera", 21_500).copy(weightSummary = "0.512 kg × $420.00/kg", modifiers = listOf("Guacamole", "Salsa"), note = "término medio"),
+                visto("Galleta", 0).copy(isCortesia = true),
+            ),
+        )
+
+        val pantalla = alCobrar(cuenta)
+
+        assertEquals(listOf("Combo del día", "Hamburguesa", "Refresco", "Arrachera", "Galleta"), pantalla.renglones.map { it.nombre })
+        assertEquals(listOf(10_000, null, null, 21_500, 0), pantalla.renglones.map { it.precioCents })
+        assertEquals("0.512 kg × $420.00/kg · Guacamole, Salsa · Nota: término medio", pantalla.renglones[3].detalle)
+        assertEquals("Cortesía", pantalla.renglones[4].detalle)
+        cuadra(pantalla)
     }
 
     @Test

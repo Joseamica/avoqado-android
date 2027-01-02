@@ -229,15 +229,18 @@ internal fun continuarPagoMixtoDeMesa(
  * Mesa N» por el importe. Esto es SÓLO para la pantalla (`CartState.renglonesParaVer`, como los pedidos en línea); el ticket sigue en
  * «Cuenta Mesa N» (D4 de mesas40, 15-oct). Los renglones de la cuenta leída (los mismos de la pre-cuenta) y los de sus rondas en cola,
  * sólo si suman al centavo el subtotal del cobro: con un abono, un cargo por servicio o una cuenta que cambió, vacío y queda el renglón
- * de la cuenta. La lista nunca dice algo distinto de lo que se cobra. PURA.
+ * de la cuenta. La lista nunca dice algo distinto de lo que se cobra. [combos]: los de la cuenta, con su nombre. PURA.
  */
 internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
-    subtotalCents: Int): List<com.avoqado.pos.payment.data.model.PaymentItem> {
-    val renglones = renglonesDePreCuenta(cuenta).map {
-        com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.unitPrice, it.totalPrice, it.modifiers.orEmpty(), it.note, it.isCortesia, it.weightSummary)
+    subtotalCents: Int, combos: List<com.avoqado.pos.payment.data.model.OrderPromotionData> = emptyList()):
+    List<com.avoqado.pos.payment.data.model.PaymentItem> {
+    val renglones = renglonesDePreCuenta(cuenta).zip(combosDeLosRenglones(cuenta, combos)) { it, combo ->
+        com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.unitPrice, it.totalPrice, it.modifiers.orEmpty(), it.note, it.isCortesia,
+            it.weightSummary, combo)
     } + enCola.map {
         com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.effectiveUnitPrice + it.selectedModifiers.sumOf { m -> m.priceInCents },
-            it.grossPrice, it.selectedModifiers.map { m -> m.modifierName }, it.itemNote, it.isCortesia, it.weightSummary)
+            it.grossPrice, it.selectedModifiers.map { m -> m.modifierName }, it.itemNote, it.isCortesia, it.weightSummary,
+            it.promotionInstanceId?.let { id -> com.avoqado.pos.printing.data.model.ComboPrintLines.Tag(id, it.promotionName ?: "Combo") })
     }
     return if (renglones.isNotEmpty() && renglones.sumOf { it.lineTotal } == subtotalCents) renglones else emptyList()
 }
@@ -1489,7 +1492,7 @@ fun TableOrderScreen(
                     ),
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
-                    enCola, subtotal),
+                    enCola, subtotal, check?.promotions.orEmpty()),
                 renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), enCola, subtotal),
                 descuentosDelPapel = rebaja.nombres,
                 orderDiscount = if (rebaja.cents > 0) {

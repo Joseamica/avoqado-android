@@ -213,6 +213,8 @@ data class CartState(
      * qué entrega. Nunca entra al dinero, a la orden ni al ticket.
      */
     val renglonesParaVer: List<com.avoqado.pos.payment.data.model.PaymentItem> = emptyList(),
+    /** hz:2d85d6fc:D17: con qué nombre lee el cliente lo que [renglonesParaVer] suman de más que lo cobrado. Sólo pantalla, como ellos. */
+    val descuentosParaVer: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount> = emptyList(),
     /**
      * hz:b0c28cec:D14: los renglones que imprime el TICKET de una cuenta de Mesas abierta SIN red en esta caja (sólo existe aquí: sus
      * rondas en cola son la cuenta entera). Vacío en todo lo demás, y entonces el ticket imprime [items]. Nunca entra al dinero ni a
