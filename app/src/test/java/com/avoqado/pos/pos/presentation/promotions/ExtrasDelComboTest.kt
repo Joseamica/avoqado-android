@@ -9,6 +9,8 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.PromotionGroup
 import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.domain.alternarExtra
+import com.avoqado.pos.pos.domain.topeDelGrupo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

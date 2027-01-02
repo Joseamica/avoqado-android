@@ -102,6 +102,7 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.conDescuento
 import com.avoqado.pos.pos.presentation.cart.LineaDelAutomatico
 import com.avoqado.pos.pos.presentation.cart.precioSobreSuRebaja
+import com.avoqado.pos.pos.domain.alternarExtra
 import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
@@ -361,24 +362,9 @@ private fun ProductDetailContent(
                         soloOpciones = soloOpciones,
                         onQuantityChange = { quantity = it.coerceAtLeast(1) },
                         onModifierToggled = { modifier, isSelected, group ->
-                            if (isSelected) {
-                                if (!group.multipleSelect) {
-                                    selectedModifiers.removeAll { it.groupId == group.id }
-                                }
-                                selectedModifiers.add(
-                                    SelectedModifier(
-                                        groupId = group.id,
-                                        groupName = group.name,
-                                        modifierId = modifier.id,
-                                        modifierName = modifier.name,
-                                        priceInCents = modifier.priceInCents,
-                                    ),
-                                )
-                            } else {
-                                selectedModifiers.removeAll {
-                                    it.groupId == group.id && it.modifierId == modifier.id
-                                }
-                            }
+                            val nueva = alternarExtra(selectedModifiers.toList(), group, modifier, isSelected)
+                            selectedModifiers.clear()
+                            selectedModifiers.addAll(nueva)
                         },
                         // Grupo que deja repetir (encargo a508f4): − n + por opción. La lista guarda una entrada por vez.
                         onSumarExtra = { modifier, group ->

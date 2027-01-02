@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import com.avoqado.pos.core.util.formatMoney
 
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -39,6 +40,7 @@ import com.avoqado.pos.pos.domain.dejaRepetir
 import com.avoqado.pos.pos.domain.notaDelExtra
 import com.avoqado.pos.pos.domain.minimoExigido
 import com.avoqado.pos.pos.domain.puedeSumar
+import com.avoqado.pos.pos.domain.topeDelGrupo
 import com.avoqado.pos.pos.domain.vecesElegida
 import com.avoqado.pos.pos.data.model.Modifier as ProductModifier
 
@@ -61,6 +63,8 @@ fun ModifierGroupSection(
 ) {
     val conContador = group.dejaRepetir && onSumar != null && onRestar != null
     val selectedCount = selectedModifiers.count { it.groupId == group.id }
+    // Sólo si el máximo estorba: con menos opciones que el tope, y sin repetir, nunca se llega a él.
+    val tope = topeDelGrupo(group)?.takeIf { group.multipleSelect && (group.dejaRepetir || it < group.modifiers.size) }
 
     Column(
         modifier = Modifier
@@ -88,6 +92,14 @@ fun ModifierGroupSection(
                 )
             }
         }
+        // hz:nube0000:na4a64f4: por qué se apagan las demás al llegar al máximo. El mismo texto que «Mesas» de la TPV.
+        if (tope != null) {
+            Text(
+                text = "Hasta $tope",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
@@ -110,6 +122,9 @@ fun ModifierGroupSection(
                 it.groupId == group.id && it.modifierId == modifier.id
             }
 
+            // Casillas: con el grupo lleno, las no marcadas se apagan; la marcada siempre se puede quitar. El radio cambia de opción.
+            val sePuede = isSelected || !group.multipleSelect || puedeSumar(selectedModifiers, group, modifier)
+
             // 🔴 TODA la fila selecciona, no sólo el control. Un radio mide ~20dp
             // y el mesero captura con el dedo y con prisa: tocar el nombre del
             // modificador no hacía NADA y parecía que la app no respondía.
@@ -119,9 +134,11 @@ fun ModifierGroupSection(
                     .fillMaxWidth()
                     .selectable(
                         selected = isSelected,
+                        enabled = sePuede,
                         role = if (group.multipleSelect) Role.Checkbox else Role.RadioButton,
                         onClick = { onModifierToggled(modifier, !isSelected) },
                     )
+                    .alpha(if (sePuede) 1f else 0.5f)
                     .padding(vertical = AvoqadoTheme.spacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
