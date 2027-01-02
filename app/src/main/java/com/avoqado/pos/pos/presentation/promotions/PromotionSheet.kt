@@ -38,6 +38,7 @@ import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.pos.data.model.ProductModifierGroup
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.presentation.product.ModifierGroupSection
+import com.avoqado.pos.pos.domain.alternarExtra
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
 import java.util.Locale

@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Las casillas de extras respetan el máximo del grupo (ANDROID y WINDOWS, hz:nube0000:na4a64f4).** Si el menú dice «máximo 2», al marcar dos las demás se
+  apagan; se quita una para poner otra. Bajo el nombre del grupo se lee «Hasta 2». Antes se podían marcar todas, también sin internet. Una venta ya armada se
+  cobra igual. iOS: no aplica (ya respeta el máximo).
 - **Una cita que agendó el personal dice «Canal: El personal» (ANDROID y WINDOWS, hz:2d85d6fc:D18).** Decía «Dashboard», el nombre del panel, también si se
   había agendado en la caja. Sólo cambia la palabra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En una PC sin pantalla táctil, la rueda del ratón ya mueve las filas que se deslizan de lado (WINDOWS, hz:b0318b41:D12).** Mesas y personal de una reserva,
