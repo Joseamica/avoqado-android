@@ -57,6 +57,17 @@ class RenglonesDeLaMesaParaVerTest {
         assertEquals(3, vistos.sumOf { it.quantity })
     }
 
+    @Test
+    fun `D17 cada pieza dice de que combo es, de la cuenta y de la cola`() {
+        val combo = com.avoqado.pos.payment.data.model.OrderPromotionData(id = "promo-1", name = "Combo del día")
+        val deLaCuenta = listOf(renglon("Coca", 25.0).copy(orderPromotionId = "promo-1"), renglon("Agua", 20.0))
+        val enCola = CartItem(id = "c", type = CartItemType.ProductItem("p"), name = "Café", unitPrice = 3000, promotionInstanceId = "i1", promotionName = "Desayuno")
+
+        val vistos = renglonesDeLaMesaParaVer(deLaCuenta, listOf(enCola), subtotalCents = 7500, combos = listOf(combo))
+
+        assertEquals(listOf("Combo del día", null, "Desayuno"), vistos.map { it.combo?.name })
+    }
+
     private fun enCola(nombre: String, centavos: Int) =
         CartItem(id = nombre, type = CartItemType.ProductItem("p-$nombre"), name = nombre, unitPrice = centavos)
 

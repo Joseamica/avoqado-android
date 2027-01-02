@@ -45,8 +45,11 @@ class GirarConElCobroAbiertoTest {
     /** hz:2d85d6fc:D12: los productos sólo se enseñan: el renglón que se cobra es el mismo con o sin ellos. */
     @Test fun `los productos que se ensenan no cambian lo que se cobra`() {
         val vistos = listOf(com.avoqado.pos.payment.data.model.PaymentItem("Masaje", 1, 80_000, 80_000))
-        rule.setContent { carrito = carritoDelSaldo("o1", 72_000, "Saldo pendiente", vistos) }
+        val descuentos = listOf(com.avoqado.pos.printing.receiptlayout.ReceiptDiscount("Empleados", 8_000))
+        rule.setContent { carrito = carritoDelSaldo("o1", 72_000, "Saldo pendiente", vistos, descuentos) }
         rule.runOnIdle {
+            assertEquals(descuentos, carrito!!.descuentosParaVer)
+            assertEquals("el papel sale de la cuenta que se vuelve a leer", null, carrito!!.descuentosDelPapel)
             assertEquals(vistos, carrito!!.renglonesParaVer)
             assertEquals(72_000, carrito!!.totalCents)
             assertEquals(listOf("Saldo pendiente"), carrito!!.items.map { it.name })

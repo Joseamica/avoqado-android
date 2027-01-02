@@ -143,14 +143,15 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
     )
 }
 
-/** hz:eee2741e:D2: esos renglones en el PAPEL, con cada combo como en el ticket del cobro: su nombre y su precio, y sus piezas sin precio. */
-internal fun renglonesDelPapel(cuenta: OrderDetail): List<ReceiptItem> {
-    val nombres = cuenta.promotions.mapNotNull { p -> p.id?.let { it to (p.name?.takeIf(String::isNotBlank) ?: "Combo") } }.toMap()
-    return ComboPrintLines.receipt(
-        cuenta.items.map { i -> i.orderPromotionId?.let { id -> nombres[id]?.let { ComboPrintLines.Tag(id, it) } } }
-            .zip(renglonesDePreCuenta(cuenta.items)),
-    )
+/** El combo de cada renglón de la cuenta, en su mismo orden; null = producto suelto, o un combo que la cuenta no nombra. */
+internal fun combosDeLosRenglones(items: List<OrderDetailItem>, combos: List<com.avoqado.pos.payment.data.model.OrderPromotionData>): List<ComboPrintLines.Tag?> {
+    val nombres = combos.mapNotNull { p -> p.id?.let { it to (p.name?.takeIf(String::isNotBlank) ?: "Combo") } }.toMap()
+    return items.map { i -> i.orderPromotionId?.let { id -> nombres[id]?.let { ComboPrintLines.Tag(id, it) } } }
 }
+
+/** hz:eee2741e:D2: esos renglones en el PAPEL, con cada combo como en el ticket del cobro: su nombre y su precio, y sus piezas sin precio. */
+internal fun renglonesDelPapel(cuenta: OrderDetail): List<ReceiptItem> =
+    ComboPrintLines.receipt(combosDeLosRenglones(cuenta.items, cuenta.promotions).zip(renglonesDePreCuenta(cuenta.items)))
 
 /** Cuenta de esta orden, sin escrituras en vuelo ni trabajo local por resolver. */
 internal fun motivoParaNoImprimirPreCuenta(hayImpresora: Boolean, cheque: OrderDetail?, orderId: String,
