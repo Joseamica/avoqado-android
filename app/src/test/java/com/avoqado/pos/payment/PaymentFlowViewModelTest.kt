@@ -7953,6 +7953,20 @@ class PaymentFlowViewModelTest {
         assertEquals(2, ctx.items.sumOf { it.quantity })
     }
 
+    /** hz:2d85d6fc:D21: en Cobrar también: el paquete con su nombre, y lo pesado con sus kilos («1 x $420.00» no daba los $357.00). */
+    @Test
+    fun `D21 Ver productos de Cobrar dice el combo de cada pieza y los kilos`() {
+        fun pieza(nombre: String, centavos: Int) = CartItem(type = CartItemType.ProductItem(nombre), name = nombre, unitPrice = centavos,
+            promotionInstanceId = "i1", promotionName = "Paquete")
+        viewModel.startPaymentFlow(CartState(items = listOf(pieza("Papas", 4_129), pieza("Hamburguesa", 11_871),
+            CartItem(type = CartItemType.ProductItem("arrachera"), name = "Arrachera", unitPrice = 42_000, weightKg = 0.85))))
+
+        val items = viewModel.buildPaymentContext().items
+        assertEquals(listOf("Paquete", "Paquete", null), items.map { it.combo?.name })
+        assertEquals("0.850 kg × $420.00/kg", items.last().weightSummary)
+        assertEquals(35_700, items.last().lineTotal)
+    }
+
     // MARK: - D12: el cobro de una cuenta abierta hecho con la copia (sólo efectivo, captura previa y caja desde el primer envío)
 
     private val desdeLaCopia = com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA

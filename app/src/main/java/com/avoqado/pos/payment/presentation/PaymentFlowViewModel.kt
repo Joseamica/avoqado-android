@@ -2450,8 +2450,13 @@ class PaymentFlowViewModel @Inject constructor(
                 is PaymentFlowState.Success -> cobroParcialConSaldo?.takeIf { it.orderRemaining > 0 }?.let {
                     com.avoqado.pos.customerdisplay.CustomerContent.Total(
                         totalCents = it.orderRemaining.toString().moneyToCents(), etiqueta = "Falta por pagar")
-                } ?: com.avoqado.pos.customerdisplay.CustomerContent.Done(
-                        totalCents = st.totalAmount,
+                } ?: run {
+                    // hz:2d85d6fc:D20: una mesa pagada en varias partes: toda la cuenta, como la lee la caja, y abajo lo que se acaba de pagar.
+                    val enPartes = estadoDeLaCuenta.value
+                        ?.takeIf { it.admitePagoMixto && it.cierre == null && it.faltaCents == 0 && it.totalCents != st.saleCents }
+                    com.avoqado.pos.customerdisplay.CustomerContent.Done(
+                        totalCents = enPartes?.totalCents ?: st.totalAmount,
+                        ultimoPagoCents = st.totalAmount.takeIf { enPartes != null },
                         // La URL del backend si vino; si no, se arma contra el DASHBOARD.
                         // Sin llave de recibo no se dibuja QR: mejor nada que un
                         // código que no lleva a ningún lado.
@@ -2462,7 +2467,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // «Ofrecer recibo» de la copia del cobro (`settings` = `flowSettings`), igual que la caja.
                         offerReceipt = settings.showReceiptScreen,
                         // Redondeo de efectivo: el cliente ve lo cobrado y, en gris, la venta y el redondeo.
-                        roundingCents = st.roundingCents,
+                        roundingCents = if (enPartes == null) st.roundingCents else 0,
                         // Ya pagado (founder, 25-dic-2026). Sin llave (en cola, sin red) no hay ticket que calificar; un pedido de
                         // plataforma y la cuenta de tarjetas de regalo no preguntan, igual que con la propina.
                         ticketPorCalificar = st.receiptAccessKey?.takeIf {
@@ -2470,6 +2475,7 @@ class PaymentFlowViewModel @Inject constructor(
                             it.isNotBlank() && estaVentaSeCalifica() && ultimoCobroConSaldo?.takeIf { r -> r.paymentId == st.paymentId && r.orderRemaining > 0 } == null
                         },
                     )
+                }
 
                 // Le toca al cajero: el cliente ve su total, sin nada tocable.
                 // Antes esto era `return` (no actualizar) y la pantalla del
@@ -2518,6 +2524,7 @@ class PaymentFlowViewModel @Inject constructor(
             montoACobrarCents = currentBaseAmount(),
             cambioDePrecioCents = serverTotalOverrideCents?.let { ajusteDePrecio() },
             brutoCents = cart?.let(::brutoConElCambio),
+            mesa = estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto },
         )
     }
     private var selectedTerminalId: String? = null
@@ -11985,6 +11992,8 @@ class PaymentFlowViewModel @Inject constructor(
                 modifiers = modifierNames,
                 note = item.itemNote,
                 isCortesia = item.isCortesia,
+                weightSummary = item.weightSummary,
+                combo = item.promotionInstanceId?.let { com.avoqado.pos.printing.data.model.ComboPrintLines.Tag(it, item.promotionName ?: "Combo") },
             )
         } + listOfNotNull(ajusteDePrecio().takeIf { it != 0 }?.let { PaymentItem(CAMBIO_DE_PRECIO, 0, it, it) })
     }

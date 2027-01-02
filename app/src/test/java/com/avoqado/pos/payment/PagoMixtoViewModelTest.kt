@@ -6000,6 +6000,42 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    /** hz:2d85d6fc:D20: con $400 pagados la clienta seguía leyendo «Total $1,000.00», y el «Gracias» decía sólo $600. */
+    @Test fun `D20 la clienta lee lo que falta tras una parte, y el Gracias dice toda la cuenta`() = runTest {
+        val vm = modelo()
+        abrir(vm, apertura = "parte-1")
+        runCurrent()
+        assertEquals("Total" to 100_000, (pantallaDelCliente.content.value as CustomerContent.Total).let { it.etiqueta to it.totalCents })
+        assertEquals(RepartoDeParte.Ok(40_000, 0, 0), vm.fijarMontoDeLaParte(40_000, true, true))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            if (arg<Int>(1) == 40_000) {
+                Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
+            } else {
+                Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+            }
+        }
+        val conAbono = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(abono("p-1", 40_000)))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(conAbono)
+        vm.confirmCashPreset(40_000)
+        runCurrent()
+        vm.consumeCompletion()
+
+        abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "parte-2", continuacion = true)
+        runCurrent()
+        assertEquals("Falta por pagar" to 60_000, (pantallaDelCliente.content.value as CustomerContent.Total).let { it.etiqueta to it.totalCents })
+
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
+            Result.success(cuenta(pagado = 100_000, falta = 0, estado = "PAID",
+                pagos = listOf(abono("p-1", 40_000), abono("p-2", 60_000))))
+        vm.confirmCashPreset(60_000)
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+
+        val gracias = pantallaDelCliente.content.value as CustomerContent.Done
+        assertEquals(100_000 to 60_000, gracias.totalCents to gracias.ultimoPagoCents)
+    }
+
     @Test fun `P1 no consulta sellos ni imprime hasta el ultimo saldo confirmado`() = runTest {
         val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, apertura = "parte-1", cliente = "cliente")

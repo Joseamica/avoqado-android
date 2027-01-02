@@ -77,6 +77,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.data.model.conSusCombos
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import kotlin.math.ceil
@@ -1733,8 +1734,8 @@ private fun PaymentItemsSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             ) {
-                items(renglones) { item ->
-                    PaymentItemCard(item = item)
+                items(renglones.conSusCombos()) { (item, piezas) ->
+                    PaymentItemCard(item = item, piezas = piezas)
                 }
             }
         }
@@ -1742,7 +1743,7 @@ private fun PaymentItemsSheet(
 }
 
 @Composable
-private fun PaymentItemCard(item: PaymentItem) {
+private fun PaymentItemCard(item: PaymentItem, piezas: List<PaymentItem>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1770,7 +1771,8 @@ private fun PaymentItemCard(item: PaymentItem) {
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (item.quantity > 0) Text( // 0 = un concepto que no es producto («Cambio de precio»)
+                // 0 = un concepto que no es producto («Cambio de precio»); un combo dice su precio a la derecha y sus piezas abajo.
+                if (item.quantity > 0 && piezas.isEmpty()) Text(
                     text = item.weightSummary ?: "${item.quantity} x ${formatAmount(item.unitPrice)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1783,6 +1785,8 @@ private fun PaymentItemCard(item: PaymentItem) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
+
+        for (pieza in piezas) PiezaDelCombo(pieza)
 
         if (item.modifiers.isNotEmpty()) {
             Text(
@@ -1805,7 +1809,6 @@ private fun PaymentItemCard(item: PaymentItem) {
                 text = "Cortesía",
                 style = MaterialTheme.typography.labelLarge,
                 color = Success,
-                textDecoration = TextDecoration.LineThrough,
             )
         }
     }

@@ -289,7 +289,31 @@ data class PaymentItem(
     val weightSummary: String? = null,
     /** hz:2d85d6fc:D17: el combo al que pertenece en una cuenta que ya existe; la pantalla del cliente lo agrupa como el ticket. */
     val combo: com.avoqado.pos.printing.data.model.ComboPrintLines.Tag? = null,
-)
+) {
+    /** Lo que va debajo del nombre, igual para la cajera y para el cliente; null = nada que decir. */
+    val detalle: String?
+        get() = listOfNotNull(
+            weightSummary,
+            modifiers.joinToString(", "),
+            "Cortesía".takeIf { isCortesia },
+            note?.takeIf { it.isNotBlank() }?.let { "Nota: $it" },
+        ).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null }
+}
+
+/** hz:2d85d6fc:D21: un renglón para enseñar: un producto suelto, o un combo con su nombre, su precio y sus [piezas], que van sin precio. */
+data class RenglonConCombo(val item: PaymentItem, val piezas: List<PaymentItem> = emptyList())
+
+/**
+ * Cada combo en un renglón, en el lugar de su primera pieza, como en el ticket: el precio de cada pieza es un reparto interno («Papas $41.29»)
+ * que no coincide con nada de lo que se vendió. PURA.
+ */
+fun List<PaymentItem>.conSusCombos(): List<RenglonConCombo> =
+    withIndex().groupBy { (i, item) -> item.combo?.key ?: i }.values.map { grupo ->
+        val piezas = grupo.map { it.value }
+        val combo = piezas.first().combo ?: return@map RenglonConCombo(piezas.single())
+        val precio = piezas.sumOf { it.lineTotal }
+        RenglonConCombo(PaymentItem(name = combo.name, quantity = 1, unitPrice = precio, lineTotal = precio), piezas)
+    }
 
 @Serializable
 data class CreateOrderRequest(
