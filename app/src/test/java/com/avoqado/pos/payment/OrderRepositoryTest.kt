@@ -92,6 +92,25 @@ class OrderRepositoryTest {
         assertEquals("Error al registrar pago (400)", OrderRepository.mensajeDelRechazo(400, "<html>proxy</html>"))
     }
 
+    /** hz:nube0000:na6aaa61 (visto en la D3): un importe suelto rechazado decía sólo «Error al registrar pago rápido (400)». */
+    @Test
+    fun `el cobro rapido rechazado dice el motivo del servidor y una falla suya sigue con el texto de siempre`() = kotlinx.coroutines.test.runTest {
+        suspend fun mensaje(codigo: Int, cuerpo: String): String? {
+            val cliente = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(codigo).message("x")
+                    .body(with(okhttp3.ResponseBody) { cuerpo.toResponseBody() }).build()
+            }.build()
+            return OrderRepository(io.mockk.mockk(relaxed = true), cliente)
+                .recordFastCashPayment(5000, "s", capturedVenueId = "v1").exceptionOrNull()?.message
+        }
+        assertEquals(
+            "Staff cmt1 is not assigned to venue cmt2 or is inactive",
+            mensaje(400, """{"message":"Staff cmt1 is not assigned to venue cmt2 or is inactive"}"""),
+        )
+        assertEquals("Error al registrar pago (400)", mensaje(400, "<html>proxy</html>"))
+        assertEquals("Error al registrar pago rápido (500)", mensaje(500, """{"message":"Internal server error"}"""))
+    }
+
     @Test
     fun `control - un 400 nunca es encolable (si lo fuera, la cola lo registraria como cobrado)`() {
         assertFalse(OrderRepository.isQueueableHttpCode(400))
