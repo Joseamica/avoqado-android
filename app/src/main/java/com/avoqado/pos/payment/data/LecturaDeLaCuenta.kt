@@ -10,6 +10,7 @@ import com.avoqado.pos.payment.domain.nombrePropioDelPago
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailPayment
 import com.avoqado.pos.tables.data.TableServiceRepository
+import com.avoqado.pos.tables.presentation.combosDeLosRenglones
 import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
 import kotlinx.coroutines.CancellationException
 
@@ -70,7 +71,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         pagadoEnLineaCents = pagadoEnLineaCents ?: 0,
         pagadoEnLineaEtiqueta = pagadoEnLineaEtiqueta,
         otrasLlaves = otrasLlaves,
-        renglones = renglonesDePreCuenta(items).map { renglon ->
+        renglones = renglonesDePreCuenta(items).zip(combosDeLosRenglones(items, promotions)) { renglon, combo ->
             PaymentItem(
                 name = renglon.name,
                 quantity = renglon.quantity,
@@ -80,6 +81,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
                 note = renglon.note,
                 isCortesia = renglon.isCortesia,
                 weightSummary = renglon.weightSummary,
+                combo = combo,
             )
         },
     ).let { cuenta ->

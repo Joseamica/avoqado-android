@@ -2,6 +2,8 @@ package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.domain.AjusteDeLaCuenta
+import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
@@ -289,6 +291,95 @@ class DesgloseParaElClienteTest {
         assertEquals("0.512 kg × $420.00/kg · Guacamole, Salsa · Nota: término medio", pantalla.renglones[3].detalle)
         assertEquals("Cortesía", pantalla.renglones[4].detalle)
         cuadra(pantalla)
+    }
+
+    // MARK: - hz:2d85d6fc:D20: a la mesa ya le entró dinero y la clienta seguía leyendo el total completo
+
+    /** Mesa de $140 con $20 de Hora feliz: se deben $120. */
+    private val mesaDe120 = CartState(
+        items = listOf(CartItem(id = "m", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 14_000)),
+        orderDiscount = Discount(id = "order-discount", name = "Hora feliz", value = 20.0, type = "FIXED"),
+        renglonesParaVer = listOf(visto("Café", 10_000), visto("Té", 4_000)),
+    )
+
+    private fun leida(falta: Int, total: Int = 12_000, propina: Int = 0, ajustes: List<AjusteDeLaCuenta> = listOf(AjusteDeLaCuenta("Descuentos", -2_000)),
+        renglones: List<PaymentItem> = mesaDe120.renglonesParaVer) = EstadoDeLaCuenta(
+        totalCents = total, pagadoCents = total - falta, faltaCents = falta, propinaPagadaCents = propina, pagada = false, pagos = emptyList(),
+        renglones = renglones, ajustes = ajustes,
+    )
+
+    private fun alCobrarLaMesa(mesa: EstadoDeLaCuenta, propina: Int = 0, cart: CartState = mesaDe120) = desgloseDelCobro(
+        cart = cart, tipCents = propina, premioCents = 0, esPagoCompleto = true, montoACobrarCents = mesa.faltaCents, mesa = mesa,
+    )
+
+    @Test
+    fun `D20 con una parte pagada lee sus productos, lo ya pagado y lo que falta`() {
+        val pantalla = alCobrarLaMesa(leida(falta = 7_000), propina = 1_000)
+
+        assertEquals(listOf("Café", "Té"), pantalla.renglones.map { it.nombre })
+        assertEquals(listOf(DescuentoCliente("Descuento (Hora feliz)", 2_000), DescuentoCliente("Ya pagado", 5_000)), pantalla.descuentos)
+        assertEquals("Falta por pagar" to 8_000, pantalla.etiqueta to pantalla.totalCents)
+        cuadra(pantalla)
+    }
+
+    /** El primer pago llevó $5 de propina: «Ya pagado» dice los $55 que entregó, no $50. */
+    @Test
+    fun `D20 la propina que ya se pago cuenta en lo ya pagado`() {
+        val pantalla = alCobrarLaMesa(leida(falta = 7_000, total = 12_500, propina = 500))
+
+        assertEquals(5_500, pantalla.descuentos.last().cents)
+        assertEquals(500, pantalla.tipCents)
+        assertEquals(7_000, pantalla.totalCents)
+        cuadra(pantalla)
+    }
+
+    /** Se reabre el cobro de una mesa con un abono: el carrito ya sólo trae el saldo, sin productos ni descuento. */
+    @Test
+    fun `D20 al reabrir una mesa con abono tambien se explica`() {
+        val reabierta = CartState(items = listOf(CartItem(id = "m", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 7_000)))
+
+        val pantalla = alCobrarLaMesa(leida(falta = 7_000), cart = reabierta)
+
+        assertEquals(listOf("Café", "Té"), pantalla.renglones.map { it.nombre })
+        assertEquals(listOf(DescuentoCliente("Descuentos", 2_000), DescuentoCliente("Ya pagado", 5_000)), pantalla.descuentos)
+        cuadra(pantalla)
+    }
+
+    /** Otro mesero cancela el té con el cobro abierto: nadie ha pagado, así que no se inventa un «Ya pagado». */
+    @Test
+    fun `D20 si la cuenta cambio sin pagos lee el total nuevo`() {
+        val pantalla = alCobrarLaMesa(leida(falta = 10_000, total = 10_000, ajustes = emptyList(), renglones = listOf(visto("Café", 10_000))))
+
+        assertEquals("Total" to 10_000, pantalla.etiqueta to pantalla.totalCents)
+        assertEquals(listOf("Café"), pantalla.renglones.map { it.nombre })
+        assertEquals(emptyList<DescuentoCliente>(), pantalla.descuentos)
+        cuadra(pantalla)
+    }
+
+    /** Con un cobro por servicio, o si los productos no suman la cuenta, sólo lo que falta: nunca un importe que no se sabe de dónde viene. */
+    @Test
+    fun `D20 si la cuenta no se puede explicar lee solo lo que falta`() {
+        for (mesa in listOf(
+            leida(falta = 7_000, total = 15_000, ajustes = listOf(AjusteDeLaCuenta("Cobros por servicio", 1_000))),
+            leida(falta = 7_000, ajustes = emptyList()),
+            leida(falta = 7_000, renglones = emptyList(), ajustes = emptyList()),
+        )) {
+            val pantalla = alCobrarLaMesa(mesa)
+            assertEquals(emptyList<RenglonCliente>(), pantalla.renglones)
+            assertEquals("Falta por pagar" to 7_000, pantalla.etiqueta to pantalla.totalCents)
+        }
+    }
+
+    @Test
+    fun `D20 sin pagos ni cambios la mesa se lee como siempre`() {
+        assertEquals(alCobrar(mesaDe120), alCobrarLaMesa(leida(falta = 12_000)))
+    }
+
+    @Test
+    fun `D20 el Gracias de una cuenta pagada en partes dice la cuenta y el ultimo pago`() {
+        assertEquals("Último pago: \$70.00", CustomerContent.Done(totalCents = 12_000, receiptUrl = null, ultimoPagoCents = 7_000).lineaBajoElTotal)
+        assertNull(CustomerContent.Done(totalCents = 12_000, receiptUrl = null).lineaBajoElTotal)
+        assertEquals("Venta \$39.92 · Redondeo +\$0.08", CustomerContent.Done(totalCents = 4_000, receiptUrl = null, roundingCents = 8).lineaBajoElTotal)
     }
 
     @Test
