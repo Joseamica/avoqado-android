@@ -14,7 +14,7 @@ enum class ReservationChannel {
     @SerialName("THIRD_PARTY") THIRD_PARTY;
 
     fun displayLabel(cosa: String): String = when (this) {
-        DASHBOARD -> "Dashboard"
+        DASHBOARD -> "El personal" // la agendó alguien del negocio, en la caja o en el panel
         WEB -> "Web"
         PHONE -> "Teléfono"
         WHATSAPP -> "WhatsApp"
