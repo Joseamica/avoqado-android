@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
@@ -87,7 +89,10 @@ fun WaitlistScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            val fila = rememberLazyListState()
             LazyRow(
+                modifier = Modifier.ruedaDeLado(fila),
+                state = fila,
                 contentPadding = PaddingValues(
                     horizontal = AvoqadoTheme.spacing.lg,
                     vertical = AvoqadoTheme.spacing.sm,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
 import com.avoqado.pos.reservations.domain.avisoDeLaMesa
@@ -317,7 +319,10 @@ private fun StepperButton(
 
 @Composable
 private fun ChipRow(content: LazyListScope.() -> Unit) {
+    val fila = rememberLazyListState()
     LazyRow(
+        modifier = Modifier.ruedaDeLado(fila),
+        state = fila,
         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         content = content,

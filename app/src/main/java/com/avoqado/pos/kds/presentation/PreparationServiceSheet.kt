@@ -1,6 +1,5 @@
 package com.avoqado.pos.kds.presentation
 
-import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -244,7 +243,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 // Salirse de la mesa mientras se lee su letrero no la corta (hz:0dc01bdd:D1).
-                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, letrero = letrero() ?: sinSuMesa(venueId, selected)) }.associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, letrero = letrero() ?: fueraDeSuMesa(venueId, selected)) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }
                 localRows = localRows.map { updated[it.stableKey] ?: it }
@@ -255,14 +254,9 @@ class PreparationServiceViewModel @Inject constructor(
             catch (e: Exception) { if (generation == epoch) _state.value = _state.value.copy(message = textoDeCocina(e, "No se pudo guardar la acción")) }
         }
     }
-    /** hz:15ec4b14:D25: desde Más › «Servicio y entregas» nadie sabe la mesa, pero la nota de la cuenta sí se puede leer. */
-    private suspend fun sinSuMesa(venueId: String, selected: List<PreparationLine>): LetreroDeCocina? =
-        selected.firstOrNull()?.orderId?.let { id ->
-            val repo = cuentas ?: return@let null
-            val nota = repo.notaAhora(venueId, id)
-            // Codex r1: con el internet lento o caído, y sin haberla abierto aquí, la hoja lo dice en vez de salir como si no tuviera.
-            LetreroDeCocina(etiqueta = null, nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto)
-        }
+    /** hz:0dc01bdd:D14: desde Más › «Servicio y entregas» no hay una mesa abierta: se le pregunta a la cuenta. */
+    private suspend fun fueraDeSuMesa(venueId: String, selected: List<PreparationLine>): LetreroDeCocina? =
+        selected.firstOrNull()?.orderId?.let { cuentas?.letreroAhora(venueId, it) }
 
     fun sendUrgent(keys: Set<String>, letrero: suspend () -> LetreroDeCocina? = { null }, onSuccess: () -> Unit) {
         val venueId = storage.venueId ?: return
@@ -272,7 +266,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val selected = selectUrgentProducts(_state.value.items, keys)
-                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, letrero = letrero() ?: sinSuMesa(venueId, selected)) }.associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, letrero = letrero() ?: fueraDeSuMesa(venueId, selected)) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }; localRows = localRows.map { updated[it.stableKey] ?: it }
                 _state.value = _state.value.copy(items = _state.value.items.map { updated[it.stableKey] ?: it },

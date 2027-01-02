@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.designsystem.components.*
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.core.util.filtrarTecleoDeTelefono
@@ -93,7 +94,8 @@ fun VenderTarjetaScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                         Text("${TextosDeTarjetas.MOSAICO} ${i + 1}", style = MaterialTheme.typography.titleMedium)
                         fun cambiar(nuevo: SobreEnFormulario) = viewModel.cambiar(form.copy(sobres = form.sobres.toMutableList().also { it[i] = nuevo }))
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                        val sugeridos = rememberScrollState()
+                        Row(Modifier.ruedaDeLado(sugeridos).horizontalScroll(sugeridos), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                             ajustes.suggestedAmounts.forEach { pesos ->
                                 val cents = kotlin.math.round(pesos * 100).toInt()
                                 OutlinedButton(onClick = {

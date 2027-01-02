@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.designsystem.components.*
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.core.util.telefonoMx
 import com.avoqado.pos.core.util.filtrarTecleoDeTelefono
@@ -82,7 +83,8 @@ fun IdentificarTarjetaSheet(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
             if (!conectado || !alcanzable) Text(TextosDeTarjetas.SIN_RED)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+            val opciones = rememberScrollState()
+            Row(Modifier.ruedaDeLado(opciones).horizontalScroll(opciones), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 (listOf(TextosDeTarjetas.ESCANEAR, TextosDeTarjetas.TECLEAR_CODIGO) + if (ajustesEfectivos.porTelefono) listOf(TextosDeTarjetas.TELEFONO) else emptyList()).forEach { tab ->
                     FilterChip(selected = modo == tab, enabled = !ocupado, onClick = { modo = tab }, label = { Text(tab) })
                 }

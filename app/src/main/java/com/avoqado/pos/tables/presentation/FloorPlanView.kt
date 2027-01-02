@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.tables.domain.cuentaMasVieja
@@ -120,7 +121,7 @@ internal fun FloorAreaTabs(
         if (!aLaVista) fila.animateScrollToItem(elegida)
     }
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.ruedaDeLado(fila),
         state = fila,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
