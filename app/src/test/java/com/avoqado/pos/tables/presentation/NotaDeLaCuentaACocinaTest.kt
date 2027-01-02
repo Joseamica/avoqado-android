@@ -4,7 +4,7 @@ import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.printing.CAMBIO_LA_NOTA
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.printing.LetreroDeCocina
-import com.avoqado.pos.core.domain.printing.NotaDeHoy
+import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.core.domain.printing.lineasDeNota
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.data.model.MARCA_SIN_CANTIDAD
@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -300,16 +301,16 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
 
     @Test fun `servicio y entregas y reimprimir desde Cuentas leen la misma nota`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("mesa de Ana"))
-        assertEquals(NotaDeHoy("mesa de Ana"), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals("mesa de Ana", tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
         tablet.conRed.value = false
-        assertEquals("sin internet, la de la cuenta guardada", NotaDeHoy("mesa de Ana"), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals("sin internet, la de la cuenta guardada", "mesa de Ana", tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
         escribe(pantalla, nuez)
-        assertEquals(NotaDeHoy(nuez), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertEquals(nuez, tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
         escribe(pantalla, "")
-        assertEquals("se sabe que ya no tiene", NotaDeHoy(null), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertNull("se sabe que ya no tiene", tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
         assertNull("la borró aquí", tablet.repo.notaDeLaCuenta(SUCURSAL, "o1", "mesa de Ana", alPedir = null))
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } throws UnknownHostException("sin red")
-        assertNull("de una cuenta que nadie ha abierto no se dice que no tiene", tablet.repo.notaAhora(SUCURSAL, "o-otra"))
+        assertEquals("de una cuenta que nadie ha abierto no se dice que no tiene", NOTA_SIN_CONFIRMAR, tablet.repo.letreroAhora(SUCURSAL, "o-otra").nota)
     }
 
     /** Codex r2: la caja vio la alergia en Cuentas, su copia de la mesa es de antes y se fue el internet: la hoja lleva las dos lecturas. */
@@ -329,14 +330,52 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
     @Test fun `en una cuenta cancelada lo que dice ese campo no es una nota`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("Cancelada: se fue").copy(status = "CANCELLED"))
         assertNull(letrero(pantalla).nota)
-        assertEquals(NotaDeHoy(null), tablet.repo.notaAhora(SUCURSAL, "o1"))
+        assertNull(tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
     }
 
     /** Con internet manda la del SERVIDOR, también la que puso otra caja. */
     @Test fun `servicio y entregas lee la que puso otra caja`() = runTest {
         mesa4EnPantalla(sinRed = false)
         tablet.cuentas["o1"] = conNota("al cacahuate", version = 4)
-        assertEquals(NotaDeHoy("al cacahuate"), conRelojDeVerdad { tablet.repo.notaAhora(SUCURSAL, "o1") })
+        assertEquals("al cacahuate", conRelojDeVerdad { tablet.repo.letreroAhora(SUCURSAL, "o1") }.nota)
+    }
+
+    /** hz:0dc01bdd:D14: la hoja «LIBERAR» salía sin decir de qué mesa es ni que es «Para llevar». */
+    @Test fun `servicio y entregas dice la mesa y el tipo, con y sin internet`() = runTest {
+        suspend fun sale(cuenta: String = "o1") = conRelojDeVerdad { tablet.repo.letreroAhora(SUCURSAL, cuenta) }.etiqueta
+        mesa4EnPantalla(sinRed = false)
+        tablet.cuentas["o1"] = mesa4(version = 4).copy(esDeMesa = true, tableNumber = "4", orderType = "TAKEOUT")
+        assertEquals("Mesa 4 · Para llevar", sale())
+        tablet.cuentas["o1"] = mesa4(version = 5).copy(esDeMesa = true, tableNumber = "7", orderType = "DINE_IN")
+        assertEquals("otra caja la movió, y «En el local» no se dice", "Mesa 7", sale())
+        tablet.cuentas["o1"] = mesa4(version = 6).copy(esDeMesa = true, tableNumber = "Barra 2", etiqueta = "Juan")
+        assertEquals("la ficha de barra, por su cuenta", "Juan", sale())
+        tablet.cuentas["o1"] = mesa4(version = 7).copy(tableNumber = null, esDeMesa = null)
+        assertEquals("un SERVIDOR de antes no la dice: la del plano", "Mesa 4", sale())
+        tablet.conRed.value = false
+        assertEquals("sin internet, la del plano", "Mesa 4", sale())
+        assertNull("lo que no se sabe no se inventa", sale("o-otra"))
+    }
+
+    /** La app se reabre a media caída y el mesero va directo a «Más», sin pasar por «Mesas»: el plano y el tipo salen del disco. */
+    @Test fun `servicio y entregas sin internet y con la app recien abierta`() = runTest {
+        conRelojDeVerdad { tablet.repo.refresh(SUCURSAL) }.getOrThrow()
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        tablet.conRed.value = false
+        val filas = tablet.disco.filas.size
+        pantalla.updateDetails(orderType = "TAKEOUT")
+        esperarHasta("guardar el tipo en la cola") { tablet.disco.filas.size > filas && quieta(pantalla) }
+        tablet.encender()
+        assertEquals("Mesa 4 · Para llevar", conRelojDeVerdad { tablet.repo.letreroAhora(SUCURSAL, "o1") }.etiqueta)
+    }
+
+    @Test fun `servicio y entregas no le dice Para llevar a lo que nadie eligio`() {
+        fun cuenta(source: String, tipo: String = "TAKEOUT", vales: Boolean? = false) =
+            OrderDetail(id = "m1", source = source, orderType = tipo, esDeMesa = false, esDeVales = vales)
+        assertTrue("Cobrar, con «Para llevar»", cuenta("AVOQADO_ANDROID").alguienEligioSuTipo())
+        assertTrue("la terminal no pone «Entrega» sola", cuenta("TPV", "DELIVERY").alguienEligioSuTipo())
+        for (sola in listOf(cuenta("TPV"), cuenta("AVOQADO_ANDROID", vales = true), cuenta("AVOQADO_ANDROID", vales = null), cuenta("UBER_EATS", "DELIVERY")))
+            assertFalse(sola.toString(), sola.alguienEligioSuTipo())
     }
 
     // MARK: - Si el SERVIDOR no la acepta (Codex, código r1 y r2)

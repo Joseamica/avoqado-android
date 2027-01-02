@@ -6,8 +6,14 @@ import com.avoqado.pos.core.data.network.CargaDeFondo
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.sync.tipoDelPedido
+import com.avoqado.pos.core.domain.printing.LetreroDeCocina
+import com.avoqado.pos.core.domain.printing.NOTA_SIN_CONFIRMAR
 import com.avoqado.pos.core.domain.printing.NotaDeHoy
 import com.avoqado.pos.core.domain.printing.notaParaCocina
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
+import com.avoqado.pos.tables.presentation.alguienEligioSuTipo
+import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1521,9 +1527,10 @@ class TableServiceRepository @Inject constructor(
     }
 
     private fun etiquetaDe(orderId: String, siNoEsta: String? = null): String? =
-        _tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
-            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) } }
-            ?: siNoEsta ?: tableSession.current()?.takeIf { orderId in it.idsDeLaOrden }?.etiqueta
+        _tables.value.etiquetaDe(orderId) ?: siNoEsta ?: tableSession.current()?.takeIf { orderId in it.idsDeLaOrden }?.etiqueta
+
+    private fun List<DiningTable>.etiquetaDe(orderId: String): String? =
+        firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }?.let { etiquetaDeMesa(t.number, t.isTabSlot, it.name) } }
 
     /** hz:4df35876:D1: ¿un cambio de esta cuenta sigue en el aire, aunque la pantalla que lo mandó ya se cerró? «Pagar» lo espera. */
     fun hayAlgoEnElAire(venueId: String, ids: Set<String>): Boolean = enElAire.any { it.first == venueId && it.second in ids }
@@ -1777,10 +1784,13 @@ class TableServiceRepository @Inject constructor(
      * hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y que la lectura pedida en [alPedir] todavía no trae (la misma regla que en
      * la mesa); null = manda lo leído, o no se pudo leer. Sin [alPedir] no se sabe qué traía: vale lo elegido aquí.
      */
-    suspend fun tipoElegidoAqui(venueId: String, orderId: String, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? = try {
+    suspend fun tipoElegidoAqui(venueId: String, orderId: String, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? =
+        tipoElegidoDesde(venueId, orderId) { alPedir?.leidaHasta(it) ?: 0 }
+
+    private suspend fun tipoElegidoDesde(venueId: String, orderId: String, leidaHasta: (List<com.avoqado.pos.core.data.sync.TipoElegido>) -> Long): String? = try {
         val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
         syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo))
-            .let { com.avoqado.pos.core.data.sync.tipoDelPedido(it, alPedir?.leidaHasta(it) ?: 0, leido = null) }
+            .let { com.avoqado.pos.core.data.sync.tipoDelPedido(it, leidaHasta(it), leido = null) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     /**
@@ -1791,14 +1801,43 @@ class TableServiceRepository @Inject constructor(
         notaParaCocina(notaEscritaAqui(venueId, orderId, leida) { alPedir?.leidaHasta(it) ?: 0 })
 
     /**
-     * La nota de una cuenta que nadie tiene abierta (Más › «Servicio y entregas»): la del SERVIDOR, con tope; sin él, la de la cuenta guardada en
-     * este aparato. Encima, lo escrito aquí. `null` = no se sabe: este aparato nunca la abrió.
+     * Cómo le dice la cocina a una cuenta que nadie tiene abierta (Más › «Servicio y entregas»): «Mesa 5 · Para llevar» y su nota. Con UNA lectura
+     * del SERVIDOR, con tope; sin él, con el plano y la cuenta guardados en este aparato. Encima, lo elegido y lo escrito aquí. Lo que no se sabe
+     * no se dice, salvo la nota: [NOTA_SIN_CONFIRMAR] (hz:15ec4b14:D25 y hz:0dc01bdd:D14).
      */
-    suspend fun notaAhora(venueId: String, orderId: String): NotaDeHoy? = notaDelServidor(venueId, orderId) ?: notaGuardada(venueId, orderId)
+    suspend fun letreroAhora(venueId: String, orderId: String): LetreroDeCocina {
+        val lectura = cuentaDelServidor(venueId, orderId)
+        val nota = if (lectura != null) notaLeida(venueId, orderId, lectura) else notaGuardada(venueId, orderId)
+        val mesa: String?
+        val tipo: String?
+        if (lectura != null) {
+            val cuenta = lectura.first
+            // Sin `tableNumber` (un SERVIDOR de antes), la del plano.
+            mesa = if (cuenta.esDeMesa == false) null else cuenta.etiqueta ?: cuenta.tableNumber?.let(::etiquetaDeMesa) ?: etiquetaGuardada(venueId, orderId)
+            tipo = tipoElegidoAqui(venueId, orderId, lectura.second) ?: cuenta.orderType?.takeIf { cuenta.alguienEligioSuTipo() }
+        } else {
+            mesa = etiquetaGuardada(venueId, orderId)
+            val visto = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId) }.elTipoVisto }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            tipo = tipoElegidoDesde(venueId, orderId) { visto?.hasta ?: 0 } ?: visto?.tipo
+        }
+        return LetreroDeCocina(
+            etiqueta = listOfNotNull(mesa, etiquetaDelTipoDeOrden(null, tipo).takeIf { it != EN_EL_LOCAL }).joinToString(" · ").ifEmpty { null },
+            nota = if (nota == null) NOTA_SIN_CONFIRMAR else nota.texto)
+    }
+
+    /** La del plano de este aparato, aunque nadie haya abierto «Mesas» desde que se prendió la app. */
+    private suspend fun etiquetaGuardada(venueId: String, orderId: String): String? {
+        val ids = setOf(orderId, idAlEnviar(venueId, orderId))
+        ids.firstNotNullOfOrNull { etiquetaDe(it) }?.let { return it }
+        val enDisco = try { cachedFloor(venueId)?.tables.orEmpty() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return null }
+        return ids.firstNotNullOfOrNull { enDisco.etiquetaDe(it) }
+    }
 
     /**
-     * Lo mismo, con el detalle abierto en Cuentas ([enPantalla], pedido en [alPedir]). Sin el SERVIDOR no se sabe cuál de las dos lecturas de esta
-     * caja es la más nueva: van las dos, y la cocina no se queda sin una alergia que aquí ya se vio (Codex, código r2).
+     * La nota de una cuenta fuera de la mesa, con el detalle abierto en Cuentas ([enPantalla], pedido en [alPedir]). Sin el SERVIDOR no se sabe
+     * cuál de las dos lecturas de esta caja es la más nueva: van las dos, y la cocina no se queda sin una alergia que aquí ya se vio (Codex, r2).
      */
     suspend fun notaAhora(venueId: String, orderId: String, enPantalla: String?, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? {
         notaDelServidor(venueId, orderId)?.let { return it.texto }
@@ -1817,14 +1856,19 @@ class TableServiceRepository @Inject constructor(
     }
 
     /** La que tiene el SERVIDOR, con lo escrito aquí que todavía no le llega. `null` = no contestó a tiempo, o no pudo decir de esta cuenta. */
-    suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? {
+    suspend fun notaDelServidor(venueId: String, orderId: String): NotaDeHoy? = cuentaDelServidor(venueId, orderId)?.let { notaLeida(venueId, orderId, it) }
+
+    private suspend fun notaLeida(venueId: String, orderId: String, lectura: Pair<OrderDetail, com.avoqado.pos.core.data.sync.AlPedirLaCuenta?>): NotaDeHoy =
+        NotaDeHoy(if (lectura.first.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, lectura.first.specialRequests, lectura.second))
+
+    /** La cuenta como la tiene el SERVIDOR, y cómo iba la cola al pedirla. `null` = no contestó a tiempo, o no pudo decir de esta cuenta. */
+    private suspend fun cuentaDelServidor(venueId: String, orderId: String): Pair<OrderDetail, com.avoqado.pos.core.data.sync.AlPedirLaCuenta?>? {
         val alPedir = alPedirLaCuenta(venueId)
         val id = idAlEnviar(venueId, orderId)
         val respuesta = try { kotlinx.coroutines.withTimeoutOrNull(1_500L) { apiService.getOrderDetailEnSegundoPlano(venueId, id) } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
-        val leida = respuesta?.order?.takeIf { it.id == id } ?: return null
-        return NotaDeHoy(if (leida.status == "CANCELLED") null else notaDeLaCuenta(venueId, orderId, leida.specialRequests, alPedir))
+        return respuesta?.order?.takeIf { it.id == id }?.let { it to alPedir }
     }
 
     private suspend fun notaEscritaAqui(venueId: String, orderId: String, leida: String?,
