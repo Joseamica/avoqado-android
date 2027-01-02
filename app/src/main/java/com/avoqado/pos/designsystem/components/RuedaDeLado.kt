@@ -2,10 +2,12 @@ package com.avoqado.pos.designsystem.components
 
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
@@ -34,8 +36,13 @@ private data class RuedaDeLadoElemento(val fila: ScrollableState) : ModifierNode
 private class RuedaDeLadoNodo(var fila: ScrollableState) :
     Modifier.Node(), PointerInputModifierNode, GlobalPositionAwareModifierNode {
     private var seMovioEn = System.nanoTime()
+    private var donde = Offset.Unspecified
 
-    override fun onGloballyPositioned(coordinates: LayoutCoordinates) { seMovioEn = System.nanoTime() }
+    // También avisa cuando la fila se desliza por dentro: eso no es moverse, y contarlo dejaba pasar sólo una vuelta cada 400 ms.
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        val ahora = coordinates.positionInRoot()
+        if (ahora != donde) { donde = ahora; seMovioEn = System.nanoTime() }
+    }
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         // Main va de adentro hacia afuera: después de la fila (Shift+rueda ya es suya) y antes que la hoja.

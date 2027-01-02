@@ -71,14 +71,16 @@ class RuedaDeLadoEnLaEscenaTest {
     @Test fun `la rueda mueve la fila de mesas, y de regreso, sin bajar la hoja`() = escena {
         rueda(50f)
         assertEquals(60, mesas.corrido())
-        rueda(50f); rueda(50f, -1f)
+        rueda(50f)   // sin pausa, como gira la rueda una persona: cada vuelta cuenta
+        assertEquals(120, mesas.corrido())
+        rueda(50f, -1f)
         assertEquals(60, mesas.corrido())
         assertEquals(0, hoja.value)
     }
 
     @Test fun `tambien mueve las filas de filtros que no son lista`() = escena {
-        rueda(150f)
-        assertEquals(60, filtros.value)
+        rueda(150f); rueda(150f)
+        assertEquals(120, filtros.value)
         assertEquals(0, hoja.value)
     }
 

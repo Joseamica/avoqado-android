@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **En una PC sin pantalla táctil, la rueda del ratón ya mueve las filas que se deslizan de lado (WINDOWS, hz:b0318b41:D12).** Mesas y personal de una reserva,
+  filtros, pestañas de Cobrar y las demás: con el ratón encima, la rueda las recorre; al llegar al final sigue bajando la pantalla, como siempre. Con el dedo no
+  cambia nada. iOS: no aplica (no usa rueda de ratón).
 - **«Pagar después» ya no se abre sola cada vez que se regresa a «Atajos» (ANDROID y WINDOWS, hz:2d85d6fc:D14).** Tras elegir al cliente se abre una vez,
   como antes; si la cierras, se queda cerrada. iOS: no aplica (no la reabre así).
 - **Dos productos iguales con extras distintos ya se distinguen al devolver, cambiar, dar cortesía, cancelar o quitar un descuento (ANDROID y WINDOWS,
