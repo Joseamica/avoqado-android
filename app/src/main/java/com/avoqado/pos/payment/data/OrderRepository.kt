@@ -1658,6 +1658,8 @@ class OrderRepository @Inject constructor(
                     code == 403 && com.avoqado.pos.core.data.network.RespuestaProhibida.esVentasApagadas(body) ->
                         com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS
                     code == 403 -> COBRO_RECHAZADO_SIN_PERMISO
+                    // El motivo del servidor, como en el cobro de una cuenta (hz:nube0000:na6aaa61): salía sólo «(400)».
+                    code in 400..499 -> mensajeDelRechazo(code, body)
                     else -> "Error al registrar pago rápido ($code)"
                 }
                 Result.failure(ServerException(code, texto))

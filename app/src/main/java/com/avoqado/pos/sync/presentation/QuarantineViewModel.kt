@@ -827,7 +827,8 @@ class QuarantineViewModel @Inject constructor(
         code == 400 -> {
             val fallback = "El servidor rechazó los datos. Verifica la orden y la caja antes de reintentar."
             val start = error.indexOf('{')
-            val detail = if (start >= 0) ServerErrorText.fromResponseBody(error.substring(start),fallback) else fallback
+            // `paraQuienRevisa`: este efectivo ya se recibió; nada de «vuelve a cobrar» (hz:nube0000:na6aaa61).
+            val detail = if (start >= 0) ServerErrorText.paraQuienRevisa(ServerErrorText.fromResponseBody(error.substring(start),fallback)) else fallback
             detail.replace(Regex("<[^>]*>"), "").filterNot { it.isISOControl() }
                 .replace(Regex("\\s+"), " ").trim().take(500).ifBlank { fallback }
         }
