@@ -47,6 +47,7 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         "Error al crear categoría" to { it.createCategory("{}") },
         "Error al actualizar categoría" to { it.updateCategory("categoria-1", "{}") },
         "Error al eliminar categoría" to { it.deleteCategory("categoria-1") },
+        "Error al eliminar producto" to { it.deleteProduct("producto-1") },   // hz:d4ff7f2a:D1
         "Error al crear grupo de modificadores" to { it.createModifierGroup("{}") },
         "Error al actualizar grupo de modificadores" to { it.updateModifierGroup("grupo-1", "{}") },
         "Error al agregar modificador" to { it.addModifierToGroup("grupo-1", "{}") != null },

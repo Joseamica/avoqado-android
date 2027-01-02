@@ -541,19 +541,19 @@ class ArticlesRepository @Inject constructor(
                 .delete()
                 .build()
 
-            val (code, _) = executeRequest(request)
+            val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Product $productId deleted")
                 releer(ArticleSection.PRODUCTS) { fetchProducts() }
                 true
             } else {
                 Log.e(TAG, "❌ deleteProduct error: HTTP $code")
-                _errorMessage.value = "Error al eliminar producto"
+                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al eliminar producto")
                 false
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ deleteProduct exception: ${e.message}", e)
-            _errorMessage.value = "Error al eliminar producto"
+            _errorMessage.value = motivoDelFallo(e, "Error al eliminar producto")
             false
         }
     }
