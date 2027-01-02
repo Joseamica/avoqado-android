@@ -1,6 +1,5 @@
 package com.avoqado.pos.pos.presentation.promotions
 
-import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroup
 import com.avoqado.pos.pos.data.model.Promotion
@@ -11,7 +10,7 @@ import com.avoqado.pos.pos.domain.gruposConOpciones
 
 /*
  * Reglas puras de los extras (modificadores) de cada pieza de un combo. Sin Compose: las usa la hoja del combo.
- * El panel de un platillo suelto (`ProductDetailPanel`) NO las usa ni cambia: ahí el máximo no se respeta, a propósito.
+ * Marcar un extra y su máximo son las mismas reglas del producto suelto: `SeleccionDeExtras.kt`.
  *
  * `extras` va por `groupId` del grupo del COMBO (no del grupo de modificadores): cada pieza elegida guarda ahí sus extras.
  */
@@ -24,39 +23,6 @@ fun gruposDeLaPieza(opcion: PromotionOption, productos: List<Product>, capacidad
     if (!capacidad || opcion.quantity != 1) return null
     val producto = productos.firstOrNull { it.id == opcion.productId } ?: return null
     return producto.gruposConOpciones
-}
-
-/** Cuántos extras caben en el grupo: el máximo si deja elegir varios, uno si no. null = sin tope. */
-fun topeDelGrupo(grupo: ProductModifierGroup): Int? = if (grupo.multipleSelect) grupo.maxSelections else 1
-
-/**
- * Marca o desmarca un extra. Grupo de uno solo: elegir otro reemplaza. Grupo de varios: agrega sólo si no llega al tope
- * (y no repite el mismo). Quitar siempre quita.
- */
-fun alternarExtra(
-    actuales: List<SelectedModifier>,
-    grupo: ProductModifierGroup,
-    extra: Modifier,
-    seleccionado: Boolean,
-): List<SelectedModifier> {
-    if (!seleccionado) {
-        return actuales.filterNot { it.groupId == grupo.id && it.modifierId == extra.id }
-    }
-    val nuevo = SelectedModifier(
-        groupId = grupo.id,
-        groupName = grupo.name,
-        modifierId = extra.id,
-        modifierName = extra.name,
-        priceInCents = extra.priceInCents,
-    )
-    if (!grupo.multipleSelect) {
-        return actuales.filterNot { it.groupId == grupo.id } + nuevo
-    }
-    if (actuales.any { it.groupId == grupo.id && it.modifierId == extra.id }) return actuales
-    val tope = topeDelGrupo(grupo)
-    val yaElegidos = actuales.count { it.groupId == grupo.id }
-    if (tope != null && yaElegidos >= tope) return actuales
-    return actuales + nuevo
 }
 
 /**

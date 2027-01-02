@@ -32,6 +32,42 @@ val Product.gruposConOpciones: List<ProductModifierGroup> get() = sortedModifier
 fun faltaElegir(actuales: List<SelectedModifier>, grupo: ProductModifierGroup): Boolean =
     actuales.count { it.groupId == grupo.id } < grupo.minimoExigido
 
+/**
+ * Cuántos extras caben en el grupo: el máximo si deja elegir varios, uno si no. null = sin tope. Nunca menos que su mínimo: un menú
+ * importado puede traer máximo 0 en un obligatorio, y el producto no se podría vender.
+ */
+fun topeDelGrupo(grupo: ProductModifierGroup): Int? = if (grupo.multipleSelect) grupo.maxSelections?.coerceAtLeast(grupo.minimoExigido) else 1
+
+/**
+ * Marca o desmarca un extra. Grupo de uno solo: elegir otro reemplaza. Grupo de varios: agrega sólo si no llega al tope
+ * (y no repite el mismo). Quitar siempre quita.
+ */
+fun alternarExtra(
+    actuales: List<SelectedModifier>,
+    grupo: ProductModifierGroup,
+    extra: Modifier,
+    seleccionado: Boolean,
+): List<SelectedModifier> {
+    if (!seleccionado) {
+        return actuales.filterNot { it.groupId == grupo.id && it.modifierId == extra.id }
+    }
+    val nuevo = SelectedModifier(
+        groupId = grupo.id,
+        groupName = grupo.name,
+        modifierId = extra.id,
+        modifierName = extra.name,
+        priceInCents = extra.priceInCents,
+    )
+    if (!grupo.multipleSelect) {
+        return actuales.filterNot { it.groupId == grupo.id } + nuevo
+    }
+    if (actuales.any { it.groupId == grupo.id && it.modifierId == extra.id }) return actuales
+    val tope = topeDelGrupo(grupo)
+    val yaElegidos = actuales.count { it.groupId == grupo.id }
+    if (tope != null && yaElegidos >= tope) return actuales
+    return actuales + nuevo
+}
+
 /** Cuántas veces está elegida esta opción en ESTE grupo. */
 fun vecesElegida(actuales: List<SelectedModifier>, grupo: ProductModifierGroup, extra: Modifier): Int =
     actuales.count { it.groupId == grupo.id && it.modifierId == extra.id }
@@ -39,8 +75,8 @@ fun vecesElegida(actuales: List<SelectedModifier>, grupo: ProductModifierGroup, 
 /** ¿Cabe una vez más? El máximo del grupo (si tiene) y el de la opción (si tiene) mandan los dos. */
 fun puedeSumar(actuales: List<SelectedModifier>, grupo: ProductModifierGroup, extra: Modifier): Boolean {
     val enElGrupo = actuales.count { it.groupId == grupo.id }
-    val topeDelGrupo = grupo.maxSelections
-    if (topeDelGrupo != null && enElGrupo >= topeDelGrupo) return false
+    val tope = topeDelGrupo(grupo)
+    if (tope != null && enElGrupo >= tope) return false
     val topeDeLaOpcion = extra.maxQuantity
     return topeDeLaOpcion == null || vecesElegida(actuales, grupo, extra) < topeDeLaOpcion
 }
