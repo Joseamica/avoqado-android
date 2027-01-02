@@ -83,6 +83,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.ActionPurple
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Info
@@ -366,10 +367,12 @@ private fun PeriodSelectorSection(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
+        val fila = rememberScrollState()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .ruedaDeLado(fila)
+                .horizontalScroll(fila)
                 .padding(horizontal = spacing.lg, vertical = spacing.md),
             horizontalArrangement = Arrangement.spacedBy(spacing.sm),
             verticalAlignment = Alignment.CenterVertically,

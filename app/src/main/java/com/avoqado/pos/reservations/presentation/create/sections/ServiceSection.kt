@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.reservations.domain.minutosAlReservar
@@ -87,7 +89,10 @@ fun ServiceSection(
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (categories.isNotEmpty()) {
             item("categories") {
+                val fila = rememberLazyListState()
                 LazyRow(
+                    modifier = Modifier.ruedaDeLado(fila),
+                    state = fila,
                     contentPadding = PaddingValues(
                         horizontal = AvoqadoTheme.spacing.lg,
                         vertical = AvoqadoTheme.spacing.sm,

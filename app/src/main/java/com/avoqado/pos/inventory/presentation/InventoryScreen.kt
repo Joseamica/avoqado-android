@@ -78,6 +78,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.components.TierBadge
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
@@ -423,10 +424,12 @@ private fun PhoneInventoryLayout(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+        val fila = rememberScrollState()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .ruedaDeLado(fila)
+                .horizontalScroll(fila)
                 .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
