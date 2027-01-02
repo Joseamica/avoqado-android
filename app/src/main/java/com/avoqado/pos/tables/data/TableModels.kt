@@ -570,6 +570,12 @@ data class OrderDetail(
     /** hz:0e9fdf20:D24: cómo se llama ese pago ([com.avoqado.pos.transactions.data.model.nombreDelAnticipo]). */
     val pagadoEnLineaEtiqueta: String? = null,
     val esDeMesa: Boolean? = null,
+    /** El nombre de su ficha de barra; en una mesa del plano, null. */
+    val etiqueta: String? = null,
+    /** hz:0dc01bdd:D14, aditivo: el número de su mesa; null = sin mesa, o un SERVIDOR que no lo dice. */
+    val tableNumber: String? = null,
+    /** hz:0dc01bdd:D14, aditivo: trae vales de área. null = un SERVIDOR que no lo dice. */
+    val esDeVales: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Null = no se sabe (SERVIDOR o foto de antes). */
     val cuentasUnidas: List<String>? = null,
