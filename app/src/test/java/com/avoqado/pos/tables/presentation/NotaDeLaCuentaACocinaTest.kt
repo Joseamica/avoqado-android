@@ -331,6 +331,8 @@ class NotaDeLaCuentaACocinaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = conNota("Cancelada: se fue").copy(status = "CANCELLED"))
         assertNull(letrero(pantalla).nota)
         assertNull(tablet.repo.letreroAhora(SUCURSAL, "o1").nota)
+        tablet.cuentas["o1"] = mesa4(version = 4).copy(status = "CANCELLED", esDeMesa = true, tableNumber = "4", orderType = "TAKEOUT")
+        assertNull("otra caja la juntó hace un momento: su producto ya no es de la Mesa 4", conRelojDeVerdad { tablet.repo.letreroAhora(SUCURSAL, "o1") }.etiqueta)
     }
 
     /** Con internet manda la del SERVIDOR, también la que puso otra caja. */

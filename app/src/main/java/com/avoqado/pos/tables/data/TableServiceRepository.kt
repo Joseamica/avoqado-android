@@ -1810,7 +1810,10 @@ class TableServiceRepository @Inject constructor(
         val nota = if (lectura != null) notaLeida(venueId, orderId, lectura) else notaGuardada(venueId, orderId)
         val mesa: String?
         val tipo: String?
-        if (lectura != null) {
+        if (lectura?.first?.status == "CANCELLED") { // se juntó en otra o se canceló: su mesa ya no es ésa (Opus r1)
+            mesa = null
+            tipo = null
+        } else if (lectura != null) {
             val cuenta = lectura.first
             // Sin `tableNumber` (un SERVIDOR de antes), la del plano.
             mesa = if (cuenta.esDeMesa == false) null else cuenta.etiqueta ?: cuenta.tableNumber?.let(::etiquetaDeMesa) ?: etiquetaGuardada(venueId, orderId)
