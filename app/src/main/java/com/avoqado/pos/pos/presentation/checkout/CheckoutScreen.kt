@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -3880,10 +3881,12 @@ private fun TabSelectorView(
     selectedTab: InputTab,
     onTabSelected: (InputTab) -> Unit,
 ) {
+    val fila = rememberScrollState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .ruedaDeLado(fila)
+            .horizontalScroll(fila)
             .padding(horizontal = AvoqadoTheme.spacing.xl)
             .padding(bottom = AvoqadoTheme.spacing.xxs),
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),

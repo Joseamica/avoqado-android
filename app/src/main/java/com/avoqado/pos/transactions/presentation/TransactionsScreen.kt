@@ -82,6 +82,7 @@ import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.CloseButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.transactions.data.model.AmountOperator
@@ -798,10 +799,12 @@ private fun TransactionFilterBar(
     val pillSpacing = if (dense) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.sm
     val verticalPadding = if (dense) AvoqadoTheme.spacing.xxs else AvoqadoTheme.spacing.xs
 
+    val fila = rememberLazyListState()
     LazyRow(
+        state = fila,
         contentPadding = PaddingValues(horizontal = if (dense) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg),
         horizontalArrangement = Arrangement.spacedBy(pillSpacing),
-        modifier = Modifier.padding(vertical = verticalPadding),
+        modifier = Modifier.padding(vertical = verticalPadding).ruedaDeLado(fila),
     ) {
         // Método
         item {

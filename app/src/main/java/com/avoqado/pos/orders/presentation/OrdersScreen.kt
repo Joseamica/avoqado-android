@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.designsystem.components.ruedaDeLado
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.transactions.presentation.RETIRADO_POR_LA_APP
@@ -1591,10 +1592,12 @@ private fun StatusFilterRow(
     currentFilter: String?,
     onFilterSelected: (String?) -> Unit,
 ) {
+    val fila = rememberLazyListState()
     LazyRow(
+        state = fila,
         contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.xs),
+        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.xs).ruedaDeLado(fila),
     ) {
         items(statusFilters) { option ->
             val isSelected = currentFilter == option.value
