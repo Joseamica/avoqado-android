@@ -2,6 +2,8 @@ package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.payment.data.model.CAMBIO_DE_PRECIO
+import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.model.ComboPrintLines
@@ -109,20 +111,7 @@ private fun desgloseDeLaCuenta(cart: CartState, tipCents: Int): CustomerContent.
     val yaRebajado = (cart.renglonesParaVer.sumOf { it.lineTotal } - cart.subtotalCents).coerceAtLeast(0)
     return CustomerContent.Total(
         totalCents = cart.totalCents + tipCents,
-        renglones = agruparCombos(cart.renglonesParaVer.mapIndexed { i, item ->
-            item.combo to RenglonCliente(
-                key = "cuenta:$i",
-                cantidad = item.quantity,
-                nombre = item.name,
-                detalle = listOfNotNull(
-                    item.weightSummary,
-                    item.modifiers.joinToString(", "),
-                    "Cortesía".takeIf { item.isCortesia },
-                    item.note?.takeIf { it.isNotBlank() }?.let { "Nota: $it" },
-                ).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
-                precioCents = item.lineTotal,
-            )
-        }),
+        renglones = renglonesDeLaCuenta(cart.renglonesParaVer),
         subtotalCents = cart.subtotalCents + yaRebajado,
         descuentos = descuentosParaElCliente(cart, premioCents = 0) + when {
             yaRebajado == 0 -> emptyList()
@@ -137,6 +126,32 @@ private fun desgloseDeLaCuenta(cart: CartState, tipCents: Int): CustomerContent.
     )
 }
 
+private fun renglonesDeLaCuenta(items: List<PaymentItem>): List<RenglonCliente> = agruparCombos(items.mapIndexed { i, item ->
+    item.combo to RenglonCliente("cuenta:$i", item.quantity, item.name, item.detalle, item.lineTotal)
+})
+
+/**
+ * hz:2d85d6fc:D20: a la mesa ya le entró dinero (otra forma de pago, un abono, otra caja) o cambió con el cobro abierto. El carrito es la foto
+ * de cuando se abrió el cobro, y el cliente seguía leyendo la cuenta entera: manda la cuenta recién leída, la misma que ve la caja. Si no se
+ * explica al centavo (un cobro por servicio, sin productos), sólo lo que se va a cobrar.
+ */
+private fun desgloseDeLaMesa(mesa: EstadoDeLaCuenta, cart: CartState, montoACobrarCents: Int, tipCents: Int): CustomerContent.Total {
+    val yaPagado = (mesa.totalCents - mesa.faltaCents).coerceAtLeast(0)
+    val productos = mesa.renglones.sumOf { it.lineTotal }
+    val rebajado = -mesa.ajustes.sumOf { it.cents }
+    val seExplica = mesa.ajustes.none { it.cents > 0 } && productos - rebajado == mesa.baseDeLaCuentaCents && montoACobrarCents == mesa.faltaCents
+    return CustomerContent.Total(
+        totalCents = montoACobrarCents + tipCents,
+        renglones = if (seExplica) renglonesDeLaCuenta(mesa.renglones) else emptyList(),
+        subtotalCents = productos,
+        // El nombre de la rebaja lo sabe el carrito («Hora feliz»); si ya no es la misma, sin nombre.
+        descuentos = ((descuentosParaElCliente(cart, premioCents = 0).takeIf { nombres -> nombres.sumOf { it.cents } == rebajado }
+            ?: listOf(DescuentoCliente(VARIOS_DESCUENTOS, rebajado))) + DescuentoCliente("Ya pagado", yaPagado)).filter { it.cents > 0 },
+        tipCents = mesa.propinaPagadaCents + tipCents,
+        etiqueta = if (yaPagado > 0) "Falta por pagar" else "Total",
+    )
+}
+
 /**
  * Lo que ve el cliente mientras el CAJERO elige cómo cobrar.
  *
@@ -148,7 +163,7 @@ private fun desgloseDeLaCuenta(cart: CartState, tipCents: Int): CustomerContent.
  * @param premioCents el premio de cartilla que manda en la cuenta: lo confirmado por
  *   el servidor si ya lo hay, si no el estimado del carrito.
  * @param cambioDePrecioCents no nulo cuando el total ya lo dijo el servidor ([montoACobrarCents]): lo que cambió algún precio (0 = ninguno),
- *   en su renglón. [brutoCents]: lo que suman los productos ya con ese cambio. El descuento de la cuenta es entonces lo que falta para ese total (un cupón lo recalcula el servidor).
+ *   en su renglón. [mesa]: la cuenta recién leída, si este cobro la lee ([desgloseDeLaMesa]). [brutoCents]: lo que suman los productos ya con ese cambio. El descuento de la cuenta es entonces lo que falta para ese total (un cupón lo recalcula el servidor).
  */
 fun desgloseDelCobro(
     cart: CartState?,
@@ -158,10 +173,13 @@ fun desgloseDelCobro(
     montoACobrarCents: Int,
     cambioDePrecioCents: Int? = null,
     brutoCents: Int? = null,
+    mesa: EstadoDeLaCuenta? = null,
 ): CustomerContent.Total = when {
     !esPagoCompleto -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents, etiqueta = "Tu parte")
     cart == null || cart.items.isEmpty() -> CustomerContent.Total(totalCents = montoACobrarCents + tipCents)
-    // Sólo si se cobra la cuenta entera: con una parte ya pagada, o con un total que cambió el servidor, sigue el renglón del importe.
+    mesa != null && cambioDePrecioCents == null && (mesa.totalCents > mesa.faltaCents || mesa.faltaCents != cart.totalCents) ->
+        desgloseDeLaMesa(mesa, cart, montoACobrarCents, tipCents)
+    // Sólo si se cobra la cuenta entera: con un total que cambió el servidor, sigue el renglón del importe.
     cart.renglonesParaVer.isNotEmpty() && cambioDePrecioCents == null && premioCents == 0 && montoACobrarCents == cart.totalCents ->
         desgloseDeLaCuenta(cart, tipCents)
     else -> CustomerContent.Total(

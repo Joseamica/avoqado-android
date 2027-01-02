@@ -91,6 +91,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Info
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.data.model.conSusCombos
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
@@ -239,8 +240,9 @@ internal fun PagosDelCobro(
                         if (maxPagos != null) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier,
                         verticalArrangement = Arrangement.spacedBy(espacio.xxs),
                     ) {
-                        for (item in items) {
+                        for ((item, piezas) in items.conSusCombos()) {
                             RenglonDeImporte(item.weightSummary?.let { "${item.name} · $it" } ?: "${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
+                            for (pieza in piezas) PiezaDelCombo(pieza)
                         }
                     }
                     HorizontalDivider()
@@ -1033,6 +1035,16 @@ internal fun RenglonDeImporte(
         Text(etiqueta, modifier = Modifier.weight(1f), style = estilo, fontWeight = peso, color = color)
         Spacer(Modifier.padding(horizontal = AvoqadoTheme.spacing.xs))
         Text(monto, style = estiloMonto, fontWeight = peso, color = color)
+    }
+}
+
+/** hz:2d85d6fc:D21: una pieza de un combo: sin precio, que va en el renglón del combo. */
+@Composable
+internal fun PiezaDelCombo(pieza: PaymentItem) {
+    val gris = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(start = AvoqadoTheme.spacing.md)) {
+        Text(if (pieza.quantity > 1) "${pieza.quantity} × ${pieza.name}" else pieza.name, style = MaterialTheme.typography.bodyMedium, color = gris)
+        pieza.detalle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = gris) }
     }
 }
 

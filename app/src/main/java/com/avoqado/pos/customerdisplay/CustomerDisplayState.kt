@@ -83,7 +83,8 @@ sealed interface CustomerContent {
      *
      * `renglones` vacío ⇒ se cae al modo "solo total" en grande (p. ej. montos
      * personalizados sin productos, o una PARTE de una cuenta dividida, donde
-     * [etiqueta] es «Tu parte»). La propina se muestra solo si `tipCents>0`.
+     * [etiqueta] es «Tu parte»). Con algo ya pagado, [etiqueta] es «Falta por
+     * pagar». La propina se muestra solo si `tipCents>0`.
      */
     data class Total(
         val totalCents: Int,
@@ -100,7 +101,10 @@ sealed interface CustomerContent {
      * el total (sin QR ni envío).
      */
     data class Done(
-        /** Lo COBRADO (lo que entregó el cliente menos su cambio): con redondeo de efectivo, $40.00 por una venta de $39.92. */
+        /**
+         * Lo COBRADO (lo que entregó el cliente menos su cambio): con redondeo de efectivo, $40.00 por una venta de $39.92. En una cuenta
+         * pagada en varias partes, TODA la cuenta, como la lee la caja ([ultimoPagoCents]).
+         */
         val totalCents: Int,
         val receiptUrl: String?,
         val offerReceipt: Boolean = true,
@@ -110,12 +114,17 @@ sealed interface CustomerContent {
         val conFormulario: Boolean = true,
         /** La llave del ticket que se le pregunta al cliente ([CalificacionYaPagada]); null = este cobro no se califica. */
         val ticketPorCalificar: String? = null,
+        /** hz:2d85d6fc:D20: lo que se acaba de pagar, si la cuenta se pagó en varias partes: quien sólo puso $70 no lee que pagó $120. */
+        val ultimoPagoCents: Int? = null,
     ) : CustomerContent {
         /** La venta exacta: [totalCents] − [roundingCents]. */
         val saleCents: Int get() = totalCents - roundingCents
 
         /** La línea gris bajo lo cobrado: «Venta $39.92 · Redondeo +$0.08»; null sin redondeo. */
         val lineaDeRedondeo: String? get() = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(saleCents, roundingCents)
+
+        /** La línea gris bajo el importe: el último pago de una cuenta pagada en partes, o el redondeo. */
+        val lineaBajoElTotal: String? get() = ultimoPagoCents?.let { "Último pago: ${money(it)}" } ?: lineaDeRedondeo
     }
 }
 

@@ -58,6 +58,12 @@ data class EstadoDeLaCuenta(
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
 
     /**
+     * El resultado del cobro (la caja y la pantalla del cliente) puede decir el total de la cuenta: esta lectura ya es la de después de pagarla.
+     * hz:2d85d6fc:D20: que falte $0 no basta. Una mesa en $0.00 tampoco debe nada ANTES de cobrarla, y quien dejó $10 de propina leía $0.00.
+     */
+    val cobradaCompleta: Boolean get() = admitePagoMixto && pagada && cierre == null && faltaCents == 0
+
+    /**
      * hz:2ff61ccf:D3 (founder, 24-dic): el % de propina va sobre lo que paga ESTA persona: lo que falta, más lo que ella misma ya pagó de otra
      * forma ([deEstaPersona]; una sola persona que paga en dos formas sigue viendo el % de toda la cuenta, 28-nov). Si ese pago ya llevaba
      * propina, ya la dejó. Lo que no conste como suyo es de otra persona: ante la duda el % sale más chico, nunca sobre lo que pagó otro.

@@ -597,6 +597,7 @@ private fun ReceiptBreakdown(
     taxCents: Int,
     tipCents: Int,
     totalCents: Int,
+    etiqueta: String = "Total",
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
@@ -701,7 +702,7 @@ private fun ReceiptBreakdown(
             Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Total",
+                    text = etiqueta,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -1058,6 +1059,7 @@ private fun TotalOnly(c: CustomerContent.Total) {
             taxCents = c.taxCents,
             tipCents = c.tipCents,
             totalCents = c.totalCents,
+            etiqueta = c.etiqueta,
         )
         return
     }
@@ -1129,11 +1131,11 @@ private fun DonePrompt(
     // hardware (ver CustomerDisplayState.setTouchCapable).
     if (canInteract && url != null && c.conFormulario) {
         // Un formulario por ticket: el número que tecleó el cliente de una venta no se queda para el ticket de otra (hz:7fab3d27:D1).
-        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo, pregunta) }
+        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaBajoElTotal, pregunta) }
     } else if (pregunta != null) {
         pregunta(false, null)
     } else {
-        DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
+        DoneQrOnly(c.totalCents, url, c.lineaBajoElTotal)
     }
 }
 
@@ -1331,7 +1333,7 @@ private fun DoneConPregunta(
                     fontWeight = FontWeight.Bold,
                     color = acento() ?: Color.Unspecified,
                 )
-                LineaDeRedondeo(c.lineaDeRedondeo)
+                LineaDeRedondeo(c.lineaBajoElTotal)
                 if (calificacion != null) {
                     val texto = when {
                         calificacion.estrellas == 0 || faltanExtras -> calificacion.pregunta ?: "¿Cómo te atendimos?"
