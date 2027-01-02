@@ -287,6 +287,8 @@ data class PaymentItem(
     val isCortesia: Boolean = false,
     /** hz:a9657299:D1: «0.850 kg × $420.00/kg» en lo vendido por peso; null en lo demás. */
     val weightSummary: String? = null,
+    /** hz:2d85d6fc:D17: el combo al que pertenece en una cuenta que ya existe; la pantalla del cliente lo agrupa como el ticket. */
+    val combo: com.avoqado.pos.printing.data.model.ComboPrintLines.Tag? = null,
 )
 
 @Serializable
